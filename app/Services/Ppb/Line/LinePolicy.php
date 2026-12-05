@@ -1,0 +1,43 @@
+<?php
+namespace App\Services\Ppb\Line;
+
+final class LinePolicy
+{
+    public function ready(): bool
+    {
+        $c = config('ppb_line');
+        foreach (['provider_id', 'channel_id', 'production_provider_id', 'production_channel_id'] as $key) {
+            if (!preg_match('/^[0-9]+$/D', (string) ($c[$key] ?? ''))) return false;
+        }
+        if (empty($c['channel_secret']) || empty($c['liff_id']) || empty(config('app.key'))) return false;
+        if ($c['mode'] === 'production') {
+            return $c['provider_id'] === $c['production_provider_id']
+                && $c['channel_id'] === $c['production_channel_id'];
+        }
+        return $c['mode'] === 'test' && count($c['test_analyst_ids']) > 0
+            && $c['provider_id'] !== $c['production_provider_id']
+            && $c['channel_id'] !== $c['production_channel_id'];
+    }
+
+    public function allowed(int $id): bool
+    {
+        return config('ppb_line.mode') === 'production'
+            || in_array($id, config('ppb_line.test_analyst_ids', []), true);
+    }
+
+    public function context(): string
+    {
+        return hash('sha256', json_encode([
+            config('ppb_line.mode'), config('ppb_line.provider_id'), config('ppb_line.channel_id'),
+            config('ppb_line.liff_id'), config('ppb_line.production_provider_id'),
+            config('ppb_line.production_channel_id'), config('ppb_line.test_analyst_ids'),
+        ], JSON_THROW_ON_ERROR));
+    }
+
+    public function userHash(string $userId): string
+    {
+        return hash_hmac('sha256', json_encode([
+            config('ppb_line.provider_id'), config('ppb_line.channel_id'), $userId,
+        ], JSON_THROW_ON_ERROR), (string) config('app.key'));
+    }
+}

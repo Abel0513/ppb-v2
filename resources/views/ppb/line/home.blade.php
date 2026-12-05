@@ -1,0 +1,6 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>分析師登入驗證</title></head>
+<body><h1>分析師登入驗證</h1><p>已登入：{{ $label }}</p>
+<p>此頁驗證分析師身分；投稿與評鑑操作尚未接入此入口。</p>
+<form method="post" action="{{ route('ppb.line.logout') }}">@csrf<button type="submit">登出</button></form>
+</body></html>
