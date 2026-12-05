@@ -7,6 +7,14 @@ return [
     'channel_id' => env('PPB_LINE_CHANNEL_ID', ''), // LINE Login channel, not Messaging API channel.
     'channel_secret' => env('PPB_LINE_CHANNEL_SECRET', ''),
     'liff_id' => env('PPB_LINE_LIFF_ID', ''),
+    'liff_ids' => [
+        'analyst' => env('PPB_LINE_LIFF_ANALYST_ID', env('PPB_LINE_LIFF_ID', '')),
+        'schedule' => env('PPB_LINE_LIFF_SCHEDULE_ID', ''),
+        'upload' => env('PPB_LINE_LIFF_UPLOAD_ID', ''),
+        'longtext' => env('PPB_LINE_LIFF_LONGTEXT_ID', ''),
+        'stats' => env('PPB_LINE_LIFF_STATS_ID', ''),
+    ],
+    'request_openid' => env('PPB_LINE_REQUEST_OPENID', false),
     'messaging_channel_id' => env('PPB_LINE_MESSAGING_CHANNEL_ID', ''),
     'messaging_api_token' => env('PPB_LINE_MESSAGING_API_TOKEN', ''), // Reserved; login never sends messages.
     'production_provider_id' => env('PPB_LINE_PRODUCTION_PROVIDER_ID', ''),

@@ -9,7 +9,7 @@ final class LinePolicy
         foreach (['provider_id', 'channel_id', 'production_provider_id', 'production_channel_id'] as $key) {
             if (!preg_match('/^[0-9]+$/D', (string) ($c[$key] ?? ''))) return false;
         }
-        if (empty($c['channel_secret']) || empty($c['liff_id']) || empty(config('app.key'))) return false;
+        if (empty($c['channel_secret']) || empty(config('app.key'))) return false;
         if ($c['mode'] === 'production') {
             return $c['provider_id'] === $c['production_provider_id']
                 && $c['channel_id'] === $c['production_channel_id'];
@@ -31,7 +31,13 @@ final class LinePolicy
             config('ppb_line.mode'), config('ppb_line.provider_id'), config('ppb_line.channel_id'),
             config('ppb_line.liff_id'), config('ppb_line.production_provider_id'),
             config('ppb_line.production_channel_id'), config('ppb_line.test_analyst_ids'),
+            config('ppb_line.liff_ids'), config('ppb_line.request_openid', false),
         ], JSON_THROW_ON_ERROR));
+    }
+
+    public function liffId(string $page): string
+    {
+        return (string) config('ppb_line.liff_ids.'.$page, $page === 'analyst' ? config('ppb_line.liff_id', '') : '');
     }
 
     public function userHash(string $userId): string

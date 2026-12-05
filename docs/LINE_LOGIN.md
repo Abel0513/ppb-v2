@@ -24,10 +24,10 @@ LINE Login channel 的 linked OA 選新的測試 OA，測試者加入 channel �
 | 項目 | 路徑／設定 |
 | --- | --- |
 | Callback URL | `https://v2.csdatw.xyz/auth/line/callback` |
-| LIFF Endpoint URL | `https://v2.csdatw.xyz/liff/analyst` |
+| LIFF Endpoint URL | 五個獨立設定，見下表 |
 | LINE Login 入口 | `https://v2.csdatw.xyz/auth/line` |
 | 登入驗證頁 | `https://v2.csdatw.xyz/analyst` |
-| scope | `openid profile`；不要求 email、chat_message.write 或好友／推播權限 |
+| scope | `profile`；`openid` 僅可選加強，不要求 email、chat_message.write 或推播權限 |
 
 若於其他測試 V2 網域驗收，先把 APP_URL 設為該 HTTPS 網域，以上兩個 Developers
 URL 使用同一根網域；不接受前端 redirect_uri／任意返回網址。
@@ -42,7 +42,13 @@ LINE Login channel ID 不等於 Messaging API channel ID。
 - `PPB_LINE_PROVIDER_ID`
 - `PPB_LINE_CHANNEL_ID`
 - `PPB_LINE_CHANNEL_SECRET`
-- `PPB_LINE_LIFF_ID`
+- `PPB_LINE_LIFF_ANALYST_ID`
+- `PPB_LINE_LIFF_SCHEDULE_ID`
+- `PPB_LINE_LIFF_UPLOAD_ID`
+- `PPB_LINE_LIFF_LONGTEXT_ID`
+- `PPB_LINE_LIFF_STATS_ID`
+- `PPB_LINE_REQUEST_OPENID`
+- `PPB_LINE_LIFF_ID`（舊版分析師入口設定的相容 fallback，新設定使用專用名稱）
 - `PPB_LINE_MESSAGING_CHANNEL_ID`
 - `PPB_LINE_MESSAGING_API_TOKEN`（預留，不被登入流程讀取或呼叫發送）
 - `PPB_LINE_PRODUCTION_PROVIDER_ID`
@@ -72,10 +78,15 @@ Channel Secret 只供伺服器 token exchange；瀏覽器只取得必需的 LIFF
    pinned production realm 保持正確。設定按既有流程更新並重建設定快取後生效，無需改程式或重綁。
    原測試綁定保留獨立命名空間；所有舊 session 因設定 context 改變而失效。
 
-LINE Login 驗證 state（10 分鐘、一次消耗）、nonce、PKCE S256；所有 ID token 都由
-LINE verify endpoint 驗簽，再檢查 issuer／audience／exp／iat／subject。
-LIFF SDK 沒有本系統可指定的 nonce，改以框架 CSRF 加一次性 session challenge 保護 POST，
-不信任 decodeIDToken／前端 userId。session 只存分析師 ID、realm-bound HMAC 與一小時期限，
+LINE Login 驗證 state（10 分鐘、一次消耗）、PKCE S256。預設只要求 profile，
+code exchange 取得 access token；LIFF 使用 getAccessToken()。伺服器先 GET LINE
+`/oauth2/v2.1/verify`，精確檢查 client_id 等於目前 LINE Login channel、expires_in 為
+正整數、scope 含 profile，通過後才以 Bearer token GET `/v2/profile` 取得 userId。
+前端傳來的 userId、analyst_id、decoded claims 一律不作身分依據。
+無 ID token 完全支援；若帶 ID token，額外 POST verify 驗簽及 issuer／audience／exp／iat，
+並核對 subject 必須與已驗證 profile 相同。OAuth 另核對原 nonce。
+`PPB_LINE_REQUEST_OPENID` 預設關閉；既有 profile-only LIFF 不需修改 scope。
+LIFF SDK 沒有本系統可指定的 nonce，改以框架 CSRF 加一次性 session challenge 保護 POST。session 只存分析師 ID、realm-bound HMAC 與一小時期限，
 不保存 LINE token，不建立 ppb/web 後台登入；每次重新檢查綁定、active 與 allowlist。
 
 ## 發布與回復邊界
@@ -85,3 +96,41 @@ LIFF SDK 沒有本系統可指定的 nonce，改以框架 CSRF 加一次性 sess
 部分失敗須依既有 ledger／備份回復流程，不自動 down/drop 或盲目重跑。
 應用回復先關 feature flag／重建設定快取；獨立表及正式 line_id 都保留。
 首次真實 OA 驗收仍需設定、migration 核准與受控測試綁定，此批未冒稱已驗收。
+
+
+## 2026-12-06：profile-only 相容與四項業務功能的來源阻擋
+
+使用者以唯讀方式核對：正式五個 LIFF 都為 Full、只有 profile，個人戰績入口加好友 On。
+本批不登入 Developers，不修改上述現況；新的測試 LIFF 也以相同 profile scope 驗收。
+每個 Endpoint 使用各自的環境變數，不把正式 ID 寫進程式：
+
+| Endpoint（APP_URL 為根） | LIFF ID 環境變數 | 本次狀態 |
+| --- | --- | --- |
+| `/liff/analyst` | `PPB_LINE_LIFF_ANALYST_ID` | profile-only 登入驗證入口；尚非完整工作台 |
+| `/liff/schedule` | `PPB_LINE_LIFF_SCHEDULE_ID` | 獨立 LIFF 驗證入口已配置；班表功能待來源 |
+| `/liff/upload` | `PPB_LINE_LIFF_UPLOAD_ID` | 獨立 LIFF 驗證入口已配置；短文／推薦寫入待來源 |
+| `/liff/longtext` | `PPB_LINE_LIFF_LONGTEXT_ID` | 獨立 LIFF 驗證入口已配置；長文／檔案解析待來源 |
+| `/liff/stats` | `PPB_LINE_LIFF_STATS_ID` | 獨立 LIFF 驗證入口已配置；個人戰績待來源 |
+
+這五條路徑目前完成各自 LIFF SDK 初始化與共同登入驗證，成功後均到登入驗證頁。
+**不可把四條新增路由當作四項業務已完成，沒有新稿件／排班寫入或檔案接收端點。**
+缺少某入口的 LIFF ID 時回 503，不拿另一個 app ID 假裝該入口已設定。
+所有五個 app ID 都參與 session context，切換設定會使舊登入／challenge 失效。
+
+使用者核准只 GET `https://ppbaos.com/liff_*.html` 與引用 JS，不登入、不執行腳本、
+不向舊接口 POST。本環境實際嘗試 GET liff_login.html 得到 Cloud proxy CONNECT 403，
+HTTP code 000，尚未取得 HTML。既有受控 ui_source catalog 明確排除 LIFF，不擴權或改 IAM。
+待使用者提供唯讀 HTML／JS 擷取後，再對照以下已提供的接口名稱；目前沒有臆測回傳欄位：
+
+| 舊頁／接口線索（來自使用者，尚未讀到 JS） | 待推導／確認 |
+| --- | --- |
+| liff_login.html → User_Liff_linelogin | 工作台跳轉契約、成功／未綁定／失敗行為；只讀前端，不送舊 POST |
+| liff_schedule.html → getVideoSchedule、getScheduleList | 查詢條件、日期／時區／排序、當班與代班可見範圍、影音班表欄位 |
+| liff_upload.html → getAnalystData、uploadPick | 指派／稿件鍵、短文與推薦必填項、修改期限、可否重送、成功／錯誤 payload |
+| liff_longtext.html → getLongTextSchedule、getLongTextContent、uploadLongText | 長文來源／歸屬鍵、版本／修改流程、docx／odt／pdf 格式、大小、文字／圖片保留及解析失敗契約 |
+| liff_stats.html → getAnalystStats → analyststatsLiff | 月份／勝率／BONUS／歷史等欄位與口徑、導覽及是否含私有其他分析師資料 |
+
+後續業務必須使用驗證後的分析師 session，所有權、active 指派、版本、匯入歷史、
+WP 已發布／待查鎖及稽核交易仍要保留。不可呼叫管理員 Controller 偽造後台帳號、
+不可將分析師 ID 填入 account FK，也不可直接照抄舊 SQL。文件格式支援須另做有界解析
+與內容驗證；目前沒有藉讀取 zip/pdf 或上傳原檔執行任意程式。

@@ -5,7 +5,7 @@ use Illuminate\Support\Facades\Http;
 
 class LineTokens
 {
-    public function exchange(string $code, string $verifier): string
+    public function exchange(string $code, string $verifier): array
     {
         $response = Http::asForm()->timeout(10)->connectTimeout(5)->withOptions(['allow_redirects' => false])
             ->post('https://api.line.me/oauth2/v2.1/token', [
@@ -14,11 +14,46 @@ class LineTokens
                 'client_id' => config('ppb_line.channel_id'), 'client_secret' => config('ppb_line.channel_secret'),
                 'code_verifier' => $verifier,
             ]);
-        $token = $response->json('id_token');
-        if (!$response->successful() || !is_string($token) || strlen($token) > 16000) {
+        $token = $response->json('access_token');
+        $idToken = $response->json('id_token');
+        if (!$response->successful() || !$this->boundedToken($token)
+            || ($idToken !== null && !$this->boundedToken($idToken))) {
             throw new \RuntimeException('LINE_TOKEN_REJECTED');
         }
-        return $token;
+        return ['access_token' => $token, 'id_token' => $idToken];
+    }
+
+    public function boundedToken($token): bool
+    {
+        return is_string($token) && strlen($token) > 0 && strlen($token) <= 16000
+            && !preg_match('/[\x00-\x20\x7f]/', $token);
+    }
+
+    /** Profile-only Login/LIFF: verify channel ownership BEFORE fetching identity. */
+    public function identity(string $accessToken, ?string $idToken = null, ?string $nonce = null): string
+    {
+        if (!$this->boundedToken($accessToken)) throw new \RuntimeException('LINE_ACCESS_TOKEN_REJECTED');
+        // LINE's documented access-token verify API is GET, unlike ID-token verify (POST).
+        // Do not log the outgoing URL, query or Authorization header.
+        $verified = Http::timeout(10)->connectTimeout(5)->withOptions(['allow_redirects' => false])
+            ->get('https://api.line.me/oauth2/v2.1/verify', ['access_token' => $accessToken]);
+        $expires = $verified->json('expires_in');
+        $scope = $verified->json('scope');
+        if (!$verified->successful() || $verified->json('client_id') !== config('ppb_line.channel_id')
+            || !is_int($expires) || $expires <= 0 || !is_string($scope)
+            || !in_array('profile', preg_split('/\s+/', trim($scope)), true)) {
+            throw new \RuntimeException('LINE_ACCESS_TOKEN_REJECTED');
+        }
+        $profile = Http::withToken($accessToken)->timeout(10)->connectTimeout(5)
+            ->withOptions(['allow_redirects' => false])->get('https://api.line.me/v2/profile');
+        $subject = $profile->json('userId');
+        if (!$profile->successful() || !is_string($subject) || !preg_match('/^U[0-9a-f]{32}$/D', $subject)) {
+            throw new \RuntimeException('LINE_PROFILE_REJECTED');
+        }
+        if ($idToken !== null && !hash_equals($subject, $this->verify($idToken, $nonce))) {
+            throw new \RuntimeException('LINE_IDENTITY_REJECTED');
+        }
+        return $subject;
     }
 
     public function verify(string $token, ?string $nonce): string

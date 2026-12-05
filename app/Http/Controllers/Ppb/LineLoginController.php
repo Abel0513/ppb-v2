@@ -23,7 +23,7 @@ class LineLoginController extends Controller
         return redirect()->away('https://access.line.me/oauth2/v2.1/authorize?'.http_build_query([
             'response_type' => 'code', 'client_id' => config('ppb_line.channel_id'),
             'redirect_uri' => route('ppb.line.callback'), 'state' => $flow['state'],
-            'scope' => 'openid profile', 'nonce' => $flow['nonce'],
+            'scope' => config('ppb_line.request_openid', false) ? 'openid profile' : 'profile', 'nonce' => $flow['nonce'],
             'code_challenge' => rtrim(strtr(base64_encode(hash('sha256', $flow['verifier'], true)), '+/', '-_'), '='),
             'code_challenge_method' => 'S256',
         ], '', '&', PHP_QUERY_RFC3986));
@@ -46,7 +46,7 @@ class LineLoginController extends Controller
         }
         try {
             $token = $this->tokens->exchange($request->query('code'), $flow['verifier']);
-            return $this->login($request, $this->tokens->verify($token, $flow['nonce']));
+            return $this->login($request, $this->tokens->identity($token['access_token'], $token['id_token'], $flow['nonce']));
         } catch (\Throwable $e) {
             return $this->denied(); // Never report token/SQL/HTTP exception payloads.
         }
@@ -54,9 +54,14 @@ class LineLoginController extends Controller
 
     public function liff(Request $request)
     {
+        $page = (string) $request->route('page', 'analyst');
+        $liffId = $this->policy->liffId($page);
+        abort_if($liffId === '', 503, '此 LIFF 入口尚未完成設定。');
         $flow = $this->flow();
+        $flow['page'] = $page;
         $request->session()->put('ppb_line_liff', $flow);
-        return response()->view('ppb.line.liff', ['challenge' => $flow['state']]);
+        return response()->view('ppb.line.liff', ['challenge' => $flow['state'], 'liffId' => $liffId,
+            'liffEndpoint' => route('ppb.line.liff.'.$page)]);
     }
 
     public function liffVerify(Request $request)
@@ -64,13 +69,13 @@ class LineLoginController extends Controller
         $flow = $request->session()->pull('ppb_line_liff');
         if (!$this->validFlow($flow) || !is_string($request->input('challenge'))
             || !hash_equals($flow['state'], $request->input('challenge'))
-            || !is_string($request->input('id_token')) || strlen($request->input('id_token')) > 16000) {
+            || !$this->tokens->boundedToken($request->input('access_token'))
+            || ($request->input('id_token') !== null && !$this->tokens->boundedToken($request->input('id_token')))) {
             return $this->denied();
         }
         try {
-            // LIFF SDK issues its own ID token; it has no app-supplied OAuth nonce.
-            // Standard CSRF + one-use, session-bound challenge protect this POST.
-            return $this->login($request, $this->tokens->verify($request->input('id_token'), null));
+            // Profile scope needs no ID token; optional ID token must agree with verified profile.
+            return $this->login($request, $this->tokens->identity($request->input('access_token'), $request->input('id_token')));
         } catch (\Throwable $e) {
             return $this->denied();
         }

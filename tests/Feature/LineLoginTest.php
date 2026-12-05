@@ -28,6 +28,14 @@ class LineLoginTest extends TestCase
             'exp' => time() + 300, 'iat' => time(), 'sub' => self::SUBJECT], $override);
     }
 
+    private function fakeProfile(array $access = [], array $profile = []): void
+    {
+        Http::fake([
+            'api.line.me/oauth2/v2.1/verify*' => Http::response(array_replace(['client_id' => '101', 'expires_in' => 300, 'scope' => 'profile'], $access)),
+            'api.line.me/v2/profile' => Http::response(array_replace(['userId' => self::SUBJECT], $profile)),
+        ]);
+    }
+
     private function analyst(): PpbAnalyst
     {
         return (new PpbAnalyst)->forceFill(['id' => 7, 'name' => '<script>fixture</script>', 'status' => 'active']);
@@ -59,7 +67,7 @@ class LineLoginTest extends TestCase
         $result->assertRedirect();
         parse_str(parse_url($result->headers->get('Location'), PHP_URL_QUERY), $query);
         self::assertSame(self::HOST.'/auth/line/callback', $query['redirect_uri']);
-        self::assertSame('openid profile', $query['scope']);
+        self::assertSame('profile', $query['scope']);
         self::assertSame('S256', $query['code_challenge_method']);
         $flow = session('ppb_line_oauth');
         self::assertSame($flow['nonce'], $query['nonce']);
@@ -74,8 +82,9 @@ class LineLoginTest extends TestCase
         $this->get(self::HOST.'/auth/line');
         $flow = session('ppb_line_oauth');
         Http::fake([
-            'api.line.me/oauth2/v2.1/token' => Http::response(['id_token' => 'synthetic-id-token']),
-            'api.line.me/oauth2/v2.1/verify' => Http::response($this->claims(['nonce' => $flow['nonce']])),
+            'api.line.me/oauth2/v2.1/token' => Http::response(['access_token' => 'synthetic-access', 'id_token' => 'synthetic-id-token']),
+            'api.line.me/oauth2/v2.1/verify*' => fn ($r) => Http::response($r->method() === 'GET' ? ['client_id' => '101', 'expires_in' => 300, 'scope' => 'profile'] : $this->claims(['nonce' => $flow['nonce']])),
+            'api.line.me/v2/profile' => Http::response(['userId' => self::SUBJECT]),
         ]);
         $bindings = Mockery::mock(LineBindings::class);
         $bindings->shouldReceive('resolve')->once()->with(self::SUBJECT)->andReturn($this->analyst());
@@ -112,16 +121,16 @@ class LineLoginTest extends TestCase
     {
         $this->get(self::HOST.'/liff/analyst')->assertOk()->assertSee('liff.getIDToken()', false);
         $challenge = session('ppb_line_liff.state');
-        Http::fake(['api.line.me/oauth2/v2.1/verify' => Http::response($this->claims())]);
+        $this->fakeProfile();
         $bindings = Mockery::mock(LineBindings::class);
         $bindings->shouldReceive('resolve')->once()->with(self::SUBJECT)->andReturn($this->analyst());
         $bindings->shouldNotReceive('bindTest');
         $this->app->instance(LineBindings::class, $bindings);
-        $payload = ['challenge' => $challenge, 'id_token' => 'synthetic-token', 'analyst_id' => 999];
+        $payload = ['challenge' => $challenge, 'access_token' => 'synthetic-token', 'analyst_id' => 999];
         $this->postJson(self::HOST.'/auth/line/liff', $payload)->assertRedirect(self::HOST.'/analyst');
         self::assertSame(7, session('ppb_line_identity.analyst_id'));
         $this->postJson(self::HOST.'/auth/line/liff', $payload)->assertForbidden();
-        Http::assertSentCount(1);
+        Http::assertSentCount(2);
         $this->post(self::HOST.'/auth/line/logout')->assertOk();
         $this->get(self::HOST.'/analyst')->assertForbidden();
     }
@@ -129,7 +138,7 @@ class LineLoginTest extends TestCase
     public function test_liff_missing_or_wrong_challenge_cannot_verify_any_token(): void
     {
         $this->get(self::HOST.'/liff/analyst');
-        $this->postJson(self::HOST.'/auth/line/liff', ['id_token' => 'synthetic-token', 'challenge' => 'wrong'])->assertForbidden();
+        $this->postJson(self::HOST.'/auth/line/liff', ['access_token' => 'synthetic-token', 'challenge' => 'wrong'])->assertForbidden();
         Http::assertNothingSent();
     }
 
@@ -138,7 +147,7 @@ class LineLoginTest extends TestCase
         $this->get(self::HOST.'/liff/analyst');
         $challenge = session('ppb_line_liff.state');
         $this->app->instance('env', 'local');
-        $this->postJson(self::HOST.'/auth/line/liff', ['challenge' => $challenge, 'id_token' => 'synthetic-token'])->assertStatus(419);
+        $this->postJson(self::HOST.'/auth/line/liff', ['challenge' => $challenge, 'access_token' => 'synthetic-token'])->assertStatus(419);
         Http::assertNothingSent();
     }
 
@@ -159,11 +168,11 @@ class LineLoginTest extends TestCase
     public function test_unbound_identity_and_private_http_errors_are_never_exposed(): void
     {
         $this->get(self::HOST.'/liff/analyst');
-        Http::fake(['api.line.me/oauth2/v2.1/verify' => Http::response($this->claims())]);
+        $this->fakeProfile();
         $bindings = Mockery::mock(LineBindings::class);
         $bindings->shouldReceive('resolve')->once()->andThrow(new \RuntimeException('synthetic-private-token-and-query'));
         $this->app->instance(LineBindings::class, $bindings);
-        $this->postJson(self::HOST.'/auth/line/liff', ['challenge' => session('ppb_line_liff.state'), 'id_token' => 'synthetic-token'])
+        $this->postJson(self::HOST.'/auth/line/liff', ['challenge' => session('ppb_line_liff.state'), 'access_token' => 'synthetic-token'])
             ->assertForbidden()->assertDontSee('synthetic-private-token-and-query');
         self::assertNull(session('ppb_line_identity'));
     }
@@ -180,5 +189,81 @@ class LineLoginTest extends TestCase
         self::assertFalse($policy->ready());
         config(['ppb_line.provider_id' => '200', 'ppb_line.channel_id' => '201']);
         self::assertTrue($policy->ready());
+    }
+
+    public function test_profile_only_oauth_needs_no_openid_or_id_token(): void
+    {
+        $this->get(self::HOST.'/auth/line');
+        $flow = session('ppb_line_oauth');
+        Http::fake([
+            'api.line.me/oauth2/v2.1/token' => Http::response(['access_token' => 'synthetic-access']),
+            'api.line.me/oauth2/v2.1/verify*' => Http::response(['client_id' => '101', 'expires_in' => 300, 'scope' => 'profile']),
+            'api.line.me/v2/profile' => Http::response(['userId' => self::SUBJECT]),
+        ]);
+        $bindings = Mockery::mock(LineBindings::class);
+        $bindings->shouldReceive('resolve')->once()->with(self::SUBJECT)->andReturn($this->analyst());
+        $this->app->instance(LineBindings::class, $bindings);
+        $this->get(self::HOST.'/auth/line/callback?'.http_build_query(['state' => $flow['state'], 'code' => 'synthetic']))
+            ->assertRedirect(self::HOST.'/analyst');
+        Http::assertSent(fn ($r) => str_starts_with($r->url(), 'https://api.line.me/oauth2/v2.1/verify?') && $r->method() === 'GET');
+        Http::assertSent(fn ($r) => $r->url() === 'https://api.line.me/v2/profile'
+            && $r->hasHeader('Authorization', 'Bearer synthetic-access'));
+        Http::assertNotSent(fn ($r) => $r->url() === 'https://api.line.me/oauth2/v2.1/verify' && $r->method() === 'POST');
+        Http::assertSentCount(3);
+    }
+
+    public function test_invalid_access_tokens_never_reach_profile_or_bindings(): void
+    {
+        foreach ([['client_id' => '201'], ['expires_in' => 0], ['expires_in' => -1], ['expires_in' => '300'], ['scope' => 'openid']] as $bad) {
+            $this->fakeProfile($bad);
+            try { app(LineTokens::class)->identity('synthetic-access'); self::fail('Access token accepted'); }
+            catch (\RuntimeException $e) { self::assertSame('LINE_ACCESS_TOKEN_REJECTED', $e->getMessage()); }
+            Http::assertNotSent(fn ($r) => $r->url() === 'https://api.line.me/v2/profile');
+        }
+        Http::fake(['api.line.me/oauth2/v2.1/verify*' => Http::response(['private' => 'synthetic'], 401)]);
+        try { app(LineTokens::class)->identity('synthetic-access'); self::fail('Revoked token accepted'); }
+        catch (\RuntimeException $e) { self::assertSame('LINE_ACCESS_TOKEN_REJECTED', $e->getMessage()); }
+    }
+
+    public function test_optional_id_token_must_match_verified_profile(): void
+    {
+        Http::fake([
+            'api.line.me/oauth2/v2.1/verify*' => fn ($r) => Http::response($r->method() === 'GET'
+                ? ['client_id' => '101', 'expires_in' => 300, 'scope' => 'profile openid']
+                : $this->claims(['sub' => 'U'.str_repeat('b', 32)])),
+            'api.line.me/v2/profile' => Http::response(['userId' => self::SUBJECT]),
+        ]);
+        try { app(LineTokens::class)->identity('synthetic-access', 'synthetic-id-token'); self::fail('Mismatched identities accepted'); }
+        catch (\RuntimeException $e) { self::assertSame('LINE_IDENTITY_REJECTED', $e->getMessage()); }
+    }
+
+    public function test_profile_identity_and_http_failure_are_rejected(): void
+    {
+        foreach ([null, '7', ''] as $subject) {
+            $this->fakeProfile([], ['userId' => $subject]);
+            try { app(LineTokens::class)->identity('synthetic-access'); self::fail('Invalid profile accepted'); }
+            catch (\RuntimeException $e) { self::assertSame('LINE_PROFILE_REJECTED', $e->getMessage()); }
+        }
+        Http::fake([
+            'api.line.me/oauth2/v2.1/verify*' => Http::response(['client_id' => '101', 'expires_in' => 300, 'scope' => 'profile']),
+            'api.line.me/v2/profile' => Http::response(['private' => 'synthetic'], 401),
+        ]);
+        try { app(LineTokens::class)->identity('synthetic-access'); self::fail('Failed profile accepted'); }
+        catch (\RuntimeException $e) { self::assertSame('LINE_PROFILE_REJECTED', $e->getMessage()); }
+    }
+
+    public function test_each_liff_entry_uses_its_own_configured_id_and_return_path(): void
+    {
+        foreach (['analyst', 'schedule', 'upload', 'longtext', 'stats'] as $page) {
+            config(['ppb_line.liff_ids.'.$page => 'synthetic-'.$page]);
+        }
+        foreach (['analyst', 'schedule', 'upload', 'longtext', 'stats'] as $page) {
+            $response = $this->get(self::HOST.'/liff/'.$page)->assertOk()->assertSee('synthetic-'.$page);
+            $response->assertSee(str_replace('/', '\\/', self::HOST.'/liff/'.$page), false);
+            self::assertSame($page, session('ppb_line_liff.page'));
+        }
+        config(['ppb_line.liff_ids.schedule' => '']);
+        $this->get(self::HOST.'/liff/schedule')->assertStatus(503);
+        Http::assertNothingSent();
     }
 }
