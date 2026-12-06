@@ -53,7 +53,9 @@ class AnalystPortal
                 'is_substitute' => (int) ($a->original_analyst_id !== $a->current_analyst_id),
                 'recommend_pick' => $own ? ($row?->recommend_pick ?? '') : '',
                 'short_analysis' => $own ? ($row?->analysis_text ?? '') : '',
-                'play_type' => $game->play_type, 'play_value' => $game->play_value,
+                // Same confirmed labels as the existing V2 game form, not a raw numeric code.
+                'play_type' => [1 => '讓分', 2 => '不讓分', 3 => '大小分', 4 => '特殊玩法', 5 => '手動填寫'][$game->play_type] ?? '',
+                'play_value' => $game->play_value,
                 'editable' => $own && $this->editable($a, $game, $row),
                 'revision_token' => $this->version($a, $row, $game)];
         }

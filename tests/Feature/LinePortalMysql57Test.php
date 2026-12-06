@@ -62,6 +62,7 @@ class LinePortalMysql57Test extends TestCase
             $this->withSession(['ppb_line_identity'=>$identity]);
             $this->get(self::HOST.'/liff/schedule?month=2026-12&analyst_id=8')->assertOk()->assertSee('&lt;script&gt;alert(1)&lt;/script&gt;',false)->assertDontSee('Other video private')->assertDontSee('Other private label');
             $this->get(self::HOST.'/liff/upload?month=2026-12')->assertOk()->assertSee('【BONUS】')->assertSee('【代班】')->assertSee('(一)')->assertSee('(二)');
+            self::assertSame('讓分',app(AnalystPortal::class)->picks(7,'2026-12')[0]['play_type']);
             $this->get(self::HOST.'/liff/longtext?month=2026-12')->assertOk()->assertSee('.docx,.odt,.txt,.pdf',false);
             $this->postPick(2)->assertNotFound();
             $this->postPick(1,['line_id'=>$user])->assertUnprocessable();
