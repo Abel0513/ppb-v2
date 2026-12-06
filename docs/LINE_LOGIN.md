@@ -29,9 +29,9 @@ Callback：`https://v2.csdatw.xyz/auth/line/callback`。
 
 | LIFF Endpoint | 個別 LIFF ID 環境變數 | V2 功能 |
 | --- | --- | --- |
-| `/liff/analyst` | `PPB_LINE_LIFF_ANALYST_ID` | 登入後本地功能入口，不冒稱未知的舊 dashboard／廣播 |
-| `/liff/schedule` | `PPB_LINE_LIFF_SCHEDULE_ID` | 本人月班表、已上傳徽章、推薦／短文／長文、已對應本人的影音週卡 |
-| `/liff/upload` | `PPB_LINE_LIFF_UPLOAD_ID` | 短文／推薦、BONUS／代班、同場序號、推薦玩法；只可選可編輯的本人指派 |
+| `/liff/analyst` | `PPB_LINE_LIFF_ANALYST_ID` | 登入後 V2 工作台入口（佔位），完整工作台／廣播另批 |
+| `/liff/schedule` | `PPB_LINE_LIFF_SCHEDULE_ID` | 本人近期／未來班表、已上傳徽章、推薦／短文／長文、已對應本人的影音週卡 |
+| `/liff/upload` | `PPB_LINE_LIFF_UPLOAD_ID` | 短文／推薦、BONUS／代班、同場序號、推薦玩法；本人非長文及開放代班指派 |
 | `/liff/longtext` | `PPB_LINE_LIFF_LONGTEXT_ID` | 本地文字預填、文字／docx／odt／txt／pdf 上傳 |
 | `/liff/stats` | `PPB_LINE_LIFF_STATS_ID` | 本人 V2 原生／已匯入月勝敗、BONUS、近十場、連續結果 |
 
@@ -67,30 +67,71 @@ LIFF 取 getAccessToken()，伺服器先 GET LINE `/oauth2/v2.1/verify` 核對 c
 
 | 舊前端接口 | V2 對應／差異 |
 | --- | --- |
-| User_Liff_linelogin | LINE verify/profile + server session；只轉本地入口，不採後端未知 redirect |
-| getVideoSchedule／getScheduleList | 讀 V2 games/assignments/submissions、evaluation_videos；本人 guest key／已核對映射，主持／剪輯僅唯一精確姓名可對應 |
+| User_Liff_linelogin | LINE verify/profile + server session；舊 redirect 已確認 /User_Liff_dashboard.html；V2 固定 /analyst 工作台佔位入口 |
+| getVideoSchedule／getScheduleList | 讀 V2 games/assignments/submissions、evaluation_videos；只按本人 guest key／已核對映射；今天至台北當月底，主持／剪輯身分不擴張可見範圍 |
 | getAnalystData／uploadPick | pick_id 在 V2 指 ppb_assignments.id；推薦與短文非空、原有 3000／60000 字上限，POST `/liff/upload` |
 | getLongTextSchedule／getLongTextContent | 只讀本人 long 指派及本地 analysis_text；GET `/liff/longtext/content/{assignment}`，拒絕 url，不做 HTTP |
 | uploadLongText | POST `/liff/longtext`，text/file 二擇一，伺服器抽取純文字 |
 | getAnalystStats／analyststatsLiff | 不以網址 id 選人；既有 EvaluationPerformance 核心，僅 V2 本人、已結算且非代班的短文／BONUS，近十場不足十場為空值 |
 
-## 資料、送稿與保守預設
+## 舊規則對照表（後端副本優先，取代先前保守預設）
 
-資料只讀寫 V2；不查舊 MySQL／Socket／ThinkPHP／WP。班表預設台北當月，可切月份，
-最多 200 指派、50 影音週卡；超限明確停止，不靜默截斷。統計最多 2000 筆，僅標示為
-V2 已有資料，不能宣稱覆蓋缺少的舊歷史。影音無唯一身分對應時不猜配、不暴露他人專屬班表。
+2026-12-06 使用者另提供 `old-liff-source-redacted.zip`，只讀本地兩支副本；
+不將副本或塗銷憑證提交 repo，不連舊主機／舊庫／WP，不恢復 [REDACTED]。
 
-未知截止／重送規則的暫定保守行為：本人有效指派、scheduled 場次、推薦時間之前，
-只能新增或修改 draft／changes_requested；已 submitted／approved、歷史匯入、WP 鎖定／
-待查及取消場次不能覆寫。重送需先被管理員退回。缺稿／重複稿或作者／分類／賽事不一致拒絕。
-這些是 V2 預設，**不是聲稱從前端證明舊後端規則**。
+| 後端副本 | SHA-256 |
+| --- | --- |
+| Line_LiffController.php | `7b82f26c00a999c737f3319b79df92f75088de6dd86e9bebf262e4688ac02b54` |
+| User_LiffController.php | `87c72f7b30f6335af7937c7c54f570461cf75770cd7522339d927f6ab3b93bc4` |
 
-game→assignment→submission current lock、版本雜湊與 UUID 收據防止過期頁與重複提交。
-UUID 收據按 game 範圍序列化、綁 actor／assignment／內容雜湊；同請求同內容重播不再寫。
-稿件與 ppb_schedule_events 同交易；稽核失敗全部回滾。只寫既有 submissions 和 events，
-actor_id／last_edited_by_account_id 不放分析師 ID，稽核 JSON 記 line_analyst 邊界與分析師 ID，
-不複製正文／推薦到事件。正式綁定與排班指派不被送稿修改。
-上傳結果是 **V2 submitted 送審，不自動 WP／LINE 發佈**；不能沿用舊頁「系統自動發佈」的提示。
+| 原碼方法／規則 | V2 實作 |
+| --- | --- |
+| getAnalystData | 本人非長文 + 全部開放代班，推薦時間在伺服器 now−1h 至 now+24h，兩端含；不以月份截斷。原碼 OR 分支也含開放長文，因此這類場次亦不額外排除。 |
+| uploadPick | 在上列時間窗內可覆寫 submitted／approved／退回稿；POST 在 game→assignment 鎖內重新驗時間／身分／版本。WP 的編號鎖不再充當禁止改稿的條件，原編號鎖不解除。 |
+| 開放代班／recordAbsence | 獨立 V2 metadata 的 open_substitute，或既有 V2 archive 精確的 legacy_is_substitute=1；不是 original!=current。領取後改 current_analyst_id／submitted_analyst_id，保留 original，寫 substitutions、原分析師 attendance_status=2，關閉開放狀態；同交易且重播不重複缺勤。依原碼，即原負責人自己領回開放場次仍記缺勤。 |
+| getScheduleList | 本人、非開放／非已完成代班，推薦時間 ≥ now−1h，未來無月份／24h 上限。 |
+| getVideoSchedule | **原碼實際是今天至本月底、只比對 guest1/2/3**；使用者摘要「當月」較寬，依本輪原碼優先指示採實際條件，不顯示本月已過日期或只任主持／剪輯的場次。 |
+| getLongTextSchedule／uploadLongText | 本人 long、推薦時間 ≥ now−1h，未來無上限；POST 同樣驗下限；文字或 docx/odt/txt/pdf，期限內重送更新同一 V2 稿件。 |
+| checkShortTextWithGPT | 獨立預設關閉的 scoring flag；驗 typo ∈ {0,10,20}、tone ∈ {0,5,10}，只存這兩個分數，綁正文 SHA，不能套用至較新覆寫。保存在新 V2 metadata，local evaluation 作為預設分數讀取，人工評分仍優先。 |
+| publishPost | 獨立預設關閉的 WP flag；沿原 clone-from-template 契約（20855、category117、tags145/151/119），伺服器作者欄位，原段落／標題／推薦樣式經轉義。只在 production realm 運行；首次建 V2 文章，重送帶同一已驗證的 target_post_id。 |
+| getAnalystStats | 這支方法**只回 analyst_id/name**，計算仍在未提供的 AdminSchedule::analyststatsLiff；V2 續用既有 EvaluationPerformance 本人摘要，不冒稱已完整還原另一支頁面。 |
+| User::linelogin | 原成功導向 /User_Liff_dashboard.html；V2 導 /analyst，顯示「分析師工作台」佔位與四個入口，無廣播／世足寫入。 |
+
+### 保存、外部功能與安全差異
+
+新增 create-only migration **000021** 建 `ppb_line_manuscript_states`，只保存 V2 開放代班、
+來源對應、正文 SHA、GPT typo/tone、WP 處理狀態與 V2 發布 ID；不改既有表結構、不回填舊庫。
+新原生開放代班須由可信 V2 排班操作設定 metadata；本批不新增可由前端自選的開放／改作者接口。
+舊已匯入 sentinel1 可唯讀辨識；一旦領取由新 metadata 覆蓋成已關閉，不改 archive。
+V2 匯入稿可被覆寫，但保留來源連結與原作者對應證據，local evaluation 只計新版、不重複計舊快照。
+正式 LINE 綁定不變，account FK 一律 NULL，不把分析師 ID 當成後台帳號。
+
+UUID 收據按 game 序列化，綁 actor／assignment／內容／版本；同內容重播不重寫。
+一般覆寫仍需最新版本，防止兩個頁面互相蓋稿；取消／停用／歸屬衝突／重複稿件仍拒絕。
+稿件、代班、缺勤、metadata 與 schedule_events 同交易；稽核失敗全部回滾。
+不把正文／推薦或任何 token 放入事件／日誌；前端 line_id／analyst_id／author_id 禁止寫入。
+getLongTextContent 只讀本人本地純文字，不取前端 URL。Blade／Js::from／textContent 轉義保留。
+
+GPT／WP flag 關閉時只存 V2，畫面與 JSON 明示 **待發布**。test realm 即使誤開兩旗標、
+誤放正式設定也**不讀取外部服務憑證、不發 HTTP**；test OA 階段只驗 V2 保存，無正式金鑰／WP 呼叫。
+production 也必須符合 pinned LINE realm、active／allowlist；兩外部開關各自獨立，缺設定則維持待發布。
+本輪全部外部測試使用 Http fake／synthetic 設定，沒有實際 GPT／WP／LINE 發送。
+
+WordPress adapter 只接受固定正式 HTTPS host，禁止 redirect，TLS 驗證不關閉；
+不採舊碼的關閉 TLS、任意 author_id 或任意 URL。**不採用舊 WP post ID／候選／文章 URL**，
+只重用本 adapter 先前發布並二次 GET 驗證的 ID；使用 `v2-line-{assignment}` slug 避免撞舊文章。
+首次 publish 的 author 使用 ppb_analysts.author_id；回應後驗證 posts/{id} 的 publish／author／ID，
+再走既有 VerifiedWpRecorder 保留不可逆編號鎖。處理中建立 uploading 收據阻擋改號；
+逾時／回應不符會停在 uncertain（畫面「發布待核對」），不自動再建文章，須先對帳。
+crash 留 processing 同樣不自動重送；不把外部 HTTP 放在可自動重試的 DB transaction 中。
+
+原碼 `gptAdjustment` 的長文校正／標題／連續英文後附翻譯／末尾推薦格式也已接成第三個
+獨立開關 `PPB_LINE_GPT_ADJUSTMENT_ENABLED`（預設關）；只在 production 且 WP 開關開啟時
+用於發布副本，V2 原稿不被改寫。使用獨立 model 設定，失敗按舊碼回原文，結果再經文字限制與轉義。
+此旗標和短文評分互不代替；test 模式三個旗標全開仍無外部請求。
+
+統計最多 2000 筆、影音最多50筆，超限明確拒絕而非截斷；班表與長文清單無未來時間上限。
+統計僅 V2 已有資料；不因本次原碼取得而冒稱舊歷史覆蓋已完整。
 
 檔案限制暫定：5 MiB、60,000 字；只收 docx／odt／UTF-8 txt／可取文字的 pdf。
 副檔名、finfo MIME、檔案結構與文字都檢查；原檔不留存、無公開下載路徑。
@@ -125,16 +166,25 @@ stdout 240 KiB／stderr 64 KiB；不接受 URL、不經 shell。無文字、加�
 - `PPB_LINE_PRODUCTION_ANALYST_IDS`
 - `PPB_LINE_PDFTOTEXT_BINARY`
 - `PPB_LINE_PRLIMIT_BINARY`
+- `PPB_LINE_GPT_SCORING_ENABLED`
+- `PPB_LINE_GPT_API_KEY`
+- `PPB_LINE_GPT_MODEL`
+- `PPB_LINE_GPT_ADJUSTMENT_ENABLED`
+- `PPB_LINE_GPT_ADJUSTMENT_MODEL`
+- `PPB_LINE_WP_PUBLISH_ENABLED`
+- `PPB_LINE_WP_SITE`
+- `PPB_LINE_WP_USER`
+- `PPB_LINE_WP_APP_PASSWORD`
 
-## 待確認清單
+## 剩餘未知／未取得現場證據
 
-1. 舊後端實際長文大小／字數／MIME 限制；先採上列 5 MiB／60000 字及純文字抽取。
-2. 截止應以推薦時間、開賽時間或其他規則？已送審可否自行補傳？先採推薦時間前、退回後才重送。
-3. 舊 linelogin 實際 redirect／dashboard 權限及廣播／世足操作未取得；先使用 V2 本地功能入口，無自動外連。
-4. 舊 stats 最終後台頁未擷取；完整評鑑明細與其版面未知，先提供既有 V2 核心的個人結果摘要，無財務／其他分析師資料。
-5. docx／odt 圖片、段落格式、PDF OCR／加密檔是否需要？先不保留或明確拒絕。
-6. 舊影音班表可見範圍與未對應名稱處理未知；先限本人 verified guest／唯一精確姓名。
-7. 班表月份窗口、統計歷史覆蓋與自動發佈政策需業主確認；本批不發布 WP／LINE，不啟動 Cron。
+1. 副本沒有應用層大小／字數上限；舊 PHP／Nginx 的生效上限仍未知。V2 保留安全限額 5 MiB／60000 字、純文字、不保留圖片／富格式、無 OCR；不得把此限額說成舊碼規則。
+2. AdminSchedule::analyststatsLiff 的完整 controller/view 未提供，完整個人戰績明細與版面仍未知；本批是 V2 摘要。
+3. WP clone-from-template 接收器／模板與正式整合權限、實際 API 回應（post_id 型別等）尚未驗收；目前只有來源契約與 fake 測試。正式舊文章沿用須另有受控來源與權限，不從 legacy URL 自動採用。
+4. V2 FPM 生效 upload_max_filesize／post_max_size 與 PDF 工具沙盒能力仍缺現場收據（見下節）。
+
+已確認的時間窗／截止／重送、代班缺勤、影音日期與角色、登入 redirect 已從未知清單刪除。
+完整工作台與即時廣播依本輪指示留到下一輪，不列為未知。
 
 ## 驗證、遷移與回復
 
@@ -143,10 +193,10 @@ stdout 240 KiB／stderr 64 KiB；不接受 URL、不經 shell。無文字、加�
 state／challenge、失敗時一次消耗、session 每次重驗／context 與 home 逾時。
 關鍵檢查另以逐項刪除的 mutation run 驗證必須變紅（結果與 CI 見 PR）。
 業務測試以真實隔離 MySQL5.7.44 與 session TEMPORARY tables 驗證 HTTP、本人範圍、
-CSRF、版本、重播、取消／歷史／WP 禁制、送審後不可覆寫、稽核回滾與正式綁定不變。
+CSRF、版本、重播、時間窗邊界、期限內覆寫、代班缺勤、V2 archive 不變／不重複計入、WP 同 ID 更新／不確定結果停送、稽核回滾與正式綁定不變。
 文件測試包含實際 DOCX／ODT／TXT／PDF、XXE／zip 展開／大小／類型拒絕。
 
-feature flag 預設關，release.json 維持 migrate=false，000020 仍須原備份／metadata／ledger／
+feature flag 預設關，release.json 維持 migrate=false，000020／000021 都須原備份／metadata／ledger／
 核准閘門，本批沒有正式 DDL、資料寫入、部署、OA／LIFF／舊程式／舊庫／WP／Cron 操作。
 正式切換只改設定與既有 config cache 流程，直接沿用 V2 line_id。回復先關旗標，
 保留新綁定表與既有稿件／收據，不自動 drop／down。保持 Draft。

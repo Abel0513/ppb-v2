@@ -47,10 +47,15 @@ class LocalEvaluationData
         $range = fn ($query) => $query->when($gameId !== null, fn ($q) => $q->where('g.id', $gameId))
             ->when($start, fn ($q) => $q->where('g.recommended_at', '>=', $start->utc()->toDateTimeString()))
             ->when($end, fn ($q) => $q->where('g.recommended_at', '<', $end->utc()->toDateTimeString()));
+        $lineMetadata = Schema::hasTable('ppb_line_manuscript_states');
         $native = $range(DB::table('ppb_submissions as p')->join('ppb_games as g', 'g.id', '=', 'p.game_id')
             ->join('ppb_assignments as a', 'a.id', '=', 'p.assignment_id')
             ->whereColumn('a.game_id', 'p.game_id')->whereColumn('a.kind', 'p.kind')
-            ->whereIn('p.kind', ['pick', 'bonus', 'long'])->whereNull('p.legacy_source_pick_id')
+            ->whereIn('p.kind', ['pick', 'bonus', 'long'])->where(function ($q) use ($lineMetadata) {
+                $q->whereNull('p.legacy_source_pick_id');
+                if ($lineMetadata) $q->orWhereExists(fn ($q) => $q->selectRaw('1')->from('ppb_line_manuscript_states as lm')
+                    ->whereColumn('lm.assignment_id', 'p.assignment_id')->whereColumn('lm.legacy_source_pick_id', 'p.legacy_source_pick_id')->whereNotNull('lm.content_sha256'));
+            })
             ->whereIn('p.status', ['submitted', 'approved', 'changes_requested'])
             ->whereNotNull('p.submitted_at')->whereNotNull('p.submitted_analyst_id')
             ->when($attendanceOnly, fn ($q) => $q->whereColumn('a.original_analyst_id', '!=', 'p.submitted_analyst_id')))
@@ -59,6 +64,10 @@ class LocalEvaluationData
                 'a.original_analyst_id', 'g.recommended_at', 'g.game_type', 'g.game_number', 'g.market_type']);
         $legacy = $attendanceOnly ? collect() : $range(DB::table('ppb_legacy_pick_contents as p')
             ->join('ppb_games as g', 'g.id', '=', 'p.game_id')
+            ->when($lineMetadata, fn ($q) => $q->whereNotExists(fn ($q) => $q->selectRaw('1')->from('ppb_line_manuscript_states as lm')
+                ->join('ppb_submissions as newer', 'newer.assignment_id', '=', 'lm.assignment_id')
+                ->whereColumn('lm.legacy_source_pick_id', 'p.source_pick_id')->whereColumn('newer.game_id', 'p.game_id')->whereColumn('newer.kind', 'p.kind')
+                ->whereIn('newer.status', ['submitted', 'approved', 'changes_requested'])->whereNotNull('lm.content_sha256')))
             ->leftJoin('ppb_submissions as s', fn ($q) => $q->on('s.legacy_source_pick_id', '=', 'p.source_pick_id')
                 ->on('s.game_id', '=', 'p.game_id')->on('s.kind', '=', 'p.kind')->where('s.status', 'legacy_imported')))
             ->orderBy('p.source_pick_id')->get(['p.*', 's.content_body', 's.assignment_id', 'g.recommended_at',
@@ -72,11 +81,18 @@ class LocalEvaluationData
             ->whereIntegerInRaw('game_id', $legacy->pluck('game_id')->unique()->all())
             ->where('status', 'active')->get(['id', 'game_id', 'kind', 'current_analyst_id'])
             ->groupBy(fn ($row) => $row->game_id.':'.$row->kind.':'.($reverse[$row->current_analyst_id] ?? ''));
-        return $native->map(function ($row) use ($key, $attendanceOnly) {
+        $ai = $lineMetadata && !$attendanceOnly ? DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $native->pluck('assignment_id')->all())->whereNotNull('content_sha256')->get()->keyBy('assignment_id') : collect();
+        return $native->map(function ($row) use ($key, $attendanceOnly, $ai) {
             $substitute = $row->original_analyst_id != $row->submitted_analyst_id;
-            return $this->record($row, 'v2', $row->id, $key($row->submitted_analyst_id),
+            $record = $this->record($row, 'v2', $row->id, $key($row->submitted_analyst_id),
                 $substitute ? $key($row->original_analyst_id) : null, $substitute, 0,
                 $attendanceOnly ? null : hash('sha256', json_encode($row, JSON_THROW_ON_ERROR)));
+            $scores = $ai->get($row->assignment_id);
+            if ($scores && hash_equals($scores->content_sha256, hash('sha256', (string) $row->analysis_text))) {
+                if ($scores->score_typos !== null) $record['score_typos'] = (int) $scores->score_typos;
+                if ($scores->score_tone !== null) $record['score_language_appropriateness'] = (int) $scores->score_tone;
+            }
+            return $record;
         })->concat($legacy->map(function ($row) use ($legacyBySlot, $activeBySlot) {
             $slot = $row->game_id.':'.$row->kind.':'.$row->legacy_analyst_id;
             $active = $activeBySlot->get($slot, collect());

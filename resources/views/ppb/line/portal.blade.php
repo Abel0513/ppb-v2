@@ -5,11 +5,11 @@
 <body><div class="page">
 <div class="header"><div class="avatar">{{ mb_substr($label,0,2) }}</div><div><div class="user-name">{{ $label }}</div><div class="user-sub">{{ $titles[$page] }}</div></div></div>
 <nav><a href="{{ route('ppb.line.home') }}">功能入口</a></nav>
-<form method="get"><label class="field-label" for="month">月份</label><input id="month" name="month" type="month" value="{{ $month }}"><button>查詢</button></form>
+@if($page==='stats')<form method="get"><label class="field-label" for="month">月份</label><input id="month" name="month" type="month" value="{{ $month }}"><button>查詢</button></form>@endif
 @if(session('line_status'))<p role="status">{{ session('line_status') }}</p>@endif
 @if($errors->any())<div role="alert">@foreach($errors->all() as $error)<p>{{ $error }}</p>@endforeach</div>@endif
 @if($page==='schedule')
-<div class="section-title">本月影音班表</div>
+<div class="section-title">本月影音班表（今天至月底）</div>
 @forelse($videos as $video)<div class="card"><div class="card-top"><span class="card-time">{{ $video['date'] }}　第 {{ $video['week'] }} 週</span><span class="badge badge-video">{{ $video['matchup'] }}</span></div>
 <p>主持：{{ $video['host_name'] ?: '—' }}</p><div class="video-persons">@foreach($video['guests'] as $i=>$guest)@if($guest)<div class="video-person-chip"><div class="v-avatar">{{ mb_substr($guest,0,2) }}</div><span class="v-name">{{ $guest }}</span><span class="v-role">來賓 {{ $i+1 }}</span></div>@endif @endforeach</div><p>剪輯師：{{ $video['editor'] ?: '—' }}</p></div>@empty<p class="empty">目前沒有已對應本人身分的影音班表。</p>@endforelse
 <div class="section-title">推薦場次</div>
@@ -27,7 +27,7 @@
 <div class="card"><label class="field-label" for="game-select">選擇場次</label><select id="game-select" name="pick_id" required><option value="">— {{ count($picks)?'請選擇場次':($page==='longtext'?'目前沒有長文場次':'目前沒有可上傳場次') }} —</option>
 @php $counts=[];$indices=[];foreach($picks as $p)if(!$p['is_bonus'])$counts[$p['gid']]=($counts[$p['gid']]??0)+1; @endphp
 @foreach($picks as $pick)@php $suffix='';if(!$pick['is_bonus']&&($counts[$pick['gid']]??0)>1){$indices[$pick['gid']]=($indices[$pick['gid']]??0)+1;$suffix=['','(一)','(二)','(三)'][$indices[$pick['gid']]]??'('.$indices[$pick['gid']].')';} @endphp
-<option value="{{ $pick['pick_id'] }}">{{ $pick['date_label'].' '.$pick['matchup'].($pick['is_bonus']?'【BONUS】':'').($pick['is_substitute']?'【代班】':'').$suffix }}</option>@endforeach</select>
+<option value="{{ $pick['pick_id'] }}">{{ $pick['date_label'].' '.$pick['matchup'].($pick['is_bonus']?'【BONUS】':'').($pick['is_substitute']?'【代班】':'').$suffix.'【'.($pick['publication_status']==='published'?'已發布':($pick['publication_status']==='uncertain'?'發布待核對':'待發布')).'】' }}</option>@endforeach</select>
 <p id="play-type-text"></p><div class="divider"></div>
 @if($page==='upload')<label class="field-label" for="recommend-pick">推薦投注</label><input type="text" name="recommend_pick" id="recommend-pick" required maxlength="3000" placeholder="例如：推 大分 52.5"><div class="divider"></div>
 <label class="field-label" for="analysis-text">推薦短文</label><textarea id="analysis-text" name="short_analysis" required maxlength="60000" placeholder="請輸入推薦短文內容..."></textarea>
@@ -38,7 +38,7 @@
 @endif
 <div class="char-count"><span id="char-num">0</span> 字</div></div>
 <div class="btn-row"><button type="reset" class="btn btn-cancel">取消</button><button type="submit" class="btn btn-submit" id="submit-button">確認上傳</button></div>
-<p class="notice">上傳後送 V2 審核，不自動發佈。只接受推薦時間前的有效指派；已送審不可覆寫，退回修改才可重送。</p>
+<p class="notice">{{ $page==='upload'?'可上傳推薦時間前 24 小時至推薦時間後 1 小時的本人或開放代班場次；期限內可覆寫重送。':'本人長文可上傳至推薦時間後 1 小時，未來場次無上限；期限內可覆寫重送。' }} GPT／WP 開關關閉時只存 V2，標示待發布。</p>
 </form>
 <script>
 (() => {

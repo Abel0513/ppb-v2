@@ -17,6 +17,15 @@ class EvaluationSubjects
         $pairs=DB::table('ppb_submissions as s')->join('ppb_legacy_pick_contents as p','p.source_pick_id','=','s.legacy_source_pick_id')
             ->where('s.status','legacy_imported')->whereNotNull('s.submitted_analyst_id')->whereColumn('s.game_id','p.game_id')->whereColumn('s.kind','p.kind')
             ->select('p.legacy_analyst_id','s.submitted_analyst_id')->distinct()->get();
+        // A LINE overwrite may replace a V2 imported copy; retain its original identity evidence,
+        // never remap the old author to the substitute who just submitted the replacement.
+        if (Schema::hasTable('ppb_line_manuscript_states')) {
+            $pairs = $pairs->concat(DB::table('ppb_line_manuscript_states as lm')
+                ->join('ppb_assignments as a', 'a.id', '=', 'lm.assignment_id')
+                ->join('ppb_legacy_pick_contents as p', 'p.source_pick_id', '=', 'lm.legacy_source_pick_id')
+                ->whereColumn('a.game_id', 'p.game_id')->whereColumn('a.kind', 'p.kind')->whereNotNull('lm.source_analyst_id')
+                ->get(['p.legacy_analyst_id', 'lm.source_analyst_id as submitted_analyst_id']));
+        }
         $forward=[];$reverse=[];
         foreach($pairs as $pair){$a=(int)$pair->legacy_analyst_id;$b=(int)$pair->submitted_analyst_id;if($a<=0||$b<=0)continue;$forward[$a][$b]=true;$reverse[$b][$a]=true;}
         $verified=[];

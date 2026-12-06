@@ -16,7 +16,9 @@ class LinePortalMysql57Test extends TestCase
     private function postPick(int $id,array $extra=[],$long=false)
     {
         $this->travel(61)->seconds();
-        $p=collect(app(AnalystPortal::class)->picks(7,'2026-12'))->firstWhere('pick_id',$id);
+        $a=\App\Models\PpbAssignment::findOrFail($id);
+        $r=DB::table('ppb_submissions')->where('assignment_id',$id)->first();
+        $p=['revision_token'=>app(AnalystPortal::class)->version($a,$r,$a->game)];
         return $this->postJson(self::HOST.($long?'/liff/longtext':'/liff/upload'),$extra+[
             'pick_id'=>$id,'revision_token'=>$p['revision_token']??str_repeat('0',64),'request_id'=>(string)Str::uuid(),
             ...($long?['text'=>'長文內容','mode'=>'text']:['recommend_pick'=>'推大分 0','short_analysis'=>'<script>alert(1)</script>本人短文']),
@@ -39,6 +41,7 @@ class LinePortalMysql57Test extends TestCase
                 'ppb_games (id BIGINT UNSIGNED PRIMARY KEY,game_type INT DEFAULT 1,game_number INT DEFAULT 1,home_team VARCHAR(100),away_team VARCHAR(100),matchup_text VARCHAR(255),play_type INT,play_value VARCHAR(100),status VARCHAR(16),recommended_at DATETIME,wp_locked_at DATETIME NULL,created_at DATETIME NULL,updated_at DATETIME NULL)',
                 'ppb_assignments (id BIGINT UNSIGNED PRIMARY KEY,game_id BIGINT UNSIGNED,current_analyst_id BIGINT,original_analyst_id BIGINT,kind VARCHAR(16),slot_no INT,status VARCHAR(16),notes TEXT NULL,created_at DATETIME NULL,updated_at DATETIME NULL)',
                 'ppb_submissions (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,game_id BIGINT,assignment_id BIGINT,submitted_analyst_id BIGINT,kind VARCHAR(16),status VARCHAR(24),content_body LONGTEXT NULL,recommend_pick TEXT NULL,analysis_text LONGTEXT NULL,submitted_at DATETIME NULL,last_edited_by_account_id BIGINT NULL,legacy_source_pick_id BIGINT NULL,review_note TEXT NULL,reviewed_by_account_id BIGINT NULL,reviewed_at DATETIME NULL,created_at DATETIME NULL,updated_at DATETIME NULL)',
+                'ppb_line_manuscript_states (assignment_id BIGINT UNSIGNED PRIMARY KEY,open_substitute TINYINT DEFAULT 0,legacy_source_pick_id BIGINT NULL,source_analyst_id BIGINT NULL,content_sha256 CHAR(64) NULL,score_typos SMALLINT NULL,score_tone SMALLINT NULL,wp_status VARCHAR(16) DEFAULT \'pending\',wp_site VARCHAR(120) NULL,wp_post_id BIGINT UNSIGNED NULL,wp_request_id CHAR(36) NULL,created_at DATETIME NULL,updated_at DATETIME NULL)',
                 'ppb_publications (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,game_id BIGINT,status VARCHAR(24),verified_at DATETIME NULL)',
                 'ppb_schedule_events (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,game_id BIGINT,actor_id BIGINT NULL,event VARCHAR(60),detail_json TEXT,created_at DATETIME)',
                 'ppb_evaluation_videos (id BIGINT PRIMARY KEY,scheduled_at DATETIME,cancelled TINYINT,guest_1 VARCHAR(32),guest_2 VARCHAR(32),guest_3 VARCHAR(32),week_no INT,sport_label VARCHAR(160),host_name VARCHAR(100),editor_name VARCHAR(100))',
@@ -55,13 +58,13 @@ class LinePortalMysql57Test extends TestCase
             DB::table('ppb_legacy_pick_contents')->insert(['source_pick_id'=>50,'game_id'=>6,'kind'=>'pick','legacy_analyst_id'=>70,'legacy_is_win'=>1,'legacy_is_substitute'=>0]);
             DB::table('ppb_evaluation_videos')->insert(['id'=>1,'scheduled_at'=>'2026-12-19 03:00:00','cancelled'=>0,'guest_1'=>'v2:7','host_name'=>'主持','week_no'=>3]);
             DB::table('ppb_evaluation_videos')->insert(['id'=>2,'scheduled_at'=>'2026-12-19 03:00:00','cancelled'=>0,'guest_1'=>'v2:8','host_name'=>'Other video private']);
-            $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-06 00:00:00','UTC'));
+            $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-20 00:00:00','UTC'));
             Http::preventStrayRequests();$legacy=Mockery::mock(LegacyReader::class);$legacy->shouldNotReceive('query','snapshot','profiles');$this->app->instance(LegacyReader::class,$legacy);
             $formal=DB::table('ppb_analysts')->orderBy('id')->get()->toJson();
             $identity=['analyst_id'=>7,'context'=>app(LinePolicy::class)->context(),'user_hash'=>app(LinePolicy::class)->userHash($user),'expires'=>time()+3600];
             $this->withSession(['ppb_line_identity'=>$identity]);
             $this->get(self::HOST.'/liff/schedule?month=2026-12&analyst_id=8')->assertOk()->assertSee('&lt;script&gt;alert(1)&lt;/script&gt;',false)->assertDontSee('Other video private')->assertDontSee('Other private label');
-            $this->get(self::HOST.'/liff/upload?month=2026-12')->assertOk()->assertSee('【BONUS】')->assertSee('【代班】')->assertSee('(一)')->assertSee('(二)');
+            $this->get(self::HOST.'/liff/upload?month=2026-12')->assertOk()->assertSee('【BONUS】')->assertSee('(一)')->assertSee('(二)');
             self::assertSame('讓分',app(AnalystPortal::class)->picks(7,'2026-12')[0]['play_type']);
             $this->get(self::HOST.'/liff/longtext?month=2026-12')->assertOk()->assertSee('.docx,.odt,.txt,.pdf',false);
             $this->postPick(2)->assertNotFound();
@@ -71,21 +74,21 @@ class LinePortalMysql57Test extends TestCase
             DB::table('ppb_games')->where('id',1)->update(['play_value'=>'3.5']);
             $this->postPick(1,['revision_token'=>$old['revision_token']])->assertConflict();
             $this->postPick(6)->assertUnprocessable(); // recommended time already passed.
-            $this->postPick(7)->assertUnprocessable(); // current WP pending record.
-            $this->postPick(8)->assertUnprocessable(); // immutable imported history.
-            self::assertSame(1,DB::table('ppb_submissions')->count());
+            $this->postPick(7)->assertOk(); // WP numbering lock does not lock manuscript content.
+            $this->postPick(8)->assertOk(); // V2 copy may be overwritten; archived source is unchanged.
+            self::assertSame(2,DB::table('ppb_submissions')->count());
             // Production detail_json is TEXT: even matching old event kinds may contain non-JSON.
             DB::table('ppb_schedule_events')->insert([['game_id'=>1,'event'=>'old.legacy','detail_json'=>'historical plain text','created_at'=>now()],['game_id'=>1,'event'=>'line.manuscript_submitted','detail_json'=>'{invalid legacy JSON','created_at'=>now()]]);
             $p=collect(app(AnalystPortal::class)->picks(7,'2026-12'))->firstWhere('pick_id',1);
             $receipt=['request_id'=>(string)Str::uuid(),'revision_token'=>$p['revision_token']];
             $this->postPick(1,$receipt)->assertOk()->assertJsonPath('code',200);
             $this->postPick(1,$receipt)->assertOk();
-            self::assertSame(3,DB::table('ppb_schedule_events')->count());
-            self::assertSame('{invalid legacy JSON',DB::table('ppb_schedule_events')->where('id',2)->value('detail_json'));
+            self::assertSame(5,DB::table('ppb_schedule_events')->count());
+            self::assertSame('{invalid legacy JSON',DB::table('ppb_schedule_events')->where('id',4)->value('detail_json'));
             $event=DB::table('ppb_schedule_events')->orderByDesc('id')->first();self::assertNull($event->actor_id);self::assertStringNotContainsString('<script>', $event->detail_json);
             self::assertSame('line_analyst',json_decode($event->detail_json,true)['actor_boundary']);
             $this->postPick(1,$receipt+['short_analysis'=>'改內容'])->assertConflict();
-            $this->postPick(1)->assertUnprocessable(); // submitted cannot silently overwrite.
+            $this->postPick(1)->assertOk(); // Legacy permits repeat uploads within the window.
             DB::table('ppb_submissions')->where('assignment_id',1)->update(['status'=>'changes_requested','review_note'=>'請修正']);
             $this->postPick(1,['short_analysis'=>'0'])->assertOk();
             self::assertSame('0',DB::table('ppb_submissions')->where('assignment_id',1)->value('analysis_text'));
@@ -102,7 +105,7 @@ class LinePortalMysql57Test extends TestCase
             $this->postPick(4)->assertStatus(500);$throw=false;
             self::assertSame(0,DB::table('ppb_submissions')->where('assignment_id',4)->count());self::assertSame(0,DB::transactionLevel());
             $sub=DB::table('ppb_submissions')->where('assignment_id',1)->first();DB::table('ppb_evaluation_ratings')->insert(['source_id'=>$sub->id,'source_type'=>'v2','result_state'=>2]);
-            $stats=app(AnalystPortal::class)->stats(7,'2026-12');self::assertSame(1,$stats['month']['wins']);self::assertSame(1,$stats['month']['losses']);
+            $stats=app(AnalystPortal::class)->stats(7,'2026-12');self::assertSame(0,$stats['month']['wins']);self::assertSame(1,$stats['month']['losses']);
             $this->get(self::HOST.'/liff/stats?month=2026-12&id=8')->assertOk()->assertSee('V2 原生及已匯入的本人資料')->assertDontSee('Other private label');
             self::assertSame($formal,DB::table('ppb_analysts')->orderBy('id')->get()->toJson());Http::assertNothingSent();
             config(['ppb_line.production_analyst_ids'=>[8]]);

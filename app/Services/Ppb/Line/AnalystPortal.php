@@ -26,37 +26,70 @@ class AnalystPortal
         return !$row || ((int) $row->submitted_analyst_id === $id && (int) $row->game_id === (int) $assignment->game_id && $row->kind === $assignment->kind);
     }
 
-    public function editable(PpbAssignment $assignment, PpbGame $game, ?object $row): bool
+    /** Open offers are explicit V2 metadata or the exact archived legacy sentinel 1.
+     * original != current denotes a completed substitution, NEVER an open offer. */
+    public function open(PpbAssignment $a): bool
     {
-        return $assignment->status === 'active' && $game->status === 'scheduled' && $game->recommended_at
-            && $game->recommended_at->isFuture() && !$game->hasVerifiedWp() && !$game->hasUnresolvedWp()
-            && (!$row || ($row->legacy_source_pick_id === null && in_array($row->status, ['draft', 'changes_requested'], true)));
+        $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->first();
+        if ($state) return (bool) $state->open_substitute;
+        return DB::table('ppb_submissions as s')->join('ppb_legacy_pick_contents as l', 'l.source_pick_id', '=', 's.legacy_source_pick_id')
+            ->where('s.assignment_id', $a->id)->whereColumn('s.game_id', 'l.game_id')->whereColumn('s.kind', 'l.kind')
+            ->where('l.legacy_is_substitute', 1)->exists();
     }
 
-    public function picks(int $id, string $month): array
+    public function accessible(PpbAssignment $a, int $id, string $kind): bool
     {
-        $start = CarbonImmutable::createFromFormat('!Y-m', $month, 'Asia/Taipei');
-        $assignments = PpbAssignment::with('game')->where('current_analyst_id', $id)->where('status', 'active')
-            ->whereIn('kind', ['pick', 'bonus', 'long'])->whereHas('game', fn ($q) => $q
-                ->where('recommended_at', '>=', $start->utc())->where('recommended_at', '<', $start->addMonth()->utc()))
-            ->orderBy('game_id')->orderBy('kind')->orderBy('slot_no')->limit(201)->get();
-        abort_if($assignments->count() > 200, 503, 'LINE_PORTAL_COVERAGE_LIMIT');
+        return $a->status === 'active' && ($kind === 'long' ? $a->kind === 'long' : (in_array($a->kind, ['pick', 'bonus'], true) || $this->open($a)))
+            && ((int) $a->current_analyst_id === $id || ($kind !== 'long' && $this->open($a)));
+    }
+
+    public function editable(PpbAssignment $assignment, PpbGame $game, ?object $row, ?string $uploadKind = null): bool
+    {
+        $now = CarbonImmutable::now('UTC');
+        return $assignment->status === 'active' && $game->status === 'scheduled' && $game->recommended_at
+            && $game->recommended_at->gte($now->subHour())
+            && (($uploadKind !== 'short' && $assignment->kind === 'long') || $game->recommended_at->lte($now->addDay()));
+    }
+
+    public function picks(int $id, string $month, string $page = 'schedule'): array
+    {
+        $now = CarbonImmutable::now('UTC');
+        $assignments = PpbAssignment::with('game')->where('status', 'active')
+            ->whereIn('kind', $page === 'longtext' ? ['long'] : ['pick', 'bonus', 'long'])
+            ->where(function ($q) use ($id, $page) {
+                $q->where('current_analyst_id', $id);
+                if ($page !== 'upload') return;
+                $q->orWhereExists(fn ($q) => $q->selectRaw('1')->from('ppb_line_manuscript_states as m')->whereColumn('m.assignment_id', 'ppb_assignments.id')->where('m.open_substitute', true))
+                    ->orWhere(function ($q) {
+                        $q->whereNotExists(fn ($q) => $q->selectRaw('1')->from('ppb_line_manuscript_states as m')->whereColumn('m.assignment_id', 'ppb_assignments.id'))
+                            ->whereExists(fn ($q) => $q->selectRaw('1')->from('ppb_submissions as s')->join('ppb_legacy_pick_contents as l', 'l.source_pick_id', '=', 's.legacy_source_pick_id')
+                                ->whereColumn('s.assignment_id', 'ppb_assignments.id')->whereColumn('s.game_id', 'l.game_id')->whereColumn('s.kind', 'l.kind')->where('l.legacy_is_substitute', 1));
+                    });
+            })
+            ->whereHas('game', fn ($q) => $q->where('recommended_at', '>=', $now->subHour())
+                ->when($page === 'upload', fn ($q) => $q->where('recommended_at', '<=', $now->addDay())))
+            ->orderBy('game_id')->orderBy('kind')->orderBy('slot_no')->get();
         $out = [];
         foreach ($assignments as $a) {
+            $open = $this->open($a);
+            if ($page === 'upload' ? (((int) $a->current_analyst_id !== $id || $a->kind === 'long') && !$open) : ((int) $a->current_analyst_id !== $id || ($page === 'schedule' && ($open || (int) $a->original_analyst_id !== $id)))) continue;
             $rows = $this->rows($a->id); $row = $rows->count() === 1 ? $rows->first() : null; $game = $a->game;
-            $own = $rows->count() <= 1 && $this->owns($row, $a, $id);
+            $own = $rows->count() <= 1 && $this->owns($row, $a, (int) $a->current_analyst_id);
+            $archive = $own && $row && $row->status === 'legacy_imported' && $a->kind !== 'long'
+                ? DB::table('ppb_legacy_pick_contents')->where('source_pick_id', $row->legacy_source_pick_id)->where('game_id', $a->game_id)->where('kind', $a->kind)->first() : null;
             $out[] = ['pick_id' => $a->id, 'gid' => $game->id, 'kind' => $a->kind, 'slot_no' => $a->slot_no,
                 'date_label' => $game->recommended_at->timezone('Asia/Taipei')->format('m/d H:i'),
                 'recommended_time' => $game->recommended_at->timezone('Asia/Taipei')->format('Y-m-d H:i'),
                 'matchup' => $game->matchup_text ?: $game->home_team.' vs '.$game->away_team,
                 'is_bonus' => (int) ($a->kind === 'bonus'), 'is_long' => (int) ($a->kind === 'long'),
-                'is_substitute' => (int) ($a->original_analyst_id !== $a->current_analyst_id),
-                'recommend_pick' => $own ? ($row?->recommend_pick ?? '') : '',
-                'short_analysis' => $own ? ($row?->analysis_text ?? '') : '',
+                'is_substitute' => (int) $open,
+                'recommend_pick' => $own ? ($row?->recommend_pick ?? $archive?->recommend_pick ?? '') : '',
+                'short_analysis' => $own ? ($row?->analysis_text ?? $archive?->short_analysis ?? '') : '',
                 // Same confirmed labels as the existing V2 game form, not a raw numeric code.
                 'play_type' => [1 => '讓分', 2 => '不讓分', 3 => '大小分', 4 => '特殊玩法', 5 => '手動填寫'][$game->play_type] ?? '',
                 'play_value' => $game->play_value,
-                'editable' => $own && $this->editable($a, $game, $row),
+                'publication_status' => DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->value('wp_status') ?? 'pending',
+                'editable' => $own && $this->editable($a, $game, $row, $page === 'upload' ? 'short' : 'long'),
                 'revision_token' => $this->version($a, $row, $game)];
         }
         usort($out, fn ($a, $b) => [$a['recommended_time'], $a['gid'], $a['kind'], $a['slot_no']] <=> [$b['recommended_time'], $b['gid'], $b['kind'], $b['slot_no']]);
@@ -75,19 +108,11 @@ class AnalystPortal
     {
         $subject = app(EvaluationSubjects::class)->forNative($id); // Existing V2 lineage only; no legacy reader calls.
         $keys = array_unique(['v2:'.$id, $subject['type'].':'.$subject['id']]);
-        $actor = PpbAnalyst::findOrFail($id);
-        $names = [];
-        foreach (array_unique([$actor->name, $actor->display_name]) as $name) {
-            if (!$name) continue;
-            $matches = PpbAnalyst::where(fn ($q) => $q->whereRaw('BINARY name = BINARY ?', [$name])->orWhereRaw('BINARY display_name = BINARY ?', [$name]))->limit(2)->get(['id']);
-            if ($matches->count() === 1 && (int) $matches->first()->id === $id) $names[] = $name;
-        }
-        $date = CarbonImmutable::createFromFormat('!Y-m', $month, 'Asia/Taipei');
+        $date = CarbonImmutable::now('Asia/Taipei')->startOfDay();
         $rows = DB::table('ppb_evaluation_videos')->where('cancelled', false)
-            ->where('scheduled_at', '>=', $date->utc())->where('scheduled_at', '<', $date->addMonth()->utc())
-            ->where(function ($q) use ($keys, $names) {
+            ->where('scheduled_at', '>=', $date->utc())->where('scheduled_at', '<', $date->startOfMonth()->addMonth()->utc())
+            ->where(function ($q) use ($keys) {
                 foreach (range(1, 3) as $slot) $q->orWhereIn('guest_'.$slot, $keys);
-                foreach ($names as $name) $q->orWhereRaw('BINARY host_name = BINARY ?', [$name])->orWhereRaw('BINARY editor_name = BINARY ?', [$name]);
             })
             ->orderBy('scheduled_at')->orderBy('id')->limit(51)->get();
         abort_if($rows->count() > 50, 503, 'LINE_VIDEO_COVERAGE_LIMIT');
@@ -125,7 +150,7 @@ class AnalystPortal
         $regular = []; $bonus = []; $recent = [];
         foreach ($rows as $row) {
             $legacy = $row->status === 'legacy_imported' && $row->legacy_source_pick_id !== null;
-            if (!$legacy && ($row->legacy_source_pick_id !== null || !$row->submitted_at)) continue;
+            if (!$legacy && !$row->submitted_at) continue;
             $nonSub = $legacy ? $row->legacy_is_substitute !== null && (int) $row->legacy_is_substitute === 0 : (int) $row->original_analyst_id === $id;
             $result = $legacy ? $row->legacy_is_win : $row->result_state;
             if (!$nonSub || !in_array((int) $result, [1, 2], true)) continue;
@@ -140,15 +165,19 @@ class AnalystPortal
 
     public function submit(int $id, int $assignmentId, string $kind, string $text, string $recommend, string $revision, string $requestId): void
     {
-        $hint = PpbAssignment::whereKey($assignmentId)->where('current_analyst_id', $id)->firstOrFail();
+        $hint = PpbAssignment::whereKey($assignmentId)->firstOrFail();
+        abort_unless($this->accessible($hint, $id, $kind), 403);
         $hash = hash('sha256', json_encode([$id, $assignmentId, $kind, $text, $recommend, $revision], JSON_THROW_ON_ERROR));
         DB::transaction(function () use ($hint, $id, $assignmentId, $kind, $text, $recommend, $revision, $requestId, $hash) {
             $game = PpbGame::whereKey($hint->game_id)->lockForUpdate()->firstOrFail();
             $a = PpbAssignment::whereKey($assignmentId)->lockForUpdate()->firstOrFail();
-            abort_unless((int) $a->current_analyst_id === $id && $a->status === 'active' && $a->game_id === $game->id
-                && ($kind === 'long' ? $a->kind === 'long' : in_array($a->kind, ['pick', 'bonus'], true)), 403);
+            abort_unless($this->accessible($a, $id, $kind) && $a->game_id === $game->id, 403);
+            $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->lockForUpdate()->first();
+            abort_if($state && $state->wp_status === 'processing', 409, 'LINE_PUBLICATION_IN_PROGRESS');
+            $jsonRequest = "JSON_EXTRACT(CASE WHEN JSON_VALID(detail_json) THEN detail_json ELSE '{}' END, '$.request_id')";
+            if (DB::connection()->getDriverName() !== 'sqlite') $jsonRequest = 'JSON_UNQUOTE('.$jsonRequest.')';
             $event = DB::table('ppb_schedule_events')->where('game_id', $game->id)->where('event', 'line.manuscript_submitted')
-                ->whereRaw("JSON_UNQUOTE(JSON_EXTRACT(CASE WHEN JSON_VALID(detail_json) THEN detail_json ELSE '{}' END, '$.request_id')) = ?", [$requestId])->first();
+                ->whereRaw($jsonRequest.' = ?', [$requestId])->first();
             if ($event) {
                 $receipt = json_decode($event->detail_json, true, 512, JSON_THROW_ON_ERROR);
                 abort_unless(hash_equals($receipt['payload_sha256'], $hash), 409, 'LINE_REQUEST_CONFLICT');
@@ -156,22 +185,45 @@ class AnalystPortal
             }
             // Current locking read uses the same game->assignment->submission order as W2.
             $rows = DB::table('ppb_submissions')->where('assignment_id', $a->id)->orderBy('id')->lockForUpdate()->limit(2)->get();
-            abort_unless($rows->count() <= 1 && $this->owns($rows->first(), $a, $id), 409, 'LINE_SUBMISSION_CONFLICT');
+            abort_unless($rows->count() <= 1 && $this->owns($rows->first(), $a, (int) $a->current_analyst_id), 409, 'LINE_SUBMISSION_CONFLICT');
             $row = $rows->first();
             abort_unless(hash_equals($this->version($a, $row, $game), $revision), 409, 'LINE_REVISION_STALE');
-            $publication = $game->publications()->where('status', '!=', 'failed')->orderBy('id')->lockForUpdate()->first();
-            abort_if($publication || $game->wp_locked_at !== null, 422, 'LINE_PUBLICATION_LOCKED');
-            abort_unless($this->editable($a, $game, $row), 422, 'LINE_SUBMISSION_CLOSED');
-            $values = ['recommend_pick' => $kind === 'long' ? null : $recommend, 'analysis_text' => $text,
+            abort_unless($this->editable($a, $game, $row, $kind), 422, 'LINE_SUBMISSION_CLOSED');
+            $absence = null;
+            if ($this->open($a)) {
+                $from = (int) $a->current_analyst_id;
+                if ($from !== $id) {
+                    DB::table('ppb_substitutions')->insert(['assignment_id' => $a->id, 'from_analyst_id' => $from,
+                        'to_analyst_id' => $id, 'performed_by_account_id' => null, 'reason' => 'LINE 開放代班上傳', 'changed_at' => now()]);
+                }
+                $subject = app(EvaluationSubjects::class)->forNative($from);
+                $query = DB::table('ppb_evaluation_attendance')->where('subject_type', $subject['type'])
+                    ->where('subject_id', $subject['id'])->where('game_id', $game->id);
+                $old = $query->lockForUpdate()->first();
+                $absence = ['before' => $old ? (array) $old : null, 'subject' => $subject, 'attendance_status' => 2];
+                $attendance = ['attendance_status' => 2, 'waived_submission_id' => null, 'actor_id' => null,
+                    'revision' => $old ? (int) $old->revision + 1 : 1, 'updated_at' => now()];
+                if ($old) $query->update($attendance);
+                else $query->insert($attendance + ['subject_type' => $subject['type'], 'subject_id' => $subject['id'], 'game_id' => $game->id, 'created_at' => now()]);
+                $a->update(['current_analyst_id' => $id]);
+            }
+            $values = ['submitted_analyst_id' => $id, 'recommend_pick' => $kind === 'long' ? null : $recommend, 'analysis_text' => $text,
                 'status' => 'submitted', 'submitted_at' => now(), 'updated_at' => now(), 'last_edited_by_account_id' => null];
             if ($row) { DB::table('ppb_submissions')->where('id', $row->id)->update($values); $submissionId = $row->id; }
             else $submissionId = DB::table('ppb_submissions')->insertGetId($values + ['game_id' => $game->id,
                 'assignment_id' => $a->id, 'submitted_analyst_id' => $id, 'kind' => $a->kind, 'content_body' => null,
                 'legacy_source_pick_id' => null, 'created_at' => now()]);
+            $metadata = ['open_substitute' => false, 'wp_status' => $state && $state->wp_status === 'uncertain' ? 'uncertain' : 'pending',
+                'content_sha256' => hash('sha256', $text), 'score_typos' => null, 'score_tone' => null, 'updated_at' => now()];
+            if ($row && $row->status === 'legacy_imported' && $row->legacy_source_pick_id !== null && (!$state || !$state->legacy_source_pick_id)) {
+                $metadata += ['legacy_source_pick_id' => $row->legacy_source_pick_id, 'source_analyst_id' => $row->submitted_analyst_id];
+            }
+            if ($state) DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->update($metadata);
+            else DB::table('ppb_line_manuscript_states')->insert($metadata + ['assignment_id' => $a->id, 'created_at' => now()]);
             DB::table('ppb_schedule_events')->insert(['game_id' => $game->id, 'actor_id' => null,
                 'event' => 'line.manuscript_submitted', 'detail_json' => json_encode(['actor_boundary' => 'line_analyst',
                     'analyst_id' => $id, 'assignment_id' => $a->id, 'submission_id' => $submissionId,
-                    'request_id' => $requestId, 'payload_sha256' => $hash], JSON_THROW_ON_ERROR), 'created_at' => now()]);
+                    'request_id' => $requestId, 'payload_sha256' => $hash, 'absence' => $absence], JSON_THROW_ON_ERROR), 'created_at' => now()]);
         }, 3);
     }
 }

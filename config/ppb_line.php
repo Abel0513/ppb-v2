@@ -2,6 +2,15 @@
 
 return [
     'enabled' => env('PPB_LINE_LOGIN_ENABLED', false),
+    'gpt_scoring_enabled' => env('PPB_LINE_GPT_SCORING_ENABLED', false),
+    'wp_publish_enabled' => env('PPB_LINE_WP_PUBLISH_ENABLED', false),
+    'gpt_api_key' => env('PPB_LINE_GPT_API_KEY', ''),
+    'gpt_adjustment_enabled' => env('PPB_LINE_GPT_ADJUSTMENT_ENABLED', false),
+    'gpt_adjustment_model' => env('PPB_LINE_GPT_ADJUSTMENT_MODEL', ''),
+    'gpt_model' => env('PPB_LINE_GPT_MODEL', ''),
+    'wp_site' => env('PPB_LINE_WP_SITE', ''),
+    'wp_user' => env('PPB_LINE_WP_USER', ''),
+    'wp_app_password' => env('PPB_LINE_WP_APP_PASSWORD', ''),
     'mode' => env('PPB_LINE_MODE', 'test'),
     'provider_id' => env('PPB_LINE_PROVIDER_ID', ''),
     'channel_id' => env('PPB_LINE_CHANNEL_ID', ''), // LINE Login channel, not Messaging API channel.
