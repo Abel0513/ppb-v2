@@ -1,0 +1,1 @@
+{{ $record && $record->status==='submitted' && $record->reviewed_at ? '需重新核准' : (['legacy_imported'=>'歷史唯讀','draft'=>'草稿','submitted'=>'待核稿','approved'=>'已核准','changes_requested'=>'退回修改'][$record->status??'']??($record?'需人工確認':'尚未投稿')) }}

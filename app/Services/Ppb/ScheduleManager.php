@@ -4,6 +4,7 @@ namespace App\Services\Ppb;
 use App\Models\PpbAssignment;
 use App\Models\PpbGame;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
 
@@ -38,17 +39,29 @@ class ScheduleManager
             ->orderBy('id')->lockForUpdate()->first(['id'])!==null;
     }
     private function assignmentHistory(PpbAssignment $assignment): bool {
-        return $assignment->substitutions()->orderBy('id')->lockForUpdate()->first(['id'])!==null
+        return $this->lineHistory([$assignment->id]) || $assignment->substitutions()->orderBy('id')->lockForUpdate()->first(['id'])!==null
             || DB::table('ppb_submissions')->where('assignment_id',$assignment->id)
                 ->orderBy('id')->lockForUpdate()->first(['id'])!==null;
     }
     private function attachedHistory(PpbGame $game): bool {
         $assignments=$game->assignments()->orderBy('id')->lockForUpdate()->get(['id']);
+        if ($this->lineHistory($assignments->pluck('id')->all())) return true;
         if ($game->submissions()->orderBy('id')->lockForUpdate()->first(['id'])!==null) return true;
         if ($assignments->isNotEmpty() && DB::table('ppb_substitutions')->whereIn('assignment_id',$assignments->pluck('id')->all())
             ->orderBy('id')->lockForUpdate()->first(['id'])!==null) return true;
         return DB::table('ppb_schedule_events')->where('game_id',$game->id)->where('event','legacy_archived_pick')
             ->orderBy('id')->lockForUpdate()->first(['id'])!==null;
+    }
+    private function lineHistory(array $ids): bool
+    {
+        return Schema::hasTable('ppb_line_manuscript_states') && DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $ids)
+            ->where(fn ($q) => $q->where('open_substitute', true)->orWhere('wp_status', '!=', 'pending')->orWhereNotNull('content_sha256')->orWhereNotNull('wp_post_id'))
+            ->orderBy('assignment_id')->lockForUpdate()->first(['assignment_id']) !== null;
+    }
+    private function removeEmptyLineState(array $ids): void
+    {
+        if (Schema::hasTable('ppb_line_manuscript_states')) DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $ids)
+            ->where('open_substitute', false)->where('wp_status', 'pending')->whereNull('content_sha256')->whereNull('wp_post_id')->delete();
     }
     private function event(int $gameId,string $action,array $details=[]): void {
         DB::table('ppb_schedule_events')->insert([
@@ -207,6 +220,7 @@ class ScheduleManager
             if ($this->assignmentHistory($assignment)) {
                 $this->reject('此排班已有投稿或代班歷史，不可移除或更換原分析師。');
             }
+            $this->removeEmptyLineState([$assignment->id]);
             $assignment->delete();
         }
         foreach ($wanted as $key=>$row) {
@@ -234,6 +248,7 @@ class ScheduleManager
             if ($locked->status==='cancelled') $this->reject('已取消賽事保留歷史，不再刪除。');
             $num=$locked->active_number;
             $this->event($locked->id,'game.deleted',['original_number'=>$locked->display_code]);
+            $this->removeEmptyLineState($children->pluck('id')->all());
             $locked->assignments()->delete();
             $locked->delete();
             if ($num) $this->compactAfter($locked->month_key,(int)$locked->game_type,(int)$num);
