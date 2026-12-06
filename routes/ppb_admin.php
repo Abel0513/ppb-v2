@@ -123,6 +123,11 @@ Route::prefix('admin')->middleware([
     Route::post('/assignments/{assignment}/substitute', [AssignmentController::class, 'substitute'])->middleware([PpbCan::class.':schedules.manage','throttle:20,1'])->name('ppb.assignments.substitute');
     Route::post('/assignments/{assignment}/status', [AssignmentController::class, 'status'])->middleware([PpbCan::class.':schedules.manage','throttle:20,1'])->name('ppb.assignments.status');
 
+    Route::middleware([PpbCan::class.':schedules.manage', \App\Http\Middleware\PpbLineAdminEnabled::class, 'throttle:20,1'])->group(function () {
+        Route::post('/assignments/{assignment}/line-offer', [\App\Http\Controllers\Ppb\LineOperationsController::class, 'offer'])->name('ppb.assignments.line-offer');
+        Route::post('/assignments/{assignment}/line-reconcile', [\App\Http\Controllers\Ppb\LineOperationsController::class, 'reconcile'])->name('ppb.assignments.line-reconcile');
+    });
+
     // PPB W2 | 2026-11-06 | Authenticated editorial workflow.
     // Backend management only; account_id never delegates analyst LINE/LIFF authority.
     Route::get('/manuscripts', [ManuscriptController::class, 'index'])->middleware(PpbCan::class.':schedules.manage')->name('ppb.manuscripts.index');

@@ -14,7 +14,7 @@
 <p>主持：{{ $video['host_name'] ?: '—' }}</p><div class="video-persons">@foreach($video['guests'] as $i=>$guest)@if($guest)<div class="video-person-chip"><div class="v-avatar">{{ mb_substr($guest,0,2) }}</div><span class="v-name">{{ $guest }}</span><span class="v-role">來賓 {{ $i+1 }}</span></div>@endif @endforeach</div><p>剪輯師：{{ $video['editor'] ?: '—' }}</p></div>@empty<p class="empty">目前沒有已對應本人身分的影音班表。</p>@endforelse
 <div class="section-title">推薦場次</div>
 @forelse($picks as $pick)<div class="card"><div class="card-top"><span class="card-time">{{ $pick['recommended_time'] }}</span><span class="badge {{ $pick['is_long']?'badge-long':($pick['is_bonus']?'badge-bonus':'badge-normal') }}">{{ $pick['is_long']?'長文':($pick['is_bonus']?'BONUS':'推薦+短文') }}</span></div>
-<div class="matchup">{{ $pick['matchup'] }}</div><p class="badge {{ ($pick['recommend_pick']!==''||$pick['is_long'])&&$pick['short_analysis']!==''?'badge-done':'badge-pending' }}">{{ ($pick['recommend_pick']!==''||$pick['is_long'])&&$pick['short_analysis']!==''?'已上傳':'未上傳' }}</p>
+<div class="matchup">{{ $pick['matchup'] }}@if($pick['is_substitute'])【代班】@endif</div><p class="badge {{ ($pick['recommend_pick']!==''||$pick['is_long'])&&$pick['short_analysis']!==''?'badge-done':'badge-pending' }}">{{ ($pick['recommend_pick']!==''||$pick['is_long'])&&$pick['short_analysis']!==''?'已上傳':'未上傳' }}</p>
 @if($pick['recommend_pick']!=='')<p class="pick-label">推薦投注</p><p class="pick-value">{{ $pick['recommend_pick'] }}</p>@endif
 @if($pick['short_analysis']!=='')<p class="pick-label">{{ $pick['is_long']?'分析文':'短文' }}</p><p class="pick-value preserve-text">{{ $pick['short_analysis'] }}</p>@endif</div>@empty<p class="empty">目前沒有待上傳場次</p>@endforelse
 @elseif($page==='stats')

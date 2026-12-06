@@ -1,0 +1,132 @@
+<?php
+namespace Tests\Feature;
+
+use App\Models\{PpbAccount,PpbAssignment,PpbGame};
+use App\Services\Ppb\Line\{LineOperations,LineManuscriptEffects};
+use App\Services\Ppb\{ScheduleManager,ScheduleVersion};
+use Illuminate\Support\Facades\{DB,Http};
+use Illuminate\Http\Client\Factory;
+use Illuminate\Validation\ValidationException;
+use Mockery;
+use Tests\Support\LineBusinessFixture;
+use Tests\TestCase;
+
+class LineOperationsTest extends TestCase
+{
+    use LineBusinessFixture;
+    private const BASE='https://v2.csdatw.xyz/admin/assignments/';
+    private function staff(bool $allowed=true): void
+    {
+        $u=Mockery::mock(PpbAccount::class)->makePartial();$u->forceFill(['id'=>71,'username'=>'Synthetic staff','name'=>'Synthetic staff','is_active'=>true]);
+        $u->shouldReceive('hasPpbPermission')->andReturn($allowed);
+        $roles=Mockery::mock(\Illuminate\Database\Eloquent\Relations\BelongsToMany::class);$roles->shouldReceive('where')->andReturnSelf();$roles->shouldReceive('exists')->andReturn(false);$u->shouldReceive('roles')->andReturn($roles);
+        $this->actingAs($u,'ppb');
+    }
+    private function revision(int $id=1): string {return app(LineOperations::class)->version(PpbAssignment::findOrFail($id));}
+    private function attempt(string $status='uncertain',int $minutes=16): void
+    {
+        $this->sendManuscript(1,true)->assertOk();
+        DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->update(['wp_status'=>$status,'wp_request_id'=>'11111111-1111-4111-8111-111111111111','wp_site'=>'https://csdatw.com','updated_at'=>now()->subMinutes($minutes)]);
+        DB::table('ppb_publications')->insert(['game_id'=>1,'wp_site'=>'https://csdatw.com','wp_post_id'=>'line-11111111-1111-4111-8111-111111111111','status'=>'uploading']);
+    }
+    private function production(): void
+    {
+        config(['ppb_line.mode'=>'production','ppb_line.provider_id'=>'200','ppb_line.channel_id'=>'201','ppb_line.wp_publish_enabled'=>true,'ppb_line.wp_site'=>'https://csdatw.com','ppb_line.wp_user'=>'synthetic','ppb_line.wp_app_password'=>'synthetic']);
+    }
+    public function test_offer_routes_enforce_permission_flag_version_and_no_submission_or_claim(): void
+    {
+        $this->businessDatabase();DB::table('ppb_submissions')->delete();$this->staff(false);
+        $payload=['open'=>1,'revision_token'=>$this->revision(3)];
+        $this->postJson(self::BASE.'3/line-offer',$payload)->assertForbidden();
+        $this->staff();config(['ppb_line.enabled'=>false]);$this->postJson(self::BASE.'3/line-offer',$payload)->assertNotFound();config(['ppb_line.enabled'=>true]);
+        $this->postJson(self::BASE.'3/line-offer',['open'=>1,'revision_token'=>str_repeat('0',64)])->assertConflict();
+        $this->postJson(self::BASE.'3/line-offer',$payload)->assertRedirect();self::assertTrue((bool)DB::table('ppb_line_manuscript_states')->where('assignment_id',3)->value('open_substitute'));
+        $this->postJson(self::BASE.'3/line-offer',$payload)->assertConflict();
+        $this->postJson(self::BASE.'3/line-offer',['open'=>0,'revision_token'=>$this->revision(3)])->assertRedirect();
+        self::assertFalse((bool)DB::table('ppb_line_manuscript_states')->where('assignment_id',3)->value('open_substitute'));
+        self::assertSame(['line.offer_opened','line.offer_closed'],DB::table('ppb_schedule_events')->where('event','like','line.offer_%')->pluck('event')->all());
+        DB::table('ppb_submissions')->insert(['assignment_id'=>3,'game_id'=>1,'submitted_analyst_id'=>7,'kind'=>'pick','status'=>'submitted']);
+        $this->postJson(self::BASE.'3/line-offer',['open'=>1,'revision_token'=>$this->revision(3)])->assertUnprocessable();
+        DB::table('ppb_submissions')->delete();DB::table('ppb_substitutions')->insert(['assignment_id'=>3,'from_analyst_id'=>8,'to_analyst_id'=>7]);
+        $this->postJson(self::BASE.'3/line-offer',['open'=>1,'revision_token'=>$this->revision(3)])->assertUnprocessable();Http::assertNothingSent();
+    }
+    public function test_empty_open_or_uncertain_states_reject_slot_removal_and_game_deletion_friendly(): void
+    {
+        $this->businessDatabase();DB::table('ppb_submissions')->delete();$game=PpbGame::findOrFail(1);
+        DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>3,'open_substitute'=>1]);
+        foreach(['pending','uncertain'] as $status){
+            DB::table('ppb_line_manuscript_states')->where('assignment_id',3)->update(['wp_status'=>$status,'open_substitute'=>$status==='pending']);
+            foreach(['slot','game'] as $op){
+                try {
+                    if($op==='game')app(ScheduleManager::class)->delete($game);
+                    else app(ScheduleManager::class)->update($game,['month_key'=>'2026-12','game_type'=>1],[]);
+                    self::fail('Historical line state must be rejected before any FK delete');
+                } catch(ValidationException $e){self::assertArrayHasKey('schedule',$e->errors());}
+                self::assertNotNull(PpbAssignment::find(3));
+            }
+        }
+    }
+    public function test_expiry_command_only_marks_older_than_fifteen_minutes_and_is_scheduled_but_off_by_default(): void
+    {
+        $this->businessDatabase();$this->attempt('processing',15);
+        $this->artisan('ppb:line-expire-processing')->expectsOutput('expired=0')->assertExitCode(0);
+        $this->travel(1)->seconds();$this->artisan('ppb:line-expire-processing')->expectsOutput('expired=1')->assertExitCode(0);
+        self::assertSame('uncertain',DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_status'));
+        self::assertSame(1,DB::table('ppb_schedule_events')->where('event','line.processing_expired')->count());
+        DB::table('ppb_line_manuscript_states')->update(['wp_status'=>'processing','updated_at'=>now()->subHour()]);config(['ppb_line.enabled'=>false]);
+        $this->artisan('ppb:line-expire-processing')->expectsOutput('expired=0')->assertExitCode(0);Http::assertNothingSent();
+        $events=app(\Illuminate\Console\Scheduling\Schedule::class)->events();self::assertTrue(collect($events)->contains(fn($e)=>str_contains((string)$e->command,'ppb:line-expire-processing')&&$e->expression==='*/5 * * * *'));
+    }
+    public function test_uncertain_resubmit_becomes_pending_but_cannot_blindly_repost_before_lookup(): void
+    {
+        $this->businessDatabase();$this->attempt();$this->sendManuscript(1,true,['text'=>'重新送出'])->assertOk()->assertJsonPath('publication_status','pending');
+        $this->production();Http::swap((new Factory)->preventStrayRequests()->fake(['*'=>Http::response(['post_id'=>123])]));
+        app(LineManuscriptEffects::class)->run(1,'long');Http::assertNothingSent();
+    }
+    public function test_reconcile_absent_resets_pending_and_releases_placeholder_without_publishing(): void
+    {
+        $this->businessDatabase();$this->attempt();$this->production();$this->staff();
+        Http::swap((new Factory)->preventStrayRequests()->fake(['*'=>Http::response([])]));
+        $this->postJson(self::BASE.'1/line-reconcile',['revision_token'=>$this->revision()])->assertRedirect();
+        $s=DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->first();self::assertSame('pending',$s->wp_status);self::assertNull($s->wp_request_id);
+        self::assertSame('failed',DB::table('ppb_publications')->value('status'));self::assertSame(1,DB::table('ppb_schedule_events')->where('event','line.reconcile_reset')->count());
+        Http::assertSentCount(1);Http::assertSent(fn($r)=>$r->method()==='GET'&&$r['slug']==='v2-line-1'&&$r['status']==='any'&&$r['context']==='edit');
+    }
+    public function test_reconcile_adopts_only_verified_own_published_slug_and_latches_number(): void
+    {
+        $this->businessDatabase();$this->attempt();$this->production();$this->staff();
+        Http::swap((new Factory)->preventStrayRequests()->fake(['*'=>Http::response([['id'=>123,'author'=>17,'slug'=>'v2-line-1','status'=>'publish']])]));
+        $this->postJson(self::BASE.'1/line-reconcile',['revision_token'=>$this->revision()])->assertRedirect();
+        $s=DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->first();self::assertSame('published',$s->wp_status);self::assertSame(123,$s->wp_post_id);
+        self::assertNotNull(DB::table('ppb_games')->value('wp_locked_at'));self::assertSame(1,DB::table('ppb_publications')->where('wp_post_id','123')->where('status','published')->count());
+        self::assertSame(1,DB::table('ppb_schedule_events')->where('event','line.reconcile_adopted')->count());Http::assertSentCount(1);
+    }
+    public function test_reconcile_permission_test_realm_wrong_author_draft_and_transport_failure_do_not_reset(): void
+    {
+        $this->businessDatabase();$this->attempt();$this->staff(false);
+        $this->postJson(self::BASE.'1/line-reconcile',['revision_token'=>$this->revision()])->assertForbidden();$this->staff();
+        $this->postJson(self::BASE.'1/line-reconcile',['revision_token'=>$this->revision()])->assertStatus(503);Http::assertNothingSent();$this->production();
+        foreach([[['id'=>123,'author'=>18,'slug'=>'v2-line-1','status'=>'publish']],[['id'=>123,'author'=>17,'slug'=>'v2-line-1','status'=>'draft']],['invalid']] as $response){
+            Http::swap((new Factory)->preventStrayRequests()->fake(['*'=>Http::response($response)]));
+            $this->postJson(self::BASE.'1/line-reconcile',['revision_token'=>$this->revision()])->assertUnprocessable();
+            self::assertSame('uncertain',DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_status'));Http::assertSentCount(1);
+        }
+    }
+    public function test_management_page_renders_offer_and_reconcile_controls_only_for_authorized_enabled_staff(): void
+    {
+        $this->businessDatabase();DB::table('ppb_submissions')->delete();$this->staff();
+        DB::table('ppb_line_manuscript_states')->insert([['assignment_id'=>3,'open_substitute'=>1,'wp_status'=>'pending'],['assignment_id'=>1,'open_substitute'=>0,'wp_status'=>'uncertain']]);
+        $args=['errors'=>new \Illuminate\Support\ViewErrorBag,'game'=>PpbGame::find(1),'analysts'=>collect(),'events'=>collect(),'legacyPicks'=>collect(),'archivedPickIds'=>[],'canSeeManuscripts'=>false,'wpVerifiedByPick'=>collect()];
+        $html=view('ppb.games-show',$args)->render();self::assertStringContainsString('開放代班',$html);self::assertStringContainsString('取消開放',$html);self::assertStringContainsString('核對並重設',$html);
+        self::assertStringContainsString('/admin/assignments/3/line-offer',$html);self::assertStringContainsString('/admin/assignments/1/line-reconcile',$html);
+        config(['ppb_line.enabled'=>false]);$html=view('ppb.games-show',$args)->render();self::assertStringNotContainsString('line-offer',$html);self::assertStringNotContainsString('line-reconcile',$html);
+        config(['ppb_line.enabled'=>true]);$this->staff(false);$html=view('ppb.games-show',$args)->render();self::assertStringNotContainsString('line-offer',$html);
+    }
+    public function test_closed_empty_pending_metadata_is_removed_before_slot_delete(): void
+    {
+        $this->businessDatabase();DB::table('ppb_submissions')->delete();
+        DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>3,'open_substitute'=>0,'wp_status'=>'pending']);
+        app(ScheduleManager::class)->update(PpbGame::find(1),['month_key'=>'2026-12','game_type'=>1],[]);
+        self::assertSame(0,DB::table('ppb_assignments')->count());self::assertSame(0,DB::table('ppb_line_manuscript_states')->count());
+    }
+}

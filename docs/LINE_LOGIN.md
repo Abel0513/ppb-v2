@@ -31,7 +31,7 @@ Callback：`https://v2.csdatw.xyz/auth/line/callback`。
 | --- | --- | --- |
 | `/liff/analyst` | `PPB_LINE_LIFF_ANALYST_ID` | 登入後 V2 工作台入口（佔位），完整工作台／廣播另批 |
 | `/liff/schedule` | `PPB_LINE_LIFF_SCHEDULE_ID` | 本人近期／未來班表、已上傳徽章、推薦／短文／長文、已對應本人的影音週卡 |
-| `/liff/upload` | `PPB_LINE_LIFF_UPLOAD_ID` | 短文／推薦、BONUS／代班、同場序號、推薦玩法；本人非長文及開放代班指派 |
+| `/liff/upload` | `PPB_LINE_LIFF_UPLOAD_ID` | 短文／推薦、BONUS／代班、同場序號、推薦玩法；本人非長文及他人開放的短文／BONUS 指派 |
 | `/liff/longtext` | `PPB_LINE_LIFF_LONGTEXT_ID` | 本地文字預填、文字／docx／odt／txt／pdf 上傳 |
 | `/liff/stats` | `PPB_LINE_LIFF_STATS_ID` | 本人 V2 原生／已匯入月勝敗、BONUS、近十場、連續結果 |
 
@@ -86,12 +86,12 @@ LIFF 取 getAccessToken()，伺服器先 GET LINE `/oauth2/v2.1/verify` 核對 c
 
 | 原碼方法／規則 | V2 實作 |
 | --- | --- |
-| getAnalystData | 本人非長文 + 全部開放代班，推薦時間在伺服器 now−1h 至 now+24h，兩端含；不以月份截斷。原碼 OR 分支也含開放長文，因此這類場次亦不額外排除。 |
+| getAnalystData | 本人非長文 + 他人開放的 pick/bonus，推薦時間在伺服器 now−1h 至 now+24h，兩端含；不以月份截斷。原碼第52行未排除開放長文是 BUG，本輪刻意修正，短文端點亦拒絕 long。 |
 | uploadPick | 在上列時間窗內可覆寫 submitted／approved／退回稿；POST 在 game→assignment 鎖內重新驗時間／身分／版本。WP 的編號鎖不再充當禁止改稿的條件，原編號鎖不解除。 |
-| 開放代班／recordAbsence | 獨立 V2 metadata 的 open_substitute，或既有 V2 archive 精確的 legacy_is_substitute=1；不是 original!=current。領取後改 current_analyst_id／submitted_analyst_id，保留 original，寫 substitutions、原分析師 attendance_status=2，關閉開放狀態；同交易且重播不重複缺勤。依原碼，即原負責人自己領回開放場次仍記缺勤。 |
-| getScheduleList | 本人、非開放／非已完成代班，推薦時間 ≥ now−1h，未來無月份／24h 上限。 |
+| 開放代班／recordAbsence | 獨立 V2 metadata 的 open_substitute，或既有 V2 archive 精確的 legacy_is_substitute=1；不是 original!=current。領取後改 current_analyst_id／submitted_analyst_id，保留 original，寫 substitutions、原分析師 attendance_status=2，關閉開放狀態；同交易且重播不重複缺勤。原負責人不可領自己的開放場次（清單隱藏、POST 404）；人工出勤 actor_id 非空時保留原值並記 manual_preserved。 |
+| getScheduleList | 本人、非開放，推薦時間 ≥ now−1h，未來無月份／24h 上限；已接的代班場次保留在代班者班表並標【代班】，修正舊站消失 BUG。 |
 | getVideoSchedule | **原碼實際是今天至本月底、只比對 guest1/2/3**；使用者摘要「當月」較寬，依本輪原碼優先指示採實際條件，不顯示本月已過日期或只任主持／剪輯的場次。 |
-| getLongTextSchedule／uploadLongText | 本人 long、推薦時間 ≥ now−1h，未來無上限；POST 同樣驗下限；文字或 docx/odt/txt/pdf，期限內重送更新同一 V2 稿件。 |
+| getLongTextSchedule／uploadLongText | 本人 long 或他人開放 long、推薦時間 ≥ now−1h，未來無上限；POST 只接 long 並驗下限，排除自己開放的場次；文字或 docx/odt/txt/pdf，期限內重送更新同一 V2 稿件。 |
 | checkShortTextWithGPT | 獨立預設關閉的 scoring flag；驗 typo ∈ {0,10,20}、tone ∈ {0,5,10}，只存這兩個分數，綁正文 SHA，不能套用至較新覆寫。保存在新 V2 metadata，local evaluation 作為預設分數讀取，人工評分仍優先。 |
 | publishPost | 獨立預設關閉的 WP flag；沿原 clone-from-template 契約（20855、category117、tags145/151/119），伺服器作者欄位，原段落／標題／推薦樣式經轉義。只在 production realm 運行；首次建 V2 文章，重送帶同一已驗證的 target_post_id。 |
 | getAnalystStats | 這支方法**只回 analyst_id/name**，計算仍在未提供的 AdminSchedule::analyststatsLiff；V2 續用既有 EvaluationPerformance 本人摘要，不冒稱已完整還原另一支頁面。 |
@@ -101,8 +101,8 @@ LIFF 取 getAccessToken()，伺服器先 GET LINE `/oauth2/v2.1/verify` 核對 c
 
 新增 create-only migration **000021** 建 `ppb_line_manuscript_states`，只保存 V2 開放代班、
 來源對應、正文 SHA、GPT typo/tone、WP 處理狀態與 V2 發布 ID；不改既有表結構、不回填舊庫。
-新原生開放代班須由可信 V2 排班操作設定 metadata；本批不新增可由前端自選的開放／改作者接口。
-舊已匯入 sentinel1 可唯讀辨識；一旦領取由新 metadata 覆蓋成已關閉，不改 archive。
+管理端賽事詳情新增「開放代班／取消開放」：schedules.manage＋既有登入／啟用／HTTPS／CSRF＋版本鎖。已有投稿或已被接者不可切；每次轉換寫 schedule_events，不接受前端改作者。
+舊已匯入 sentinel1 僅在推薦時間 ≥ now−1h、來源作者不是歧義 id1，且 V2 出勤對 legacy1（含映射後 v2 主體）有一致的出席正證據時才辨識為開放；缺資料、缺席或豁免等不確定情況皆非開放。可信管理端的明確 metadata 不受舊哨兵猜測影響；領取後關閉，不改 archive。
 V2 匯入稿可被覆寫，但保留來源連結與原作者對應證據，local evaluation 只計新版、不重複計舊快照。
 正式 LINE 綁定不變，account FK 一律 NULL，不把分析師 ID 當成後台帳號。
 
@@ -122,13 +122,32 @@ WordPress adapter 只接受固定正式 HTTPS host，禁止 redirect，TLS 驗�
 只重用本 adapter 先前發布並二次 GET 驗證的 ID；使用 `v2-line-{assignment}` slug 避免撞舊文章。
 首次 publish 的 author 使用 ppb_analysts.author_id；回應後驗證 posts/{id} 的 publish／author／ID，
 再走既有 VerifiedWpRecorder 保留不可逆編號鎖。處理中建立 uploading 收據阻擋改號；
-逾時／回應不符會停在 uncertain（畫面「發布待核對」），不自動再建文章，須先對帳。
-crash 留 processing 同樣不自動重送；不把外部 HTTP 放在可自動重試的 DB transaction 中。
+逾時／回應不符停在 uncertain（畫面「發布待核對」），不自動再建文章。
+`ppb:line-expire-processing` 將 updated_at **超過**15分鐘的 processing 改 uncertain、寫事件；
+V2 應用 scheduler 每5分鐘登記此指令，僅 feature flag 開啟才執行，**未安裝／修改主機 Cron**。
+管理端「核對並重設」先 GET 固定 WP posts（slug=v2-line-{assignment}、status=any、context=edit），
+成功空陣列才 pending 並將 line-UUID 占位列 failed；找到唯一且作者／slug／publish 狀態皆符的文章，
+才採用 ID、VerifiedWpRecorder 鎖號並標 published。錯誤、作者不符、草稿、重複候選都保留原狀寫拒絕事件。
+status=any 不等於可以把草稿宣稱成已發布，此為對「找到→published」文字的必要限制。
+核對前後驗版本，提交順序 scope→game→assignment→state；整個復原只有 GET，沒有 WP 寫入。
+uncertain 重送稿會回 pending，但未核對的 uploading 占位收據仍會擋再次發布；管理端核對後才可重試。
+晚到的舊 worker 不得覆蓋逾時／已核對的新狀態；不把外部 HTTP 放進可重試 DB transaction。
 
 原碼 `gptAdjustment` 的長文校正／標題／連續英文後附翻譯／末尾推薦格式也已接成第三個
 獨立開關 `PPB_LINE_GPT_ADJUSTMENT_ENABLED`（預設關）；只在 production 且 WP 開關開啟時
-用於發布副本，V2 原稿不被改寫。使用獨立 model 設定，失敗按舊碼回原文，結果再經文字限制與轉義。
+用於發布副本，V2 原稿不被改寫。使用獨立 model 設定，失敗按舊碼回原文，輸出字數只接受原文0.6–1.6倍（含端點），結果再經文字限制與內容轉義；WP 標題以移除標籤／合併換行的純文字傳送，保留 A&B，不做第二次 HTML 跳脫。
 此旗標和短文評分互不代替；test 模式三個旗標全開仍無外部請求。
+
+覆寫已核准稿維持既有合法 `submitted` 待核稿流程，保留 reviewed_at／reviewed_by／原意見；
+管理端狀態顯示「需重新核准」，另寫 line.reapproval_required 事件，不新增不被現有核稿器接受的狀態碼。
+效果層收到伺服器的送出類型，並再次檢查 submission.kind 與 assignment.kind 都為 long 才能發 WP。
+已存稿後的效果層例外只寫固定脫敏事件，回200＋publication_status，不將原始 exception／請求內容放入 log。
+
+ScheduleManager 的 assignmentHistory／attachedHistory 現在認得 open 或 wp_status≠pending 的 LINE 狀態，
+友善拒絕刪除；取消開放後完全空白的 pending metadata 可在同交易清除後才刪指派，避免 FK 500。
+NativeAttribution 共用作者／原指派映射及 game＋原主體＋submission 精確豁免判定，
+供 EvaluationService::nativeRows／nativeRecent 與 AnalystPortal::stats 使用。只有第9項要求的
+V2 豁免一致性修正；勝敗公式、戰績版面與舊歷史不改，不宣稱已完成舊站數字對帳。
 
 統計最多 2000 筆、影音最多50筆，超限明確拒絕而非截斷；班表與長文清單無未來時間上限。
 統計僅 V2 已有資料；不因本次原碼取得而冒稱舊歷史覆蓋已完整。
@@ -288,3 +307,5 @@ FPM 樣板現有 open_basedir 不含 /usr/bin；不能假設 CLI 可用就代表
 傳輸／PHP 邊界、稍超過上限被拒、TXT／DOCX／ODT／文字 PDF 實際解析、受限程序與
 逾時／記憶體／輸出上限有效。原檔不公開留存，不做正式業務寫入，不呼叫舊站。
 這些現場收據未取得前，不開旗標；本 PR 的 CLI／CI 測試不能代替上述 FPM 驗證。
+
+本輪 1–9、a–e 與回歸測試對照見 [LINE_PARITY_FIXES.md](LINE_PARITY_FIXES.md)。

@@ -45,6 +45,7 @@ class LinePortalMysql57Test extends TestCase
                 'ppb_publications (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,game_id BIGINT,status VARCHAR(24),verified_at DATETIME NULL)',
                 'ppb_schedule_events (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,game_id BIGINT,actor_id BIGINT NULL,event VARCHAR(60),detail_json TEXT,created_at DATETIME)',
                 'ppb_evaluation_videos (id BIGINT PRIMARY KEY,scheduled_at DATETIME,cancelled TINYINT,guest_1 VARCHAR(32),guest_2 VARCHAR(32),guest_3 VARCHAR(32),week_no INT,sport_label VARCHAR(160),host_name VARCHAR(100),editor_name VARCHAR(100))',
+                'ppb_evaluation_attendance (id BIGINT PRIMARY KEY,subject_type VARCHAR(12),subject_id BIGINT,game_id BIGINT,attendance_status TINYINT NULL,waived_submission_id BIGINT NULL)',
                 'ppb_evaluation_ratings (id BIGINT AUTO_INCREMENT PRIMARY KEY,source_id BIGINT,source_type VARCHAR(12),result_state TINYINT)',
                 'ppb_legacy_pick_contents (source_pick_id BIGINT PRIMARY KEY,game_id BIGINT,kind VARCHAR(16),legacy_analyst_id BIGINT,legacy_is_win TINYINT,legacy_is_substitute TINYINT)',
             ];

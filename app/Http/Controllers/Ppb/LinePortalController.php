@@ -57,7 +57,14 @@ class LinePortalController extends Controller
         }
         $this->portal->submit((int) $analyst->id, (int) $data['pick_id'], $kind, $text,
             trim((string) ($data['recommend_pick'] ?? '')), $data['revision_token'], $data['request_id']);
-        app(\App\Services\Ppb\Line\LineManuscriptEffects::class)->run((int) $data['pick_id']);
+        try {
+            app(\App\Services\Ppb\Line\LineManuscriptEffects::class)->run((int) $data['pick_id'], $kind);
+        } catch (\Throwable $e) {
+            // The manuscript transaction has committed. Never log exception text/request credentials.
+            try { \App\Services\Ppb\Line\LineAudit::event((int) $assignment->game_id, 'line.effects_unavailable', ['assignment_id' => (int) $assignment->id]); } catch (\Throwable $auditFailure) {
+                \Illuminate\Support\Facades\Log::warning('LINE_EFFECT_AUDIT_UNAVAILABLE');
+            }
+        }
         $status = \Illuminate\Support\Facades\DB::table('ppb_line_manuscript_states')->where('assignment_id', $data['pick_id'])->value('wp_status');
         $message = '上傳成功，已存 V2；'.(['published' => '已發布', 'uncertain' => '發布待核對', 'processing' => '發布處理中'][$status] ?? '待發布').'。';
         if ($request->expectsJson()) return response()->json(['code' => 200, 'msg' => $message, 'publication_status' => $status]);

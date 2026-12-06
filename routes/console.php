@@ -6,3 +6,7 @@ use Illuminate\Support\Facades\Artisan;
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
+
+// Application scheduler registration only; no host Cron/service is installed or changed.
+\Illuminate\Support\Facades\Schedule::command('ppb:line-expire-processing')->everyFiveMinutes()->withoutOverlapping()
+    ->when(fn () => (bool) config('ppb_line.enabled'));

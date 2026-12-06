@@ -92,7 +92,7 @@ class LineManuscriptEffectsTest extends TestCase
     }
     public function test_long_adjustment_is_separate_opt_in_and_never_changes_stored_original(): void
     {
-        $this->businessDatabase();$this->sendManuscript(1,true)->assertOk();
+        $this->businessDatabase();$this->sendManuscript(1,true,['text'=>str_repeat('保留原文段落內容',6)])->assertOk();
         $original=DB::table('ppb_submissions')->where('id',1)->value('analysis_text');
         $this->productionEffects();config(['ppb_line.wp_publish_enabled'=>true,'ppb_line.gpt_adjustment_enabled'=>true,'ppb_line.gpt_adjustment_model'=>'synthetic-adjust']);
         $posts=[];
@@ -106,5 +106,36 @@ class LineManuscriptEffectsTest extends TestCase
         self::assertStringContainsString('color:#339966',$posts[0]['replacements']['{{content}}']);
         self::assertStringNotContainsString('<img',$posts[0]['replacements']['{{content}}']);
         self::assertSame($original,DB::table('ppb_submissions')->where('id',1)->value('analysis_text'));
+    }
+    public function test_wp_title_is_plain_text_without_double_escaping(): void
+    {
+        $this->businessDatabase();$this->sendManuscript(1,true,['text'=>"運彩分析解盤》A&B <b>C</b>\n正文"])->assertOk();$this->productionEffects();config(['ppb_line.wp_publish_enabled'=>true]);
+        $titles=[];Http::swap((new Factory)->preventStrayRequests()->fake(function($r)use(&$titles){
+            if($r->method()==='POST'){$titles[]=$r['post_title'];return Http::response(['post_id'=>123]);}
+            return Http::response(['id'=>123,'status'=>'publish','author'=>17]);
+        }));
+        app(LineManuscriptEffects::class)->run(1,'long');self::assertSame(['運彩分析解盤》A&B C'],$titles);Http::assertSentCount(2);
+    }
+    public static function adjustmentLengths(): array {return [[59,false],[60,true],[160,true],[161,false]];}
+    #[\PHPUnit\Framework\Attributes\DataProvider('adjustmentLengths')]
+    public function test_gpt_adjustment_length_ratio_is_inclusive_and_falls_back(int $length,bool $accepted): void
+    {
+        $this->businessDatabase();config(['ppb_line.gpt_adjustment_enabled'=>true,'ppb_line.gpt_api_key'=>'synthetic','ppb_line.gpt_adjustment_model'=>'synthetic']);
+        $original=str_repeat('文',100);$changed=str_repeat('改',$length);
+        Http::swap((new Factory)->preventStrayRequests()->fake(['*'=>Http::response(['choices'=>[['message'=>['content'=>$changed]]]])]));
+        $result=(new \ReflectionMethod(LineManuscriptEffects::class,'adjust'))->invoke(app(LineManuscriptEffects::class),$original);
+        self::assertSame($accepted?$changed:$original,$result);Http::assertSentCount(1);
+    }
+    public function test_late_worker_cannot_overwrite_expired_or_reconciled_state(): void
+    {
+        $this->businessDatabase();$this->sendManuscript(1,true)->assertOk();$this->productionEffects();config(['ppb_line.wp_publish_enabled'=>true]);
+        Http::swap((new Factory)->preventStrayRequests()->fake(function($r){
+            if($r->method()==='POST')return Http::response(['post_id'=>123]);
+            DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->update(['wp_status'=>'uncertain']);
+            return Http::response(['id'=>123,'status'=>'publish','author'=>17]);
+        }));
+        app(LineManuscriptEffects::class)->run(1,'long');
+        self::assertSame('uncertain',DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_status'));
+        self::assertNull(DB::table('ppb_games')->value('wp_locked_at'));self::assertSame(1,DB::table('ppb_schedule_events')->where('event','line.publish_late_result')->count());
     }
 }

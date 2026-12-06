@@ -10,11 +10,14 @@ use Illuminate\Support\Str;
  * No retry/redirect/logging; uncertain WP outcomes require reconciliation, never blind repost. */
 class LineManuscriptEffects
 {
-    public function run(int $assignmentId): void
+    public function run(int $assignmentId, ?string $submittedKind = null): void
     {
         if (!config('ppb_line.enabled') || config('ppb_line.mode') !== 'production' || !app(LinePolicy::class)->ready()) return;
         $a = PpbAssignment::findOrFail($assignmentId);
         if (!PpbAnalyst::whereKey($a->current_analyst_id)->where('status', 'active')->exists() || !app(LinePolicy::class)->allowed((int) $a->current_analyst_id)) return;
+        $submission = DB::table('ppb_submissions')->where('assignment_id', $a->id)->sole();
+        if ($submission->kind !== $a->kind) return;
+        if ($submittedKind !== null && ($submittedKind === 'long' ? $submission->kind !== 'long' : !in_array($submission->kind, ['pick', 'bonus'], true))) return;
         if ($a->kind !== 'long') {
             if (config('ppb_line.gpt_scoring_enabled', false)) $this->score($a);
             return;
@@ -67,7 +70,9 @@ class LineManuscriptEffects
             $a = PpbAssignment::whereKey($hint->id)->lockForUpdate()->firstOrFail();
             $s = DB::table('ppb_submissions')->where('assignment_id', $a->id)->lockForUpdate()->sole();
             $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->lockForUpdate()->first();
-            if (!$state || $state->wp_status !== 'pending' || $s->status !== 'submitted' || $game->status !== 'scheduled'
+            if ($a->kind !== 'long' || $s->kind !== 'long') return null;
+            if ($state && $state->wp_request_id && DB::table('ppb_publications')->where('wp_post_id', 'line-'.$state->wp_request_id)->where('status', '!=', 'failed')->exists()) return null;
+            if (!$state || $state->wp_status !== 'pending' || !in_array($s->status, ['submitted', 'changes_requested'], true) || $game->status !== 'scheduled'
                 || (int) $s->submitted_analyst_id !== (int) $a->current_analyst_id
                 || !hash_equals((string) $state->content_sha256, hash('sha256', $s->analysis_text))) return null;
             $analyst = PpbAnalyst::whereKey($a->current_analyst_id)->where('status', 'active')->first();
@@ -79,6 +84,7 @@ class LineManuscriptEffects
                 'wp_status' => 'processing', 'wp_site' => $site, 'wp_request_id' => $request, 'updated_at' => now()]);
             DB::table('ppb_publications')->insert(['game_id' => $game->id, 'wp_site' => $site,
                 'wp_post_id' => 'line-'.$request, 'status' => 'uploading', 'created_at' => now(), 'updated_at' => now()]);
+            LineAudit::event($game->id, 'line.publish_started', ['assignment_id' => $a->id]);
             return compact('game', 'a', 's', 'state', 'analyst', 'request');
         }); // No transaction retries around external calls.
         if (!$job) return;
@@ -94,11 +100,22 @@ class LineManuscriptEffects
             if (!$verify->successful() || $verify->json('id') !== $postId || $verify->json('status') !== 'publish'
                 || $verify->json('author') !== (int) $job['analyst']->author_id) throw new \RuntimeException('LINE_WP_UNVERIFIED');
             DB::transaction(function () use ($job, $site, $postId) {
+                $scope = $job['game'];
+                DB::table('ppb_schedule_scopes')->insertOrIgnore(['month_key' => $scope->month_key, 'game_type' => $scope->game_type]);
+                DB::table('ppb_schedule_scopes')->where('month_key', $scope->month_key)->where('game_type', $scope->game_type)->lockForUpdate()->first();
+                PpbGame::whereKey($scope->id)->lockForUpdate()->firstOrFail();
+                PpbAssignment::whereKey($job['a']->id)->lockForUpdate()->firstOrFail();
+                $current = DB::table('ppb_line_manuscript_states')->where('assignment_id', $job['a']->id)->lockForUpdate()->first();
+                if (!$current || $current->wp_status !== 'processing' || $current->wp_request_id !== $job['request']) {
+                    LineAudit::event($scope->id, 'line.publish_late_result', ['assignment_id' => $job['a']->id]);
+                    return;
+                }
                 app(VerifiedWpRecorder::class)->recordVerifiedPublication($job['game'], $site, (string) $postId);
                 DB::table('ppb_line_manuscript_states')->where('assignment_id', $job['a']->id)->where('wp_request_id', $job['request'])
                     ->update(['wp_status' => 'published', 'wp_post_id' => $postId, 'updated_at' => now()]);
                 DB::table('ppb_publications')->where('wp_site', $site)->where('wp_post_id', 'line-'.$job['request'])
                     ->update(['status' => 'failed', 'updated_at' => now()]); // resolved placeholder, never a verified post
+                LineAudit::event($scope->id, 'line.publish_verified', ['assignment_id' => $job['a']->id, 'post_id' => $postId]);
             });
         } catch (\Throwable $e) {
             DB::table('ppb_line_manuscript_states')->where('assignment_id', $hint->id)->where('wp_request_id', $job['request'])
@@ -127,7 +144,10 @@ class LineManuscriptEffects
             ]);
             if (!$res->successful()) return $text;
             $adjusted = $res->json('choices.0.message.content');
-            return is_string($adjusted) ? app(LongTextReader::class)->text($adjusted) : $text;
+            if (!is_string($adjusted)) return $text;
+            $adjusted = app(LongTextReader::class)->text($adjusted);
+            $ratio = mb_strlen($adjusted) / max(1, mb_strlen($text));
+            return $ratio >= 0.6 && $ratio <= 1.6 ? $adjusted : $text;
         } catch (\Throwable $e) { return $text; } // Source fallback to original, never log response/key/article.
     }
 
@@ -139,7 +159,7 @@ class LineManuscriptEffects
             ($game->starts_at ?? $game->recommended_at)->tz('Asia/Taipei')->format('n月j日 H:i'));
         $payload = ['template_id' => 20855, 'post_type' => 'post', 'post_status' => 'publish',
             'post_author' => (int) $job['analyst']->author_id, 'categories' => [117], 'tags' => [145, 151, 119],
-            'post_title' => e($formatted['title']), 'replacements' => ['{{content}}' => $formatted['content']]];
+            'post_title' => trim(preg_replace('/\s+/u', ' ', strip_tags($formatted['title']))), 'replacements' => ['{{content}}' => $formatted['content']]];
         if ($job['state']->wp_post_id) $payload['target_post_id'] = (int) $job['state']->wp_post_id;
         else $payload['slug'] = 'v2-line-'.$job['a']->id; // stable V2 namespace, never collide with old date/index slugs
         return $payload;
