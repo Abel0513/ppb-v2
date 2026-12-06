@@ -24,7 +24,7 @@
             body: JSON.stringify({ access_token: token, ...(idToken ? { id_token: idToken } : {}), challenge: {{ Illuminate\Support\Js::from($challenge) }} })
         });
         if (!result.ok) throw new Error('login rejected');
-        location.replace({{ Illuminate\Support\Js::from(route('ppb.line.home')) }});
+        location.replace(result.url);
     } catch (_) {
         status.textContent = 'LINE 登入未完成。請確認已加入測試名單並完成綁定，或重新登入。';
     }

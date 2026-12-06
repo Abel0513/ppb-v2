@@ -19,6 +19,13 @@ return [
     'messaging_api_token' => env('PPB_LINE_MESSAGING_API_TOKEN', ''), // Reserved; login never sends messages.
     'production_provider_id' => env('PPB_LINE_PRODUCTION_PROVIDER_ID', ''),
     'production_channel_id' => env('PPB_LINE_PRODUCTION_CHANNEL_ID', ''),
+    'production_analyst_ids' => array_values(array_filter(array_map(
+        static fn ($id) => preg_match('/^[1-9][0-9]*$/D', trim($id)) ? (int) trim($id) : null,
+        explode(',', (string) env('PPB_LINE_PRODUCTION_ANALYST_IDS', '')),
+    ))),
+    'production_allowlist_configured' => trim((string) env('PPB_LINE_PRODUCTION_ANALYST_IDS', '')) !== '',
+    'pdftotext_binary' => env('PPB_LINE_PDFTOTEXT_BINARY', '/usr/bin/pdftotext'),
+    'prlimit_binary' => env('PPB_LINE_PRLIMIT_BINARY', '/usr/bin/prlimit'),
     'test_analyst_ids' => array_values(array_filter(array_map(
         static fn ($id) => preg_match('/^[1-9][0-9]*$/D', trim($id)) ? (int) trim($id) : null,
         explode(',', (string) env('PPB_LINE_TEST_ANALYST_IDS', '')),

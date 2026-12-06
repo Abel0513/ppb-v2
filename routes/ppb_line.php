@@ -1,5 +1,7 @@
 <?php
 use App\Http\Controllers\Ppb\LineLoginController;
+use App\Http\Controllers\Ppb\LinePortalController;
+use App\Http\Middleware\PpbLineAnalyst;
 use App\Http\Middleware\PpbLineEnabled;
 use Illuminate\Support\Facades\Route;
 
@@ -13,4 +15,9 @@ Route::middleware([PpbLineEnabled::class, 'throttle:20,1'])->group(function () {
     Route::post('/auth/line/liff', [LineLoginController::class, 'liffVerify'])->name('ppb.line.liff.verify');
     Route::get('/analyst', [LineLoginController::class, 'home'])->name('ppb.line.home');
     Route::post('/auth/line/logout', [LineLoginController::class, 'logout'])->name('ppb.line.logout');
+    Route::middleware(PpbLineAnalyst::class)->group(function () {
+        Route::post('/liff/upload', [LinePortalController::class, 'submit'])->defaults('kind', 'short')->name('ppb.line.upload');
+        Route::post('/liff/longtext', [LinePortalController::class, 'submit'])->defaults('kind', 'long')->name('ppb.line.longtext');
+        Route::get('/liff/longtext/content/{assignment}', [LinePortalController::class, 'content'])->whereNumber('assignment')->name('ppb.line.content');
+    });
 });

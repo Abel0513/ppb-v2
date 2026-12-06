@@ -2,7 +2,7 @@
 namespace App\Http\Controllers\Ppb;
 
 use App\Http\Controllers\Controller;
-use App\Services\Ppb\Line\{LineBindings, LinePolicy, LineTokens};
+use App\Services\Ppb\Line\{LineBindings, LinePolicy, LineTokens, LineAuthException, LineSession};
 use Illuminate\Http\Request;
 
 class LineLoginController extends Controller
@@ -39,16 +39,16 @@ class LineLoginController extends Controller
     public function callback(Request $request)
     {
         $flow = $request->session()->pull('ppb_line_oauth'); // Consume before HTTP/DB, including failure.
-        if (!$this->validFlow($flow) || !is_string($request->query('state'))
-            || !hash_equals($flow['state'], $request->query('state')) || $request->has('error')
-            || !is_string($request->query('code')) || strlen($request->query('code')) > 4096) {
-            return $this->denied();
-        }
+        if (!$this->validFlow($flow)) return $this->denied('LINE_FLOW_INVALID');
+        if (!is_string($request->query('state')) || !hash_equals($flow['state'], $request->query('state'))) return $this->denied('LINE_STATE_MISMATCH');
+        if ($request->has('error') || !is_string($request->query('code')) || strlen($request->query('code')) > 4096) return $this->denied('LINE_CODE_INVALID');
         try {
             $token = $this->tokens->exchange($request->query('code'), $flow['verifier']);
             return $this->login($request, $this->tokens->identity($token['access_token'], $token['id_token'], $flow['nonce']));
+        } catch (LineAuthException $e) {
+            return $this->denied($e->getMessage());
         } catch (\Throwable $e) {
-            return $this->denied(); // Never report token/SQL/HTTP exception payloads.
+            return $this->denied('LINE_AUTH_UNAVAILABLE');
         }
     }
 
@@ -57,6 +57,12 @@ class LineLoginController extends Controller
         $page = (string) $request->route('page', 'analyst');
         $liffId = $this->policy->liffId($page);
         abort_if($liffId === '', 503, '此 LIFF 入口尚未完成設定。');
+        try {
+            $analyst = app(LineSession::class)->analyst($request);
+            return app(LinePortalController::class)->page($request, $analyst, $page);
+        } catch (LineAuthException $e) {
+            $request->session()->forget('ppb_line_identity');
+        }
         $flow = $this->flow();
         $flow['page'] = $page;
         $request->session()->put('ppb_line_liff', $flow);
@@ -67,45 +73,41 @@ class LineLoginController extends Controller
     public function liffVerify(Request $request)
     {
         $flow = $request->session()->pull('ppb_line_liff');
-        if (!$this->validFlow($flow) || !is_string($request->input('challenge'))
-            || !hash_equals($flow['state'], $request->input('challenge'))
-            || !$this->tokens->boundedToken($request->input('access_token'))
-            || ($request->input('id_token') !== null && !$this->tokens->boundedToken($request->input('id_token')))) {
-            return $this->denied();
-        }
+        if (!$this->validFlow($flow)) return $this->denied('LINE_FLOW_INVALID');
+        if (!is_string($request->input('challenge')) || !hash_equals($flow['state'], $request->input('challenge'))) return $this->denied('LINE_CHALLENGE_MISMATCH');
+        if (!$this->tokens->boundedToken($request->input('access_token')) || ($request->input('id_token') !== null && !$this->tokens->boundedToken($request->input('id_token')))) return $this->denied('LINE_TOKEN_INVALID');
         try {
             // Profile scope needs no ID token; optional ID token must agree with verified profile.
-            return $this->login($request, $this->tokens->identity($request->input('access_token'), $request->input('id_token')));
+            return $this->login($request, $this->tokens->identity($request->input('access_token'), $request->input('id_token')), $flow['page'] ?? 'analyst');
+        } catch (LineAuthException $e) {
+            return $this->denied($e->getMessage());
         } catch (\Throwable $e) {
-            return $this->denied();
+            return $this->denied('LINE_AUTH_UNAVAILABLE');
         }
     }
 
-    private function login(Request $request, string $subject)
+    private function login(Request $request, string $subject, string $page = 'analyst')
     {
         $analyst = $this->bindings->resolve($subject);
-        if (!$analyst) return $this->denied();
+        if (!$analyst) return $this->denied('LINE_BINDING_DENIED');
         $request->session()->regenerate(true);
         $request->session()->forget(['ppb_line_oauth', 'ppb_line_liff']);
         $request->session()->put('ppb_line_identity', [
             'analyst_id' => (int) $analyst->id, 'user_hash' => $this->policy->userHash($subject),
             'context' => $this->policy->context(), 'expires' => time() + 3600,
         ]);
-        return redirect()->route('ppb.line.home');
+        return redirect()->route($page === 'analyst' ? 'ppb.line.home' : 'ppb.line.liff.'.$page);
     }
 
     public function home(Request $request)
     {
-        $identity = $request->session()->get('ppb_line_identity');
         try {
-            $valid = is_array($identity) && ($identity['context'] ?? null) === $this->policy->context()
-                && is_int($identity['expires'] ?? null) && $identity['expires'] > time()
-                && is_int($identity['analyst_id'] ?? null) && is_string($identity['user_hash'] ?? null);
-            $analyst = $valid ? $this->bindings->sessionAnalyst($identity['analyst_id'], $identity['user_hash']) : null;
-        } catch (\Throwable $e) { $analyst = null; }
-        if (!$analyst) {
+            $analyst = app(LineSession::class)->analyst($request);
+        } catch (LineAuthException $e) {
             $request->session()->forget('ppb_line_identity');
-            return $this->denied();
+            return $this->denied($e->getMessage());
+        } catch (\Throwable $e) {
+            return $this->denied('LINE_AUTH_UNAVAILABLE');
         }
         return response()->view('ppb.line.home', ['label' => $analyst->display_name ?: $analyst->name]);
     }
@@ -118,8 +120,8 @@ class LineLoginController extends Controller
         return response('已登出分析師身分。');
     }
 
-    private function denied()
+    private function denied(string $reason = 'LINE_AUTH_DENIED')
     {
-        return response('LINE 登入未獲授權或已逾時，請重新登入；測試帳號須由管理者預先綁定。', 403);
+        return response('LINE 登入未獲授權或已逾時，請重新登入；測試帳號須由管理者預先綁定。', 403)->header('X-Ppb-Line-Reason', $reason);
     }
 }

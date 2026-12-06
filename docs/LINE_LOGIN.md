@@ -1,42 +1,110 @@
-# 分析師 LINE Login／LIFF：預設關閉的測試接入
+# 分析師 LINE Login／LIFF（PR #163，預設關閉）
 
-## 既有正式綁定（只讀）
+## 正式綁定與測試隔離
 
-V2 為 `ppb_analysts.line_id`，由 migration 000012 加入；`line_name` 是名稱，
-`account_id` 是選填後台關聯，兩者都不是 LINE 登入憑證。舊系統來源為
-`pay_analyst_profiles.line_id`，本功能不連舊庫。`ppb_csda_users.line_id` 是
-CSDA 用戶資料，也不能拿來當分析師綁定。此批未查正式庫、未輸出任何綁定值。
+正式來源欄位為 V2 `ppb_analysts.line_id`（000012）。`line_name` 是名稱，`account_id`
+是選填後台關聯，`ppb_csda_users.line_id` 不是分析師認證。舊系統欄位為
+`pay_analyst_profiles.line_id`；本功能不連舊庫，不讀取舊憑證，不修改以上既有綁定。
+正式登入只有在 active Provider／Login channel 精確符合 pinned production realm 時，
+才唯讀使用原 V2 line_id；缺少、重複、停用一律拒絕，不依姓名補綁。
+正式欄位若實際只存在舊庫而未在 V2，須另走核准來源／匯入，不自行繞過邊界。
 
-正式模式只在目前 Provider／LINE Login Channel 精確符合設定的正式 realm 時，
-唯讀查詢 V2 原有 line_id；零筆、重複或非 active 都拒絕。不補欄、不搬移、不覆寫，
-也不依姓名猜配。切換前須以受控方式確認既有正式綁定確實存在於 V2 欄位；
-若僅存在舊庫而未在 V2，本批不繞過 reader 或自行匯入。
+測試使用獨立 `ppb_line_bindings`，以 Provider／channel／userId HMAC 唯一對應；
+同 realm 的 analyst 也唯一。可信操作員先確認帳號歸屬，通過遷移閘門後才能互動執行
+`php artisan ppb:line-bind-test <V2分析師ID>`，userId 隱藏輸入，不放 shell 參數。
+指令只 insert 測試表；衝突不更新、不刪除；必須是 allowlisted active 分析師。
+`APP_KEY` 輪替會影響測試 HMAC，須另審重建流程，正式 line_id 不受其寫入。
 
-## LINE Developers 設定
+production 可選第二道名單 `PPB_LINE_PRODUCTION_ANALYST_IDS`：空值沿用原行為；
+非空時只允許列出的 V2 ID。非空但全為無效項目時拒絕所有人，不退回全開。
+名單與 realm／五個 LIFF ID 都納入 session context；切設定會使原 session 失效。
+每次進頁／讀內容／送稿都重新檢查綁定、active 與名單，不使用前端 analyst_id 或 line_id。
 
-測試 OA 的 Messaging API channel 與新的 LINE Login channel 必須放在**同一個新 Provider**。
-LIFF app 建在該 LINE Login channel 下；不同 Provider 的 userId 不可互用。
-LINE Login channel 的 linked OA 選新的測試 OA，測試者加入 channel 的測試角色。
-本批不登入 LINE Developers 修改任何既有 OA／LIFF，也不發訊息。
+## 安全登入與 LINE Developers
 
-以目前 APP_URL 為根（須自有 HTTPS 網域）：
+測試 Messaging API 與 LINE Login channel 置於同一個新 Provider，LIFF 建於 Login channel。
+本批不改任何既有 OA／LIFF；沿用使用者核對的 Full、profile-only（stats 加好友 On）現況。
+Callback：`https://v2.csdatw.xyz/auth/line/callback`。
+測試 V2 host 若不同，以設定的 APP_URL 自有 HTTPS 網域替代；不接受任意返回網址。
 
-| 項目 | 路徑／設定 |
+| LIFF Endpoint | 個別 LIFF ID 環境變數 | V2 功能 |
+| --- | --- | --- |
+| `/liff/analyst` | `PPB_LINE_LIFF_ANALYST_ID` | 登入後本地功能入口，不冒稱未知的舊 dashboard／廣播 |
+| `/liff/schedule` | `PPB_LINE_LIFF_SCHEDULE_ID` | 本人月班表、已上傳徽章、推薦／短文／長文、已對應本人的影音週卡 |
+| `/liff/upload` | `PPB_LINE_LIFF_UPLOAD_ID` | 短文／推薦、BONUS／代班、同場序號、推薦玩法；只可選可編輯的本人指派 |
+| `/liff/longtext` | `PPB_LINE_LIFF_LONGTEXT_ID` | 本地文字預填、文字／docx／odt／txt／pdf 上傳 |
+| `/liff/stats` | `PPB_LINE_LIFF_STATS_ID` | 本人 V2 原生／已匯入月勝敗、BONUS、近十場、連續結果 |
+
+scope 預設只有 **profile**。OAuth 使用一次消耗 state、PKCE S256；交換後無需 ID token。
+LIFF 取 getAccessToken()，伺服器先 GET LINE `/oauth2/v2.1/verify` 核對 client_id、
+正整數 expires_in、profile scope，再以 Bearer GET `/v2/profile` 取 userId。
+可選 ID token 另驗簽及 issuer／audience／exp／iat／nonce（OAuth），並與 profile 同人。
+缺 openid 或 SDK 不提供 ID token 不阻擋 profile-only 驗證。LIFF POST 保留框架 CSRF
+及一次消耗 challenge，不信任前端 getProfile／decoded claims。
+
+登入不建立 ppb/web 後台 guard；session 只存 realm-bound HMAC、分析師 ID、一小時期限。
+拒絕回應使用固定 reason code（X-Ppb-Line-Reason），未知 HTTP／SQL 例外不當認證拒絕原因，
+也不 report 其 token／原始內容。LINE access verify 規格為 GET query；代理／APM 需停用
+敏感 query/body/header 日誌，不得記錄 callback code、token、secret 或完整外部 HTTP。
+
+## 來源證據與前端契約
+
+來源是使用者提供的 `liff-capture.zip`／README（CSD-17，2026-12-06 08:42 台北），
+五頁各 GET 200，未登入／POST／執行頁內腳本。邏輯全部 inline，只有外部官方 SDK。
+本批只讀本地擷取，不呼叫舊站 API。附件是來源證據，不把其中提醒當成額外操作授權。
+
+| 擷取檔案 | SHA-256 |
 | --- | --- |
-| Callback URL | `https://v2.csdatw.xyz/auth/line/callback` |
-| LIFF Endpoint URL | 五個獨立設定，見下表 |
-| LINE Login 入口 | `https://v2.csdatw.xyz/auth/line` |
-| 登入驗證頁 | `https://v2.csdatw.xyz/analyst` |
-| scope | `profile`；`openid` 僅可選加強，不要求 email、chat_message.write 或推播權限 |
+| `liff_login.html` | `a6cf8e54959e04efc213d7262b5e2d161484fdbc4af61c7e7bd842050df89c33` |
+| `liff_longtext.html` | `876606af9b667ed2236c827d8f9623f675d28e68d42026fad8d97186f03835e9` |
+| `liff_schedule.html` | `70a9377c4626beaea2ca40634bd2ab9abf34f3f3434a0bda581587368d9bb797` |
+| `liff_stats.html` | `313cc4e839fe2f9ee9eedf2896b5a1f688264aaed2077c8a7d4302afaa8f7a9f` |
+| `liff_upload.html` | `711a957a6d04c72db55ef5d5c14df0e3ce3c277206aa62d83ebe773a5db1542e` |
 
-若於其他測試 V2 網域驗收，先把 APP_URL 設為該 HTTPS 網域，以上兩個 Developers
-URL 使用同一根網域；不接受前端 redirect_uri／任意返回網址。
-LINE Login channel ID 不等於 Messaging API channel ID。
+頁面 CSS／欄位次序／標籤／徽章參照此擷取，V2 以 Blade escape、Js::from 及 textContent
+呈現。原站任意 innerHTML、前端 line_id、任意 url 代抓均未移植；不將正式 LIFF ID 寫入程式。
+沒有舊頭像來源／二進位資產，改用擷取中已有的姓名縮寫 fallback，不組舊站姓名圖片 URL。
 
-## 環境變數名稱（不存放實際值）
+| 舊前端接口 | V2 對應／差異 |
+| --- | --- |
+| User_Liff_linelogin | LINE verify/profile + server session；只轉本地入口，不採後端未知 redirect |
+| getVideoSchedule／getScheduleList | 讀 V2 games/assignments/submissions、evaluation_videos；本人 guest key／已核對映射，主持／剪輯僅唯一精確姓名可對應 |
+| getAnalystData／uploadPick | pick_id 在 V2 指 ppb_assignments.id；推薦與短文非空、原有 3000／60000 字上限，POST `/liff/upload` |
+| getLongTextSchedule／getLongTextContent | 只讀本人 long 指派及本地 analysis_text；GET `/liff/longtext/content/{assignment}`，拒絕 url，不做 HTTP |
+| uploadLongText | POST `/liff/longtext`，text/file 二擇一，伺服器抽取純文字 |
+| getAnalystStats／analyststatsLiff | 不以網址 id 選人；既有 EvaluationPerformance 核心，僅 V2 本人、已結算且非代班的短文／BONUS，近十場不足十場為空值 |
+
+## 資料、送稿與保守預設
+
+資料只讀寫 V2；不查舊 MySQL／Socket／ThinkPHP／WP。班表預設台北當月，可切月份，
+最多 200 指派、50 影音週卡；超限明確停止，不靜默截斷。統計最多 2000 筆，僅標示為
+V2 已有資料，不能宣稱覆蓋缺少的舊歷史。影音無唯一身分對應時不猜配、不暴露他人專屬班表。
+
+未知截止／重送規則的暫定保守行為：本人有效指派、scheduled 場次、推薦時間之前，
+只能新增或修改 draft／changes_requested；已 submitted／approved、歷史匯入、WP 鎖定／
+待查及取消場次不能覆寫。重送需先被管理員退回。缺稿／重複稿或作者／分類／賽事不一致拒絕。
+這些是 V2 預設，**不是聲稱從前端證明舊後端規則**。
+
+game→assignment→submission current lock、版本雜湊與 UUID 收據防止過期頁與重複提交。
+UUID 收據按 game 範圍序列化、綁 actor／assignment／內容雜湊；同請求同內容重播不再寫。
+稿件與 ppb_schedule_events 同交易；稽核失敗全部回滾。只寫既有 submissions 和 events，
+actor_id／last_edited_by_account_id 不放分析師 ID，稽核 JSON 記 line_analyst 邊界與分析師 ID，
+不複製正文／推薦到事件。正式綁定與排班指派不被送稿修改。
+上傳結果是 **V2 submitted 送審，不自動 WP／LINE 發佈**；不能沿用舊頁「系統自動發佈」的提示。
+
+檔案限制暫定：5 MiB、60,000 字；只收 docx／odt／UTF-8 txt／可取文字的 pdf。
+副檔名、finfo MIME、檔案結構與文字都檢查；原檔不留存、無公開下載路徑。
+DOCX／ODT 只取固定 XML，不解壓到目錄；最多 200 entries、總展開 10 MiB、單檔 XML 2 MiB，
+拒絕 DTD／ENTITY／巨量展開／二進位巨集。XML NONET，無 XInclude 或外部解析。
+PDF 使用可信絕對路徑 pdftotext，由 prlimit 限記憶體 256 MiB／CPU 8 秒，程序逾時 10 秒，
+stdout 240 KiB／stderr 64 KiB；不接受 URL、不經 shell。無文字、加密／解析錯誤拒絕。
+部署環境須有 PHP zip／dom／mbstring、pdftotext、prlimit；未具備時明確拒絕，不繞過隔離安裝。
+僅保存純文字，不保留圖片／富格式；掃描 PDF 不做 OCR。
+
+## 環境變數名稱（不列實際值）
 
 - `APP_URL`
-- `APP_KEY`（既有；測試綁定 HMAC 使用此金鑰，輪替需另審測試綁定重建）
+- `APP_KEY`
 - `PPB_LINE_LOGIN_ENABLED`
 - `PPB_LINE_MODE`
 - `PPB_LINE_PROVIDER_ID`
@@ -48,89 +116,37 @@ LINE Login channel ID 不等於 Messaging API channel ID。
 - `PPB_LINE_LIFF_LONGTEXT_ID`
 - `PPB_LINE_LIFF_STATS_ID`
 - `PPB_LINE_REQUEST_OPENID`
-- `PPB_LINE_LIFF_ID`（舊版分析師入口設定的相容 fallback，新設定使用專用名稱）
+- `PPB_LINE_LIFF_ID`（僅舊 analyst 設定相容 fallback）
 - `PPB_LINE_MESSAGING_CHANNEL_ID`
-- `PPB_LINE_MESSAGING_API_TOKEN`（預留，不被登入流程讀取或呼叫發送）
+- `PPB_LINE_MESSAGING_API_TOKEN`（預留，不呼叫訊息 API）
 - `PPB_LINE_PRODUCTION_PROVIDER_ID`
 - `PPB_LINE_PRODUCTION_CHANNEL_ID`
-- `PPB_LINE_TEST_ANALYST_IDS`（逗號分隔的 V2 analyst ID；空名單拒絕所有測試登入）
+- `PPB_LINE_TEST_ANALYST_IDS`
+- `PPB_LINE_PRODUCTION_ANALYST_IDS`
+- `PPB_LINE_PDFTOTEXT_BINARY`
+- `PPB_LINE_PRLIMIT_BINARY`
 
-feature flag 預設關閉；mode 預設 test。先配置測試 realm、正式 realm 的固定識別及
-allowlist，再開旗標。設定值只在環境／秘密管理介面輸入，不貼到 PR、日誌或聊天。
-Channel Secret 只供伺服器 token exchange；瀏覽器只取得必需的 LIFF ID，無任何 secret。
-不要在代理／APM／debug 工具記錄 OAuth callback query、token POST body、Authorization
-或外部 HTTP 內容；程式不記錄它們，例外回覆固定訊息且不 report 原例外。
+## 待確認清單
 
-## 測試綁定與正式切換
+1. 舊後端實際長文大小／字數／MIME 限制；先採上列 5 MiB／60000 字及純文字抽取。
+2. 截止應以推薦時間、開賽時間或其他規則？已送審可否自行補傳？先採推薦時間前、退回後才重送。
+3. 舊 linelogin 實際 redirect／dashboard 權限及廣播／世足操作未取得；先使用 V2 本地功能入口，無自動外連。
+4. 舊 stats 最終後台頁未擷取；完整評鑑明細與其版面未知，先提供既有 V2 核心的個人結果摘要，無財務／其他分析師資料。
+5. docx／odt 圖片、段落格式、PDF OCR／加密檔是否需要？先不保留或明確拒絕。
+6. 舊影音班表可見範圍與未對應名稱處理未知；先限本人 verified guest／唯一精確姓名。
+7. 班表月份窗口、統計歷史覆蓋與自動發佈政策需業主確認；本批不發布 WP／LINE，不啟動 Cron。
 
-1. 經原 migration 閘門、備份／回復與正式核准後才建立 000020 的 V2 表。
-   本 PR 的 release.json 保持 migrate=false，未執行正式 DDL。
-2. 管理者獨立核實測試 LINE 帳號與 allowlisted V2 分析師的歸屬，不以登入者送來的
-   analyst_id、自報姓名、後台 account_id 或正式 Provider userId 自動綁定。
-3. 使用已核准的 V2 管理執行環境，互動執行 `php artisan ppb:line-bind-test <V2分析師ID>`。
-   userId 以隱藏提示輸入，不放命令參數／shell history。指令只支援 test mode，預設確認為否，
-   未在 allowlist 或停用者拒絕。它不是新增特權執行器或一般 Web 可呼叫端點。
-4. 只 insert `ppb_line_bindings`，存 Provider／Channel、userId 的 HMAC、分析師 ID 與時間。
-   同 realm 的 userId／analyst 各自唯一；重跑／重綁直接拒絕，無自動 update/delete。
-5. 驗收 LINE Login、LIFF、無綁定拒絕、allowlist 撤銷、停用帳號、登出及後台不可達。
-   本批只交付登入驗證頁，尚未把現有管理投稿／評鑑權限接給分析師。
-6. 切正式時，將 mode、active Provider／channel、secret、LIFF／Messaging 設定改為正式配置；
-   pinned production realm 保持正確。設定按既有流程更新並重建設定快取後生效，無需改程式或重綁。
-   原測試綁定保留獨立命名空間；所有舊 session 因設定 context 改變而失效。
+## 驗證、遷移與回復
 
-LINE Login 驗證 state（10 分鐘、一次消耗）、PKCE S256。預設只要求 profile，
-code exchange 取得 access token；LIFF 使用 getAccessToken()。伺服器先 GET LINE
-`/oauth2/v2.1/verify`，精確檢查 client_id 等於目前 LINE Login channel、expires_in 為
-正整數、scope 含 profile，通過後才以 Bearer token GET `/v2/profile` 取得 userId。
-前端傳來的 userId、analyst_id、decoded claims 一律不作身分依據。
-無 ID token 完全支援；若帶 ID token，額外 POST verify 驗簽及 issuer／audience／exp／iat，
-並核對 subject 必須與已驗證 profile 相同。OAuth 另核對原 nonce。
-`PPB_LINE_REQUEST_OPENID` 預設關閉；既有 profile-only LIFF 不需修改 scope。
-LIFF SDK 沒有本系統可指定的 nonce，改以框架 CSRF 加一次性 session challenge 保護 POST。session 只存分析師 ID、realm-bound HMAC 與一小時期限，
-不保存 LINE token，不建立 ppb/web 後台登入；每次重新檢查綁定、active 與 allowlist。
+負向認證測試改為每案例獨立 data provider／新 Http Factory，直接斷言固定拒絕原因與
+實際 HTTP 次數，未攔截 HTTP 例外不能冒充預期失敗。包含 scope／expires／aud／nonce、
+state／challenge、失敗時一次消耗、session 每次重驗／context 與 home 逾時。
+關鍵檢查另以逐項刪除的 mutation run 驗證必須變紅（結果與 CI 見 PR）。
+業務測試以真實隔離 MySQL5.7.44 與 session TEMPORARY tables 驗證 HTTP、本人範圍、
+CSRF、版本、重播、取消／歷史／WP 禁制、送審後不可覆寫、稽核回滾與正式綁定不變。
+文件測試包含實際 DOCX／ODT／TXT／PDF、XXE／zip 展開／大小／類型拒絕。
 
-## 發布與回復邊界
-
-維持 Draft；無合併、部署、正式遷移／資料寫入、OA 設定或 LINE 發送。
-新表僅 FK 到確認為 V2 的 ppb_analysts，沒有舊 schema FK。MySQL DDL 自動提交，
-部分失敗須依既有 ledger／備份回復流程，不自動 down/drop 或盲目重跑。
-應用回復先關 feature flag／重建設定快取；獨立表及正式 line_id 都保留。
-首次真實 OA 驗收仍需設定、migration 核准與受控測試綁定，此批未冒稱已驗收。
-
-
-## 2026-12-06：profile-only 相容與四項業務功能的來源阻擋
-
-使用者以唯讀方式核對：正式五個 LIFF 都為 Full、只有 profile，個人戰績入口加好友 On。
-本批不登入 Developers，不修改上述現況；新的測試 LIFF 也以相同 profile scope 驗收。
-每個 Endpoint 使用各自的環境變數，不把正式 ID 寫進程式：
-
-| Endpoint（APP_URL 為根） | LIFF ID 環境變數 | 本次狀態 |
-| --- | --- | --- |
-| `/liff/analyst` | `PPB_LINE_LIFF_ANALYST_ID` | profile-only 登入驗證入口；尚非完整工作台 |
-| `/liff/schedule` | `PPB_LINE_LIFF_SCHEDULE_ID` | 獨立 LIFF 驗證入口已配置；班表功能待來源 |
-| `/liff/upload` | `PPB_LINE_LIFF_UPLOAD_ID` | 獨立 LIFF 驗證入口已配置；短文／推薦寫入待來源 |
-| `/liff/longtext` | `PPB_LINE_LIFF_LONGTEXT_ID` | 獨立 LIFF 驗證入口已配置；長文／檔案解析待來源 |
-| `/liff/stats` | `PPB_LINE_LIFF_STATS_ID` | 獨立 LIFF 驗證入口已配置；個人戰績待來源 |
-
-這五條路徑目前完成各自 LIFF SDK 初始化與共同登入驗證，成功後均到登入驗證頁。
-**不可把四條新增路由當作四項業務已完成，沒有新稿件／排班寫入或檔案接收端點。**
-缺少某入口的 LIFF ID 時回 503，不拿另一個 app ID 假裝該入口已設定。
-所有五個 app ID 都參與 session context，切換設定會使舊登入／challenge 失效。
-
-使用者核准只 GET `https://ppbaos.com/liff_*.html` 與引用 JS，不登入、不執行腳本、
-不向舊接口 POST。本環境實際嘗試 GET liff_login.html 得到 Cloud proxy CONNECT 403，
-HTTP code 000，尚未取得 HTML。既有受控 ui_source catalog 明確排除 LIFF，不擴權或改 IAM。
-待使用者提供唯讀 HTML／JS 擷取後，再對照以下已提供的接口名稱；目前沒有臆測回傳欄位：
-
-| 舊頁／接口線索（來自使用者，尚未讀到 JS） | 待推導／確認 |
-| --- | --- |
-| liff_login.html → User_Liff_linelogin | 工作台跳轉契約、成功／未綁定／失敗行為；只讀前端，不送舊 POST |
-| liff_schedule.html → getVideoSchedule、getScheduleList | 查詢條件、日期／時區／排序、當班與代班可見範圍、影音班表欄位 |
-| liff_upload.html → getAnalystData、uploadPick | 指派／稿件鍵、短文與推薦必填項、修改期限、可否重送、成功／錯誤 payload |
-| liff_longtext.html → getLongTextSchedule、getLongTextContent、uploadLongText | 長文來源／歸屬鍵、版本／修改流程、docx／odt／pdf 格式、大小、文字／圖片保留及解析失敗契約 |
-| liff_stats.html → getAnalystStats → analyststatsLiff | 月份／勝率／BONUS／歷史等欄位與口徑、導覽及是否含私有其他分析師資料 |
-
-後續業務必須使用驗證後的分析師 session，所有權、active 指派、版本、匯入歷史、
-WP 已發布／待查鎖及稽核交易仍要保留。不可呼叫管理員 Controller 偽造後台帳號、
-不可將分析師 ID 填入 account FK，也不可直接照抄舊 SQL。文件格式支援須另做有界解析
-與內容驗證；目前沒有藉讀取 zip/pdf 或上傳原檔執行任意程式。
+feature flag 預設關，release.json 維持 migrate=false，000020 仍須原備份／metadata／ledger／
+核准閘門，本批沒有正式 DDL、資料寫入、部署、OA／LIFF／舊程式／舊庫／WP／Cron 操作。
+正式切換只改設定與既有 config cache 流程，直接沿用 V2 line_id。回復先關旗標，
+保留新綁定表與既有稿件／收據，不自動 drop／down。保持 Draft。

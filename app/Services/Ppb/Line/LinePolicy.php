@@ -21,8 +21,11 @@ final class LinePolicy
 
     public function allowed(int $id): bool
     {
-        return config('ppb_line.mode') === 'production'
-            || in_array($id, config('ppb_line.test_analyst_ids', []), true);
+        if (config('ppb_line.mode') === 'production') {
+            $ids = config('ppb_line.production_analyst_ids', []);
+            return (!config('ppb_line.production_allowlist_configured', false) && $ids === []) || in_array($id, $ids, true);
+        }
+        return in_array($id, config('ppb_line.test_analyst_ids', []), true);
     }
 
     public function context(): string
@@ -32,6 +35,7 @@ final class LinePolicy
             config('ppb_line.liff_id'), config('ppb_line.production_provider_id'),
             config('ppb_line.production_channel_id'), config('ppb_line.test_analyst_ids'),
             config('ppb_line.liff_ids'), config('ppb_line.request_openid', false),
+            config('ppb_line.production_analyst_ids', []), config('ppb_line.production_allowlist_configured', false),
         ], JSON_THROW_ON_ERROR));
     }
 
