@@ -54,14 +54,16 @@ class AnalystPortal
     public function picks(int $id, string $month, string $page = 'schedule'): array
     {
         $now = CarbonImmutable::now('UTC');
-        $assignments = PpbAssignment::with('game')->where('status', 'active')
+        $assignments = PpbAssignment::with('game')->select('ppb_assignments.*')
+            ->when($page === 'upload', fn ($q) => $q->leftJoin('ppb_line_manuscript_states as m', 'm.assignment_id', '=', 'ppb_assignments.id'))
+            ->where('ppb_assignments.status', 'active')
             ->whereIn('kind', $page === 'longtext' ? ['long'] : ['pick', 'bonus', 'long'])
             ->where(function ($q) use ($id, $page) {
                 $q->where('current_analyst_id', $id);
                 if ($page !== 'upload') return;
-                $q->orWhereExists(fn ($q) => $q->selectRaw('1')->from('ppb_line_manuscript_states as m')->whereColumn('m.assignment_id', 'ppb_assignments.id')->where('m.open_substitute', true))
+                $q->orWhere('m.open_substitute', true)
                     ->orWhere(function ($q) {
-                        $q->whereNotExists(fn ($q) => $q->selectRaw('1')->from('ppb_line_manuscript_states as m')->whereColumn('m.assignment_id', 'ppb_assignments.id'))
+                        $q->whereNull('m.assignment_id')
                             ->whereExists(fn ($q) => $q->selectRaw('1')->from('ppb_submissions as s')->join('ppb_legacy_pick_contents as l', 'l.source_pick_id', '=', 's.legacy_source_pick_id')
                                 ->whereColumn('s.assignment_id', 'ppb_assignments.id')->whereColumn('s.game_id', 'l.game_id')->whereColumn('s.kind', 'l.kind')->where('l.legacy_is_substitute', 1));
                     });
@@ -83,8 +85,8 @@ class AnalystPortal
                 'matchup' => $game->matchup_text ?: $game->home_team.' vs '.$game->away_team,
                 'is_bonus' => (int) ($a->kind === 'bonus'), 'is_long' => (int) ($a->kind === 'long'),
                 'is_substitute' => (int) $open,
-                'recommend_pick' => $own ? ($row?->recommend_pick ?? $archive?->recommend_pick ?? '') : '',
-                'short_analysis' => $own ? ($row?->analysis_text ?? $archive?->short_analysis ?? '') : '',
+                'recommend_pick' => $own ? ($archive?->recommend_pick ?? $row?->recommend_pick ?? '') : '',
+                'short_analysis' => $own ? ($archive?->short_analysis ?? $row?->analysis_text ?? '') : '',
                 // Same confirmed labels as the existing V2 game form, not a raw numeric code.
                 'play_type' => [1 => '讓分', 2 => '不讓分', 3 => '大小分', 4 => '特殊玩法', 5 => '手動填寫'][$game->play_type] ?? '',
                 'play_value' => $game->play_value,

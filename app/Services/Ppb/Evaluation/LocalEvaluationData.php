@@ -65,9 +65,7 @@ class LocalEvaluationData
         $legacy = $attendanceOnly ? collect() : $range(DB::table('ppb_legacy_pick_contents as p')
             ->join('ppb_games as g', 'g.id', '=', 'p.game_id')
             ->when($lineMetadata, fn ($q) => $q->whereNotExists(fn ($q) => $q->selectRaw('1')->from('ppb_line_manuscript_states as lm')
-                ->join('ppb_submissions as newer', 'newer.assignment_id', '=', 'lm.assignment_id')
-                ->whereColumn('lm.legacy_source_pick_id', 'p.source_pick_id')->whereColumn('newer.game_id', 'p.game_id')->whereColumn('newer.kind', 'p.kind')
-                ->whereIn('newer.status', ['submitted', 'approved', 'changes_requested'])->whereNotNull('lm.content_sha256')))
+                ->whereColumn('lm.legacy_source_pick_id', 'p.source_pick_id')->whereNotNull('lm.content_sha256')))
             ->leftJoin('ppb_submissions as s', fn ($q) => $q->on('s.legacy_source_pick_id', '=', 'p.source_pick_id')
                 ->on('s.game_id', '=', 'p.game_id')->on('s.kind', '=', 'p.kind')->where('s.status', 'legacy_imported')))
             ->orderBy('p.source_pick_id')->get(['p.*', 's.content_body', 's.assignment_id', 'g.recommended_at',
