@@ -40,7 +40,7 @@ class LinePortalMysql57Test extends TestCase
                 'ppb_assignments (id BIGINT UNSIGNED PRIMARY KEY,game_id BIGINT UNSIGNED,current_analyst_id BIGINT,original_analyst_id BIGINT,kind VARCHAR(16),slot_no INT,status VARCHAR(16),notes TEXT NULL,created_at DATETIME NULL,updated_at DATETIME NULL)',
                 'ppb_submissions (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,game_id BIGINT,assignment_id BIGINT,submitted_analyst_id BIGINT,kind VARCHAR(16),status VARCHAR(24),content_body LONGTEXT NULL,recommend_pick TEXT NULL,analysis_text LONGTEXT NULL,submitted_at DATETIME NULL,last_edited_by_account_id BIGINT NULL,legacy_source_pick_id BIGINT NULL,review_note TEXT NULL,reviewed_by_account_id BIGINT NULL,reviewed_at DATETIME NULL,created_at DATETIME NULL,updated_at DATETIME NULL)',
                 'ppb_publications (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,game_id BIGINT,status VARCHAR(24),verified_at DATETIME NULL)',
-                'ppb_schedule_events (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,game_id BIGINT,actor_id BIGINT NULL,event VARCHAR(60),detail_json JSON,created_at DATETIME)',
+                'ppb_schedule_events (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,game_id BIGINT,actor_id BIGINT NULL,event VARCHAR(60),detail_json TEXT,created_at DATETIME)',
                 'ppb_evaluation_videos (id BIGINT PRIMARY KEY,scheduled_at DATETIME,cancelled TINYINT,guest_1 VARCHAR(32),guest_2 VARCHAR(32),guest_3 VARCHAR(32),week_no INT,sport_label VARCHAR(160),host_name VARCHAR(100),editor_name VARCHAR(100))',
                 'ppb_evaluation_ratings (id BIGINT AUTO_INCREMENT PRIMARY KEY,source_id BIGINT,source_type VARCHAR(12),result_state TINYINT)',
                 'ppb_legacy_pick_contents (source_pick_id BIGINT PRIMARY KEY,game_id BIGINT,kind VARCHAR(16),legacy_analyst_id BIGINT,legacy_is_win TINYINT,legacy_is_substitute TINYINT)',
@@ -74,12 +74,15 @@ class LinePortalMysql57Test extends TestCase
             $this->postPick(7)->assertUnprocessable(); // current WP pending record.
             $this->postPick(8)->assertUnprocessable(); // immutable imported history.
             self::assertSame(1,DB::table('ppb_submissions')->count());
+            // Production detail_json is TEXT: even matching old event kinds may contain non-JSON.
+            DB::table('ppb_schedule_events')->insert([['game_id'=>1,'event'=>'old.legacy','detail_json'=>'historical plain text','created_at'=>now()],['game_id'=>1,'event'=>'line.manuscript_submitted','detail_json'=>'{invalid legacy JSON','created_at'=>now()]]);
             $p=collect(app(AnalystPortal::class)->picks(7,'2026-12'))->firstWhere('pick_id',1);
             $receipt=['request_id'=>(string)Str::uuid(),'revision_token'=>$p['revision_token']];
             $this->postPick(1,$receipt)->assertOk()->assertJsonPath('code',200);
             $this->postPick(1,$receipt)->assertOk();
-            self::assertSame(1,DB::table('ppb_schedule_events')->count());
-            $event=DB::table('ppb_schedule_events')->first();self::assertNull($event->actor_id);self::assertStringNotContainsString('<script>', $event->detail_json);
+            self::assertSame(3,DB::table('ppb_schedule_events')->count());
+            self::assertSame('{invalid legacy JSON',DB::table('ppb_schedule_events')->where('id',2)->value('detail_json'));
+            $event=DB::table('ppb_schedule_events')->orderByDesc('id')->first();self::assertNull($event->actor_id);self::assertStringNotContainsString('<script>', $event->detail_json);
             self::assertSame('line_analyst',json_decode($event->detail_json,true)['actor_boundary']);
             $this->postPick(1,$receipt+['short_analysis'=>'改內容'])->assertConflict();
             $this->postPick(1)->assertUnprocessable(); // submitted cannot silently overwrite.

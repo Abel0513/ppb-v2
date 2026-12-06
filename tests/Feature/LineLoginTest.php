@@ -153,7 +153,7 @@ class LineLoginTest extends TestCase
     }
     public function test_session_binding_is_reverified_on_each_request(): void
     {
-        $b=Mockery::mock(LineBindings::class);$b->shouldReceive('sessionAnalyst')->twice()->with(7,'synthetic-hash')->andReturn($this->analyst(),null);
+        $b=Mockery::mock(LineBindings::class);$b->shouldReceive('sessionAnalyst')->times(4)->with(7,'synthetic-hash')->andReturn($this->analyst(),$this->analyst(),$this->analyst(),null);
         $this->app->instance(LineBindings::class,$b);$this->withSession(['ppb_line_identity'=>$this->identity()]);
         $this->get(self::HOST.'/analyst')->assertOk();
         $this->get(self::HOST.'/analyst')->assertForbidden()->assertHeader('X-Ppb-Line-Reason','LINE_SESSION_REVOKED');

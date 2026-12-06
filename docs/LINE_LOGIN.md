@@ -150,3 +150,91 @@ feature flag 預設關，release.json 維持 migrate=false，000020 仍須原備
 核准閘門，本批沒有正式 DDL、資料寫入、部署、OA／LIFF／舊程式／舊庫／WP／Cron 操作。
 正式切換只改設定與既有 config cache 流程，直接沿用 V2 line_id。回復先關旗標，
 保留新綁定表與既有稿件／收據，不自動 drop／down。保持 Draft。
+
+## 開旗標前追加審查（本 PR 不開旗標）
+
+### Session 拒絕與獨立節流
+
+`LinePortalSessionTest` 使用 **SQLite :memory:**、真實 LineBindings／LineSession，不需 MySQL。
+三個業務端點逐一驗證：無 session、逾時、錯 user_hash、錯 context、篡改為其他 analyst_id、
+測試綁定已刪、分析師已停用。每案例要求 403、精確 reason、兩張業務表快照完全不變，
+且沒有任何針對 submissions/events 的 INSERT/UPDATE/DELETE（包括後來 rollback 的 SQL）。
+帶 analyst_id／line_id 的有效 session POST 也會被明確拒絕，不能改變寫入對象。
+實際移除 PpbLineAnalyst 驗證的 mutation 結果與 CI 連結列於 PR。
+
+節流分為兩個獨立 named limiter，不會互相耗用額度：
+
+| 範圍 | 配額／鍵 |
+| --- | --- |
+| `/auth/line*`（含 LIFF 驗證 POST／登出） | 共用 20 次／分鐘／IP |
+| `/liff/*` 的頁面、上傳、內容及 `/analyst` | 已驗證綁定的 analyst_id：共用 120 次／分鐘；無有效身分：60 次／分鐘／IP |
+
+Portal limiter 只用 LineSession 驗證後的 ID 作鍵，不信任 session 中裸 ID／前端 ID，
+也不授予 controller 權限；業務路由仍須 PpbLineAnalyst，內容與上傳仍不允許匿名。
+旗標關閉時 limiter 不查綁定。測試包含五頁＋上傳正常通過、120／20／60 邊界、
+同分析師換 IP 不能繞過、同 IP 的另一分析師獨立配額、認證與 portal 互不耗用。
+
+### Office XML 與 TEXT 稽核相容
+
+`DOMDocument::loadXML` 成功後仍檢查 `$doc->doctype !== null` 並拒絕；byte regex 只是前置檢查，
+不當作完整防線。同一個含 DOCTYPE／ENTITY 的 document.xml 以 UTF-8、UTF-16LE、UTF-16BE，
+每種各有／無 BOM 都須拒絕；即使未引用 ENTITY、內容本身是可用文字也不能通過。
+
+MySQL fixtures 的 ppb_schedule_events.detail_json 已與正式 migration 對齊為 **TEXT**。
+收據查詢使用 JSON_VALID + CASE：無效 JSON 改以空 JSON 物件參與 JSON_EXTRACT，
+不依賴 WHERE 條件的求值順序。包含同 game、同事件名稱但非 JSON 舊內容的回歸，
+舊文字保持原樣，不轉欄、不修舊事件、不修改 migration。
+
+### 部署前必要檢查：目前正式 FPM 值未確認，不能視為 PASS
+
+本輪沒有正式伺服器存取／修改。repo 的 `ops/deploy/isolation/units/php-fpm.conf` 是
+受雜湊保護的固定 bootstrap 樣板，沒有 upload_max_filesize／post_max_size 設定；
+也沒有可證明現場 php.ini／pool override／.user.ini 最終值的收據。
+本 PR 不修改已釘選特權樣板／SSM 或現場 FPM，避免破壞既有 R2／policy 雜湊。
+因此 **實際上傳限制未確認，是開旗標前阻擋項**，不是已完成現場驗證。
+如需調整，須由管理者按既有固定工具／特權變更審查對齊 V2 專屬設定，不改舊 pool。
+
+核准部署前，管理者須以既有受控、owner-only 診斷通路，在**實際 V2 PHP-FPM pool、
+同一請求目錄／.user.ini／沙盒限制生效的環境**執行下列有界檢查。不得新增公開 phpinfo
+或未授權診斷頁；單獨 `php -i`／CLI 的值不能當 FPM 證據。檢查只回傳白名單能力值，
+不可輸出 .env、完整 ini／環境、secret、token、session 或任意伺服器檔案。
+
+```php
+$upload = ini_parse_quantity((string) ini_get('upload_max_filesize'));
+$post = ini_parse_quantity((string) ini_get('post_max_size'));
+$pdf = (string) config('ppb_line.pdftotext_binary');
+$prlimit = (string) config('ppb_line.prlimit_binary');
+$checks = [
+    'same_fpm' => PHP_SAPI === 'fpm-fcgi',
+    'file_uploads' => filter_var(ini_get('file_uploads'), FILTER_VALIDATE_BOOLEAN),
+    'upload_bytes' => $upload,
+    'post_bytes' => $post,
+    'upload_at_least_5_mib' => $upload >= 5 * 1024 * 1024,
+    // Exact 5 MiB files also need multipart/form fields/CSRF overhead.
+    'post_with_multipart_headroom' => $post === 0 || $post >= 6 * 1024 * 1024,
+    'zip' => extension_loaded('zip'),
+    'dom' => extension_loaded('dom'),
+    'mbstring' => extension_loaded('mbstring'),
+    'fileinfo' => extension_loaded('fileinfo'),
+    'proc_open' => function_exists('proc_open'),
+    'pdftotext_executable' => str_starts_with($pdf, '/') && is_executable($pdf),
+    'prlimit_executable' => str_starts_with($prlimit, '/') && is_executable($prlimit),
+];
+$required = ['same_fpm','file_uploads','upload_at_least_5_mib','post_with_multipart_headroom',
+    'zip','dom','mbstring','fileinfo','proc_open','pdftotext_executable','prlimit_executable'];
+$checks['result'] = count(array_filter(array_intersect_key($checks, array_flip($required)))) === count($required)
+    ? 'CAPABILITIES_PASS_VERIFY_FIXTURE_NEXT' : 'BLOCKED';
+echo json_encode($checks, JSON_THROW_ON_ERROR);
+```
+
+建議 V2 有效限制為 upload_max_filesize 至少 **5M**、post_max_size **8M** 或更高，
+至少須保留 multipart overhead；post_max_size=0 是 PHP 的不設上限，須另核對外層 body limit。
+另核對 V2 Nginx／代理 request body 限制；本輪不修改它們。
+必要擴充：zip、dom、mbstring（另依賴 fileinfo）；工具：pdftotext、prlimit，並允許有界 proc_open。
+FPM 樣板現有 open_basedir 不含 /usr/bin；不能假設 CLI 可用就代表 FPM 可用，
+也不可為工具任意放寬整個 /usr 或移除限制。工具位置／精確權限如需調整另走審查。
+
+能力檢查通過後，還須在同 V2 身分與沙盒用核准的非業務 fixture 驗證：5 MiB 上傳能通過
+傳輸／PHP 邊界、稍超過上限被拒、TXT／DOCX／ODT／文字 PDF 實際解析、受限程序與
+逾時／記憶體／輸出上限有效。原檔不公開留存，不做正式業務寫入，不呼叫舊站。
+這些現場收據未取得前，不開旗標；本 PR 的 CLI／CI 測試不能代替上述 FPM 驗證。

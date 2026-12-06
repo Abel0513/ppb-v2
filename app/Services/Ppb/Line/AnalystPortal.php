@@ -148,7 +148,7 @@ class AnalystPortal
             abort_unless((int) $a->current_analyst_id === $id && $a->status === 'active' && $a->game_id === $game->id
                 && ($kind === 'long' ? $a->kind === 'long' : in_array($a->kind, ['pick', 'bonus'], true)), 403);
             $event = DB::table('ppb_schedule_events')->where('game_id', $game->id)->where('event', 'line.manuscript_submitted')
-                ->whereRaw("JSON_UNQUOTE(JSON_EXTRACT(detail_json, '$.request_id')) = ?", [$requestId])->first();
+                ->whereRaw("JSON_UNQUOTE(JSON_EXTRACT(CASE WHEN JSON_VALID(detail_json) THEN detail_json ELSE '{}' END, '$.request_id')) = ?", [$requestId])->first();
             if ($event) {
                 $receipt = json_decode($event->detail_json, true, 512, JSON_THROW_ON_ERROR);
                 abort_unless(hash_equals($receipt['payload_sha256'], $hash), 409, 'LINE_REQUEST_CONFLICT');

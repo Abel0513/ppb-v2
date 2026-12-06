@@ -75,6 +75,7 @@ class LongTextReader
             try {
                 $doc = new \DOMDocument;
                 if (!$doc->loadXML($xml, LIBXML_NONET)) $this->reject();
+                if ($doc->doctype !== null) $this->reject();
                 $xpath = new \DOMXPath($doc);
                 $namespace = $extension === 'docx' ? 'http://schemas.openxmlformats.org/wordprocessingml/2006/main' : 'urn:oasis:names:tc:opendocument:xmlns:text:1.0';
                 $xpath->registerNamespace('t', $namespace);

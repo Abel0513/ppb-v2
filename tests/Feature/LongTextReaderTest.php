@@ -41,6 +41,22 @@ class LongTextReaderTest extends TestCase
         $file=$this->archive('docx',['[Content_Types].xml'=>'<Types/>','word/document.xml'=>str_repeat('a',2097153)]);
         $this->expectException(ValidationException::class);(new LongTextReader)->read($file);
     }
+    public static function encodedDoctypeCases(): array
+    {
+        return [['UTF-8',false],['UTF-8',true],['UTF-16LE',false],['UTF-16LE',true],['UTF-16BE',false],['UTF-16BE',true]];
+    }
+    #[DataProvider('encodedDoctypeCases')]
+    public function test_dom_doctype_is_rejected_in_all_supported_xml_encodings(string $encoding,bool $bom): void
+    {
+        // Same valid document with an unused internal entity: without the DOM guard,
+        // UTF-16 bypasses the byte regex and would otherwise produce valid plain text.
+        $xml='<?xml version="1.0" encoding="'.$encoding.'"?><!DOCTYPE w:document [<!ENTITY unused "ENTITY_MARKER">]><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Safe visible text</w:t></w:r></w:p></w:body></w:document>';
+        $bytes=mb_convert_encoding($xml,$encoding,'UTF-8');
+        if($bom)$bytes=match($encoding){'UTF-8'=>"\xef\xbb\xbf",'UTF-16LE'=>"\xff\xfe",'UTF-16BE'=>"\xfe\xff"}.$bytes;
+        $file=$this->archive('docx',['[Content_Types].xml'=>'<Types/>','word/document.xml'=>$bytes]);
+        $this->expectException(ValidationException::class);
+        (new LongTextReader)->read($file);
+    }
     public function test_extension_and_content_signature_are_both_required(): void
     {
         $this->expectException(ValidationException::class);(new LongTextReader)->read(UploadedFile::fake()->createWithContent('analysis.pdf','not a PDF'));
