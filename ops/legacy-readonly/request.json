@@ -1,8 +1,8 @@
 [
-  {"operation": "ui_inventory", "offset": 0, "limit": 50},
-  {"operation": "search", "query": "fixture_id", "limit": 50},
-  {"operation": "search", "query": "binding", "limit": 50},
-  {"operation": "search", "query": "class PPBLegacy", "limit": 20},
-  {"operation": "inventory", "offset": 50, "limit": 50},
-  {"operation": "source", "path": "Application/Admin/Controller/AdminScheduleController.class.php", "offset": 1600, "limit": 20}
+  {"operation": "source", "path": "Application/WordPress/Controller/WordPressApiController.class.php", "offset": 320, "limit": 40},
+  {"operation": "source", "path": "Application/WordPress/Controller/WordPressApiController.class.php", "offset": 820, "limit": 50},
+  {"operation": "db_permissions"},
+  {"operation": "search", "query": "saveBinding", "limit": 20},
+  {"operation": "search", "query": "originalTitle", "limit": 20},
+  {"operation": "source", "path": "Application/Admin/Controller/AdminScheduleController.class.php", "offset": 0, "limit": 4}
 ]
