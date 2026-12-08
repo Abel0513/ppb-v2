@@ -1,9 +1,10 @@
 [
-  {"operation": "search", "query": "PPBLegacyScheduleRepair", "limit": 50},
-  {"operation": "search", "query": "verifiedRows", "limit": 50},
-  {"operation": "search", "query": "function shiftAdd", "limit": 20},
-  {"operation": "source", "path": "Application/Admin/View/AdminSchedule/shift_add_modal.tpl", "offset": 0, "limit": 200},
-  {"operation": "source", "path": "Application/Admin/View/AdminSchedule/shift_edit_modal.tpl", "offset": 0, "limit": 200},
-  {"operation": "source", "path": "Application/Line/Controller/LiffController.class.php", "offset": 620, "limit": 50},
-  {"operation": "source", "path": "Application/Admin/Controller/AdminScheduleController.class.php", "offset": 1260, "limit": 80}
+  {"operation": "search", "query": "ScheduleRepair", "limit": 50},
+  {"operation": "source", "path": "Application/Admin/Controller/AdminScheduleController.class.php", "offset": 1270, "limit": 90},
+  {"operation": "source", "path": "Application/Admin/Controller/AdminScheduleController.class.php", "offset": 1500, "limit": 180},
+  {"operation": "source", "path": "Application/Line/Controller/LiffController.class.php", "offset": 310, "limit": 40},
+  {"operation": "source", "path": "Application/Line/Controller/LiffController.class.php", "offset": 620, "limit": 60},
+  {"operation": "source", "path": "Application/WordPress/Controller/WordPressApiController.class.php", "offset": 1255, "limit": 110},
+  {"operation": "ui_source", "path": "Application/Admin/View/AdminSchedule/shift_add_modal.tpl"},
+  {"operation": "ui_source", "path": "Application/Admin/View/AdminSchedule/shift.tpl"}
 ]
