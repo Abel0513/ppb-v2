@@ -78,7 +78,7 @@
 <label class="field-label">推薦時段 @if($wpHeld)<input type="hidden" name="match_time" value="{{ $timeValue }}">@endif<select class="field" name="match_time" @disabled($wpHeld) required><option value="">請選擇</option><option value="11:00" @selected($timeValue==='11:00')>11:00</option><option value="16:00" @selected($timeValue==='16:00')>16:00</option></select></label>
 <label class="field-label">核稿人員（建立時可後補）<select class="field" name="reviewer_analyst_id" @disabled($wpHeld)><option value="">尚未指派</option>@foreach($reviewers as $reviewer)<option data-analyst-label="{{ $reviewer->display_name ?: $reviewer->name }}" value="{{ $reviewer->id }}" @selected((string)old('reviewer_analyst_id',$game?->reviewer_analyst_id)===(string)$reviewer->id)>{{ $reviewer->display_name ?: $reviewer->name }}{{ isset($absences[$reviewer->id]) ? ' ( 當月曠職'.$absences[$reviewer->id].'場 )' : '' }}</option>@endforeach</select></label>
 @unless($wpHeld)
-<label class="field-label">實際開賽時間（選填，不等於推薦時段）<input class="field" type="datetime-local" name="starts_local" value="{{ old('starts_local',$game?->starts_at?->timezone('Asia/Taipei')->format('Y-m-d\TH:i')) }}"></label>
+<label class="field-label">實際開賽時間（選填；既有賽程留空時沿用賽程時間）<input class="field" type="datetime-local" name="starts_local" value="{{ old('starts_local',$game?->starts_at?->timezone('Asia/Taipei')->format('Y-m-d\TH:i')) }}"></label>
 @endunless
 </div>
 @if(!$isEdit)

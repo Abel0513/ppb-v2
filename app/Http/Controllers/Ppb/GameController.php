@@ -279,12 +279,25 @@ class GameController extends Controller
             ])->orWhereNull('starts_at'))
             ->orderByRaw('CASE WHEN starts_at >= ? AND starts_at < ? THEN 0 WHEN starts_at IS NULL THEN 2 ELSE 1 END',
                 [$date->utc()->toDateTimeString(), $date->addDay()->utc()->toDateTimeString()])
-            ->orderBy('starts_at')->orderBy('sport')->orderBy('id')->limit(300)->get();
+            ->orderBy('starts_at')->orderBy('sport')->orderBy('id')->get();
         if ($selectedId && !$fixtures->contains('id', $selectedId)) {
             $selected = DB::table('ppb_sport_fixtures')->where('id', $selectedId)->first();
             if ($selected) $fixtures->push($selected);
         }
-        return $fixtures;
+        // Identity is the actual match, never the imported row/source number. Prefer an
+        // existing selection within its group so editing never silently rebinds its ID.
+        $key = fn ($row) => json_encode([$row->sport, $row->league, $row->away_team, $row->home_team, $row->starts_at], JSON_THROW_ON_ERROR);
+        $selected = $selectedId ? $fixtures->firstWhere('id', $selectedId) : null;
+        $seen = []; $unique = [];
+        foreach ($fixtures as $fixture) {
+            $identity = $key($fixture);
+            if (isset($seen[$identity])) continue;
+            $seen[$identity] = true;
+            $unique[] = $selected && $key($selected) === $identity ? $selected : $fixture;
+        }
+        $result = collect($unique)->take(300)->values();
+        if ($selected && !$result->contains('id', $selectedId)) $result->push($selected);
+        return $result;
     }
 
     public function unsettledCount(LegacyUnsettledCount $legacy, SchedulePickDisplay $display): JsonResponse
@@ -476,6 +489,16 @@ class GameController extends Controller
             $home=$fixture->home_team ?: '—'; $away=$fixture->away_team ?: '—';
             if(mb_strlen((string)$league)>50) throw ValidationException::withMessages(['fixture_id'=>'聯賽名稱超出可儲存長度。']);
             $fixtureId=$fixture->id;
+            $matchChanged = !$game || $game->matchup_mode !== 'fixture' || (int) $game->fixture_id !== (int) $fixtureId
+                || !$game->recommended_at?->equalTo($dt->utc())
+                || $game->sport !== $sport || $game->league !== ($league ?: null) || $game->home_team !== $home || $game->away_team !== $away
+                || $game->matchup_text !== trim(($league !== '' ? $league.' ' : '').$matchup);
+            if ($matchChanged) {
+                if (!$fixture->starts_at) throw ValidationException::withMessages(['fixture_id' => '此賽程尚未提供開賽時間，無法確認晚於推薦時間；請先補齊賽程或改用手動填寫。']);
+                if (CarbonImmutable::parse($fixture->starts_at, 'UTC')->lte($dt->utc())) {
+                    throw ValidationException::withMessages(['fixture_id' => '所選賽程的開賽時間必須晚於推薦時間，請重新選擇賽程或推薦時段。']);
+                }
+            }
         } else {
             $league=trim((string)($v['manual_league']??''));
             $matchup=trim((string)($v['manual_matchup']??''));
@@ -488,7 +511,7 @@ class GameController extends Controller
             throw ValidationException::withMessages(['manual_matchup'=>'對戰組合內容過長。']);
         }
         $play = $this->playFields($v);
-        $start=null;
+        $start=$mode === 'fixture' && $fixture->starts_at ? CarbonImmutable::parse($fixture->starts_at, 'UTC') : null;
         if(!empty($v['starts_local'])) {
             $start=CarbonImmutable::createFromFormat('!Y-m-d\TH:i',$v['starts_local'],'Asia/Taipei');
             if(!$start || $start->format('Y-m-d\TH:i')!==$v['starts_local']) {
