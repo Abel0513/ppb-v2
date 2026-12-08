@@ -1,10 +1,9 @@
 [
-  {"operation": "search", "query": "ScheduleRepair", "limit": 50},
-  {"operation": "source", "path": "Application/Admin/Controller/AdminScheduleController.class.php", "offset": 1270, "limit": 90},
-  {"operation": "source", "path": "Application/Admin/Controller/AdminScheduleController.class.php", "offset": 1500, "limit": 180},
-  {"operation": "source", "path": "Application/Line/Controller/LiffController.class.php", "offset": 310, "limit": 40},
-  {"operation": "source", "path": "Application/Line/Controller/LiffController.class.php", "offset": 620, "limit": 60},
-  {"operation": "source", "path": "Application/WordPress/Controller/WordPressApiController.class.php", "offset": 1255, "limit": 110},
-  {"operation": "ui_source", "path": "Application/Admin/View/AdminSchedule/shift_add_modal.tpl"},
-  {"operation": "ui_source", "path": "Application/Admin/View/AdminSchedule/shift.tpl"}
+  {"operation": "inventory", "offset": 0, "limit": 50},
+  {"operation": "search", "query": "fixture_snapshot", "limit": 50},
+  {"operation": "search", "query": "opt.value", "limit": 50},
+  {"operation": "search", "query": "scheduleData", "limit": 30},
+  {"operation": "source", "path": "Application/Admin/Controller/AdminScheduleController.class.php", "offset": 0, "limit": 16},
+  {"operation": "schema", "table": "sport_schedule"},
+  {"operation": "schema", "table": "schedule"}
 ]
