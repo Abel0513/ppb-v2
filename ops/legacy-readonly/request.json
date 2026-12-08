@@ -1,9 +1,8 @@
 [
-  {"operation": "inventory", "offset": 0, "limit": 50},
-  {"operation": "search", "query": "fixture_snapshot", "limit": 50},
-  {"operation": "search", "query": "opt.value", "limit": 50},
-  {"operation": "search", "query": "scheduleData", "limit": 30},
-  {"operation": "source", "path": "Application/Admin/Controller/AdminScheduleController.class.php", "offset": 0, "limit": 16},
-  {"operation": "schema", "table": "sport_schedule"},
-  {"operation": "schema", "table": "schedule"}
+  {"operation": "ui_inventory", "offset": 0, "limit": 50},
+  {"operation": "search", "query": "fixture_id", "limit": 50},
+  {"operation": "search", "query": "binding", "limit": 50},
+  {"operation": "search", "query": "class PPBLegacy", "limit": 20},
+  {"operation": "inventory", "offset": 50, "limit": 50},
+  {"operation": "source", "path": "Application/Admin/Controller/AdminScheduleController.class.php", "offset": 1600, "limit": 20}
 ]
