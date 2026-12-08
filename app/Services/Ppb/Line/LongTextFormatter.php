@@ -4,6 +4,24 @@ namespace App\Services\Ppb\Line;
 /** Legacy publishPost/longTextAnalysis presentation, escaping all manuscript/profile values. */
 final class LongTextFormatter
 {
+    /** Recognize the confirmed V2/legacy title marker on the first line only.
+     * The unavailable old helper is not evidence for guessing other title grammars. */
+    public function originalTitle(string $text): ?string
+    {
+        $first = trim(explode("\n", str_replace("\r", '', $text), 2)[0]);
+        return str_contains($first, '運彩分析解盤》') ? $first : null;
+    }
+
+    public function protectTitle(string $original, string $adjusted): string
+    {
+        $title = $this->originalTitle($original);
+        if ($title === null) return $adjusted;
+        $lines = explode("\n", str_replace("\r", '', $adjusted));
+        if ($this->originalTitle($adjusted) !== null) array_shift($lines);
+        array_unshift($lines, $title);
+        return implode("\n", $lines);
+    }
+
     public function format(string $text, string $name, string $gameInfo, string $gameTime): array
     {
         $text = str_replace("\r", '', $text);
