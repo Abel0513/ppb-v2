@@ -129,4 +129,48 @@ class LineOperationsTest extends TestCase
         app(ScheduleManager::class)->update(PpbGame::find(1),['month_key'=>'2026-12','game_type'=>1],[]);
         self::assertSame(0,DB::table('ppb_assignments')->count());self::assertSame(0,DB::table('ppb_line_manuscript_states')->count());
     }
+    public function test_reconcile_known_id_uses_id_even_after_slug_change(): void
+    {
+        $this->businessDatabase();$this->attempt();$this->production();$this->staff();
+        DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->update(['wp_post_id'=>123]);
+        Http::swap((new Factory)->preventStrayRequests()->fake(['https://csdatw.com/wp-json/wp/v2/posts/123*'=>Http::response(['id'=>123,'author'=>17,'slug'=>'renamed-by-editor','status'=>'publish'])]));
+        $this->postJson(self::BASE.'1/line-reconcile',['revision_token'=>$this->revision()])->assertRedirect();
+        self::assertSame(123,DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_post_id'));
+        self::assertSame('published',DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_status'));
+        Http::assertSentCount(1);Http::assertSent(fn($r)=>$r->method()==='GET'&&str_contains($r->url(),'/posts/123')&&!isset($r['slug']));
+    }
+    public static function missingKnownPost(): array {return [[200,[]],[404,['code'=>'rest_post_invalid_id']],[200,['id'=>124,'author'=>17,'status'=>'publish']],[200,['id'=>123,'author'=>18,'status'=>'publish']]];}
+    #[\PHPUnit\Framework\Attributes\DataProvider('missingKnownPost')]
+    public function test_reconcile_never_clears_existing_id_on_missing_or_unverified_response(int $status,array $response): void
+    {
+        $this->businessDatabase();$this->attempt();$this->production();$this->staff();
+        DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->update(['wp_post_id'=>123]);
+        $before=DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->first();
+        Http::swap((new Factory)->preventStrayRequests()->fake(['*'=>Http::response($response,$status)]));
+        $this->postJson(self::BASE.'1/line-reconcile',['revision_token'=>$this->revision()])->assertUnprocessable();
+        self::assertEquals($before,DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->first());
+        self::assertSame('uploading',DB::table('ppb_publications')->value('status'));Http::assertSentCount(1);
+    }
+    public function test_reconcile_detects_binding_change_during_http_and_never_clears_new_id(): void
+    {
+        $this->businessDatabase();$this->attempt();$this->production();$this->staff();$version=$this->revision();
+        Http::swap((new Factory)->preventStrayRequests()->fake(function(){DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->update(['wp_post_id'=>123]);return Http::response([]);}));
+        $this->postJson(self::BASE.'1/line-reconcile',['revision_token'=>$version])->assertConflict();
+        self::assertSame(123,DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_post_id'));
+        self::assertSame('uploading',DB::table('ppb_publications')->value('status'));
+    }
+    public function test_late_admin_offer_only_changes_availability_not_assignment_or_attendance(): void
+    {
+        // The supplied old LIFF API permits uploads until recommendation+1h; no old
+        // management-controller cutoff was supplied. Preserve the authorized admin rule.
+        $this->businessDatabase();DB::table('ppb_submissions')->delete();$this->staff();
+        DB::table('ppb_games')->where('id',1)->update(['recommended_at'=>now('UTC')->subMinutes(30)]);
+        $a=PpbAssignment::find(3)->getAttributes();
+        $this->postJson(self::BASE.'3/line-offer',['open'=>1,'revision_token'=>$this->revision(3)])->assertRedirect();
+        self::assertSame($a,PpbAssignment::find(3)->getAttributes());self::assertSame(0,DB::table('ppb_evaluation_attendance')->count());self::assertSame(0,DB::table('ppb_substitutions')->count());
+        // Once there is a submission, a late toggle is rejected just as before recommendation.
+        DB::table('ppb_submissions')->insert(['game_id'=>1,'assignment_id'=>3,'submitted_analyst_id'=>7,'kind'=>'pick','status'=>'submitted']);
+        $this->postJson(self::BASE.'3/line-offer',['open'=>0,'revision_token'=>$this->revision(3)])->assertUnprocessable();
+        self::assertSame(0,DB::table('ppb_evaluation_attendance')->count());
+    }
 }

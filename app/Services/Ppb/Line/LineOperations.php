@@ -65,14 +65,23 @@ class LineOperations
         abort_unless($author > 0, 422, 'LINE_RECONCILE_AUTHOR');
         LineAudit::event($hint->game_id, 'line.reconcile_requested', ['assignment_id' => $hint->id], $actor);
         try {
-            $res = Http::withBasicAuth(config('ppb_line.wp_user'), config('ppb_line.wp_app_password'))->withoutRedirecting()->timeout(15)
-                ->get('https://csdatw.com/wp-json/wp/v2/posts', ['slug' => 'v2-line-'.$hint->id, 'status' => 'any', 'context' => 'edit', 'per_page' => 2]);
-            $posts = $res->json();
-            if (!$res->successful() || !is_array($posts) || !array_is_list($posts) || count($posts) > 1) throw new \RuntimeException();
-            $post = $posts[0] ?? null;
+            $knownId = $before->wp_post_id !== null ? (int) $before->wp_post_id : null;
+            if ($knownId !== null && ($knownId <= 0 || $before->wp_site !== 'https://csdatw.com')) throw new \RuntimeException();
+            $client = Http::withBasicAuth(config('ppb_line.wp_user'), config('ppb_line.wp_app_password'))->withoutRedirecting()->timeout(15);
+            if ($knownId !== null) {
+                // A verified binding survives slug changes, empty searches and 404 responses.
+                $res = $client->get('https://csdatw.com/wp-json/wp/v2/posts/'.$knownId, ['context' => 'edit']);
+                $post = $res->json();
+                if (!$res->successful() || !is_array($post) || ($post['id'] ?? null) !== $knownId) throw new \RuntimeException();
+            } else {
+                $res = $client->get('https://csdatw.com/wp-json/wp/v2/posts', ['slug' => 'v2-line-'.$hint->id, 'status' => 'any', 'context' => 'edit', 'per_page' => 2]);
+                $posts = $res->json();
+                if (!$res->successful() || !is_array($posts) || !array_is_list($posts) || count($posts) > 1) throw new \RuntimeException();
+                $post = $posts[0] ?? null;
+                if ($post && ($post['slug'] ?? null) !== 'v2-line-'.$hint->id) throw new \RuntimeException();
+            }
             if ($post && (!is_int($post['id'] ?? null) || $post['id'] <= 0 || ($post['author'] ?? null) !== $author
-                || ($post['slug'] ?? null) !== 'v2-line-'.$hint->id || ($post['status'] ?? null) !== 'publish')) throw new \RuntimeException();
-            if ($post && $before->wp_post_id && (int) $before->wp_post_id !== $post['id']) throw new \RuntimeException();
+                || ($post['status'] ?? null) !== 'publish')) throw new \RuntimeException();
         } catch (\Throwable $e) {
             LineAudit::event($hint->game_id, 'line.reconcile_refused', ['assignment_id' => $hint->id], $actor);
             abort(422, 'LINE_RECONCILE_UNVERIFIED');
@@ -89,7 +98,7 @@ class LineOperations
             if ($state->wp_request_id) DB::table('ppb_publications')->where('game_id', $game->id)->where('wp_site', 'https://csdatw.com')
                 ->where('wp_post_id', 'line-'.$state->wp_request_id)->update(['status' => 'failed', 'updated_at' => now()]);
             DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->update(['wp_status' => $post ? 'published' : 'pending',
-                'wp_site' => 'https://csdatw.com', 'wp_post_id' => $post['id'] ?? null, 'wp_request_id' => null, 'updated_at' => now()]);
+                'wp_site' => 'https://csdatw.com', 'wp_post_id' => $post['id'] ?? $state->wp_post_id, 'wp_request_id' => null, 'updated_at' => now()]);
             LineAudit::event($game->id, $post ? 'line.reconcile_adopted' : 'line.reconcile_reset', ['assignment_id' => $a->id, 'post_id' => $post['id'] ?? null], $actor);
         });
     }

@@ -19,6 +19,7 @@
 @if($pick['short_analysis']!=='')<p class="pick-label">{{ $pick['is_long']?'分析文':'短文' }}</p><p class="pick-value preserve-text">{{ $pick['short_analysis'] }}</p>@endif</div>@empty<p class="empty">目前沒有待上傳場次</p>@endforelse
 @elseif($page==='stats')
 <div class="card"><p>僅計 V2 原生及已匯入的本人資料；不連舊庫，歷史缺口不視為完整舊站戰績。</p>
+<p>查詢範圍：{{ $stats['coverage']['from'] }} 至 {{ $stats['coverage']['until_exclusive'] }}（不含迄日，台北時間）；近十場／連續結果限此範圍，未滿十場不補造資料。</p>
 @foreach(['month'=>'當月戰績','bonus'=>'BONUS','recent10'=>'近十場'] as $key=>$title)<h2>{{ $title }}</h2><p>勝 {{ $stats[$key]['wins'] ?? '—' }} ／ 敗 {{ $stats[$key]['losses'] ?? '—' }} ／ 勝率 {{ $stats[$key]['rate']===null?'—':$stats[$key]['rate'].'%' }}</p>@endforeach
 <p>連續結果：{{ $stats['streak']['outcome']===1?'勝':($stats['streak']['outcome']===2?'敗':'—') }} {{ $stats['streak']['count'] }}</p></div>
 @else

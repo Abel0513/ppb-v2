@@ -167,7 +167,7 @@ class LineManuscriptEffects
             $start->tz('Asia/Taipei')->format('n月j日 H:i'));
         $payload = ['template_id' => 20855, 'post_type' => 'post', 'post_status' => 'publish',
             'post_author' => (int) $job['analyst']->author_id, 'categories' => [117], 'tags' => [145, 151, 119],
-            'post_title' => trim(preg_replace('/\s+/u', ' ', strip_tags($formatted['title']))), 'replacements' => ['{{content}}' => $formatted['content']]];
+            'post_title' => trim(preg_replace('/\s+/u', ' ', preg_replace('/<\/?[A-Za-z][A-Za-z0-9:-]*(?:\s[^<>]*?)?\s*\/?>/u', '', $formatted['title']))), 'replacements' => ['{{content}}' => $formatted['content']]];
         if ($job['state']->wp_post_id) $payload['target_post_id'] = (int) $job['state']->wp_post_id;
         else $payload['slug'] = 'v2-line-'.$job['a']->id; // stable V2 namespace, never collide with old date/index slugs
         return $payload;

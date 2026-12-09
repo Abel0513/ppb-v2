@@ -75,4 +75,13 @@ class LineMatchPublicationParityTest extends TestCase
         self::assertSame('運彩分析解盤》原稿',$formatted['title']);self::assertStringContainsString('第一段校正正文',$formatted['content']);self::assertStringContainsString('第二段校正正文',$formatted['content']);
         self::assertNull($formatter->originalTitle("這是正文\n運彩分析解盤》後段標記"));
     }
+    public static function comparisonTitles(): array
+    {
+        return [['運彩分析解盤》A<B vs C'],['運彩分析解盤》小分<2.5 & 大分>1.5'],['運彩分析解盤》A < B > C'],['運彩分析解盤》尾端比較符號 <']];
+    }
+    #[DataProvider('comparisonTitles')]
+    public function test_publication_title_preserves_literal_less_than_without_truncation(string $title): void
+    {
+        $this->fixtures();self::assertSame($title,$this->payload($title."\n正文")['post_title']);Http::assertNothingSent();
+    }
 }

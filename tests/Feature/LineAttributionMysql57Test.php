@@ -45,6 +45,16 @@ class LineAttributionMysql57Test extends TestCase
             DB::table('ppb_evaluation_attendance')->where('id',1)->update(['attendance_status'=>2]);
             self::assertSame([1],array_column((new \ReflectionMethod($service,'nativeRecent'))->invoke($service,$subject),'id'));
             self::assertSame(0,app(AnalystPortal::class)->stats(7,'2026-12')['month']['losses']);
+            // Thousands of records outside the existing three-month evaluation window
+            // must not consume the 2000-row in-window audit budget or change results.
+            DB::table('ppb_games')->insert(['id'=>99,'recommended_at'=>'2000-01-01 00:00:00']);
+            DB::table('ppb_assignments')->insert(['id'=>99,'game_id'=>99,'kind'=>'pick','original_analyst_id'=>7,'current_analyst_id'=>7]);
+            $old=[];foreach(range(1000,3001) as $id)$old[]=['id'=>$id,'assignment_id'=>99,'game_id'=>99,'submitted_analyst_id'=>7,'kind'=>'pick','status'=>'submitted','submitted_at'=>'2000-01-01 00:00:00'];
+            foreach(array_chunk($old,500) as $chunk)DB::table('ppb_submissions')->insert($chunk);
+            $writes=0;DB::listen(function($q)use(&$writes){if(preg_match('/^(insert|update|delete)/i',$q->sql))$writes++;});
+            $bounded=app(AnalystPortal::class)->stats(7,'2026-12');self::assertSame(0,$bounded['month']['losses']);
+            self::assertSame(['from'=>'2026-10-01','until_exclusive'=>'2027-01-01'],$bounded['coverage']);self::assertSame(0,$writes);
+
         } finally {DB::disconnect('parity_mysql');DB::purge('parity_mysql');$server->destroy();self::assertFalse(is_dir($server->directory));}
     }
 }
