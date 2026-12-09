@@ -1,7 +1,7 @@
 [
-  {"operation": "search", "query": "odt", "offset": 0, "limit": 20},
-  {"operation": "search", "query": "pdf", "offset": 0, "limit": 20},
-  {"operation": "search", "query": "signature", "offset": 0, "limit": 20},
-  {"operation": "search", "query": "X-Line-Signature", "offset": 0, "limit": 10},
-  {"operation": "inventory", "offset": 0, "limit": 50}
+  {"operation": "source", "path": "Application/Line/Model/LineModel.class.php", "offset": 0, "limit": 40},
+  {"operation": "search", "query": "handleOfficeFile", "offset": 0, "limit": 20},
+  {"operation": "search", "query": "sourceType", "offset": 0, "limit": 20},
+  {"operation": "search", "query": "+24 hours", "offset": 0, "limit": 20},
+  {"operation": "search", "query": "msgType", "offset": 0, "limit": 20}
 ]
