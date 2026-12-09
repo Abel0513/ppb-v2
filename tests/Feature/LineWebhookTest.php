@@ -127,15 +127,17 @@ class LineWebhookTest extends TestCase
         $this->send([$this->event()])->assertOk();$items=end($this->messaging->replies)['quickReply']['items'];$this->click($items[2]['action']['data']);self::assertSame('SAVED',$this->code());
         self::assertSame(7,(int)DB::table('ppb_assignments')->where('id',14)->value('current_analyst_id'));self::assertSame(2,(int)DB::table('ppb_evaluation_attendance')->where('game_id',14)->value('attendance_status'));
     }
-    public function test_test_mode_blocks_real_replies_pushes_wordpress_and_gpt_even_if_flags_enabled(): void
+    public function test_test_mode_sends_test_line_messages_but_never_wordpress_or_gpt_even_if_flags_enabled(): void
     {
         $this->setupWebhook();Http::swap((new Factory)->preventStrayRequests()->fake(['*'=>Http::response(['ok'=>true])]));
         config(['ppb_line.messaging_send_enabled'=>true,'ppb_line.wp_publish_enabled'=>true,'ppb_line.gpt_scoring_enabled'=>true,'ppb_line.gpt_adjustment_enabled'=>true,
             'ppb_line.wp_site'=>'https://csdatw.com','ppb_line.wp_user'=>'synthetic','ppb_line.wp_app_password'=>'synthetic','ppb_line.gpt_api_key'=>'synthetic','ppb_line.gpt_model'=>'synthetic','ppb_line.gpt_adjustment_model'=>'synthetic']);
         $this->send([$this->event(['message'=>['text'=>str_repeat('長',200)]])])->assertOk();$option=$this->option();
         $this->app->instance(LineMessaging::class,new LineMessaging);$this->click($option);self::assertSame('SAVED',$this->code());
+        Http::assertSentCount(2);Http::assertSent(fn($r)=>$r->url()==='https://api.line.me/v2/bot/message/reply');Http::assertSent(fn($r)=>$r->url()==='https://api.line.me/v2/bot/message/push');
+        Http::assertNotSent(fn($r)=>!str_starts_with($r->url(),'https://api.line.me/v2/bot/message/'));
         config(['ppb_line.messaging_channel_id'=>'202']);
-        (new LineMessaging)->reply('synthetic',['type'=>'text','text'=>'synthetic']);(new LineMessaging)->push('U'.str_repeat('a',32),'synthetic');Http::assertNothingSent();
+        (new LineMessaging)->reply('synthetic',['type'=>'text','text'=>'synthetic']);(new LineMessaging)->push('U'.str_repeat('a',32),'synthetic');Http::assertSentCount(2);
     }
     public function test_txt_file_is_long_even_when_short_and_url_ids_are_rejected(): void
     {

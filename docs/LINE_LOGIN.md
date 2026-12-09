@@ -136,7 +136,7 @@ uncertain 重送稿會回 pending，但未核對的 uploading 占位收據仍會
 原碼 `gptAdjustment` 的長文校正／標題／連續英文後附翻譯／末尾推薦格式也已接成第三個
 獨立開關 `PPB_LINE_GPT_ADJUSTMENT_ENABLED`（預設關）；只在 production 且 WP 開關開啟時
 用於發布副本，V2 原稿不被改寫。使用獨立 model 設定，失敗按舊碼回原文，輸出字數只接受原文0.6–1.6倍（含端點），結果再經文字限制與內容轉義；WP 標題以移除標籤／合併換行的純文字傳送，保留 A&B，不做第二次 HTML 跳脫。
-此旗標和短文評分互不代替；test 模式三個旗標全開仍無外部請求。
+此旗標和短文評分互不代替；test 模式這三個效果旗標全開仍不呼叫 WP／GPT；LINE 傳訊另受第5步的獨立閘門控制。
 
 覆寫已核准稿維持既有合法 `submitted` 待核稿流程，保留 reviewed_at／reviewed_by／原意見；
 管理端狀態顯示「需重新核准」，另寫 line.reapproval_required 事件，不新增不被現有核稿器接受的狀態碼。
@@ -378,7 +378,7 @@ realm 依 mode／Provider／Login channel／Messaging channel／destination 隔�
 | 選單送出 | 每次重驗目前綁定／allowlist／啟用／暫用名稱、選單本人及期限、原版本與私訊時間窗（交易內再次驗）。同一選項 10 秒忽略；同場長文 120 秒阻擋。 |
 | 寫稿／代班 | 沿用 V2 game→assignment→submission 鎖定、版本及事件流程；接代班改作者並記原人缺席，人工出勤不覆蓋；更新已核准稿仍標需重審。LIFF 的既有查詢／時間窗與戰績範圍不改。 |
 | 發布／通知 | 沿用既有獨立 WP／GPT flags、固定站點、已驗證 ID 更新與 uncertain 核對；已存稿的效果例外不回 500。長文先回覆已保存，完成結果另走 push；未發布明示待發布／核對。 |
-| test 模式 | 即使誤開效果／傳訊 flags，仍不呼叫 WP／GPT、不送 LINE reply／push。檔案只從簽章所屬測試 OA 的固定 LINE content API 讀取；CI 全用 fake。 |
+| test 模式 | 即使誤開效果 flags，仍不呼叫 WP／GPT。第5步允許三個傳訊旗標與 policy ready 皆成立時，只向與正式不同的數字測試 Messaging channel reply／push。檔案只從簽章所屬測試 OA 的固定 LINE content API 讀取；CI 全用 fake。 |
 
 只列新增環境變數名稱，不列值：
 `PPB_LINE_WEBHOOK_ENABLED`、`PPB_LINE_MESSAGING_SEND_ENABLED`（均預設 false）、
@@ -411,8 +411,8 @@ LineBindings::lookup 只辨識綁定存在性（unbound／bound／ambiguous／un
 LINE ID 與顯示名稱只能在後續授權管理流程解密使用；第3步沒有清單；第4步僅在權限頁解密顯示，回應、
 事件收據與日誌均不輸出其明文。加密 ID 已供第4步辨識並測試綁定既有分析師，不能寫正式綁定。
 Profile GET 只用簽章驗證過的來源 ID 與環境 token，無任意網址、無 redirect；限時／限大小，
-不接受來源自報的 displayName。test 模式仍禁止 reply／push／WP／GPT，CI 的 profile GET
-也全部 fake，沒有現場 LINE 查詢。
+不接受來源自報的 displayName。test 模式仍禁止 WP／GPT；reply／push 依第5步測試頻道與三旗標閘門。CI 的 profile GET
+與所有傳訊均 fake，沒有現場 LINE 查詢或發送。
 
 修正回歸包含：綁定後下一則即可選場並存稿；目前仍為暫用名稱時阻擋、改正常名稱即恢復；
 停用／名單排除不產生 pending 且恢復資格即可存稿；首次選單關鍵字不得回選單、第二次
@@ -459,3 +459,26 @@ OA 綁定。處理後清單即不再列出，下一則有效私訊可照已審�
 暫用名稱改名、綁定後下一則實際私訊存稿、過期／跨 realm／冒用／已處理／重複拒絕、
 稽核失敗回滾。LineWebhookMysql57Test 沿用 network=none/tmpfs 的 TEMPORARY fixtures，
 驗真 MySQL 的列表／測試綁定／改名／重複拒絕與交易回滾，沒有新測試 DB 或持久測試表。
+
+
+### 第 5 步準備：測試官方帳號傳訊閘門
+
+只調整 LineMessaging::maySend，不更動私訊解析／選場／保存、待綁定管理、LIFF、
+WordPress／GPT adapter、設定檔預設值或 migration。
+
+reply 與 push 均必須同時有 PPB_LINE_LOGIN_ENABLED、PPB_LINE_WEBHOOK_ENABLED、
+PPB_LINE_MESSAGING_SEND_ENABLED，且既有 LinePolicy::ready 成立；目前預設仍全部關閉。
+mode=test 時，目前與正式 Messaging channel 都必須有數字 pin，且數值不同；以去除前導零
+的字串比較，不能用前導零或不同 PHP 型別冒充另一個頻道。相同正式 channel、未填或非數字
+pin 一律不送。mode=production 則維持既有的 channel 與正式 pin 嚴格相等條件，其他模式不送。
+
+傳訊沿用既有固定 LINE reply／push API 與目前環境的 PPB_LINE_MESSAGING_API_TOKEN；
+測試設定需使用該測試 OA 的 token。沒有新增金鑰、變數或把值寫入程式／日誌。
+測試模式仍不能呼叫 WordPress 或 GPT，即使那些效果旗標被誤開也一樣；只有被允許的 LINE
+回覆／推播可送，長文保存後仍標待發布／核對，不宣稱真的發布到 WP。
+
+本輪只準備程式與 fake 回歸，沒有設定或啟用任何真實 OA／LIFF／webhook，沒有真實傳訊，
+沒有部署、migration、Cron 或 IAM／GitHub variables 操作。正式實測仍待原本審查與閘門。
+回歸含：測試頻道 reply／push 與當前 token、正式 pin／前導零／空值／非法值阻擋、三個旗標
+各自關閉與 policy 未就緒皆阻擋、正式模式原行為與嚴格比較保留，以及私訊實際保存後只發
+LINE 回覆／推播而不碰 WP／GPT。每案使用新 Http fake，避免吞 stray exception 的空轉。

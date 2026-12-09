@@ -9,9 +9,17 @@ class LineMessaging
 {
     private function maySend(): bool
     {
-        return config('ppb_line.enabled') && config('ppb_line.webhook_enabled') && config('ppb_line.messaging_send_enabled')
-            && config('ppb_line.mode') === 'production' && app(LinePolicy::class)->ready()
-            && config('ppb_line.messaging_channel_id') === config('ppb_line.production_messaging_channel_id');
+        if (!config('ppb_line.enabled') || !config('ppb_line.webhook_enabled') || !config('ppb_line.messaging_send_enabled')
+            || !app(LinePolicy::class)->ready()) return false;
+        if (config('ppb_line.mode') === 'production') {
+            // Preserve the existing production pin and strict comparison.
+            return config('ppb_line.messaging_channel_id') === config('ppb_line.production_messaging_channel_id');
+        }
+        if (config('ppb_line.mode') !== 'test') return false;
+        $channel = (string) config('ppb_line.messaging_channel_id');
+        $production = (string) config('ppb_line.production_messaging_channel_id');
+        return preg_match('/^[0-9]+$/D', $channel) === 1 && preg_match('/^[0-9]+$/D', $production) === 1
+            && ltrim($channel, '0') !== ltrim($production, '0');
     }
     public function reply(string $token, array $message): void
     {
