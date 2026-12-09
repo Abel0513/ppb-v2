@@ -147,13 +147,9 @@ class AnalystPortal
 
     public function stats(int $id, string $month): array
     {
-        // Same three-month coverage as the existing evaluation nativeRows query.
-        $period = CarbonImmutable::createFromFormat('!Y-m', $month, 'Asia/Taipei');
-        $from = $period->subMonths(2)->utc(); $until = $period->addMonth()->utc();
         $query = DB::table('ppb_submissions as s')->join('ppb_games as g', 'g.id', '=', 's.game_id')
             ->join('ppb_assignments as a', 'a.id', '=', 's.assignment_id')
             ->whereColumn('a.game_id', 's.game_id')->whereColumn('a.kind', 's.kind')
-            ->where('g.recommended_at', '>=', $from)->where('g.recommended_at', '<', $until)
             ->where('s.submitted_analyst_id', $id)->whereIn('s.status', ['submitted', 'approved', 'changes_requested', 'legacy_imported'])
             ->whereIn('s.kind', ['pick', 'bonus'])
             ->leftJoin('ppb_evaluation_ratings as r', fn ($q) => $q->on('r.source_id', '=', 's.id')->where('r.source_type', 'v2'))
@@ -177,8 +173,7 @@ class AnalystPortal
                 if ($row->kind === 'bonus') $bonus[] = $value; else $regular[] = $value;
             }
         }
-        return (new EvaluationPerformance)->summarize(['regular' => $regular, 'bonus' => $bonus], array_slice($recent, 0, 20))
-            + ['coverage' => ['from' => $period->subMonths(2)->format('Y-m-d'), 'until_exclusive' => $period->addMonth()->format('Y-m-d')]];
+        return (new EvaluationPerformance)->summarize(['regular' => $regular, 'bonus' => $bonus], array_slice($recent, 0, 20));
     }
 
     public function submit(int $id, int $assignmentId, string $kind, string $text, string $recommend, string $revision, string $requestId): void

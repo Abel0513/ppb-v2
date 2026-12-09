@@ -177,17 +177,30 @@ class EvaluationService
     private function nativeRecent(array $subject): array
     {
         if(($subject['native_id']??null)===null)return [];
-        $rows=DB::table('ppb_submissions as p')->join('ppb_games as g','g.id','=','p.game_id')->join('ppb_assignments as a','a.id','=','p.assignment_id')
+        $query=DB::table('ppb_submissions as p')->join('ppb_games as g','g.id','=','p.game_id')->join('ppb_assignments as a','a.id','=','p.assignment_id')
             ->join('ppb_evaluation_ratings as r',fn($q)=>$q->on('r.source_id','=','p.id')->where('r.source_type','v2'))
             ->where('r.subject_type',$subject['type'])->where('r.subject_id',$subject['id'])
             ->whereColumn('a.game_id','p.game_id')->whereColumn('a.kind','p.kind')
             ->where('p.submitted_analyst_id',(int)$subject['native_id'])
             ->whereNull('p.legacy_source_pick_id')->whereIn('p.status',['submitted','approved','changes_requested'])->whereNotNull('p.submitted_at')->whereNotNull('g.recommended_at')->where('p.kind','pick')->whereIn('r.result_state',[1,2])
-            ->orderByDesc('g.recommended_at')->orderByDesc('p.id')->limit(2001)->get(['p.id','p.game_id','p.submitted_analyst_id','a.original_analyst_id','g.recommended_at','r.result_state']);
-        if ($rows->count() > 2000) throw new \RuntimeException('V2_RECENT_COVERAGE_LIMIT');
-        $attribution = app(NativeAttribution::class); $context = $attribution->context($rows, $this->subjects->mappings());
-        $rows = $rows->filter(fn ($r) => !$attribution->resolve($r, $context)['is_substitution'])->take(20);
-        return $rows->map(fn($r)=>['id'=>(int)$r->id,'recommended_time'=>CarbonImmutable::parse($r->recommended_at,'UTC')->tz('Asia/Taipei')->format('Y-m-d H:i:s'),'is_win'=>(int)$r->result_state,'_source_type'=>'v2'])->all();
+            ->orderByDesc('g.recommended_at')->orderByDesc('p.id');
+        $attribution = app(NativeAttribution::class); $mappings = $this->subjects->mappings();
+        $recent = []; $cursor = null; $batchSize = 500;
+        do {
+            $page = clone $query;
+            // Seek by both ordering columns so equal-time rows cannot be skipped or repeated.
+            if ($cursor !== null) $page->where(fn ($q) => $q->where('g.recommended_at', '<', $cursor['time'])
+                ->orWhere(fn ($tie) => $tie->where('g.recommended_at', $cursor['time'])->where('p.id', '<', $cursor['id'])));
+            $rows = $page->limit($batchSize)->get(['p.id','p.game_id','p.submitted_analyst_id','a.original_analyst_id','g.recommended_at','r.result_state']);
+            $context = $attribution->context($rows, $mappings);
+            foreach ($rows as $row) {
+                if ($attribution->resolve($row, $context)['is_substitution']) continue;
+                $recent[] = ['id'=>(int)$row->id,'recommended_time'=>CarbonImmutable::parse($row->recommended_at,'UTC')->tz('Asia/Taipei')->format('Y-m-d H:i:s'),'is_win'=>(int)$row->result_state,'_source_type'=>'v2'];
+                if (count($recent) === 20) return $recent;
+            }
+            if ($rows->isNotEmpty()) $cursor = ['time'=>$rows->last()->recommended_at, 'id'=>(int)$rows->last()->id];
+        } while ($rows->count() === $batchSize);
+        return $recent;
     }
 
     private function nativeRows(CarbonImmutable $date,array $subject): array

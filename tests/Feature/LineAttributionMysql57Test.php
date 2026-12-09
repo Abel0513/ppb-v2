@@ -45,15 +45,24 @@ class LineAttributionMysql57Test extends TestCase
             DB::table('ppb_evaluation_attendance')->where('id',1)->update(['attendance_status'=>2]);
             self::assertSame([1],array_column((new \ReflectionMethod($service,'nativeRecent'))->invoke($service,$subject),'id'));
             self::assertSame(0,app(AnalystPortal::class)->stats(7,'2026-12')['month']['losses']);
-            // Thousands of records outside the existing three-month evaluation window
-            // must not consume the 2000-row in-window audit budget or change results.
-            DB::table('ppb_games')->insert(['id'=>99,'recommended_at'=>'2000-01-01 00:00:00']);
-            DB::table('ppb_assignments')->insert(['id'=>99,'game_id'=>99,'kind'=>'pick','original_analyst_id'=>7,'current_analyst_id'=>7]);
-            $old=[];foreach(range(1000,3001) as $id)$old[]=['id'=>$id,'assignment_id'=>99,'game_id'=>99,'submitted_analyst_id'=>7,'kind'=>'pick','status'=>'submitted','submitted_at'=>'2000-01-01 00:00:00'];
+
+            // More than 2000 settled substitutes must not hide eligible older results.
+            DB::table('ppb_games')->insert([['id'=>99,'recommended_at'=>'2000-01-01 00:00:00'],['id'=>100,'recommended_at'=>'1999-01-01 00:00:00']]);
+            DB::table('ppb_assignments')->insert([['id'=>99,'game_id'=>99,'kind'=>'pick','original_analyst_id'=>8,'current_analyst_id'=>7],['id'=>100,'game_id'=>100,'kind'=>'pick','original_analyst_id'=>7,'current_analyst_id'=>7]]);
+            $old=[];$ratings=[];
+            foreach([...range(1000,3001),...range(4000,4024)] as $id){
+                $game=$id<4000?99:100;
+                $old[]=['id'=>$id,'assignment_id'=>$game,'game_id'=>$game,'submitted_analyst_id'=>7,'kind'=>'pick','status'=>'submitted','submitted_at'=>'1999-01-01 00:00:00'];
+                $ratings[]=['source_id'=>$id,'source_type'=>'v2','subject_type'=>'v2','subject_id'=>7,'result_state'=>1];
+            }
             foreach(array_chunk($old,500) as $chunk)DB::table('ppb_submissions')->insert($chunk);
+            foreach(array_chunk($ratings,500) as $chunk)DB::table('ppb_evaluation_ratings')->insert($chunk);
             $writes=0;DB::listen(function($q)use(&$writes){if(preg_match('/^(insert|update|delete)/i',$q->sql))$writes++;});
-            $bounded=app(AnalystPortal::class)->stats(7,'2026-12');self::assertSame(0,$bounded['month']['losses']);
-            self::assertSame(['from'=>'2026-10-01','until_exclusive'=>'2027-01-01'],$bounded['coverage']);self::assertSame(0,$writes);
+            $read=fn()=>(new \ReflectionMethod($service,'nativeRecent'))->invoke($service,$subject);
+            self::assertSame([1,...range(4024,4006)],array_column($read(),'id'));
+            self::assertSame(0,$writes);
+            DB::table('ppb_submissions')->where('id','>=',4000)->update(['status'=>'draft']);
+            $writes=0;self::assertSame([1],array_column($read(),'id'));self::assertSame(0,$writes);
 
         } finally {DB::disconnect('parity_mysql');DB::purge('parity_mysql');$server->destroy();self::assertFalse(is_dir($server->directory));}
     }
