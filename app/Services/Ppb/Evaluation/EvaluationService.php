@@ -177,22 +177,30 @@ class EvaluationService
     private function nativeRecent(array $subject): array
     {
         if(($subject['native_id']??null)===null)return [];
-        $rows=DB::table('ppb_submissions as p')->join('ppb_games as g','g.id','=','p.game_id')->join('ppb_assignments as a','a.id','=','p.assignment_id')
-            ->leftJoin('ppb_evaluation_attendance as c',function($q){
-                $q->on('c.game_id','=','g.id')->on('c.waived_submission_id','=','p.id')->whereNull('c.attendance_status');
-                $maps=$this->subjects->mappings();
-                if(!$maps){$q->where('c.subject_type','v2')->on('c.subject_id','=','a.original_analyst_id');return;}
-                $type='CASE a.original_analyst_id';$id='CASE a.original_analyst_id';$typeBindings=[];$idBindings=[];
-                foreach($maps as $legacy=>$native){$type.=' WHEN ? THEN ?';$id.=' WHEN ? THEN ?';array_push($typeBindings,$native,'legacy');array_push($idBindings,$native,$legacy);}
-                $q->whereRaw("BINARY c.subject_type = BINARY (".$type." ELSE 'v2' END)",$typeBindings)->whereRaw('c.subject_id = '.$id.' ELSE a.original_analyst_id END',$idBindings);
-            })
+        $query=DB::table('ppb_submissions as p')->join('ppb_games as g','g.id','=','p.game_id')->join('ppb_assignments as a','a.id','=','p.assignment_id')
             ->join('ppb_evaluation_ratings as r',fn($q)=>$q->on('r.source_id','=','p.id')->where('r.source_type','v2'))
             ->where('r.subject_type',$subject['type'])->where('r.subject_id',$subject['id'])
             ->whereColumn('a.game_id','p.game_id')->whereColumn('a.kind','p.kind')
-            ->where('p.submitted_analyst_id',(int)$subject['native_id'])->where(fn($q)=>$q->whereColumn('p.submitted_analyst_id','a.original_analyst_id')->orWhereNotNull('c.id'))
+            ->where('p.submitted_analyst_id',(int)$subject['native_id'])
             ->whereNull('p.legacy_source_pick_id')->whereIn('p.status',['submitted','approved','changes_requested'])->whereNotNull('p.submitted_at')->whereNotNull('g.recommended_at')->where('p.kind','pick')->whereIn('r.result_state',[1,2])
-            ->orderByDesc('g.recommended_at')->orderByDesc('p.id')->limit(20)->get(['p.id','g.recommended_at','r.result_state']);
-        return $rows->map(fn($r)=>['id'=>(int)$r->id,'recommended_time'=>CarbonImmutable::parse($r->recommended_at,'UTC')->tz('Asia/Taipei')->format('Y-m-d H:i:s'),'is_win'=>(int)$r->result_state,'_source_type'=>'v2'])->all();
+            ->orderByDesc('g.recommended_at')->orderByDesc('p.id');
+        $attribution = app(NativeAttribution::class); $mappings = $this->subjects->mappings();
+        $recent = []; $cursor = null; $batchSize = 500;
+        do {
+            $page = clone $query;
+            // Seek by both ordering columns so equal-time rows cannot be skipped or repeated.
+            if ($cursor !== null) $page->where(fn ($q) => $q->where('g.recommended_at', '<', $cursor['time'])
+                ->orWhere(fn ($tie) => $tie->where('g.recommended_at', $cursor['time'])->where('p.id', '<', $cursor['id'])));
+            $rows = $page->limit($batchSize)->get(['p.id','p.game_id','p.submitted_analyst_id','a.original_analyst_id','g.recommended_at','r.result_state']);
+            $context = $attribution->context($rows, $mappings);
+            foreach ($rows as $row) {
+                if ($attribution->resolve($row, $context)['is_substitution']) continue;
+                $recent[] = ['id'=>(int)$row->id,'recommended_time'=>CarbonImmutable::parse($row->recommended_at,'UTC')->tz('Asia/Taipei')->format('Y-m-d H:i:s'),'is_win'=>(int)$row->result_state,'_source_type'=>'v2'];
+                if (count($recent) === 20) return $recent;
+            }
+            if ($rows->isNotEmpty()) $cursor = ['time'=>$rows->last()->recommended_at, 'id'=>(int)$rows->last()->id];
+        } while ($rows->count() === $batchSize);
+        return $recent;
     }
 
     private function nativeRows(CarbonImmutable $date,array $subject): array
@@ -210,20 +218,15 @@ class EvaluationService
             // text into the evaluation report, source receipt or audit payload.
             ->selectRaw('SHA2(JSON_ARRAY(p.status,p.submitted_at,p.recommend_pick,p.analysis_text,p.content_body),256) as manuscript_sha256')->get();
         if($records->count()>2000)throw new \RuntimeException('V2_EVALUATION_COVERAGE_LIMIT');
-        $maps=$this->subjects->mappings();$reverse=array_flip($maps);$identity=fn($id)=>isset($reverse[$id])?'legacy:'.$reverse[$id]:'v2:'.$id;
+        $attribution = app(NativeAttribution::class); $context = $attribution->context($records, $this->subjects->mappings());
         $subjectKey=$subject['type'].':'.$subject['id'];
         $rows=[];$schedules=[];
         foreach($records as $r){
-            $author=$identity((int)$r->submitted_analyst_id);$original=$identity((int)$r->original_analyst_id);$sub=$original!==$author;
+            $attributed=$attribution->resolve($r,$context);$author=$attributed['author_key'];$original=$attributed['original_key'];$sub=$attributed['is_substitution'];
             $p=array_fill_keys(LegacyScheduleCalculator::RATING_FIELDS,0);
             $p+=['_manuscript_sha256'=>$author===$subjectKey?$r->manuscript_sha256:null,'_source_type'=>'v2','_source_id'=>(int)$r->id,'_author_key'=>$author,'_absence_key'=>$sub?$original:null,'_is_substitution'=>$sub,'_schedule_key'=>'v2:'.$r->game_id,
                 'recommended_time'=>CarbonImmutable::parse($r->recommended_at,'UTC')->tz('Asia/Taipei')->format('Y-m-d H:i:s'),'is_win'=>0,'is_bonus'=>$r->kind==='bonus'?1:0,'is_long'=>$r->kind==='long'?1:0];
             $rows[]=$p;$schedules[$p['_schedule_key']]=['id'=>(int)$r->game_id,'market_type'=>(int)$r->market_type,'_display_code'=>((int)$r->game_type===1?'G':'E').($r->game_number??'?')];
-        }
-        if($rows){
-            $waivers=DB::table('ppb_evaluation_attendance')->whereIn('game_id',array_map(fn($r)=>(int)substr($r['_schedule_key'],3),$rows))->whereNull('attendance_status')->get(['game_id','subject_type','subject_id','waived_submission_id']);
-            $waived=[];foreach($waivers as $w)$waived[(int)$w->waived_submission_id][$w->subject_type.':'.$w->subject_id]=true;
-            foreach($rows as &$row)if(isset($waived[$row['_source_id']][$row['_absence_key']??''])){$row['_absence_key']=null;$row['_is_substitution']=false;}unset($row);
         }
         return [$rows,$schedules];
     }

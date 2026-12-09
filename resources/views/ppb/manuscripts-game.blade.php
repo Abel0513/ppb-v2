@@ -48,7 +48,7 @@
 @endphp
 <div class="card" style="margin-bottom:18px">
 <h2 class="card-title">{{ $labels[$assignment->kind]??$assignment->kind }}{{ $assignment->kind==='pick'?' '.$assignment->slot_no:'' }}｜{{ $assignment->currentAnalyst?->display_name ?: ($assignment->currentAnalyst?->name ?: '未指定分析師') }}</h2>
-<p class="small-note">狀態：{{ $conflict?'同一指派多筆歷史紀錄（禁止自動覆蓋）':($states[$record->status??'']??($record?'需人工確認':'尚未投稿')) }}@if($record?->submitted_at) · 送稿 {{ $record->submitted_at }}@endif</p>
+<p class="small-note">狀態：{{ $conflict?'同一指派多筆歷史紀錄（禁止自動覆蓋）':view('ppb.partials.manuscript-state-label', ['record'=>$record])->render() }}@if($record?->submitted_at) · 送稿 {{ $record->submitted_at }}@endif</p>
 @if($conflict)
 <p class="small-note">此指派目前有 {{ $recordSet->count() }} 筆投稿紀錄，須由管理員另外對帳，不可在此新建或改寫。</p>
 @elseif($writable)

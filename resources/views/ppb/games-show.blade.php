@@ -26,6 +26,20 @@
 <td>{{ $a->originalAnalyst?->display_name ?: $a->originalAnalyst?->name }}</td>
 <td>{{ $a->currentAnalyst?->display_name ?: $a->currentAnalyst?->name }}</td>
 <td>{{ $a->status }}</td><td>{{ $a->substitutions->count() }} 次</td></tr>
+@if(config('ppb_line.enabled') && auth('ppb')->user()->hasPpbPermission('schedules.manage') && \Illuminate\Support\Facades\Schema::hasTable('ppb_line_manuscript_states'))
+@php $lineState=\Illuminate\Support\Facades\DB::table('ppb_line_manuscript_states')->where('assignment_id',$a->id)->first(); $lineVersion=app(\App\Services\Ppb\Line\LineOperations::class)->version($a); @endphp
+<tr><td colspan="5">
+@if($a->status==='active' && $game->status==='scheduled' && !$wpLocked && !$game->hasUnresolvedWp() && $a->original_analyst_id===$a->current_analyst_id && $a->substitutions->isEmpty() && !$game->submissions->contains('assignment_id',$a->id) && (!$lineState || ($lineState->wp_status==='pending' && $lineState->content_sha256===null)))
+<form method="post" action="{{ route('ppb.assignments.line-offer',$a) }}">@csrf
+<input type="hidden" name="revision_token" value="{{ $lineVersion }}"><input type="hidden" name="open" value="{{ $lineState?->open_substitute?0:1 }}">
+<button class="action" type="submit">{{ $lineState?->open_substitute?'取消開放':'開放代班' }}</button></form>
+@endif
+@if($a->kind==='long' && $lineState && in_array($lineState->wp_status,['uncertain','processing','pending'],true))
+<p>{{ ['uncertain'=>'發布待核對','processing'=>'發布處理中','pending'=>'待發布'][$lineState->wp_status] }}</p>
+@if($lineState->wp_status!=='processing')<form method="post" action="{{ route('ppb.assignments.line-reconcile',$a) }}">@csrf
+<input type="hidden" name="revision_token" value="{{ $lineVersion }}"><button class="action" type="submit">核對並重設</button></form>@endif
+@endif
+</td></tr>@endif
 @if($a->substitutions->isNotEmpty())<tr><td colspan="5"><div class="small-note">@foreach($a->substitutions as $s)<div>{{ $s->changed_at?->timezone('Asia/Taipei')->format('Y-m-d H:i') }} · {{ $s->fromAnalyst?->name }} → {{ $s->toAnalyst?->name }} · {{ $s->reason }}</div>@endforeach</div></td></tr>@endif
 @empty<tr><td colspan="5" class="empty">尚未安排人員，可在「編輯賽事」補齊。</td></tr>@endforelse
 </tbody></table></div>

@@ -1,0 +1,256 @@
+<?php
+namespace Tests\Feature;
+use App\Services\Ppb\Line\{LineMessaging,LinePolicy,AnalystPortal};
+use Illuminate\Support\Facades\{DB,Http,Cache};
+use Illuminate\Http\Client\Factory;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\LineBusinessFixture;
+use Tests\TestCase;
+
+class LineWebhookTest extends TestCase
+{
+    use LineBusinessFixture;
+    private $messaging; private int $sequence=0;
+    private function setupWebhook(): void
+    {
+        $this->businessDatabase();Cache::flush();
+        config(['ppb_line.webhook_enabled'=>true,'ppb_line.messaging_channel_id'=>'102','ppb_line.production_messaging_channel_id'=>'202',
+            'ppb_line.messaging_channel_secret'=>'synthetic-message-secret','ppb_line.webhook_destination'=>'U'.str_repeat('c',32),
+            'ppb_line.messaging_api_token'=>'synthetic-token','ppb_line.temporary_names'=>[]]);
+        DB::statement('CREATE TABLE ppb_line_pending_contacts (id INTEGER PRIMARY KEY,realm_hash TEXT,user_hash TEXT,line_user_id_encrypted TEXT NOT NULL,line_display_name_encrypted TEXT,status TEXT,created_at DATETIME,updated_at DATETIME,UNIQUE(realm_hash,user_hash))');
+        DB::statement('CREATE TABLE ppb_line_webhook_receipts (id INTEGER PRIMARY KEY,realm_hash TEXT,event_hash TEXT,status TEXT,result_code TEXT,created_at DATETIME,updated_at DATETIME,UNIQUE(realm_hash,event_hash))');
+        $this->messaging=new class extends LineMessaging {
+            public array $replies=[],$pushes=[];
+            public function profile(string $user): ?string {return 'Synthetic LINE contact';}
+            public function reply(string $token,array $message): void {$this->replies[]=$message;}
+            public function push(string $user,string $text): void {$this->pushes[]=$text;}
+        };
+        $this->app->instance(LineMessaging::class,$this->messaging);
+    }
+    private function event(array $fields=[],string $user='a'): array
+    {
+        return array_replace_recursive(['type'=>'message','webhookEventId'=>'synthetic-'.++$this->sequence,'replyToken'=>'synthetic-reply',
+            'source'=>['type'=>'user','userId'=>'U'.str_repeat($user,32)],'message'=>['type'=>'text','text'=>"推薦\n".str_repeat('文',30)]],$fields);
+    }
+    private function send(array $events,?string $signature=null,?string $destination=null)
+    {
+        $body=json_encode(['destination'=>$destination??config('ppb_line.webhook_destination'),'events'=>$events],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+        $signature??=base64_encode(hash_hmac('sha256',$body,config('ppb_line.messaging_channel_secret'),true));
+        return $this->call('POST','https://v2.csdatw.xyz/api/line/webhook',[],[],[],['CONTENT_TYPE'=>'application/json','HTTP_ACCEPT'=>'application/json','HTTP_X_LINE_SIGNATURE'=>$signature],$body);
+    }
+    private function code(): string {return DB::table('ppb_line_webhook_receipts')->orderByDesc('id')->value('result_code');}
+    private function option(): string {return end($this->messaging->replies)['quickReply']['items'][0]['action']['data'];}
+    private function click(string $data): void {$this->send([$this->event(['type'=>'postback','postback'=>['data'=>$data]])])->assertOk();}
+    public function test_signature_destination_feature_and_channel_guards_write_nothing(): void
+    {
+        $this->setupWebhook();$snapshot=$this->businessSnapshot();
+        $e=$this->event();$this->send([$e],'wrong')->assertForbidden()->assertJsonPath('message','LINE_WEBHOOK_SIGNATURE');
+        $this->send([$e],null,'U'.str_repeat('d',32))->assertBadRequest();
+        config(['ppb_line.messaging_channel_id'=>'202']);$this->send([$e])->assertStatus(503);
+        config(['ppb_line.messaging_channel_id'=>'102','ppb_line.webhook_enabled'=>false]);$this->send([$e])->assertNotFound();
+        self::assertSame($snapshot,$this->businessSnapshot());self::assertSame(0,DB::table('ppb_line_pending_contacts')->count());self::assertSame(0,DB::table('ppb_line_webhook_receipts')->count());Http::assertNothingSent();
+    }
+    public function test_group_room_and_unsupported_events_are_ignored(): void
+    {
+        $this->setupWebhook();$before=$this->businessSnapshot();
+        foreach(['group','room'] as $source)$this->send([$this->event(['source'=>['type'=>$source]])])->assertOk();
+        $this->send([$this->event(['type'=>'unfollow'])])->assertOk();
+        self::assertSame(0,DB::table('ppb_line_pending_contacts')->count());self::assertSame(0,DB::table('ppb_line_webhook_receipts')->count());self::assertSame($before,$this->businessSnapshot());
+    }
+    public function test_pending_follow_then_binding_allows_next_upload_without_creating_another_analyst(): void
+    {
+        $this->setupWebhook();$before=$this->businessSnapshot();$formal=DB::table('ppb_analysts')->get()->toJson();
+        $this->send([$this->event(['type'=>'follow'],'d')])->assertOk();
+        $this->send([$this->event([],'d')])->assertOk();self::assertSame('PENDING',$this->code());self::assertSame(1,DB::table('ppb_line_pending_contacts')->count());
+        DB::table('ppb_line_bindings')->where('analyst_id',7)->update(['user_hash'=>app(LinePolicy::class)->userHash('U'.str_repeat('d',32))]);
+        config(['ppb_line.test_analyst_ids'=>[7]]);
+        $this->send([$this->event([],'d')])->assertOk();self::assertSame('MENU_READY',$this->code());
+        self::assertSame('resolved',DB::table('ppb_line_pending_contacts')->value('status'));
+        $this->send([$this->event(['type'=>'postback','postback'=>['data'=>$this->option()]],'d')])->assertOk();self::assertSame('SAVED',$this->code());
+        self::assertSame(7,(int)DB::table('ppb_submissions')->where('assignment_id',3)->value('submitted_analyst_id'));
+        self::assertSame($formal,DB::table('ppb_analysts')->get()->toJson());Http::assertNothingSent();
+    }
+    public function test_menu_precedes_temporary_block_but_schedule_is_after_block_and_rename_unblocks(): void
+    {
+        $this->setupWebhook();config(['ppb_line.temporary_names'=>['Synthetic 7'],'ppb_line.webhook_menu_keyword'=>'synthetic-menu','ppb_line.webhook_schedule_keyword'=>'synthetic-schedule']);
+        foreach(['synthetic-menu'=>'MENU','synthetic-schedule'=>'PENDING'] as $word=>$expected){$this->send([$this->event(['message'=>['text'=>$word]])])->assertOk();self::assertSame($expected,$this->code());}
+        $this->send([$this->event()])->assertOk();self::assertSame('PENDING',$this->code());self::assertSame(0,DB::table('ppb_line_pending_contacts')->count());
+        DB::table('ppb_analysts')->where('id',7)->update(['name'=>'Confirmed analyst']);
+        $this->send([$this->event(['message'=>['text'=>'synthetic-schedule']])])->assertOk();self::assertSame('SCHEDULE',$this->code());
+        $this->send([$this->event()])->assertOk();self::assertSame('MENU_READY',$this->code());
+    }
+    public static function lengths(): array
+    {
+        return [[17,false,'TEXT_TOO_SHORT'],[18,false,'BODY_REQUIRED'],[18,true,'MENU_READY'],[99,false,'BODY_REQUIRED'],[100,false,'MENU_READY'],[119,false,'MENU_READY'],[120,true,'TEXT_GAP'],[199,true,'TEXT_GAP'],[200,true,'MENU_READY']];
+    }
+    #[DataProvider('lengths')]
+    public function test_character_thresholds_are_not_byte_thresholds(int $length,bool $split,string $code): void
+    {
+        $this->setupWebhook();$text=$split?"推\n".str_repeat('文',$length-2):str_repeat('文',$length);
+        $before=$this->businessSnapshot();$this->send([$this->event(['message'=>['text'=>$text]])])->assertOk();self::assertSame($code,$this->code());self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
+    }
+    public function test_short_split_ignores_blank_first_lines_and_preserves_original_in_encrypted_ttl_cache(): void
+    {
+        $this->setupWebhook();$text=" \n　\n推薦大分\n".str_repeat('分析',20);$this->send([$this->event(['message'=>['text'=>$text]])])->assertOk();$this->click($this->option());self::assertSame('SAVED',$this->code());
+        $row=DB::table('ppb_submissions')->where('assignment_id',3)->first();self::assertSame('推薦大分',$row->recommend_pick);self::assertSame(str_repeat('分析',20),$row->analysis_text);self::assertSame(7,(int)$row->submitted_analyst_id);Http::assertNothingSent();
+    }
+    public function test_selection_is_bound_to_sender_revalidated_binding_and_expires_at_six_hundred_seconds(): void
+    {
+        $this->setupWebhook();$this->send([$this->event()])->assertOk();$option=$this->option();$before=$this->businessSnapshot();
+        $this->send([$this->event(['type'=>'postback','postback'=>['data'=>$option]],'b')])->assertOk();self::assertSame('MENU_EXPIRED',$this->code());
+        $this->travel(600)->seconds();$this->click($option);self::assertSame('MENU_EXPIRED',$this->code());self::assertSame($before,$this->businessSnapshot());
+        $this->send([$this->event()])->assertOk();$option=$this->option();DB::table('ppb_line_bindings')->where('analyst_id',7)->delete();$this->click($option);self::assertSame('PENDING',$this->code());self::assertSame($before,$this->businessSnapshot());
+    }
+    public function test_duplicate_event_and_ten_second_option_cooldown_but_later_overwrite_is_allowed(): void
+    {
+        $this->setupWebhook();$this->send([$this->event()])->assertOk();$option=$this->option();$e=$this->event(['type'=>'postback','postback'=>['data'=>$option]]);
+        $this->send([$e])->assertOk();$before=$this->businessSnapshot();$this->send([$e])->assertOk();self::assertSame($before,$this->businessSnapshot());
+        $this->click($option);self::assertSame('DUPLICATE_OPTION',$this->code());$this->travel(10)->seconds();$this->click($option);self::assertSame('SAVED',$this->code());self::assertSame(2,DB::table('ppb_schedule_events')->where('event','line.manuscript_submitted')->count());
+    }
+    public function test_long_cooldown_and_existing_wordpress_id_survive_resubmit_with_separate_push(): void
+    {
+        $this->setupWebhook();$e=$this->event(['message'=>['text'=>str_repeat('長',200)]]);$this->send([$e])->assertOk();$this->click($this->option());self::assertSame('SAVED',$this->code());self::assertCount(1,$this->messaging->pushes);
+        DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->update(['wp_post_id'=>123,'wp_site'=>'https://csdatw.com']);
+        $this->travel(11)->seconds();$this->send([$this->event(['message'=>['text'=>str_repeat('新',200)]])])->assertOk();$option=$this->option();$this->click($option);self::assertSame('LONG_COOLDOWN',$this->code());
+        $this->travel(109)->seconds();$this->click($option);self::assertSame('SAVED',$this->code());self::assertSame(123,DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_post_id'));self::assertCount(2,$this->messaging->pushes);Http::assertNothingSent();
+    }
+    public function test_direct_message_offer_windows_kinds_and_send_time_recheck(): void
+    {
+        $this->setupWebhook();DB::table('ppb_submissions')->delete();DB::table('ppb_assignments')->delete();$now=now('UTC');
+        foreach([[10,7,'pick',-3600,false],[11,7,'pick',-3599,false],[12,7,'bonus',86400,false],[13,7,'pick',86401,false],[14,8,'pick',86401,true],[15,8,'long',10,true],[16,7,'long',86401,false],[17,7,'pick',1,true]] as [$id,$owner,$kind,$seconds,$open]){
+            DB::table('ppb_games')->insert(['id'=>$id,'recommended_at'=>$now->copy()->addSeconds($seconds),'status'=>'scheduled','matchup_text'=>'Game '.$id]);
+            DB::table('ppb_assignments')->insert(['id'=>$id,'game_id'=>$id,'kind'=>$kind,'current_analyst_id'=>$owner,'original_analyst_id'=>$owner,'status'=>'active','slot_no'=>1]);
+            if($open)DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>$id,'open_substitute'=>true]);
+        }
+        $portal=app(AnalystPortal::class);self::assertSame([11,12,14],array_column($portal->messagePicks(7,'short'),'id'));self::assertSame([16],array_column($portal->messagePicks(7,'long'),'id'));
+        $this->send([$this->event()])->assertOk();$option=$this->option();$this->travel(1)->seconds();$this->click($option);self::assertSame('SUBMISSION_REJECTED',$this->code());self::assertSame(0,DB::table('ppb_submissions')->count());
+        $this->send([$this->event()])->assertOk();$items=end($this->messaging->replies)['quickReply']['items'];$this->click($items[2]['action']['data']);self::assertSame('SAVED',$this->code());
+        self::assertSame(7,(int)DB::table('ppb_assignments')->where('id',14)->value('current_analyst_id'));self::assertSame(2,(int)DB::table('ppb_evaluation_attendance')->where('game_id',14)->value('attendance_status'));
+    }
+    public function test_test_mode_sends_test_line_messages_but_never_wordpress_or_gpt_even_if_flags_enabled(): void
+    {
+        $this->setupWebhook();Http::swap((new Factory)->preventStrayRequests()->fake(['*'=>Http::response(['ok'=>true])]));
+        config(['ppb_line.messaging_send_enabled'=>true,'ppb_line.wp_publish_enabled'=>true,'ppb_line.gpt_scoring_enabled'=>true,'ppb_line.gpt_adjustment_enabled'=>true,
+            'ppb_line.wp_site'=>'https://csdatw.com','ppb_line.wp_user'=>'synthetic','ppb_line.wp_app_password'=>'synthetic','ppb_line.gpt_api_key'=>'synthetic','ppb_line.gpt_model'=>'synthetic','ppb_line.gpt_adjustment_model'=>'synthetic']);
+        $this->send([$this->event(['message'=>['text'=>str_repeat('長',200)]])])->assertOk();$option=$this->option();
+        $this->app->instance(LineMessaging::class,new LineMessaging);$this->click($option);self::assertSame('SAVED',$this->code());
+        Http::assertSentCount(2);Http::assertSent(fn($r)=>$r->url()==='https://api.line.me/v2/bot/message/reply');Http::assertSent(fn($r)=>$r->url()==='https://api.line.me/v2/bot/message/push');
+        Http::assertNotSent(fn($r)=>!str_starts_with($r->url(),'https://api.line.me/v2/bot/message/'));
+        config(['ppb_line.messaging_channel_id'=>'202']);
+        (new LineMessaging)->reply('synthetic',['type'=>'text','text'=>'synthetic']);(new LineMessaging)->push('U'.str_repeat('a',32),'synthetic');Http::assertSentCount(2);
+    }
+    public function test_txt_file_is_long_even_when_short_and_url_ids_are_rejected(): void
+    {
+        $this->setupWebhook();Http::swap((new Factory)->preventStrayRequests()->fake(['https://api-data.line.me/v2/bot/message/123/content'=>Http::response('短檔案')]));
+        $this->send([$this->event(['message'=>['type'=>'file','id'=>'123','fileName'=>'稿.txt','fileSize'=>9]])])->assertOk();self::assertSame('MENU_READY',$this->code());$this->click($this->option());self::assertSame('SAVED',$this->code());self::assertSame('短檔案',DB::table('ppb_submissions')->where('assignment_id',1)->value('analysis_text'));Http::assertSentCount(1);
+        $this->send([$this->event(['message'=>['type'=>'file','id'=>'https://internal/private','fileName'=>'稿.txt','fileSize'=>9]])])->assertOk();self::assertSame('FILE_REJECTED',$this->code());Http::assertSentCount(1);
+    }
+    public static function deniedIdentities(): array {return [['missing'],['inactive'],['allowlist'],['dangling'],['ambiguous']];}
+    #[DataProvider('deniedIdentities')]
+    public function test_every_postback_revalidates_identity_without_business_writes(string $reason): void
+    {
+        $this->setupWebhook();$this->send([$this->event()])->assertOk();$option=$this->option();$before=$this->businessSnapshot();
+        if($reason==='missing')DB::table('ppb_line_bindings')->where('analyst_id',7)->delete();
+        if($reason==='inactive')DB::table('ppb_analysts')->where('id',7)->update(['status'=>'inactive']);
+        if($reason==='allowlist')config(['ppb_line.test_analyst_ids'=>[8]]);
+        if($reason==='dangling')DB::table('ppb_analysts')->where('id',7)->delete();
+        if($reason==='ambiguous')DB::table('ppb_line_bindings')->insert(['provider_id'=>'100','channel_id'=>'101','user_hash'=>$this->lineHash(7),'analyst_id'=>8]);
+        $this->click($option);self::assertSame($reason==='missing'?'PENDING':'DENIED',$this->code());self::assertSame($reason==='missing'?1:0,DB::table('ppb_line_pending_contacts')->count());self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
+    }
+    public function test_menu_pagination_and_forged_options_do_not_submit_or_extend_ttl(): void
+    {
+        $this->setupWebhook();DB::table('ppb_submissions')->delete();DB::table('ppb_assignments')->delete();
+        foreach(range(10,24) as $id)DB::table('ppb_assignments')->insert(['id'=>$id,'game_id'=>1,'current_analyst_id'=>7,'original_analyst_id'=>7,'kind'=>'pick','slot_no'=>$id,'status'=>'active']);
+        $text="推\n".str_repeat('文',40);$this->send([$this->event(['message'=>['text'=>$text]])])->assertOk();
+        $items=end($this->messaging->replies)['quickReply']['items'];self::assertCount(11,$items);
+        $this->travel(599)->seconds();$this->click(end($items)['action']['data']);self::assertSame('MENU_PAGE',$this->code());
+        $items=end($this->messaging->replies)['quickReply']['items'];self::assertCount(6,$items);$option=$items[0]['action']['data'];
+        $this->travel(1)->seconds();$this->click($option);self::assertSame('MENU_EXPIRED',$this->code());self::assertSame(0,DB::table('ppb_submissions')->count());
+    }
+    public function test_cache_encrypts_original_and_unknown_option_is_rejected(): void
+    {
+        $this->setupWebhook();$text="推\n".str_repeat('文',30);$this->send([$this->event(['message'=>['text'=>$text]])])->assertOk();
+        $key='ppb-line-dm:'.app(\App\Services\Ppb\Line\LineWebhook::class)->realm().':'.app(LinePolicy::class)->context().':'.$this->lineHash(7);$cipher=Cache::get($key);
+        self::assertStringNotContainsString($text,$cipher);$state=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($cipher),true);
+        self::assertSame($text,$state['original']);self::assertSame(now()->timestamp+600,$state['expires']);
+        $before=$this->businessSnapshot();$this->click('dm:'.$state['menu'].':s:'.str_repeat('z',32));self::assertSame('INVALID_OPTION',$this->code());self::assertSame($before,$this->businessSnapshot());
+    }
+    public static function archives(): array {return [['docx'],['odt']];}
+    #[DataProvider('archives')]
+    public function test_downloaded_office_files_use_real_safe_reader_and_long_menu(string $ext): void
+    {
+        $this->setupWebhook();$path=tempnam(sys_get_temp_dir(),'ppb-dm-test-');
+        try{
+            $zip=new \ZipArchive;$zip->open($path,\ZipArchive::OVERWRITE);
+            if($ext==='docx'){$zip->addFromString('[Content_Types].xml','<Types/>');$zip->addFromString('word/document.xml','<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>解析長文</w:t></w:r></w:p></w:body></w:document>');}
+            else{$zip->addFromString('mimetype','application/vnd.oasis.opendocument.text');$zip->addFromString('content.xml','<o:document xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><t:p>解析長文</t:p></o:document>');}
+            $zip->close();$body=file_get_contents($path);
+        }finally{unlink($path);}
+        Http::swap((new Factory)->preventStrayRequests()->fake(['https://api-data.line.me/v2/bot/message/123/content'=>Http::response($body)]));
+        $this->send([$this->event(['message'=>['type'=>'file','id'=>'123','fileName'=>'draft.'.$ext,'fileSize'=>strlen($body)]])])->assertOk();self::assertSame('MENU_READY',$this->code());
+        $this->click($this->option());self::assertSame('SAVED',$this->code());self::assertSame('解析長文',DB::table('ppb_submissions')->where('assignment_id',1)->value('analysis_text'));Http::assertSentCount(1);
+    }
+    public function test_file_extension_size_and_missing_identity_block_downloads(): void
+    {
+        $this->setupWebhook();$before=$this->businessSnapshot();
+        foreach([['draft.php',2],['draft.txt',5242881],['draft.txt',-1]] as [$name,$size]){
+            $this->send([$this->event(['message'=>['type'=>'file','id'=>'123','fileName'=>$name,'fileSize'=>$size]])])->assertOk();self::assertSame('FILE_REJECTED',$this->code());
+        }
+        $this->send([$this->event(['message'=>['type'=>'file','id'=>'123','fileName'=>'draft.txt','fileSize'=>2]],'d')])->assertOk();self::assertSame('PENDING',$this->code());self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
+    }
+    public function test_first_unbound_menu_stops_then_known_pending_menu_works_but_schedule_stays_blocked(): void
+    {
+        $this->setupWebhook();config(['ppb_line.webhook_menu_keyword'=>'synthetic-menu','ppb_line.webhook_schedule_keyword'=>'synthetic-schedule']);
+        $before=$this->businessSnapshot();
+        $this->send([$this->event(['message'=>['text'=>'synthetic-menu']],'d')])->assertOk();self::assertSame('PENDING',$this->code());self::assertArrayNotHasKey('quickReply',end($this->messaging->replies));
+        $this->send([$this->event(['message'=>['text'=>'synthetic-menu']],'d')])->assertOk();self::assertSame('MENU',$this->code());
+        $this->send([$this->event(['message'=>['text'=>'synthetic-schedule']],'d')])->assertOk();self::assertSame('PENDING',$this->code());
+        self::assertSame(1,DB::table('ppb_line_pending_contacts')->count());self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
+    }
+    public function test_pending_identifier_and_display_name_are_recoverable_but_not_plaintext(): void
+    {
+        $this->setupWebhook();$this->send([$this->event([],'d')])->assertOk();
+        $row=DB::table('ppb_line_pending_contacts')->first();
+        self::assertSame('U'.str_repeat('d',32),\Illuminate\Support\Facades\Crypt::decryptString($row->line_user_id_encrypted));
+        self::assertSame('Synthetic LINE contact',\Illuminate\Support\Facades\Crypt::decryptString($row->line_display_name_encrypted));
+        $json=json_encode($row);self::assertStringNotContainsString('U'.str_repeat('d',32),$json);self::assertStringNotContainsString('Synthetic LINE contact',$json);
+    }
+    public function test_existing_temporary_binding_and_pending_unblock_as_soon_as_name_is_confirmed(): void
+    {
+        $this->setupWebhook();$this->send([$this->event([],'d')])->assertOk();
+        DB::table('ppb_line_bindings')->where('analyst_id',7)->update(['user_hash'=>app(LinePolicy::class)->userHash('U'.str_repeat('d',32))]);
+        config(['ppb_line.temporary_names'=>['Synthetic 7']]);
+        $this->send([$this->event([],'d')])->assertOk();self::assertSame('PENDING',$this->code());self::assertSame('pending',DB::table('ppb_line_pending_contacts')->value('status'));
+        DB::table('ppb_analysts')->where('id',7)->update(['name'=>'Confirmed']);
+        $this->send([$this->event([],'d')])->assertOk();self::assertSame('MENU_READY',$this->code());self::assertSame('resolved',DB::table('ppb_line_pending_contacts')->value('status'));
+        $this->send([$this->event(['type'=>'postback','postback'=>['data'=>$this->option()]],'d')])->assertOk();self::assertSame('SAVED',$this->code());
+    }
+    public static function restrictedBindings(): array {return [['inactive'],['allowlist']];}
+    #[DataProvider('restrictedBindings')]
+    public function test_restricted_binding_does_not_create_pending_and_recovers_when_admitted(string $reason): void
+    {
+        $this->setupWebhook();$formal=DB::table('ppb_analysts')->get()->toJson();
+        DB::table('ppb_line_pending_contacts')->insert(['realm_hash'=>app(\App\Services\Ppb\Line\LineWebhook::class)->realm(),'user_hash'=>$this->lineHash(7),'status'=>'pending','line_user_id_encrypted'=>\Illuminate\Support\Facades\Crypt::encryptString('U'.str_repeat('a',32))]);
+        if($reason==='inactive')DB::table('ppb_analysts')->where('id',7)->update(['status'=>'inactive']);else config(['ppb_line.test_analyst_ids'=>[8]]);
+        $before=$this->businessSnapshot();$this->send([$this->event()])->assertOk();self::assertSame('DENIED',$this->code());self::assertSame(1,DB::table('ppb_line_pending_contacts')->count());self::assertSame('resolved',DB::table('ppb_line_pending_contacts')->value('status'));self::assertSame($before,$this->businessSnapshot());
+        DB::table('ppb_analysts')->where('id',7)->update(['status'=>'active']);config(['ppb_line.test_analyst_ids'=>[7,8]]);
+        $this->send([$this->event()])->assertOk();self::assertSame('MENU_READY',$this->code());$this->click($this->option());self::assertSame('SAVED',$this->code());self::assertSame(1,DB::table('ppb_line_pending_contacts')->count());self::assertSame('resolved',DB::table('ppb_line_pending_contacts')->value('status'));
+        self::assertSame($formal,DB::table('ppb_analysts')->get()->toJson());
+    }
+    public static function profileCases(): array {return [['valid'],['mismatch'],['failed']];}
+    #[DataProvider('profileCases')]
+    public function test_profile_identity_is_verified_and_fetch_failure_keeps_recoverable_id_for_retry(string $case): void
+    {
+        $this->setupWebhook();$this->app->instance(LineMessaging::class,new LineMessaging);
+        $user='U'.str_repeat('d',32);$profile=['userId'=>$case==='mismatch'?'U'.str_repeat('e',32):$user,'displayName'=>'Verified LINE name'];
+        Http::swap((new Factory)->preventStrayRequests()->fake(['https://api.line.me/v2/bot/profile/'.$user=>Http::response($profile,$case==='failed'?500:200)]));
+        $this->send([$this->event([],'d')])->assertOk();self::assertSame('PENDING',$this->code());
+        $row=DB::table('ppb_line_pending_contacts')->first();self::assertSame($user,\Illuminate\Support\Facades\Crypt::decryptString($row->line_user_id_encrypted));
+        if($case==='valid')self::assertSame('Verified LINE name',\Illuminate\Support\Facades\Crypt::decryptString($row->line_display_name_encrypted));else self::assertNull($row->line_display_name_encrypted);
+        Http::assertSentCount(1);Http::assertSent(fn($r)=>$r->method()==='GET'&&str_starts_with($r->url(),'https://api.line.me/v2/bot/profile/'));
+        if($case!=='valid'){
+            Http::swap((new Factory)->preventStrayRequests()->fake(['https://api.line.me/v2/bot/profile/'.$user=>Http::response(['userId'=>$user,'displayName'=>'Recovered LINE name'])]));
+            $this->send([$this->event([],'d')])->assertOk();self::assertSame('Recovered LINE name',\Illuminate\Support\Facades\Crypt::decryptString(DB::table('ppb_line_pending_contacts')->value('line_display_name_encrypted')));self::assertSame(1,DB::table('ppb_line_pending_contacts')->count());
+        }
+    }
+}

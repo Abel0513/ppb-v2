@@ -1,0 +1,484 @@
+# 分析師 LINE Login／LIFF（PR #163，預設關閉）
+
+## 正式綁定與測試隔離
+
+正式來源欄位為 V2 `ppb_analysts.line_id`（000012）。`line_name` 是名稱，`account_id`
+是選填後台關聯，`ppb_csda_users.line_id` 不是分析師認證。舊系統欄位為
+`pay_analyst_profiles.line_id`；本功能不連舊庫，不讀取舊憑證，不修改以上既有綁定。
+正式登入只有在 active Provider／Login channel 精確符合 pinned production realm 時，
+才唯讀使用原 V2 line_id；缺少、重複、停用一律拒絕，不依姓名補綁。
+正式欄位若實際只存在舊庫而未在 V2，須另走核准來源／匯入，不自行繞過邊界。
+
+測試使用獨立 `ppb_line_bindings`，以 Provider／channel／userId HMAC 唯一對應；
+同 realm 的 analyst 也唯一。可信操作員先確認帳號歸屬，通過遷移閘門後才能互動執行
+`php artisan ppb:line-bind-test <V2分析師ID>`，userId 隱藏輸入，不放 shell 參數。
+指令只 insert 測試表；衝突不更新、不刪除；必須是 allowlisted active 分析師。
+`APP_KEY` 輪替會影響測試 HMAC，須另審重建流程，正式 line_id 不受其寫入。
+
+production 可選第二道名單 `PPB_LINE_PRODUCTION_ANALYST_IDS`：空值沿用原行為；
+非空時只允許列出的 V2 ID。非空但全為無效項目時拒絕所有人，不退回全開。
+名單與 realm／五個 LIFF ID 都納入 session context；切設定會使原 session 失效。
+每次進頁／讀內容／送稿都重新檢查綁定、active 與名單，不使用前端 analyst_id 或 line_id。
+
+## 安全登入與 LINE Developers
+
+測試 Messaging API 與 LINE Login channel 置於同一個新 Provider，LIFF 建於 Login channel。
+本批不改任何既有 OA／LIFF；沿用使用者核對的 Full、profile-only（stats 加好友 On）現況。
+Callback：`https://v2.csdatw.xyz/auth/line/callback`。
+測試 V2 host 若不同，以設定的 APP_URL 自有 HTTPS 網域替代；不接受任意返回網址。
+
+| LIFF Endpoint | 個別 LIFF ID 環境變數 | V2 功能 |
+| --- | --- | --- |
+| `/liff/analyst` | `PPB_LINE_LIFF_ANALYST_ID` | 登入後 V2 工作台入口（佔位），完整工作台／廣播另批 |
+| `/liff/schedule` | `PPB_LINE_LIFF_SCHEDULE_ID` | 本人近期／未來班表、已上傳徽章、推薦／短文／長文、已對應本人的影音週卡 |
+| `/liff/upload` | `PPB_LINE_LIFF_UPLOAD_ID` | 短文／推薦、BONUS／代班、同場序號、推薦玩法；本人非長文及他人開放的短文／BONUS 指派 |
+| `/liff/longtext` | `PPB_LINE_LIFF_LONGTEXT_ID` | 本地文字預填、文字／docx／odt／txt／pdf 上傳 |
+| `/liff/stats` | `PPB_LINE_LIFF_STATS_ID` | 本人 V2 原生／已匯入月勝敗、BONUS、近十場、連續結果 |
+
+scope 預設只有 **profile**。OAuth 使用一次消耗 state、PKCE S256；交換後無需 ID token。
+LIFF 取 getAccessToken()，伺服器先 GET LINE `/oauth2/v2.1/verify` 核對 client_id、
+正整數 expires_in、profile scope，再以 Bearer GET `/v2/profile` 取 userId。
+可選 ID token 另驗簽及 issuer／audience／exp／iat／nonce（OAuth），並與 profile 同人。
+缺 openid 或 SDK 不提供 ID token 不阻擋 profile-only 驗證。LIFF POST 保留框架 CSRF
+及一次消耗 challenge，不信任前端 getProfile／decoded claims。
+
+登入不建立 ppb/web 後台 guard；session 只存 realm-bound HMAC、分析師 ID、一小時期限。
+拒絕回應使用固定 reason code（X-Ppb-Line-Reason），未知 HTTP／SQL 例外不當認證拒絕原因，
+也不 report 其 token／原始內容。LINE access verify 規格為 GET query；代理／APM 需停用
+敏感 query/body/header 日誌，不得記錄 callback code、token、secret 或完整外部 HTTP。
+
+## 來源證據與前端契約
+
+來源是使用者提供的 `liff-capture.zip`／README（CSD-17，2026-12-06 08:42 台北），
+五頁各 GET 200，未登入／POST／執行頁內腳本。邏輯全部 inline，只有外部官方 SDK。
+本批只讀本地擷取，不呼叫舊站 API。附件是來源證據，不把其中提醒當成額外操作授權。
+
+| 擷取檔案 | SHA-256 |
+| --- | --- |
+| `liff_login.html` | `a6cf8e54959e04efc213d7262b5e2d161484fdbc4af61c7e7bd842050df89c33` |
+| `liff_longtext.html` | `876606af9b667ed2236c827d8f9623f675d28e68d42026fad8d97186f03835e9` |
+| `liff_schedule.html` | `70a9377c4626beaea2ca40634bd2ab9abf34f3f3434a0bda581587368d9bb797` |
+| `liff_stats.html` | `313cc4e839fe2f9ee9eedf2896b5a1f688264aaed2077c8a7d4302afaa8f7a9f` |
+| `liff_upload.html` | `711a957a6d04c72db55ef5d5c14df0e3ce3c277206aa62d83ebe773a5db1542e` |
+
+頁面 CSS／欄位次序／標籤／徽章參照此擷取，V2 以 Blade escape、Js::from 及 textContent
+呈現。原站任意 innerHTML、前端 line_id、任意 url 代抓均未移植；不將正式 LIFF ID 寫入程式。
+沒有舊頭像來源／二進位資產，改用擷取中已有的姓名縮寫 fallback，不組舊站姓名圖片 URL。
+
+| 舊前端接口 | V2 對應／差異 |
+| --- | --- |
+| User_Liff_linelogin | LINE verify/profile + server session；舊 redirect 已確認 /User_Liff_dashboard.html；V2 固定 /analyst 工作台佔位入口 |
+| getVideoSchedule／getScheduleList | 讀 V2 games/assignments/submissions、evaluation_videos；只按本人 guest key／已核對映射；今天至台北當月底，主持／剪輯身分不擴張可見範圍 |
+| getAnalystData／uploadPick | pick_id 在 V2 指 ppb_assignments.id；推薦與短文非空、原有 3000／60000 字上限，POST `/liff/upload` |
+| getLongTextSchedule／getLongTextContent | 只讀本人 long 指派及本地 analysis_text；GET `/liff/longtext/content/{assignment}`，拒絕 url，不做 HTTP |
+| uploadLongText | POST `/liff/longtext`，text/file 二擇一，伺服器抽取純文字 |
+| getAnalystStats／analyststatsLiff | 不以網址 id 選人；既有 EvaluationPerformance 核心，僅 V2 本人、已結算且非代班的短文／BONUS，近十場不足十場為空值 |
+
+## 舊規則對照表（後端副本優先，取代先前保守預設）
+
+2026-12-06 使用者另提供 `old-liff-source-redacted.zip`，只讀本地兩支副本；
+不將副本或塗銷憑證提交 repo，不連舊主機／舊庫／WP，不恢復 [REDACTED]。
+
+| 後端副本 | SHA-256 |
+| --- | --- |
+| Line_LiffController.php | `7b82f26c00a999c737f3319b79df92f75088de6dd86e9bebf262e4688ac02b54` |
+| User_LiffController.php | `87c72f7b30f6335af7937c7c54f570461cf75770cd7522339d927f6ab3b93bc4` |
+
+| 原碼方法／規則 | V2 實作 |
+| --- | --- |
+| getAnalystData | 本人非長文 + 他人開放的 pick/bonus，推薦時間在伺服器 now−1h 至 now+24h，兩端含；不以月份截斷。原碼第52行未排除開放長文是 BUG，本輪刻意修正，短文端點亦拒絕 long。 |
+| uploadPick | 在上列時間窗內可覆寫 submitted／approved／退回稿；POST 在 game→assignment 鎖內重新驗時間／身分／版本。WP 的編號鎖不再充當禁止改稿的條件，原編號鎖不解除。 |
+| 開放代班／recordAbsence | 獨立 V2 metadata 的 open_substitute，或既有 V2 archive 精確的 legacy_is_substitute=1；不是 original!=current。領取後改 current_analyst_id／submitted_analyst_id，保留 original，寫 substitutions、原分析師 attendance_status=2，關閉開放狀態；同交易且重播不重複缺勤。原負責人不可領自己的開放場次（清單隱藏、POST 404）；人工出勤 actor_id 非空時保留原值並記 manual_preserved。 |
+| getScheduleList | 本人、非開放，推薦時間 ≥ now−1h，未來無月份／24h 上限；已接的代班場次保留在代班者班表並標【代班】，修正舊站消失 BUG。 |
+| getVideoSchedule | **原碼實際是今天至本月底、只比對 guest1/2/3**；使用者摘要「當月」較寬，依本輪原碼優先指示採實際條件，不顯示本月已過日期或只任主持／剪輯的場次。 |
+| getLongTextSchedule／uploadLongText | 本人 long 或他人開放 long、推薦時間 ≥ now−1h，未來無上限；POST 只接 long 並驗下限，排除自己開放的場次；文字或 docx/odt/txt/pdf，期限內重送更新同一 V2 稿件。 |
+| checkShortTextWithGPT | 獨立預設關閉的 scoring flag；驗 typo ∈ {0,10,20}、tone ∈ {0,5,10}，只存這兩個分數，綁正文 SHA，不能套用至較新覆寫。保存在新 V2 metadata，local evaluation 作為預設分數讀取，人工評分仍優先。 |
+| publishPost | 獨立預設關閉的 WP flag；沿原 clone-from-template 契約（20855、category117、tags145/151/119），伺服器作者欄位，原段落／標題／推薦樣式經轉義。只在 production realm 運行；首次建 V2 文章，重送帶同一已驗證的 target_post_id。 |
+| getAnalystStats | 這支方法**只回 analyst_id/name**，計算仍在未提供的 AdminSchedule::analyststatsLiff；V2 續用既有 EvaluationPerformance 本人摘要，不冒稱已完整還原另一支頁面。 |
+| User::linelogin | 原成功導向 /User_Liff_dashboard.html；V2 導 /analyst，顯示「分析師工作台」佔位與四個入口，無廣播／世足寫入。 |
+
+### 保存、外部功能與安全差異
+
+新增 create-only migration **000021** 建 `ppb_line_manuscript_states`，只保存 V2 開放代班、
+來源對應、正文 SHA、GPT typo/tone、WP 處理狀態與 V2 發布 ID；不改既有表結構、不回填舊庫。
+管理端賽事詳情新增「開放代班／取消開放」：schedules.manage＋既有登入／啟用／HTTPS／CSRF＋版本鎖。已有投稿或已被接者不可切；每次轉換寫 schedule_events，不接受前端改作者。
+舊已匯入 sentinel1 僅在推薦時間 ≥ now−1h、來源作者不是歧義 id1，且 V2 出勤對 legacy1（含映射後 v2 主體）有一致的出席正證據時才辨識為開放；缺資料、缺席或豁免等不確定情況皆非開放。可信管理端的明確 metadata 不受舊哨兵猜測影響；領取後關閉，不改 archive。
+V2 匯入稿可被覆寫，但保留來源連結與原作者對應證據，local evaluation 只計新版、不重複計舊快照。
+正式 LINE 綁定不變，account FK 一律 NULL，不把分析師 ID 當成後台帳號。
+
+UUID 收據按 game 序列化，綁 actor／assignment／內容／版本；同內容重播不重寫。
+一般覆寫仍需最新版本，防止兩個頁面互相蓋稿；取消／停用／歸屬衝突／重複稿件仍拒絕。
+稿件、代班、缺勤、metadata 與 schedule_events 同交易；稽核失敗全部回滾。
+不把正文／推薦或任何 token 放入事件／日誌；前端 line_id／analyst_id／author_id 禁止寫入。
+getLongTextContent 只讀本人本地純文字，不取前端 URL。Blade／Js::from／textContent 轉義保留。
+
+GPT／WP flag 關閉時只存 V2，畫面與 JSON 明示 **待發布**。test realm 即使誤開兩旗標、
+誤放正式設定也**不讀取外部服務憑證、不發 HTTP**；test OA 階段只驗 V2 保存，無正式金鑰／WP 呼叫。
+production 也必須符合 pinned LINE realm、active／allowlist；兩外部開關各自獨立，缺設定則維持待發布。
+本輪全部外部測試使用 Http fake／synthetic 設定，沒有實際 GPT／WP／LINE 發送。
+
+WordPress adapter 只接受固定正式 HTTPS host，禁止 redirect，TLS 驗證不關閉；
+不採舊碼的關閉 TLS、任意 author_id 或任意 URL。**不採用舊 WP post ID／候選／文章 URL**，
+只重用本 adapter 先前發布並二次 GET 驗證的 ID；使用 `v2-line-{assignment}` slug 避免撞舊文章。
+首次 publish 的 author 使用 ppb_analysts.author_id；回應後驗證 posts/{id} 的 publish／author／ID，
+再走既有 VerifiedWpRecorder 保留不可逆編號鎖。處理中建立 uploading 收據阻擋改號；
+逾時／回應不符停在 uncertain（畫面「發布待核對」），不自動再建文章。
+`ppb:line-expire-processing` 將 updated_at **超過**15分鐘的 processing 改 uncertain、寫事件；
+V2 應用 scheduler 每5分鐘登記此指令，僅 feature flag 開啟才執行，**未安裝／修改主機 Cron**。
+管理端「核對並重設」先 GET 固定 WP posts（slug=v2-line-{assignment}、status=any、context=edit），
+成功空陣列才 pending 並將 line-UUID 占位列 failed；找到唯一且作者／slug／publish 狀態皆符的文章，
+才採用 ID、VerifiedWpRecorder 鎖號並標 published。錯誤、作者不符、草稿、重複候選都保留原狀寫拒絕事件。
+status=any 不等於可以把草稿宣稱成已發布，此為對「找到→published」文字的必要限制。
+核對前後驗版本，提交順序 scope→game→assignment→state；整個復原只有 GET，沒有 WP 寫入。
+uncertain 重送稿會回 pending，但未核對的 uploading 占位收據仍會擋再次發布；管理端核對後才可重試。
+晚到的舊 worker 不得覆蓋逾時／已核對的新狀態；不把外部 HTTP 放進可重試 DB transaction。
+
+原碼 `gptAdjustment` 的長文校正／標題／連續英文後附翻譯／末尾推薦格式也已接成第三個
+獨立開關 `PPB_LINE_GPT_ADJUSTMENT_ENABLED`（預設關）；只在 production 且 WP 開關開啟時
+用於發布副本，V2 原稿不被改寫。使用獨立 model 設定，失敗按舊碼回原文，輸出字數只接受原文0.6–1.6倍（含端點），結果再經文字限制與內容轉義；WP 標題以移除標籤／合併換行的純文字傳送，保留 A&B，不做第二次 HTML 跳脫。
+此旗標和短文評分互不代替；test 模式這三個效果旗標全開仍不呼叫 WP／GPT；LINE 傳訊另受第5步的獨立閘門控制。
+
+覆寫已核准稿維持既有合法 `submitted` 待核稿流程，保留 reviewed_at／reviewed_by／原意見；
+管理端狀態顯示「需重新核准」，另寫 line.reapproval_required 事件，不新增不被現有核稿器接受的狀態碼。
+效果層收到伺服器的送出類型，並再次檢查 submission.kind 與 assignment.kind 都為 long 才能發 WP。
+已存稿後的效果層例外只寫固定脫敏事件，回200＋publication_status，不將原始 exception／請求內容放入 log。
+
+ScheduleManager 的 assignmentHistory／attachedHistory 現在認得 open 或 wp_status≠pending 的 LINE 狀態，
+友善拒絕刪除；取消開放後完全空白的 pending metadata 可在同交易清除後才刪指派，避免 FK 500。
+NativeAttribution 共用作者／原指派映射及 game＋原主體＋submission 精確豁免判定，
+供 EvaluationService::nativeRows／nativeRecent 與 AnalystPortal::stats 使用。只有第9項要求的
+V2 豁免一致性修正；勝敗公式、戰績版面與舊歷史不改，不宣稱已完成舊站數字對帳。
+
+統計最多 2000 筆、影音最多50筆，超限明確拒絕而非截斷；班表與長文清單無未來時間上限。
+統計僅 V2 已有資料；不因本次原碼取得而冒稱舊歷史覆蓋已完整。
+
+檔案限制暫定：5 MiB、60,000 字；只收 docx／odt／UTF-8 txt／可取文字的 pdf。
+副檔名、finfo MIME、檔案結構與文字都檢查；原檔不留存、無公開下載路徑。
+DOCX／ODT 只取固定 XML，不解壓到目錄；最多 200 entries、總展開 10 MiB、單檔 XML 2 MiB，
+拒絕 DTD／ENTITY／巨量展開／二進位巨集。XML NONET，無 XInclude 或外部解析。
+PDF 使用可信絕對路徑 pdftotext，由 prlimit 限記憶體 256 MiB／CPU 8 秒，程序逾時 10 秒，
+stdout 240 KiB／stderr 64 KiB；不接受 URL、不經 shell。無文字、加密／解析錯誤拒絕。
+部署環境須有 PHP zip／dom／mbstring、pdftotext、prlimit；未具備時明確拒絕，不繞過隔離安裝。
+僅保存純文字，不保留圖片／富格式；掃描 PDF 不做 OCR。
+
+## 環境變數名稱（不列實際值）
+
+- `APP_URL`
+- `APP_KEY`
+- `PPB_LINE_LOGIN_ENABLED`
+- `PPB_LINE_MODE`
+- `PPB_LINE_PROVIDER_ID`
+- `PPB_LINE_CHANNEL_ID`
+- `PPB_LINE_CHANNEL_SECRET`
+- `PPB_LINE_LIFF_ANALYST_ID`
+- `PPB_LINE_LIFF_SCHEDULE_ID`
+- `PPB_LINE_LIFF_UPLOAD_ID`
+- `PPB_LINE_LIFF_LONGTEXT_ID`
+- `PPB_LINE_LIFF_STATS_ID`
+- `PPB_LINE_REQUEST_OPENID`
+- `PPB_LINE_LIFF_ID`（僅舊 analyst 設定相容 fallback）
+- `PPB_LINE_MESSAGING_CHANNEL_ID`
+- `PPB_LINE_MESSAGING_API_TOKEN`（預留，不呼叫訊息 API）
+- `PPB_LINE_PRODUCTION_PROVIDER_ID`
+- `PPB_LINE_PRODUCTION_CHANNEL_ID`
+- `PPB_LINE_TEST_ANALYST_IDS`
+- `PPB_LINE_PRODUCTION_ANALYST_IDS`
+- `PPB_LINE_PDFTOTEXT_BINARY`
+- `PPB_LINE_PRLIMIT_BINARY`
+- `PPB_LINE_GPT_SCORING_ENABLED`
+- `PPB_LINE_GPT_API_KEY`
+- `PPB_LINE_GPT_MODEL`
+- `PPB_LINE_GPT_ADJUSTMENT_ENABLED`
+- `PPB_LINE_GPT_ADJUSTMENT_MODEL`
+- `PPB_LINE_WP_PUBLISH_ENABLED`
+- `PPB_LINE_WP_SITE`
+- `PPB_LINE_WP_USER`
+- `PPB_LINE_WP_APP_PASSWORD`
+
+## 剩餘未知／未取得現場證據
+
+1. 副本沒有應用層大小／字數上限；舊 PHP／Nginx 的生效上限仍未知。V2 保留安全限額 5 MiB／60000 字、純文字、不保留圖片／富格式、無 OCR；不得把此限額說成舊碼規則。
+2. AdminSchedule::analyststatsLiff 的完整 controller/view 未提供，完整個人戰績明細與版面仍未知；本批是 V2 摘要。
+3. WP clone-from-template 接收器／模板與正式整合權限、實際 API 回應（post_id 型別等）尚未驗收；目前只有來源契約與 fake 測試。正式舊文章沿用須另有受控來源與權限，不從 legacy URL 自動採用。
+4. V2 FPM 生效 upload_max_filesize／post_max_size 與 PDF 工具沙盒能力仍缺現場收據（見下節）。
+
+已確認的時間窗／截止／重送、代班缺勤、影音日期與角色、登入 redirect 已從未知清單刪除。
+完整工作台與即時廣播依本輪指示留到下一輪，不列為未知。
+
+## 驗證、遷移與回復
+
+負向認證測試改為每案例獨立 data provider／新 Http Factory，直接斷言固定拒絕原因與
+實際 HTTP 次數，未攔截 HTTP 例外不能冒充預期失敗。包含 scope／expires／aud／nonce、
+state／challenge、失敗時一次消耗、session 每次重驗／context 與 home 逾時。
+關鍵檢查另以逐項刪除的 mutation run 驗證必須變紅（結果與 CI 見 PR）。
+業務測試以真實隔離 MySQL5.7.44 與 session TEMPORARY tables 驗證 HTTP、本人範圍、
+CSRF、版本、重播、時間窗邊界、期限內覆寫、代班缺勤、V2 archive 不變／不重複計入、WP 同 ID 更新／不確定結果停送、稽核回滾與正式綁定不變。
+文件測試包含實際 DOCX／ODT／TXT／PDF、XXE／zip 展開／大小／類型拒絕。
+
+feature flag 預設關，release.json 維持 migrate=false，000020／000021 都須原備份／metadata／ledger／
+核准閘門，本批沒有正式 DDL、資料寫入、部署、OA／LIFF／舊程式／舊庫／WP／Cron 操作。
+正式切換只改設定與既有 config cache 流程，直接沿用 V2 line_id。回復先關旗標，
+保留新綁定表與既有稿件／收據，不自動 drop／down。保持 Draft。
+
+## 開旗標前追加審查（本 PR 不開旗標）
+
+### Session 拒絕與獨立節流
+
+`LinePortalSessionTest` 使用 **SQLite :memory:**、真實 LineBindings／LineSession，不需 MySQL。
+三個業務端點逐一驗證：無 session、逾時、錯 user_hash、錯 context、篡改為其他 analyst_id、
+測試綁定已刪、分析師已停用。每案例要求 403、精確 reason、兩張業務表快照完全不變，
+且沒有任何針對 submissions/events 的 INSERT/UPDATE/DELETE（包括後來 rollback 的 SQL）。
+帶 analyst_id／line_id 的有效 session POST 也會被明確拒絕，不能改變寫入對象。
+實際移除 PpbLineAnalyst 驗證的 mutation 結果與 CI 連結列於 PR。
+
+節流分為兩個獨立 named limiter，不會互相耗用額度：
+
+| 範圍 | 配額／鍵 |
+| --- | --- |
+| `/auth/line*`（含 LIFF 驗證 POST／登出） | 共用 20 次／分鐘／IP |
+| `/liff/*` 的頁面、上傳、內容及 `/analyst` | 已驗證綁定的 analyst_id：共用 120 次／分鐘；無有效身分：60 次／分鐘／IP |
+
+Portal limiter 只用 LineSession 驗證後的 ID 作鍵，不信任 session 中裸 ID／前端 ID，
+也不授予 controller 權限；業務路由仍須 PpbLineAnalyst，內容與上傳仍不允許匿名。
+旗標關閉時 limiter 不查綁定。測試包含五頁＋上傳正常通過、120／20／60 邊界、
+同分析師換 IP 不能繞過、同 IP 的另一分析師獨立配額、認證與 portal 互不耗用。
+
+### Office XML 與 TEXT 稽核相容
+
+`DOMDocument::loadXML` 成功後仍檢查 `$doc->doctype !== null` 並拒絕；byte regex 只是前置檢查，
+不當作完整防線。同一個含 DOCTYPE／ENTITY 的 document.xml 以 UTF-8、UTF-16LE、UTF-16BE，
+每種各有／無 BOM 都須拒絕；即使未引用 ENTITY、內容本身是可用文字也不能通過。
+
+MySQL fixtures 的 ppb_schedule_events.detail_json 已與正式 migration 對齊為 **TEXT**。
+收據查詢使用 JSON_VALID + CASE：無效 JSON 改以空 JSON 物件參與 JSON_EXTRACT，
+不依賴 WHERE 條件的求值順序。包含同 game、同事件名稱但非 JSON 舊內容的回歸，
+舊文字保持原樣，不轉欄、不修舊事件、不修改 migration。
+
+### 部署前必要檢查：目前正式 FPM 值未確認，不能視為 PASS
+
+本輪沒有正式伺服器存取／修改。repo 的 `ops/deploy/isolation/units/php-fpm.conf` 是
+受雜湊保護的固定 bootstrap 樣板，沒有 upload_max_filesize／post_max_size 設定；
+也沒有可證明現場 php.ini／pool override／.user.ini 最終值的收據。
+本 PR 不修改已釘選特權樣板／SSM 或現場 FPM，避免破壞既有 R2／policy 雜湊。
+因此 **實際上傳限制未確認，是開旗標前阻擋項**，不是已完成現場驗證。
+如需調整，須由管理者按既有固定工具／特權變更審查對齊 V2 專屬設定，不改舊 pool。
+
+核准部署前，管理者須以既有受控、owner-only 診斷通路，在**實際 V2 PHP-FPM pool、
+同一請求目錄／.user.ini／沙盒限制生效的環境**執行下列有界檢查。不得新增公開 phpinfo
+或未授權診斷頁；單獨 `php -i`／CLI 的值不能當 FPM 證據。檢查只回傳白名單能力值，
+不可輸出 .env、完整 ini／環境、secret、token、session 或任意伺服器檔案。
+
+```php
+$upload = ini_parse_quantity((string) ini_get('upload_max_filesize'));
+$post = ini_parse_quantity((string) ini_get('post_max_size'));
+$pdf = (string) config('ppb_line.pdftotext_binary');
+$prlimit = (string) config('ppb_line.prlimit_binary');
+$checks = [
+    'same_fpm' => PHP_SAPI === 'fpm-fcgi',
+    'file_uploads' => filter_var(ini_get('file_uploads'), FILTER_VALIDATE_BOOLEAN),
+    'upload_bytes' => $upload,
+    'post_bytes' => $post,
+    'upload_at_least_5_mib' => $upload >= 5 * 1024 * 1024,
+    // Exact 5 MiB files also need multipart/form fields/CSRF overhead.
+    'post_with_multipart_headroom' => $post === 0 || $post >= 6 * 1024 * 1024,
+    'zip' => extension_loaded('zip'),
+    'dom' => extension_loaded('dom'),
+    'mbstring' => extension_loaded('mbstring'),
+    'fileinfo' => extension_loaded('fileinfo'),
+    'proc_open' => function_exists('proc_open'),
+    'pdftotext_executable' => str_starts_with($pdf, '/') && is_executable($pdf),
+    'prlimit_executable' => str_starts_with($prlimit, '/') && is_executable($prlimit),
+];
+$required = ['same_fpm','file_uploads','upload_at_least_5_mib','post_with_multipart_headroom',
+    'zip','dom','mbstring','fileinfo','proc_open','pdftotext_executable','prlimit_executable'];
+$checks['result'] = count(array_filter(array_intersect_key($checks, array_flip($required)))) === count($required)
+    ? 'CAPABILITIES_PASS_VERIFY_FIXTURE_NEXT' : 'BLOCKED';
+echo json_encode($checks, JSON_THROW_ON_ERROR);
+```
+
+建議 V2 有效限制為 upload_max_filesize 至少 **5M**、post_max_size **8M** 或更高，
+至少須保留 multipart overhead；post_max_size=0 是 PHP 的不設上限，須另核對外層 body limit。
+另核對 V2 Nginx／代理 request body 限制；本輪不修改它們。
+必要擴充：zip、dom、mbstring（另依賴 fileinfo）；工具：pdftotext、prlimit，並允許有界 proc_open。
+FPM 樣板現有 open_basedir 不含 /usr/bin；不能假設 CLI 可用就代表 FPM 可用，
+也不可為工具任意放寬整個 /usr 或移除限制。工具位置／精確權限如需調整另走審查。
+
+能力檢查通過後，還須在同 V2 身分與沙盒用核准的非業務 fixture 驗證：5 MiB 上傳能通過
+傳輸／PHP 邊界、稍超過上限被拒、TXT／DOCX／ODT／文字 PDF 實際解析、受限程序與
+逾時／記憶體／輸出上限有效。原檔不公開留存，不做正式業務寫入，不呼叫舊站。
+這些現場收據未取得前，不開旗標；本 PR 的 CLI／CI 測試不能代替上述 FPM 驗證。
+
+本輪 1–9、a–e 與回歸測試對照見 [LINE_PARITY_FIXES.md](LINE_PARITY_FIXES.md)。
+
+### 2026-12-09：接上 main 與發布前修正
+
+以 merge commit 將 main f943499 接入既有 codex/v2-line-login，不重寫既有分支歷史。
+main 的 #164 GameController、games-form、MatchFixtureParityTest 與對照文件，以及
+ops/legacy-readonly/request.json 與 main 完全一致；沒有重新執行任何唯讀查詢要求。
+
+* 發布標題只移除完整 HTML 標籤，保留純文字比較符號 `<`、`>` 與 `&`，不再用
+  strip_tags 截斷未閉合的 `<` 尾段；本文原有轉義不變。
+* 「核對並重設」已有 wp_post_id 時改按該 ID 唯讀核對，允許已改 slug 的同作者文章；
+  404、空回應、不同 ID／作者／狀態均拒絕，既有編號與占位列保持不變。
+  僅沒有編號時才按固定 slug 搜尋；HTTP 前後仍驗 revision，避免併發變更被覆蓋。
+* 更正上一輪誤修：LIFF AnalystPortal::stats 完整恢復 9891de7 的查詢與近十場／連續
+  結果計算，不加三個月日期限制；畫面不再標示該限制。原本的 2000 筆保護仍保留，
+  本輪沒有藉由截斷歷史去迴避它。LineStatsHistoryTest 證明 2020 年紀錄仍計入近十場
+  與最多二十場的連續結果，而所選月統計保持原規則。
+* 真正修正評鑑 EvaluationService::nativeRecent：保留原本身分、結算、稿件、作者與
+  豁免條件，以及 recommended_at DESC／submission id DESC 排序。改以同一排序的
+  雙欄游標每批讀 500 筆，每批作相同代班／豁免判定，累積 20 筆合格近況即停，
+  不足則讀到資料結束。不加日期下限，不再因候選資料超過 2000 筆而拋
+  V2_RECENT_COVERAGE_LIMIT，不改 nativeRows 的月評鑑範圍或其他上限。
+  SQLite 與 MySQL 回歸涵蓋 2002 筆被排除的代班候選、較早有效紀錄、同時間跨批、
+  未滿二十筆及全部不合格的終止；SQLite 另驗豁免保留，MySQL 驗查詢零寫入。
+* 推薦時間後管理員切換代班：本輪不新增未經確認的截止規則。已提供的舊原始碼僅為
+  LIFF 與登入控制器，沒有管理端開放／取消代班實作，因此不能證明舊管理端禁止此操作。
+  舊短文上傳窗口明確包含推薦後一小時；現在開放只改可接單狀態並留事件，不改指派、
+  出勤或代班紀錄，實際接單仍在交易內重驗窗口，已有投稿或接單不得切換。
+  此操作會影響可接單人選，並非「沒有業務影響」；精確截止政策仍須舊管理端證據或業主
+  決議後才能宣稱對齊。回歸測推薦後 30 分鐘只改開放狀態，投稿後不能取消。
+
+開測前限制維持：旗標均預設關、release migrate=false，000020／000021 未執行；
+須通過原閘門、部署與環境設定／allowlist／獨立測試綁定，以及上述實際 FPM 能力檢查。
+本輪不做上述現場操作。test 模式禁止正式 WordPress／GPT 效果，測試 OA 也不能驗證
+正式發布。管理端代班截止與舊戰績數字對帳仍待證據；私訊上傳及待綁定清單不在本輪。
+
+### 第 3 步：官方帳號一對一私訊 webhook（Draft，預設關閉）
+
+入口：`POST /api/line/webhook`，獨立 stateless API 路由，不開放其他頁面的 CSRF 例外。
+以 **Messaging API 頻道自己的 Secret** 對原始 body 做 HMAC-SHA256/base64 及恆定時間比對，
+再核對 destination／目前與正式 Messaging channel 的隔離。不是 LINE Login Secret。
+錯誤簽章 403，完全不寫入；非 user source（group／room）與不支援事件忽略。
+簽章正確的每位使用者每分鐘 120 事件；只有設定的測試 Provider、獨立綁定與 allowlist 可投稿。
+請求最多 1 MiB／50 events；不信任訊息中的 analyst_id、line_id、author_id、任意 URL。
+
+新增 create-only migration **000022**：`ppb_line_pending_contacts` 與 `ppb_line_webhook_receipts`。
+只交付 migration；須走原閘門，本輪不執行。沒有這兩表時有效請求回 503；旗標關閉回 404。
+待綁定保留 realm_hash／user_hash、狀態／時間，另以 Laravel Crypt 加密保存 LINE userId 與
+LINE 顯示名稱（line_user_id_encrypted／line_display_name_encrypted）。名稱從固定 LINE profile
+API 取得且須核對回應 userId；失敗仍保存加密 ID，名稱留空並可於下次重試。不記 token，
+不建立分析師、不寫正式 line_id。follow 可先留紀錄；目前綁定有效且名稱正常時，舊 pending
+自動標 resolved，不再阻擋上傳。第3步未含清單 UI；第4步實作見下節。
+realm 依 mode／Provider／Login channel／Messaging channel／destination 隔離，改 allowlist 不會
+逃過 pending；稿件快取另綁目前 policy context，設定變動會使舊選單失效。
+事件收據以 realm＋事件 HMAC 唯一，不存原始事件、reply token、userId 或訊息內容。
+重送相同 webhookEventId 不重寫稿、不重發訊息；處理中斷收據保持 processing，不盲目重做
+可能已完成的效果，須由後續受控核對處理。收據保留政策尚未定義，本輪不增排程或自動刪除。
+
+| 已知規則 | V2 私訊實作 |
+|---|---|
+| 暫用／待綁定 | 以目前綁定與目前名稱判定，不以舊 pending 阻擋正常綁定。真正未綁定才留待綁定；停用／名單限制／異常綁定回 DENIED，不建立待綁定。 |
+| 指令順序 | 首次完全無紀錄者只留待綁定、回覆、停止。已有紀錄時選單在暫用名稱阻擋前，班表在阻擋後；待綁定／暫用名稱不能查班表。關鍵字仍預設空；管理指令原文及權限／行為未提供，不實作猜測命令。 |
+| 字元門檻 | mb_strlen UTF-8：<18 停；<100 且首個非空白行後無分析停；<120 短文；120–199 停；≥200 長文。短文首個非空白行為推薦，其餘為分析，保留原文。 |
+| 檔案 | 一律長文；固定 LINE content API、無重新導向／任意網址；串流下載限制 5 MiB，私有暫存隨即清除；docx／odt／txt／文字 PDF 走既有安全解析與 60,000 字上限。 |
+| 短文場次 | own pick／bonus：recommended_at **> server now−1h** 且 ≤now+24h；他人的開放 pick／bonus：只有同一嚴格下限、無上限。原負責人不可領自己的開放場次。長文不混入短文。 |
+| 長文場次 | 只含本人未開放的 long，recommended_at **> now−1h**，無上限；不列他人的開放長文。保留已審過的禁止自己接自己開放場次規則。 |
+| 選單／稿件 | 加密快取 600 秒，綁定本人／realm／policy，最多每頁 10 場及前後頁，不截掉其餘場次；分頁不延長原期限。選項是不透明隨機碼，不帶分析師／指派 ID。 |
+| 選單送出 | 每次重驗目前綁定／allowlist／啟用／暫用名稱、選單本人及期限、原版本與私訊時間窗（交易內再次驗）。同一選項 10 秒忽略；同場長文 120 秒阻擋。 |
+| 寫稿／代班 | 沿用 V2 game→assignment→submission 鎖定、版本及事件流程；接代班改作者並記原人缺席，人工出勤不覆蓋；更新已核准稿仍標需重審。LIFF 的既有查詢／時間窗與戰績範圍不改。 |
+| 發布／通知 | 沿用既有獨立 WP／GPT flags、固定站點、已驗證 ID 更新與 uncertain 核對；已存稿的效果例外不回 500。長文先回覆已保存，完成結果另走 push；未發布明示待發布／核對。 |
+| test 模式 | 即使誤開效果 flags，仍不呼叫 WP／GPT。第5步允許三個傳訊旗標與 policy ready 皆成立時，只向與正式不同的數字測試 Messaging channel reply／push。檔案只從簽章所屬測試 OA 的固定 LINE content API 讀取；CI 全用 fake。 |
+
+只列新增環境變數名稱，不列值：
+`PPB_LINE_WEBHOOK_ENABLED`、`PPB_LINE_MESSAGING_SEND_ENABLED`（均預設 false）、
+`PPB_LINE_MESSAGING_CHANNEL_SECRET`、`PPB_LINE_PRODUCTION_MESSAGING_CHANNEL_ID`、
+`PPB_LINE_WEBHOOK_DESTINATION`、`PPB_LINE_WEBHOOK_SCHEDULE_KEYWORD`、
+`PPB_LINE_WEBHOOK_MENU_KEYWORD`、`PPB_LINE_TEMPORARY_NAMES`（精確名稱以 `|` 分隔）。
+沿用 `PPB_LINE_MESSAGING_CHANNEL_ID`、`PPB_LINE_MESSAGING_API_TOKEN` 與既有 Provider／Login
+realm、allowlist、GPT／WP 設定。所有金鑰只走環境設定，不能貼到 PR、輸出或日誌。
+
+開測前另需共享且支援原子 add／lock 的快取（不可使用每請求遺失的 array／null store），
+HTTPS 指定 host、000022 閘門，以及既有 FPM 上傳／工具能力。新的 API 路由如納入
+Laravel route cache，須在核准部署程序重建；本輪不部署、不改 LINE Developers／OA。
+
+**被遮住或未提供，未自行補字／猜規則：** 工作區沒有 PipibaoController::webhood 原文；
+管理指令、選單關鍵字與班表關鍵字的實際文字都未確認，故不提供任何預設觸發文字；
+管理指令也未發明動作或權限。班表／LIFF 選單映射可在有證據後以環境值啟用。
+舊暫用名稱的實際字樣／模式亦未確認，不硬編猜測前綴；以目前未綁定狀態阻擋新接觸者，
+已存在的暫用名稱必須確認後填精確名單，正式切換前仍是驗收阻擋項。
+舊長文整理 helper 的細節未提供，採現有本地安全文字正規化與已審過的發布 formatter，
+不呼叫 GPT 猜補。此節的時間窗／字數等規則以本輪使用者明列規則為依據。
+
+
+#### 第 3 步審查修正：綁定、權限與紀錄分離
+
+LineBindings::lookup 只辨識綁定存在性（unbound／bound／ambiguous／unavailable）；resolve
+仍保留原本 active＋allowlist 的登入／LIFF 驗證，不放寬權限。已存在卻失去分析師的懸空
+綁定也視為異常綁定，拒絕而不建立新待綁定。已存在且名稱正常的綁定即使暫時停用／不在名單，也會將舊 pending 標 resolved；
+投稿資格仍另外拒絕。取消停用／恢復名單後即可重新投稿。
+只修改尚未執行的 create-only 000022，沒有新增 ALTER migration 或執行 migration。
+LINE ID 與顯示名稱只能在後續授權管理流程解密使用；第3步沒有清單；第4步僅在權限頁解密顯示，回應、
+事件收據與日誌均不輸出其明文。加密 ID 已供第4步辨識並測試綁定既有分析師，不能寫正式綁定。
+Profile GET 只用簽章驗證過的來源 ID 與環境 token，無任意網址、無 redirect；限時／限大小，
+不接受來源自報的 displayName。test 模式仍禁止 WP／GPT；reply／push 依第5步測試頻道與三旗標閘門。CI 的 profile GET
+與所有傳訊均 fake，沒有現場 LINE 查詢或發送。
+
+修正回歸包含：綁定後下一則即可選場並存稿；目前仍為暫用名稱時阻擋、改正常名稱即恢復；
+停用／名單排除不產生 pending 且恢復資格即可存稿；首次選單關鍵字不得回選單、第二次
+已有紀錄才可回；暫用／待綁定不得查班表；加密值可還原且庫內非明文、profile 身分不符／
+失敗不採用名稱並可重試；MySQL TEMPORARY fixtures 與更新後 000022 欄位一致。
+
+### 第 4 步：既有分析師資料管理中的待綁定清單
+
+清單直接放在既有 `ppb.analysts.index`（實際路徑 `/admin/analysts`）下方，沒有新增分頁、
+分析師建立入口或第二位分析師。原有分析師目錄／搜尋／編輯流程維持；新清單使用獨立
+`pending_page` 分頁參數。僅同時有 schedules.view、schedules.manage、accounts.manage 的
+啟用後台帳號，在自有 HTTPS host 內可看明文 LINE 顯示名稱／LINE ID。名稱缺失時顯示
+「名稱未取得」並保留可辨識 ID；名稱一律 Blade 轉義。頁面 private/no-store，不輸出私人
+值到錯誤、flash 或稽核；不可解密或 ID 與 HMAC 不符者只顯示固定核對訊息，不提供綁定。
+
+管理準備不用開啟登入／webhook／效果旗標；仍須 mode=test、既有 policy／測試 Messaging
+頻道隔離設定完成，且 000020／000022 表存在。未就緒時只顯示說明，不讀取待綁定資料；
+production mode 不列資料、不接受此綁定操作。不改任何 flag 預設值，不新增 migration。
+
+查詢只取目前 realm、status=pending，且目前 Provider／Login channel 的 ppb_line_bindings
+完全沒有相同 user_hash 的紀錄。這裡查的是「綁定存在」，不是 resolve 的啟用／名單結果，
+所以已綁定但停用、或不在試行名單者也不會出現在清單。GET 不修資料、不呼叫 LINE。
+
+`POST /admin/analysts/line-pending/{contact}/bind` 沿用 HTTPS、auth:ppb、啟用、CSRF，
+加上三項上述權限與 20/min 節流。表單只提交既有 analyst_id、版本、必要時的正式姓名，
+不從前端接收 LINE ID／hash／realm／channel。後端重新解密並核對 ID-HMAC；僅可選啟用、
+在測試 allowlist 且目前測試 realm 尚未綁定的既有分析師。正常名稱不因綁定被改名；
+name 或 display_name 仍在既有 temporary_names 精確名單時，須填正式姓名，且不能仍為
+暫用名稱，僅更新那些暫用欄位。不把 LINE 顯示名稱自動當成分析師正式姓名。
+
+同一交易鎖定 analyst→contact，重驗 status／realm／版本、排除已存在的 user／analyst
+測試綁定，呼叫既有 insert-only bindTest，只寫 ppb_line_bindings；pending 標 resolved。
+稽核只寫 actor account ID、數字 contact／analyst ID（event line#<contact>:<analyst>），
+不寫 LINE 明文、姓名、request body／user-agent。稽核失敗連同改名／綁定／狀態全部回滾；
+重送／搶單／唯一鍵衝突拒絕，不覆蓋其他人的綁定。資料庫錯誤不串接含 bindings 的原始
+例外；驗證失敗只回固定代碼且不 flash 請求內容。
+
+不寫 analyst_profiles.line_id、ppb_analysts.line_id／line_name，不建立分析師，不改正式
+OA 綁定。處理後清單即不再列出，下一則有效私訊可照已審流程選場並存稿，不需人工清 pending。
+先前所有私訊、LIFF 規則、統計與 WP 保護不變。待綁定紀錄仍加密保存，僅此權限頁解密顯示。
+
+回歸：LinePendingContactsTest 驗同頁清單／姓名缺失／XSS 轉義／no-store／權限／CSRF、
+停用與名單排除的既有綁定不列、旗標關閉仍可準備測試綁定、正式欄位與分析師數量不變、
+暫用名稱改名、綁定後下一則實際私訊存稿、過期／跨 realm／冒用／已處理／重複拒絕、
+稽核失敗回滾。LineWebhookMysql57Test 沿用 network=none/tmpfs 的 TEMPORARY fixtures，
+驗真 MySQL 的列表／測試綁定／改名／重複拒絕與交易回滾，沒有新測試 DB 或持久測試表。
+
+
+### 第 5 步準備：測試官方帳號傳訊閘門
+
+只調整 LineMessaging::maySend，不更動私訊解析／選場／保存、待綁定管理、LIFF、
+WordPress／GPT adapter、設定檔預設值或 migration。
+
+reply 與 push 均必須同時有 PPB_LINE_LOGIN_ENABLED、PPB_LINE_WEBHOOK_ENABLED、
+PPB_LINE_MESSAGING_SEND_ENABLED，且既有 LinePolicy::ready 成立；目前預設仍全部關閉。
+mode=test 時，目前與正式 Messaging channel 都必須有數字 pin，且數值不同；以去除前導零
+的字串比較，不能用前導零或不同 PHP 型別冒充另一個頻道。相同正式 channel、未填或非數字
+pin 一律不送。mode=production 則維持既有的 channel 與正式 pin 嚴格相等條件，其他模式不送。
+
+傳訊沿用既有固定 LINE reply／push API 與目前環境的 PPB_LINE_MESSAGING_API_TOKEN；
+測試設定需使用該測試 OA 的 token。沒有新增金鑰、變數或把值寫入程式／日誌。
+測試模式仍不能呼叫 WordPress 或 GPT，即使那些效果旗標被誤開也一樣；只有被允許的 LINE
+回覆／推播可送，長文保存後仍標待發布／核對，不宣稱真的發布到 WP。
+
+本輪只準備程式與 fake 回歸，沒有設定或啟用任何真實 OA／LIFF／webhook，沒有真實傳訊，
+沒有部署、migration、Cron 或 IAM／GitHub variables 操作。正式實測仍待原本審查與閘門。
+回歸含：測試頻道 reply／push 與當前 token、正式 pin／前導零／空值／非法值阻擋、三個旗標
+各自關閉與 policy 未就緒皆阻擋、正式模式原行為與嚴格比較保留，以及私訊實際保存後只發
+LINE 回覆／推播而不碰 WP／GPT。每案使用新 Http fake，避免吞 stray exception 的空轉。
