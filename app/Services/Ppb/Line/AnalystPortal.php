@@ -176,12 +176,38 @@ class AnalystPortal
         return (new EvaluationPerformance)->summarize(['regular' => $regular, 'bonus' => $bonus], array_slice($recent, 0, 20));
     }
 
-    public function submit(int $id, int $assignmentId, string $kind, string $text, string $recommend, string $revision, string $requestId): void
+    /** Direct-message policy differs from LIFF; never use client-supplied author/LINE IDs. */
+    public function messageAccessible(PpbAssignment $a, int $id, string $kind): bool
+    {
+        if (!$this->accessible($a, $id, $kind) || $a->game->status !== 'scheduled' || !$a->game->recommended_at) return false;
+        $now = CarbonImmutable::now('UTC'); $time = $a->game->recommended_at;
+        if (!$time->gt($now->subHour())) return false;
+        if ($kind === 'long') return (int) $a->current_analyst_id === $id && !$this->open($a);
+        return $this->open($a) || $time->lte($now->addDay());
+    }
+
+    public function messagePicks(int $id, string $kind): array
+    {
+        $out = [];
+        $rows = PpbAssignment::with('game')->where('status', 'active')->whereIn('kind', $kind === 'long' ? ['long'] : ['pick','bonus'])
+            ->whereHas('game', fn ($q) => $q->where('status', 'scheduled')->where('recommended_at', '>', CarbonImmutable::now('UTC')->subHour()))
+            ->orderBy('game_id')->orderBy('kind')->orderBy('slot_no')->get();
+        foreach ($rows as $a) {
+            if (!$this->messageAccessible($a, $id, $kind)) continue;
+            $submissions = $this->rows($a->id);
+            if ($submissions->count() > 1 || !$this->owns($submissions->first(), $a, (int) $a->current_analyst_id)) continue;
+            $out[] = ['id'=>(int)$a->id, 'label'=>($this->open($a)?'代班 ':'').$a->game->recommended_at->tz('Asia/Taipei')->format('m/d H:i').' '.($a->kind === 'bonus' ? '加碼 ' : '').$a->game->matchup_text,
+                'revision'=>$this->version($a, $submissions->first(), $a->game)];
+        }
+        return $out;
+    }
+
+    public function submit(int $id, int $assignmentId, string $kind, string $text, string $recommend, string $revision, string $requestId, bool $directMessage = false): void
     {
         $hint = PpbAssignment::whereKey($assignmentId)->firstOrFail();
-        abort_unless($this->accessible($hint, $id, $kind), 404);
+        abort_unless($directMessage ? $this->messageAccessible($hint, $id, $kind) : $this->accessible($hint, $id, $kind), 404);
         $hash = hash('sha256', json_encode([$id, $assignmentId, $kind, $text, $recommend, $revision], JSON_THROW_ON_ERROR));
-        DB::transaction(function () use ($hint, $id, $assignmentId, $kind, $text, $recommend, $revision, $requestId, $hash) {
+        DB::transaction(function () use ($hint, $id, $assignmentId, $kind, $text, $recommend, $revision, $requestId, $hash, $directMessage) {
             $game = PpbGame::whereKey($hint->game_id)->lockForUpdate()->firstOrFail();
             $a = PpbAssignment::whereKey($assignmentId)->lockForUpdate()->firstOrFail();
             abort_unless($this->accessible($a, $id, $kind) && $a->game_id === $game->id, 404);
@@ -201,7 +227,7 @@ class AnalystPortal
             abort_unless($rows->count() <= 1 && $this->owns($rows->first(), $a, (int) $a->current_analyst_id), 409, 'LINE_SUBMISSION_CONFLICT');
             $row = $rows->first();
             abort_unless(hash_equals($this->version($a, $row, $game), $revision), 409, 'LINE_REVISION_STALE');
-            abort_unless($this->editable($a, $game, $row, $kind), 422, 'LINE_SUBMISSION_CLOSED');
+            abort_unless($directMessage ? $this->messageAccessible($a, $id, $kind) : $this->editable($a, $game, $row, $kind), 422, 'LINE_SUBMISSION_CLOSED');
             $absence = null;
             if ($this->open($a)) {
                 $from = (int) $a->current_analyst_id;

@@ -343,3 +343,57 @@ ops/legacy-readonly/request.json 與 main 完全一致；沒有重新執行任�
 須通過原閘門、部署與環境設定／allowlist／獨立測試綁定，以及上述實際 FPM 能力檢查。
 本輪不做上述現場操作。test 模式禁止正式 WordPress／GPT 效果，測試 OA 也不能驗證
 正式發布。管理端代班截止與舊戰績數字對帳仍待證據；私訊上傳及待綁定清單不在本輪。
+
+### 第 3 步：官方帳號一對一私訊 webhook（Draft，預設關閉）
+
+入口：`POST /api/line/webhook`，獨立 stateless API 路由，不開放其他頁面的 CSRF 例外。
+以 **Messaging API 頻道自己的 Secret** 對原始 body 做 HMAC-SHA256/base64 及恆定時間比對，
+再核對 destination／目前與正式 Messaging channel 的隔離。不是 LINE Login Secret。
+錯誤簽章 403，完全不寫入；非 user source（group／room）與不支援事件忽略。
+簽章正確的每位使用者每分鐘 120 事件；只有設定的測試 Provider、獨立綁定與 allowlist 可投稿。
+請求最多 1 MiB／50 events；不信任訊息中的 analyst_id、line_id、author_id、任意 URL。
+
+新增 create-only migration **000022**：`ppb_line_pending_contacts` 與 `ppb_line_webhook_receipts`。
+只交付 migration；須走原閘門，本輪不執行。沒有這兩表時有效請求回 503；旗標關閉回 404。
+待綁定只記 realm_hash／user_hash、pending 狀態與時間，不存原始 LINE userId／姓名／token，
+不建立分析師、不寫正式 line_id、不自動完成綁定。follow 可先留紀錄；後續即使有綁定，
+pending 未經下一輪審核處理仍阻擋投稿。待綁定清單 UI 不在本輪。
+realm 依 mode／Provider／Login channel／Messaging channel／destination 隔離，改 allowlist 不會
+逃過 pending；稿件快取另綁目前 policy context，設定變動會使舊選單失效。
+事件收據以 realm＋事件 HMAC 唯一，不存原始事件、reply token、userId 或訊息內容。
+重送相同 webhookEventId 不重寫稿、不重發訊息；處理中斷收據保持 processing，不盲目重做
+可能已完成的效果，須由後續受控核對處理。收據保留政策尚未定義，本輪不增排程或自動刪除。
+
+| 已知規則 | V2 私訊實作 |
+|---|---|
+| 暫用／待綁定 | pending 狀態或設定的精確暫用名稱均回覆並停止；只有後續人工審核才能解鎖 pending。 |
+| 指令順序 | 可設定且預設空的班表／選單入口比對先於 pending／暫用名稱阻擋；班表仍只讀已驗證本人資料。管理指令原文及權限／行為未提供，不實作猜測命令。 |
+| 字元門檻 | mb_strlen UTF-8：<18 停；<100 且首個非空白行後無分析停；<120 短文；120–199 停；≥200 長文。短文首個非空白行為推薦，其餘為分析，保留原文。 |
+| 檔案 | 一律長文；固定 LINE content API、無重新導向／任意網址；串流下載限制 5 MiB，私有暫存隨即清除；docx／odt／txt／文字 PDF 走既有安全解析與 60,000 字上限。 |
+| 短文場次 | own pick／bonus：recommended_at **> server now−1h** 且 ≤now+24h；他人的開放 pick／bonus：只有同一嚴格下限、無上限。原負責人不可領自己的開放場次。長文不混入短文。 |
+| 長文場次 | 只含本人未開放的 long，recommended_at **> now−1h**，無上限；不列他人的開放長文。保留已審過的禁止自己接自己開放場次規則。 |
+| 選單／稿件 | 加密快取 600 秒，綁定本人／realm／policy，最多每頁 10 場及前後頁，不截掉其餘場次；分頁不延長原期限。選項是不透明隨機碼，不帶分析師／指派 ID。 |
+| 選單送出 | 每次重驗綁定／allowlist／啟用／pending、選單本人及期限、原版本與私訊時間窗（交易內再次驗）。同一選項 10 秒忽略；同場長文 120 秒阻擋。 |
+| 寫稿／代班 | 沿用 V2 game→assignment→submission 鎖定、版本及事件流程；接代班改作者並記原人缺席，人工出勤不覆蓋；更新已核准稿仍標需重審。LIFF 的既有查詢／時間窗與戰績範圍不改。 |
+| 發布／通知 | 沿用既有獨立 WP／GPT flags、固定站點、已驗證 ID 更新與 uncertain 核對；已存稿的效果例外不回 500。長文先回覆已保存，完成結果另走 push；未發布明示待發布／核對。 |
+| test 模式 | 即使誤開效果／傳訊 flags，仍不呼叫 WP／GPT、不送 LINE reply／push。檔案只從簽章所屬測試 OA 的固定 LINE content API 讀取；CI 全用 fake。 |
+
+只列新增環境變數名稱，不列值：
+`PPB_LINE_WEBHOOK_ENABLED`、`PPB_LINE_MESSAGING_SEND_ENABLED`（均預設 false）、
+`PPB_LINE_MESSAGING_CHANNEL_SECRET`、`PPB_LINE_PRODUCTION_MESSAGING_CHANNEL_ID`、
+`PPB_LINE_WEBHOOK_DESTINATION`、`PPB_LINE_WEBHOOK_SCHEDULE_KEYWORD`、
+`PPB_LINE_WEBHOOK_MENU_KEYWORD`、`PPB_LINE_TEMPORARY_NAMES`（精確名稱以 `|` 分隔）。
+沿用 `PPB_LINE_MESSAGING_CHANNEL_ID`、`PPB_LINE_MESSAGING_API_TOKEN` 與既有 Provider／Login
+realm、allowlist、GPT／WP 設定。所有金鑰只走環境設定，不能貼到 PR、輸出或日誌。
+
+開測前另需共享且支援原子 add／lock 的快取（不可使用每請求遺失的 array／null store），
+HTTPS 指定 host、000022 閘門，以及既有 FPM 上傳／工具能力。新的 API 路由如納入
+Laravel route cache，須在核准部署程序重建；本輪不部署、不改 LINE Developers／OA。
+
+**被遮住或未提供，未自行補字／猜規則：** 工作區沒有 PipibaoController::webhood 原文；
+管理指令、選單關鍵字與班表關鍵字的實際文字都未確認，故不提供任何預設觸發文字；
+管理指令也未發明動作或權限。班表／LIFF 選單映射可在有證據後以環境值啟用。
+舊暫用名稱的實際字樣／模式亦未確認，不硬編猜測前綴；以獨立 pending 狀態阻擋新接觸者，
+已存在的暫用名稱必須確認後填精確名單，正式切換前仍是驗收阻擋項。
+舊長文整理 helper 的細節未提供，採現有本地安全文字正規化與已審過的發布 formatter，
+不呼叫 GPT 猜補。此節的時間窗／字數等規則以本輪使用者明列規則為依據。
