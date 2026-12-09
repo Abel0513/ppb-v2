@@ -1,7 +1,7 @@
 [
-  {"operation": "search", "query": "handleOfficeFile", "offset": 0, "limit": 20},
-  {"operation": "search", "query": "sourceType", "offset": 0, "limit": 20},
-  {"operation": "search", "query": "+24 hours", "offset": 0, "limit": 20},
-  {"operation": "search", "query": "fileName", "offset": 0, "limit": 20},
-  {"operation": "inventory", "offset": 50, "limit": 50}
+  {"operation": "search", "query": "parseDocx", "offset": 0, "limit": 20},
+  {"operation": "search", "query": "getLineFileBytes", "offset": 0, "limit": 20},
+  {"operation": "search", "query": "'user'", "offset": 0, "limit": 30},
+  {"operation": "search", "query": "\"user\"", "offset": 0, "limit": 30},
+  {"operation": "search", "query": "class LineModel", "offset": 0, "limit": 10}
 ]
