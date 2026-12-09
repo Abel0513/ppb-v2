@@ -1,0 +1,137 @@
+<?php
+namespace Tests\Feature;
+
+use App\Models\{PpbAccount,PpbGame};
+use App\Services\Ppb\ScheduleVersion;
+use App\Services\Ppb\Evaluation\LegacyPickRows;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
+use Mockery;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\TestCase;
+
+class MatchFixtureParityTest extends TestCase
+{
+    private const HOST='https://v2.csdatw.xyz';
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['app.url'=>self::HOST,'database.default'=>'sqlite','database.connections.sqlite.database'=>':memory:','database.connections.sqlite.url'=>null,'cache.default'=>'array','session.driver'=>'array']);
+        DB::purge('sqlite');DB::setDefaultConnection('sqlite');
+        $this->travelTo(CarbonImmutable::parse('2026-12-08 00:00:00','UTC'));
+        foreach([
+            'ppb_games (id INTEGER PRIMARY KEY AUTOINCREMENT,month_key TEXT,game_type INTEGER,game_number INTEGER,active_number INTEGER,status TEXT,sport TEXT,league TEXT,home_team TEXT,away_team TEXT,recommended_at DATETIME,starts_at DATETIME,matchup_mode TEXT,matchup_text TEXT,fixture_id INTEGER,play_type INTEGER,play_value TEXT,market_type INTEGER,reviewer_analyst_id INTEGER,has_long_article INTEGER,notes TEXT,wp_locked_at DATETIME,cancelled_at DATETIME,cancel_reason TEXT,created_at DATETIME,updated_at DATETIME)',
+            'ppb_sport_fixtures (id INTEGER PRIMARY KEY,sport TEXT,league TEXT,home_team TEXT,away_team TEXT,matchup_text TEXT,starts_at DATETIME,source TEXT,source_id TEXT,created_at DATETIME,updated_at DATETIME)',
+            'ppb_analysts (id INTEGER PRIMARY KEY,name TEXT,display_name TEXT,status TEXT,user_type INTEGER)',
+            'ppb_assignments (id INTEGER PRIMARY KEY,game_id INTEGER,original_analyst_id INTEGER,current_analyst_id INTEGER,kind TEXT,slot_no INTEGER,status TEXT,notes TEXT,created_at DATETIME,updated_at DATETIME)',
+            'ppb_submissions (id INTEGER PRIMARY KEY,game_id INTEGER,assignment_id INTEGER,submitted_analyst_id INTEGER,kind TEXT,status TEXT,legacy_source_pick_id INTEGER)',
+            'ppb_substitutions (id INTEGER PRIMARY KEY,assignment_id INTEGER)',
+            'ppb_publications (id INTEGER PRIMARY KEY,game_id INTEGER,status TEXT,verified_at DATETIME)',
+            'ppb_schedule_events (id INTEGER PRIMARY KEY,game_id INTEGER,actor_id INTEGER,event TEXT,detail_json TEXT,created_at DATETIME)',
+            'ppb_schedule_scopes (month_key TEXT,game_type INTEGER,UNIQUE(month_key,game_type))',
+            'ppb_legacy_pick_contents (source_pick_id INTEGER PRIMARY KEY,game_id INTEGER,kind TEXT,legacy_analyst_id INTEGER)',
+        ] as $table)DB::statement('CREATE TABLE '.$table);
+        $legacy=Mockery::mock(LegacyPickRows::class);$legacy->shouldReceive('select')->andReturn([]);$this->app->instance(LegacyPickRows::class,$legacy);
+        $actor=Mockery::mock(PpbAccount::class)->makePartial();$actor->forceFill(['id'=>71,'name'=>'Synthetic staff','username'=>'fixture','is_active'=>true]);$actor->shouldReceive('hasPpbPermission')->andReturn(true);
+        $roles=Mockery::mock(\Illuminate\Database\Eloquent\Relations\BelongsToMany::class);$roles->shouldReceive('where')->andReturnSelf();$roles->shouldReceive('exists')->andReturn(false);$actor->shouldReceive('roles')->andReturn($roles);$this->actingAs($actor,'ppb');
+        $this->fixture(1);
+    }
+    private function fixture(int $id,array $more=[]): void
+    {
+        DB::table('ppb_sport_fixtures')->insert($more+['id'=>$id,'sport'=>'football','league'=>'League','away_team'=>'Away','home_team'=>'Home','matchup_text'=>'Away@Home','starts_at'=>'2026-12-10 04:00:00','source'=>'synthetic','source_id'=>(string)$id]);
+    }
+    private function payload(array $more=[]): array
+    {
+        return $more+['game_type'=>1,'match_date'=>'2026-12-10','match_time'=>'11:00','matchup_mode'=>'fixture','fixture_id'=>1,'play_type'=>5,'manual_play'=>'看盤'];
+    }
+    private function edit(PpbGame $game,array $more=[])
+    {
+        return $this->putJson(self::HOST.'/admin/games/'.$game->id,$this->payload($more+['revision_token'=>ScheduleVersion::game($game->fresh())]));
+    }
+    public function test_create_and_edit_save_fixture_time_when_blank_but_keep_explicit_override(): void
+    {
+        $before=DB::table('ppb_sport_fixtures')->get()->toJson();
+        $this->postJson(self::HOST.'/admin/games',$this->payload())->assertRedirect();$game=PpbGame::firstOrFail();
+        self::assertSame('2026-12-10 04:00:00',$game->starts_at->format('Y-m-d H:i:s'));self::assertSame('2026-12-10 03:00:00',$game->recommended_at->format('Y-m-d H:i:s'));self::assertSame(1,(int)$game->fixture_id);
+        $this->edit($game,['starts_local'=>'2026-12-10T15:30'])->assertRedirect();self::assertSame('2026-12-10 07:30:00',$game->fresh()->starts_at->format('Y-m-d H:i:s'));
+        $this->edit($game,['starts_local'=>''])->assertRedirect();self::assertSame('2026-12-10 04:00:00',$game->fresh()->starts_at->format('Y-m-d H:i:s'));
+        self::assertSame($before,DB::table('ppb_sport_fixtures')->get()->toJson());
+    }
+    public function test_edit_changed_fixture_uses_new_kickoff_when_old_time_is_form_prefill(): void
+    {
+        // Stored fixture times can include seconds, while the form pre-fills only minutes.
+        DB::table('ppb_sport_fixtures')->where('id',1)->update(['starts_at'=>'2026-12-10 04:05:37']);
+        $this->fixture(2,['starts_at'=>'2026-12-10 07:45:59']);
+        $this->postJson(self::HOST.'/admin/games',$this->payload())->assertRedirect();$game=PpbGame::firstOrFail();
+        $html=$this->get(self::HOST.'/admin/games/'.$game->id.'/edit')->assertOk()->getContent();
+        $dom=new \DOMDocument();@$dom->loadHTML($html);$xpath=new \DOMXPath($dom);
+        $prefill=$xpath->query('//input[@name="starts_local"]')->item(0)->getAttribute('value');self::assertSame('2026-12-10T12:05',$prefill);
+        $fixtures=DB::table('ppb_sport_fixtures')->orderBy('id')->get()->toJson();
+        $this->edit($game,['fixture_id'=>2,'starts_local'=>$prefill])->assertRedirect();
+        self::assertSame(2,(int)$game->fresh()->fixture_id);self::assertSame('2026-12-10 07:45:59',$game->fresh()->starts_at->format('Y-m-d H:i:s'));
+        self::assertSame($fixtures,DB::table('ppb_sport_fixtures')->orderBy('id')->get()->toJson());
+    }
+    public static function editKickoffCases(): array
+    {
+        return [
+            'changed fixture explicit override'=>[true,'2026-12-10T16:30','2026-12-10 08:30:00'],
+            'changed fixture blank'=>[true,'','2026-12-10 07:00:00'],
+            'same fixture saved override'=>[false,'2026-12-10T13:30','2026-12-10 05:30:00'],
+            'same fixture new override'=>[false,'2026-12-10T16:30','2026-12-10 08:30:00'],
+        ];
+    }
+    #[DataProvider('editKickoffCases')]
+    public function test_edit_fixture_change_preserves_only_this_requests_explicit_kickoff(bool $changed,string $submitted,string $expected): void
+    {
+        $this->fixture(2,['starts_at'=>'2026-12-10 07:00:00']);
+        // Saved override differs from fixture1: unchanged fixture must not reset it.
+        $this->postJson(self::HOST.'/admin/games',$this->payload(['starts_local'=>'2026-12-10T13:30']))->assertRedirect();$game=PpbGame::firstOrFail();
+        $this->edit($game,['fixture_id'=>$changed?2:1,'starts_local'=>$submitted])->assertRedirect();
+        self::assertSame($expected,$game->fresh()->starts_at->format('Y-m-d H:i:s'));
+    }
+    public static function windows(): array
+    {
+        return [['2026-12-10 02:59:59','11:00',false],['2026-12-10 03:00:00','11:00',false],['2026-12-10 03:00:01','11:00',true],['2026-12-10 08:00:00','16:00',false],['2026-12-10 08:00:01','16:00',true],[null,'11:00',false]];
+    }
+    #[DataProvider('windows')]
+    public function test_fixture_start_must_be_known_and_strictly_after_taipei_recommendation(?string $start,string $slot,bool $ok): void
+    {
+        DB::table('ppb_sport_fixtures')->where('id',1)->update(['starts_at'=>$start]);
+        $response=$this->postJson(self::HOST.'/admin/games',$this->payload(['match_time'=>$slot,'starts_local'=>'2026-12-11T12:00']));
+        if($ok)$response->assertRedirect();else{$response->assertUnprocessable()->assertJsonValidationErrors('fixture_id');self::assertSame(0,DB::table('ppb_games')->count());}
+    }
+    public function test_edit_revalidates_changed_fixture_or_recommendation_but_not_unrelated_legacy_metadata(): void
+    {
+        $this->postJson(self::HOST.'/admin/games',$this->payload())->assertRedirect();$game=PpbGame::firstOrFail();$before=$game->getAttributes();
+        $this->edit($game,['match_time'=>'16:00'])->assertUnprocessable()->assertJsonValidationErrors('fixture_id');self::assertSame($before,$game->fresh()->getAttributes());
+        $this->fixture(2,['starts_at'=>null]);$this->edit($game,['fixture_id'=>2])->assertUnprocessable()->assertJsonValidationErrors('fixture_id');
+        // A legacy row with unchanged match/recommendation can still edit play/notes.
+        DB::table('ppb_sport_fixtures')->where('id',1)->update(['starts_at'=>'2026-12-10 02:00:00']);
+        $this->edit($game,['notes'=>'只改備註','starts_local'=>'2026-12-10T12:00'])->assertRedirect();
+        $this->fixture(3,['starts_at'=>'2026-12-10 09:00:00']);$this->edit($game,['fixture_id'=>3,'match_time'=>'16:00','starts_local'=>''])->assertRedirect();self::assertSame(3,(int)$game->fresh()->fixture_id);
+    }
+    public function test_manual_entry_keeps_optional_time_and_skips_fixture_start_check(): void
+    {
+        $manual=['matchup_mode'=>'manual','fixture_id'=>null,'manual_league'=>'Manual','manual_matchup'=>'A@B'];
+        $this->postJson(self::HOST.'/admin/games',$this->payload($manual))->assertRedirect();$game=PpbGame::firstOrFail();self::assertNull($game->starts_at);self::assertNull($game->fixture_id);
+        $this->edit($game,$manual+['starts_local'=>'2026-12-10T10:00'])->assertRedirect();self::assertSame('2026-12-10 02:00:00',$game->fresh()->starts_at->format('Y-m-d H:i:s'));
+    }
+    public function test_html_and_refreshed_json_deduplicate_only_identical_matches_and_retain_selected_id(): void
+    {
+        $this->fixture(2);$this->fixture(3,['starts_at'=>'2026-12-10 05:00:00']);$this->fixture(4,['league'=>'Other']);$this->fixture(5,['sport'=>'baseball']);$this->fixture(6,['home_team'=>'Other']);$this->fixture(7,['away_team'=>'Other']);$this->fixture(8,['matchup_text'=>'Away @ Home']);
+        $before=DB::table('ppb_sport_fixtures')->orderBy('id')->get()->toJson();
+        $html=$this->get(self::HOST.'/admin/games/create?match_date=2026-12-10')->assertOk()->getContent();
+        $dom=new \DOMDocument();@$dom->loadHTML($html);$xpath=new \DOMXPath($dom);self::assertSame(6,$xpath->query('//select[@id="fixtureSelect"]/option[@data-sport]')->length);
+        $items=$this->getJson(self::HOST.'/admin/games/form-options?date=2026-12-10')->assertOk()->json('fixtures');self::assertCount(6,$items);self::assertContains(1,array_column($items,'id'));self::assertNotContains(2,array_column($items,'id'));
+        $this->postJson(self::HOST.'/admin/games',$this->payload(['fixture_id'=>2]))->assertRedirect();$game=PpbGame::firstOrFail();
+        $html=$this->get(self::HOST.'/admin/games/'.$game->id.'/edit')->assertOk()->getContent();@$dom->loadHTML($html);$xpath=new \DOMXPath($dom);self::assertSame('2',$xpath->query('//select[@id="fixtureSelect"]/option[@selected]')->item(0)->getAttribute('value'));self::assertSame(6,$xpath->query('//select[@id="fixtureSelect"]/option[@data-sport]')->length);
+        $items=$this->getJson(self::HOST.'/admin/games/form-options?date=2026-12-11&fixture_id=2')->assertOk()->json('fixtures');self::assertContains(2,array_column($items,'id'));self::assertNotContains(1,array_column($items,'id'));
+        $this->edit($game,['fixture_id'=>2])->assertRedirect();self::assertSame(2,(int)$game->fresh()->fixture_id);self::assertSame($before,DB::table('ppb_sport_fixtures')->orderBy('id')->get()->toJson());
+    }
+    public function test_duplicates_do_not_consume_three_hundred_unique_options_or_drop_selected_outside_window(): void
+    {
+        foreach(range(2,301) as $id)$this->fixture($id);$this->fixture(302,['starts_at'=>'2026-12-10 05:00:00']);$this->fixture(303,['starts_at'=>'2027-03-01 00:00:00']);
+        $items=$this->getJson(self::HOST.'/admin/games/form-options?date=2026-12-10&fixture_id=303')->assertOk()->json('fixtures');self::assertSame([1,302,303],array_column($items,'id'));
+        self::assertSame(303,DB::table('ppb_sport_fixtures')->count());
+    }
+}
