@@ -1,7 +1,8 @@
 [
-  {"operation": "source", "path": "Application/Line/Controller/IndexController.class.php", "offset": 0, "limit": 180},
-  {"operation": "source", "path": "Application/Line/Controller/CsdaController.class.php", "offset": 0, "limit": 180},
-  {"operation": "source", "path": "Application/Line/Controller/PipibaoController.class.php", "offset": 0, "limit": 180},
-  {"operation": "search", "query": "api.line.me", "offset": 0, "limit": 30},
-  {"operation": "search", "query": "events", "offset": 0, "limit": 30}
+  {"operation": "source", "path": "Application/Line/Controller/PipibaoController.class.php", "offset": 140, "limit": 200},
+  {"operation": "source", "path": "Application/Line/Controller/PipibaoController.class.php", "offset": 340, "limit": 200},
+  {"operation": "search", "query": "isLineIdExist", "offset": 0, "limit": 30},
+  {"operation": "search", "query": "尚未綁定", "offset": 0, "limit": 30},
+  {"operation": "search", "query": "未綁定", "offset": 0, "limit": 30},
+  {"operation": "inventory", "offset": 0, "limit": 50}
 ]
