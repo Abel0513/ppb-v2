@@ -512,7 +512,11 @@ class GameController extends Controller
         }
         $play = $this->playFields($v);
         $start=$mode === 'fixture' && $fixture->starts_at ? CarbonImmutable::parse($fixture->starts_at, 'UTC') : null;
-        if(!empty($v['starts_local'])) {
+        // An edit pre-fills the saved time at minute precision. When the binding changes,
+        // that unchanged prefill is not a new override of the newly selected fixture.
+        $unchangedPrefill = $game && $mode === 'fixture' && (int) $game->fixture_id !== (int) $fixtureId
+            && $game->starts_at && ($v['starts_local'] ?? '') === $game->starts_at->toImmutable()->tz('Asia/Taipei')->format('Y-m-d\TH:i');
+        if(!empty($v['starts_local']) && !$unchangedPrefill) {
             $start=CarbonImmutable::createFromFormat('!Y-m-d\TH:i',$v['starts_local'],'Asia/Taipei');
             if(!$start || $start->format('Y-m-d\TH:i')!==$v['starts_local']) {
                 throw ValidationException::withMessages(['starts_local'=>'實際開賽時間格式錯誤。']);

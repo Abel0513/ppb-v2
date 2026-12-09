@@ -11,3 +11,10 @@
 - main只有VerifiedWpRecorder整合契約，沒有實際長文發布路徑；發布時間退回及原稿標題保護分別在PR163處理，不把其功能帶入main。
 
 回歸：tests/Feature/MatchFixtureParityTest.php，包括新建／編輯UTC保存、明確覆寫、11/16時段邊界、缺時間拒絕、手動模式、歷史未改對戰可編輯、HTML/JSON去重、保留重複列原ID、300個重複列及範圍外選取；僅SQLite記憶體資料。
+
+## 編輯切換對戰的開賽時間補修（2026-12-09）
+
+僅PR164：編輯時fixture_id改變，且送出的starts_local等於原先starts_at在台北時區、表單分鐘精度的預填字串，視為未另改時間，改用新fixture.starts_at。與原預填不同才沿用既有明確覆寫邏輯；空白仍用新fixture時間。
+沒有換fixture、手動模式及新增流程均保留原處理，不依這次修正重設既存覆寫值。時間驗證、去重、PR163發布／標題、migration及migrate=false均不改；沒有正式資料回填。
+
+新增回歸：test_edit_changed_fixture_uses_new_kickoff_when_old_time_is_form_prefill，從真實編輯HTML讀出舊預填值再切換fixture，包含儲存秒數與表單分鐘精度差異；另有test_edit_fixture_change_preserves_only_this_requests_explicit_kickoff的4個案例覆蓋明確覆寫、空白及不換fixture。

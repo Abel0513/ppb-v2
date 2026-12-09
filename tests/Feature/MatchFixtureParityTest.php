@@ -57,6 +57,38 @@ class MatchFixtureParityTest extends TestCase
         $this->edit($game,['starts_local'=>''])->assertRedirect();self::assertSame('2026-12-10 04:00:00',$game->fresh()->starts_at->format('Y-m-d H:i:s'));
         self::assertSame($before,DB::table('ppb_sport_fixtures')->get()->toJson());
     }
+    public function test_edit_changed_fixture_uses_new_kickoff_when_old_time_is_form_prefill(): void
+    {
+        // Stored fixture times can include seconds, while the form pre-fills only minutes.
+        DB::table('ppb_sport_fixtures')->where('id',1)->update(['starts_at'=>'2026-12-10 04:05:37']);
+        $this->fixture(2,['starts_at'=>'2026-12-10 07:45:59']);
+        $this->postJson(self::HOST.'/admin/games',$this->payload())->assertRedirect();$game=PpbGame::firstOrFail();
+        $html=$this->get(self::HOST.'/admin/games/'.$game->id.'/edit')->assertOk()->getContent();
+        $dom=new \DOMDocument();@$dom->loadHTML($html);$xpath=new \DOMXPath($dom);
+        $prefill=$xpath->query('//input[@name="starts_local"]')->item(0)->getAttribute('value');self::assertSame('2026-12-10T12:05',$prefill);
+        $fixtures=DB::table('ppb_sport_fixtures')->orderBy('id')->get()->toJson();
+        $this->edit($game,['fixture_id'=>2,'starts_local'=>$prefill])->assertRedirect();
+        self::assertSame(2,(int)$game->fresh()->fixture_id);self::assertSame('2026-12-10 07:45:59',$game->fresh()->starts_at->format('Y-m-d H:i:s'));
+        self::assertSame($fixtures,DB::table('ppb_sport_fixtures')->orderBy('id')->get()->toJson());
+    }
+    public static function editKickoffCases(): array
+    {
+        return [
+            'changed fixture explicit override'=>[true,'2026-12-10T16:30','2026-12-10 08:30:00'],
+            'changed fixture blank'=>[true,'','2026-12-10 07:00:00'],
+            'same fixture saved override'=>[false,'2026-12-10T13:30','2026-12-10 05:30:00'],
+            'same fixture new override'=>[false,'2026-12-10T16:30','2026-12-10 08:30:00'],
+        ];
+    }
+    #[DataProvider('editKickoffCases')]
+    public function test_edit_fixture_change_preserves_only_this_requests_explicit_kickoff(bool $changed,string $submitted,string $expected): void
+    {
+        $this->fixture(2,['starts_at'=>'2026-12-10 07:00:00']);
+        // Saved override differs from fixture1: unchanged fixture must not reset it.
+        $this->postJson(self::HOST.'/admin/games',$this->payload(['starts_local'=>'2026-12-10T13:30']))->assertRedirect();$game=PpbGame::firstOrFail();
+        $this->edit($game,['fixture_id'=>$changed?2:1,'starts_local'=>$submitted])->assertRedirect();
+        self::assertSame($expected,$game->fresh()->starts_at->format('Y-m-d H:i:s'));
+    }
     public static function windows(): array
     {
         return [['2026-12-10 02:59:59','11:00',false],['2026-12-10 03:00:00','11:00',false],['2026-12-10 03:00:01','11:00',true],['2026-12-10 08:00:00','16:00',false],['2026-12-10 08:00:01','16:00',true],[null,'11:00',false]];
