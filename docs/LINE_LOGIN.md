@@ -355,9 +355,11 @@ ops/legacy-readonly/request.json 與 main 完全一致；沒有重新執行任�
 
 新增 create-only migration **000022**：`ppb_line_pending_contacts` 與 `ppb_line_webhook_receipts`。
 只交付 migration；須走原閘門，本輪不執行。沒有這兩表時有效請求回 503；旗標關閉回 404。
-待綁定只記 realm_hash／user_hash、pending 狀態與時間，不存原始 LINE userId／姓名／token，
-不建立分析師、不寫正式 line_id、不自動完成綁定。follow 可先留紀錄；後續即使有綁定，
-pending 未經下一輪審核處理仍阻擋投稿。待綁定清單 UI 不在本輪。
+待綁定保留 realm_hash／user_hash、狀態／時間，另以 Laravel Crypt 加密保存 LINE userId 與
+LINE 顯示名稱（line_user_id_encrypted／line_display_name_encrypted）。名稱從固定 LINE profile
+API 取得且須核對回應 userId；失敗仍保存加密 ID，名稱留空並可於下次重試。不記 token，
+不建立分析師、不寫正式 line_id。follow 可先留紀錄；目前綁定有效且名稱正常時，舊 pending
+自動標 resolved，不再阻擋上傳。待綁定清單 UI 不在本輪。
 realm 依 mode／Provider／Login channel／Messaging channel／destination 隔離，改 allowlist 不會
 逃過 pending；稿件快取另綁目前 policy context，設定變動會使舊選單失效。
 事件收據以 realm＋事件 HMAC 唯一，不存原始事件、reply token、userId 或訊息內容。
@@ -366,14 +368,14 @@ realm 依 mode／Provider／Login channel／Messaging channel／destination 隔�
 
 | 已知規則 | V2 私訊實作 |
 |---|---|
-| 暫用／待綁定 | pending 狀態或設定的精確暫用名稱均回覆並停止；只有後續人工審核才能解鎖 pending。 |
-| 指令順序 | 可設定且預設空的班表／選單入口比對先於 pending／暫用名稱阻擋；班表仍只讀已驗證本人資料。管理指令原文及權限／行為未提供，不實作猜測命令。 |
+| 暫用／待綁定 | 以目前綁定與目前名稱判定，不以舊 pending 阻擋正常綁定。真正未綁定才留待綁定；停用／名單限制／異常綁定回 DENIED，不建立待綁定。 |
+| 指令順序 | 首次完全無紀錄者只留待綁定、回覆、停止。已有紀錄時選單在暫用名稱阻擋前，班表在阻擋後；待綁定／暫用名稱不能查班表。關鍵字仍預設空；管理指令原文及權限／行為未提供，不實作猜測命令。 |
 | 字元門檻 | mb_strlen UTF-8：<18 停；<100 且首個非空白行後無分析停；<120 短文；120–199 停；≥200 長文。短文首個非空白行為推薦，其餘為分析，保留原文。 |
 | 檔案 | 一律長文；固定 LINE content API、無重新導向／任意網址；串流下載限制 5 MiB，私有暫存隨即清除；docx／odt／txt／文字 PDF 走既有安全解析與 60,000 字上限。 |
 | 短文場次 | own pick／bonus：recommended_at **> server now−1h** 且 ≤now+24h；他人的開放 pick／bonus：只有同一嚴格下限、無上限。原負責人不可領自己的開放場次。長文不混入短文。 |
 | 長文場次 | 只含本人未開放的 long，recommended_at **> now−1h**，無上限；不列他人的開放長文。保留已審過的禁止自己接自己開放場次規則。 |
 | 選單／稿件 | 加密快取 600 秒，綁定本人／realm／policy，最多每頁 10 場及前後頁，不截掉其餘場次；分頁不延長原期限。選項是不透明隨機碼，不帶分析師／指派 ID。 |
-| 選單送出 | 每次重驗綁定／allowlist／啟用／pending、選單本人及期限、原版本與私訊時間窗（交易內再次驗）。同一選項 10 秒忽略；同場長文 120 秒阻擋。 |
+| 選單送出 | 每次重驗目前綁定／allowlist／啟用／暫用名稱、選單本人及期限、原版本與私訊時間窗（交易內再次驗）。同一選項 10 秒忽略；同場長文 120 秒阻擋。 |
 | 寫稿／代班 | 沿用 V2 game→assignment→submission 鎖定、版本及事件流程；接代班改作者並記原人缺席，人工出勤不覆蓋；更新已核准稿仍標需重審。LIFF 的既有查詢／時間窗與戰績範圍不改。 |
 | 發布／通知 | 沿用既有獨立 WP／GPT flags、固定站點、已驗證 ID 更新與 uncertain 核對；已存稿的效果例外不回 500。長文先回覆已保存，完成結果另走 push；未發布明示待發布／核對。 |
 | test 模式 | 即使誤開效果／傳訊 flags，仍不呼叫 WP／GPT、不送 LINE reply／push。檔案只從簽章所屬測試 OA 的固定 LINE content API 讀取；CI 全用 fake。 |
@@ -393,7 +395,26 @@ Laravel route cache，須在核准部署程序重建；本輪不部署、不改 
 **被遮住或未提供，未自行補字／猜規則：** 工作區沒有 PipibaoController::webhood 原文；
 管理指令、選單關鍵字與班表關鍵字的實際文字都未確認，故不提供任何預設觸發文字；
 管理指令也未發明動作或權限。班表／LIFF 選單映射可在有證據後以環境值啟用。
-舊暫用名稱的實際字樣／模式亦未確認，不硬編猜測前綴；以獨立 pending 狀態阻擋新接觸者，
+舊暫用名稱的實際字樣／模式亦未確認，不硬編猜測前綴；以目前未綁定狀態阻擋新接觸者，
 已存在的暫用名稱必須確認後填精確名單，正式切換前仍是驗收阻擋項。
 舊長文整理 helper 的細節未提供，採現有本地安全文字正規化與已審過的發布 formatter，
 不呼叫 GPT 猜補。此節的時間窗／字數等規則以本輪使用者明列規則為依據。
+
+
+#### 第 3 步審查修正：綁定、權限與紀錄分離
+
+LineBindings::lookup 只辨識綁定存在性（unbound／bound／ambiguous／unavailable）；resolve
+仍保留原本 active＋allowlist 的登入／LIFF 驗證，不放寬權限。已存在卻失去分析師的懸空
+綁定也視為異常綁定，拒絕而不建立新待綁定。已存在且名稱正常的綁定即使暫時停用／不在名單，也會將舊 pending 標 resolved；
+投稿資格仍另外拒絕。取消停用／恢復名單後即可重新投稿。
+只修改尚未執行的 create-only 000022，沒有新增 ALTER migration 或執行 migration。
+LINE ID 與顯示名稱只能在後續授權管理流程解密使用；本輪沒有清單／解密 API，回應、
+事件收據與日誌均不輸出其明文。加密 ID 可供下一輪辨識並綁定既有分析師，不能寫正式綁定。
+Profile GET 只用簽章驗證過的來源 ID 與環境 token，無任意網址、無 redirect；限時／限大小，
+不接受來源自報的 displayName。test 模式仍禁止 reply／push／WP／GPT，CI 的 profile GET
+也全部 fake，沒有現場 LINE 查詢。
+
+修正回歸包含：綁定後下一則即可選場並存稿；目前仍為暫用名稱時阻擋、改正常名稱即恢復；
+停用／名單排除不產生 pending 且恢復資格即可存稿；首次選單關鍵字不得回選單、第二次
+已有紀錄才可回；暫用／待綁定不得查班表；加密值可還原且庫內非明文、profile 身分不符／
+失敗不採用名稱並可重試；MySQL TEMPORARY fixtures 與更新後 000022 欄位一致。

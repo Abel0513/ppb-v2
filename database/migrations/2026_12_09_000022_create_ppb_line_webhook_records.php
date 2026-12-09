@@ -10,6 +10,8 @@ return new class extends Migration {
             $t->engine = 'InnoDB'; $t->id();
             $t->char('realm_hash',64)->collation('utf8mb4_bin');
             $t->char('user_hash',64)->collation('utf8mb4_bin');
+            $t->text('line_user_id_encrypted');
+            $t->text('line_display_name_encrypted')->nullable();
             $t->string('status',16)->default('pending');
             $t->timestamps();
             $t->unique(['realm_hash','user_hash'],'ppb_line_pending_realm_user_uq');

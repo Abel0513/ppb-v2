@@ -17,10 +17,11 @@ class LineWebhookTest extends TestCase
         config(['ppb_line.webhook_enabled'=>true,'ppb_line.messaging_channel_id'=>'102','ppb_line.production_messaging_channel_id'=>'202',
             'ppb_line.messaging_channel_secret'=>'synthetic-message-secret','ppb_line.webhook_destination'=>'U'.str_repeat('c',32),
             'ppb_line.messaging_api_token'=>'synthetic-token','ppb_line.temporary_names'=>[]]);
-        DB::statement('CREATE TABLE ppb_line_pending_contacts (id INTEGER PRIMARY KEY,realm_hash TEXT,user_hash TEXT,status TEXT,created_at DATETIME,updated_at DATETIME,UNIQUE(realm_hash,user_hash))');
+        DB::statement('CREATE TABLE ppb_line_pending_contacts (id INTEGER PRIMARY KEY,realm_hash TEXT,user_hash TEXT,line_user_id_encrypted TEXT NOT NULL,line_display_name_encrypted TEXT,status TEXT,created_at DATETIME,updated_at DATETIME,UNIQUE(realm_hash,user_hash))');
         DB::statement('CREATE TABLE ppb_line_webhook_receipts (id INTEGER PRIMARY KEY,realm_hash TEXT,event_hash TEXT,status TEXT,result_code TEXT,created_at DATETIME,updated_at DATETIME,UNIQUE(realm_hash,event_hash))');
         $this->messaging=new class extends LineMessaging {
             public array $replies=[],$pushes=[];
+            public function profile(string $user): ?string {return 'Synthetic LINE contact';}
             public function reply(string $token,array $message): void {$this->replies[]=$message;}
             public function push(string $user,string $text): void {$this->pushes[]=$text;}
         };
@@ -56,21 +57,27 @@ class LineWebhookTest extends TestCase
         $this->send([$this->event(['type'=>'unfollow'])])->assertOk();
         self::assertSame(0,DB::table('ppb_line_pending_contacts')->count());self::assertSame(0,DB::table('ppb_line_webhook_receipts')->count());self::assertSame($before,$this->businessSnapshot());
     }
-    public function test_pending_follow_repeats_and_later_binding_never_create_analyst_or_upload(): void
+    public function test_pending_follow_then_binding_allows_next_upload_without_creating_another_analyst(): void
     {
         $this->setupWebhook();$before=$this->businessSnapshot();$formal=DB::table('ppb_analysts')->get()->toJson();
         $this->send([$this->event(['type'=>'follow'],'d')])->assertOk();
         $this->send([$this->event([],'d')])->assertOk();self::assertSame('PENDING',$this->code());self::assertSame(1,DB::table('ppb_line_pending_contacts')->count());
         DB::table('ppb_line_bindings')->where('analyst_id',7)->update(['user_hash'=>app(LinePolicy::class)->userHash('U'.str_repeat('d',32))]);
         config(['ppb_line.test_analyst_ids'=>[7]]);
-        $this->send([$this->event([],'d')])->assertOk();self::assertSame('PENDING',$this->code());
-        self::assertSame($formal,DB::table('ppb_analysts')->get()->toJson());self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
+        $this->send([$this->event([],'d')])->assertOk();self::assertSame('MENU_READY',$this->code());
+        self::assertSame('resolved',DB::table('ppb_line_pending_contacts')->value('status'));
+        $this->send([$this->event(['type'=>'postback','postback'=>['data'=>$this->option()]],'d')])->assertOk();self::assertSame('SAVED',$this->code());
+        self::assertSame(7,(int)DB::table('ppb_submissions')->where('assignment_id',3)->value('submitted_analyst_id'));
+        self::assertSame($formal,DB::table('ppb_analysts')->get()->toJson());Http::assertNothingSent();
     }
-    public function test_configured_keywords_precede_temporary_name_block_and_unknown_words_are_not_invented(): void
+    public function test_menu_precedes_temporary_block_but_schedule_is_after_block_and_rename_unblocks(): void
     {
         $this->setupWebhook();config(['ppb_line.temporary_names'=>['Synthetic 7'],'ppb_line.webhook_menu_keyword'=>'synthetic-menu','ppb_line.webhook_schedule_keyword'=>'synthetic-schedule']);
-        foreach(['synthetic-menu'=>'MENU','synthetic-schedule'=>'SCHEDULE'] as $word=>$expected){$this->send([$this->event(['message'=>['text'=>$word]])])->assertOk();self::assertSame($expected,$this->code());}
-        $this->send([$this->event()])->assertOk();self::assertSame('PENDING',$this->code());self::assertSame(1,DB::table('ppb_line_pending_contacts')->count());
+        foreach(['synthetic-menu'=>'MENU','synthetic-schedule'=>'PENDING'] as $word=>$expected){$this->send([$this->event(['message'=>['text'=>$word]])])->assertOk();self::assertSame($expected,$this->code());}
+        $this->send([$this->event()])->assertOk();self::assertSame('PENDING',$this->code());self::assertSame(0,DB::table('ppb_line_pending_contacts')->count());
+        DB::table('ppb_analysts')->where('id',7)->update(['name'=>'Confirmed analyst']);
+        $this->send([$this->event(['message'=>['text'=>'synthetic-schedule']])])->assertOk();self::assertSame('SCHEDULE',$this->code());
+        $this->send([$this->event()])->assertOk();self::assertSame('MENU_READY',$this->code());
     }
     public static function lengths(): array
     {
@@ -136,7 +143,7 @@ class LineWebhookTest extends TestCase
         $this->send([$this->event(['message'=>['type'=>'file','id'=>'123','fileName'=>'稿.txt','fileSize'=>9]])])->assertOk();self::assertSame('MENU_READY',$this->code());$this->click($this->option());self::assertSame('SAVED',$this->code());self::assertSame('短檔案',DB::table('ppb_submissions')->where('assignment_id',1)->value('analysis_text'));Http::assertSentCount(1);
         $this->send([$this->event(['message'=>['type'=>'file','id'=>'https://internal/private','fileName'=>'稿.txt','fileSize'=>9]])])->assertOk();self::assertSame('FILE_REJECTED',$this->code());Http::assertSentCount(1);
     }
-    public static function deniedIdentities(): array {return [['missing'],['inactive'],['allowlist'],['pending']];}
+    public static function deniedIdentities(): array {return [['missing'],['inactive'],['allowlist'],['dangling'],['ambiguous']];}
     #[DataProvider('deniedIdentities')]
     public function test_every_postback_revalidates_identity_without_business_writes(string $reason): void
     {
@@ -144,8 +151,9 @@ class LineWebhookTest extends TestCase
         if($reason==='missing')DB::table('ppb_line_bindings')->where('analyst_id',7)->delete();
         if($reason==='inactive')DB::table('ppb_analysts')->where('id',7)->update(['status'=>'inactive']);
         if($reason==='allowlist')config(['ppb_line.test_analyst_ids'=>[8]]);
-        if($reason==='pending')DB::table('ppb_line_pending_contacts')->insert(['realm_hash'=>app(\App\Services\Ppb\Line\LineWebhook::class)->realm(),'user_hash'=>$this->lineHash(7),'status'=>'pending']);
-        $this->click($option);self::assertSame('PENDING',$this->code());self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
+        if($reason==='dangling')DB::table('ppb_analysts')->where('id',7)->delete();
+        if($reason==='ambiguous')DB::table('ppb_line_bindings')->insert(['provider_id'=>'100','channel_id'=>'101','user_hash'=>$this->lineHash(7),'analyst_id'=>8]);
+        $this->click($option);self::assertSame($reason==='missing'?'PENDING':'DENIED',$this->code());self::assertSame($reason==='missing'?1:0,DB::table('ppb_line_pending_contacts')->count());self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
     }
     public function test_menu_pagination_and_forged_options_do_not_submit_or_extend_ttl(): void
     {
@@ -187,5 +195,60 @@ class LineWebhookTest extends TestCase
             $this->send([$this->event(['message'=>['type'=>'file','id'=>'123','fileName'=>$name,'fileSize'=>$size]])])->assertOk();self::assertSame('FILE_REJECTED',$this->code());
         }
         $this->send([$this->event(['message'=>['type'=>'file','id'=>'123','fileName'=>'draft.txt','fileSize'=>2]],'d')])->assertOk();self::assertSame('PENDING',$this->code());self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
+    }
+    public function test_first_unbound_menu_stops_then_known_pending_menu_works_but_schedule_stays_blocked(): void
+    {
+        $this->setupWebhook();config(['ppb_line.webhook_menu_keyword'=>'synthetic-menu','ppb_line.webhook_schedule_keyword'=>'synthetic-schedule']);
+        $before=$this->businessSnapshot();
+        $this->send([$this->event(['message'=>['text'=>'synthetic-menu']],'d')])->assertOk();self::assertSame('PENDING',$this->code());self::assertArrayNotHasKey('quickReply',end($this->messaging->replies));
+        $this->send([$this->event(['message'=>['text'=>'synthetic-menu']],'d')])->assertOk();self::assertSame('MENU',$this->code());
+        $this->send([$this->event(['message'=>['text'=>'synthetic-schedule']],'d')])->assertOk();self::assertSame('PENDING',$this->code());
+        self::assertSame(1,DB::table('ppb_line_pending_contacts')->count());self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
+    }
+    public function test_pending_identifier_and_display_name_are_recoverable_but_not_plaintext(): void
+    {
+        $this->setupWebhook();$this->send([$this->event([],'d')])->assertOk();
+        $row=DB::table('ppb_line_pending_contacts')->first();
+        self::assertSame('U'.str_repeat('d',32),\Illuminate\Support\Facades\Crypt::decryptString($row->line_user_id_encrypted));
+        self::assertSame('Synthetic LINE contact',\Illuminate\Support\Facades\Crypt::decryptString($row->line_display_name_encrypted));
+        $json=json_encode($row);self::assertStringNotContainsString('U'.str_repeat('d',32),$json);self::assertStringNotContainsString('Synthetic LINE contact',$json);
+    }
+    public function test_existing_temporary_binding_and_pending_unblock_as_soon_as_name_is_confirmed(): void
+    {
+        $this->setupWebhook();$this->send([$this->event([],'d')])->assertOk();
+        DB::table('ppb_line_bindings')->where('analyst_id',7)->update(['user_hash'=>app(LinePolicy::class)->userHash('U'.str_repeat('d',32))]);
+        config(['ppb_line.temporary_names'=>['Synthetic 7']]);
+        $this->send([$this->event([],'d')])->assertOk();self::assertSame('PENDING',$this->code());self::assertSame('pending',DB::table('ppb_line_pending_contacts')->value('status'));
+        DB::table('ppb_analysts')->where('id',7)->update(['name'=>'Confirmed']);
+        $this->send([$this->event([],'d')])->assertOk();self::assertSame('MENU_READY',$this->code());self::assertSame('resolved',DB::table('ppb_line_pending_contacts')->value('status'));
+        $this->send([$this->event(['type'=>'postback','postback'=>['data'=>$this->option()]],'d')])->assertOk();self::assertSame('SAVED',$this->code());
+    }
+    public static function restrictedBindings(): array {return [['inactive'],['allowlist']];}
+    #[DataProvider('restrictedBindings')]
+    public function test_restricted_binding_does_not_create_pending_and_recovers_when_admitted(string $reason): void
+    {
+        $this->setupWebhook();$formal=DB::table('ppb_analysts')->get()->toJson();
+        DB::table('ppb_line_pending_contacts')->insert(['realm_hash'=>app(\App\Services\Ppb\Line\LineWebhook::class)->realm(),'user_hash'=>$this->lineHash(7),'status'=>'pending','line_user_id_encrypted'=>\Illuminate\Support\Facades\Crypt::encryptString('U'.str_repeat('a',32))]);
+        if($reason==='inactive')DB::table('ppb_analysts')->where('id',7)->update(['status'=>'inactive']);else config(['ppb_line.test_analyst_ids'=>[8]]);
+        $before=$this->businessSnapshot();$this->send([$this->event()])->assertOk();self::assertSame('DENIED',$this->code());self::assertSame(1,DB::table('ppb_line_pending_contacts')->count());self::assertSame('resolved',DB::table('ppb_line_pending_contacts')->value('status'));self::assertSame($before,$this->businessSnapshot());
+        DB::table('ppb_analysts')->where('id',7)->update(['status'=>'active']);config(['ppb_line.test_analyst_ids'=>[7,8]]);
+        $this->send([$this->event()])->assertOk();self::assertSame('MENU_READY',$this->code());$this->click($this->option());self::assertSame('SAVED',$this->code());self::assertSame(1,DB::table('ppb_line_pending_contacts')->count());self::assertSame('resolved',DB::table('ppb_line_pending_contacts')->value('status'));
+        self::assertSame($formal,DB::table('ppb_analysts')->get()->toJson());
+    }
+    public static function profileCases(): array {return [['valid'],['mismatch'],['failed']];}
+    #[DataProvider('profileCases')]
+    public function test_profile_identity_is_verified_and_fetch_failure_keeps_recoverable_id_for_retry(string $case): void
+    {
+        $this->setupWebhook();$this->app->instance(LineMessaging::class,new LineMessaging);
+        $user='U'.str_repeat('d',32);$profile=['userId'=>$case==='mismatch'?'U'.str_repeat('e',32):$user,'displayName'=>'Verified LINE name'];
+        Http::swap((new Factory)->preventStrayRequests()->fake(['https://api.line.me/v2/bot/profile/'.$user=>Http::response($profile,$case==='failed'?500:200)]));
+        $this->send([$this->event([],'d')])->assertOk();self::assertSame('PENDING',$this->code());
+        $row=DB::table('ppb_line_pending_contacts')->first();self::assertSame($user,\Illuminate\Support\Facades\Crypt::decryptString($row->line_user_id_encrypted));
+        if($case==='valid')self::assertSame('Verified LINE name',\Illuminate\Support\Facades\Crypt::decryptString($row->line_display_name_encrypted));else self::assertNull($row->line_display_name_encrypted);
+        Http::assertSentCount(1);Http::assertSent(fn($r)=>$r->method()==='GET'&&str_starts_with($r->url(),'https://api.line.me/v2/bot/profile/'));
+        if($case!=='valid'){
+            Http::swap((new Factory)->preventStrayRequests()->fake(['https://api.line.me/v2/bot/profile/'.$user=>Http::response(['userId'=>$user,'displayName'=>'Recovered LINE name'])]));
+            $this->send([$this->event([],'d')])->assertOk();self::assertSame('Recovered LINE name',\Illuminate\Support\Facades\Crypt::decryptString(DB::table('ppb_line_pending_contacts')->value('line_display_name_encrypted')));self::assertSame(1,DB::table('ppb_line_pending_contacts')->count());
+        }
     }
 }

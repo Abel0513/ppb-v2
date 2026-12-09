@@ -8,23 +8,29 @@ class LineBindings
 {
     public function __construct(private LinePolicy $policy) {}
 
+    /** Binding existence is independent of activation / pilot admission. Never create contacts from a denied login. */
+    public function lookup(string $userId): array
+    {
+        if (!$this->policy->ready() || !preg_match('/^U[0-9a-f]{32}$/D', $userId)) return ['state'=>'unavailable','analyst'=>null];
+        if (config('ppb_line.mode') === 'production') {
+            // Read the pinned formal binding only. No copy, normalize, update or delete.
+            $matches = PpbAnalyst::query()->whereRaw('BINARY line_id = BINARY ?', [$userId])->limit(2)->get();
+            if ($matches->isEmpty()) return ['state'=>'unbound','analyst'=>null];
+            if ($matches->count() !== 1) return ['state'=>'ambiguous','analyst'=>null];
+            return ['state'=>'bound','analyst'=>$matches->first()];
+        }
+        $matches = DB::table('ppb_line_bindings')->where('provider_id', config('ppb_line.provider_id'))
+            ->where('channel_id', config('ppb_line.channel_id'))->where('user_hash', $this->policy->userHash($userId))->limit(2)->get();
+        if ($matches->isEmpty()) return ['state'=>'unbound','analyst'=>null];
+        if ($matches->count() !== 1) return ['state'=>'ambiguous','analyst'=>null];
+        // A dangling binding is still a binding, not a new LINE identity.
+        return ['state'=>'bound','analyst'=>PpbAnalyst::find($matches->first()->analyst_id)];
+    }
+
     public function resolve(string $userId): ?PpbAnalyst
     {
-        if (!$this->policy->ready() || !preg_match('/^U[0-9a-f]{32}$/D', $userId)) return null;
-        if (config('ppb_line.mode') === 'production') {
-            // Only the explicitly pinned production realm may read the original binding.
-            // Never copy, normalize, update, or delete production line_id values.
-            if (!$this->policy->ready()) return null;
-            $matches = PpbAnalyst::query()->whereRaw('BINARY line_id = BINARY ?', [$userId])->limit(2)->get();
-            if ($matches->count() !== 1) return null; // Ambiguous identity must fail closed.
-            $analyst = $matches->first();
-        } else {
-            $id = DB::table('ppb_line_bindings')->where('provider_id', config('ppb_line.provider_id'))
-                ->where('channel_id', config('ppb_line.channel_id'))
-                ->where('user_hash', $this->policy->userHash($userId))->value('analyst_id');
-            $analyst = $id ? PpbAnalyst::find($id) : null;
-        }
-        return $analyst && $analyst->status === 'active' && $this->policy->allowed((int) $analyst->id)
+        $binding = $this->lookup($userId); $analyst = $binding['analyst'];
+        return $binding['state'] === 'bound' && $analyst && $analyst->status === 'active' && $this->policy->allowed((int) $analyst->id)
             ? $analyst : null;
     }
 

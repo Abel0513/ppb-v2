@@ -29,6 +29,21 @@ class LineMessaging
         try { Http::withToken($token)->withoutRedirecting()->timeout(10)->post('https://api.line.me/v2/bot/message/'.$action,$body); }
         catch (\Throwable $e) { /* Never retry a consumed reply token or log transport payloads. */ }
     }
+    /** Signed source ID only; profile response identity must agree. Never log URL/body/errors. */
+    public function profile(string $user): ?string
+    {
+        if(!preg_match('/^U[0-9a-f]{32}$/D',$user))return null;
+        $token=(string)config('ppb_line.messaging_api_token');if($token==='')return null;
+        try{
+            $res=Http::withToken($token)->withoutRedirecting()->timeout(5)->withOptions(['progress'=>static function($total,$downloaded){
+                if($total>65536 || $downloaded>65536)throw new \RuntimeException('LINE_PROFILE_LIMIT');
+            }])->get('https://api.line.me/v2/bot/profile/'.$user);
+            if(!$res->successful() || strlen($res->body())>65536 || $res->json('userId')!==$user)return null;
+            $name=$res->json('displayName');
+            return is_string($name) && mb_check_encoding($name,'UTF-8') && mb_strlen($name)<=256 && trim($name)!==''
+                && !preg_match('/[\x00-\x1f\x7f]/u',$name) ? $name : null;
+        }catch(\Throwable $e){return null;}
+    }
     public function file(string $id, string $name): string
     {
         abort_unless(preg_match('/^[0-9]{1,32}$/D',$id) && in_array(strtolower(pathinfo($name,PATHINFO_EXTENSION)),['docx','odt','txt','pdf'],true),422,'LINE_FILE_TYPE');

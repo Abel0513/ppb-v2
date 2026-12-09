@@ -17,25 +17,36 @@ class LineWebhook
     public function event(string $user,array $event,string $eventHash): string
     {
         $token=is_string($event['replyToken']??null)&&strlen($event['replyToken'])<=256?$event['replyToken']:'';
-        $analyst=$this->bindings->resolve($user);
-        if(!$analyst)$this->pending($user);
-        // Verified/configured keywords precede pending/temporary-name blocking. No guessed defaults.
-        $text=($event['type']==='message' && ($event['message']['type']??null)==='text')?($event['message']['text']??null):null;
-        if(is_string($text)){
-            $schedule=(string)config('ppb_line.webhook_schedule_keyword');$menu=(string)config('ppb_line.webhook_menu_keyword');
-            if($schedule!=='' && $text===$schedule){
-                if(!$analyst){$this->pending($user);$this->reply($token,'帳號尚待綁定，請聯絡管理員。');return 'PENDING';}
-                $rows=$this->portal->picks((int)$analyst->id,now('Asia/Taipei')->format('Y-m'),'schedule');
-                $this->reply($token,$rows?mb_substr(implode("\n",array_map(fn($r)=>$r['recommended_time'].' '.$r['matchup'],$rows)),0,4900):'目前沒有班表。');return 'SCHEDULE';
-            }
-            if($menu!=='' && $text===$menu){
-                $links=[];foreach(['analyst','schedule','upload','longtext','stats'] as $page){$id=$this->policy->liffId($page);if($id!=='')$links[]='https://liff.line.me/'.rawurlencode($id);}
-                $this->reply($token,$links?implode("\n",$links):'選單尚未設定。');return 'MENU';
-            }
+        $binding=$this->bindings->lookup($user);
+        $contact=DB::table('ppb_line_pending_contacts')->where('realm_hash',$this->realm())->where('user_hash',$this->policy->userHash($user))->first();
+        $unbound=$binding['state']==='unbound';
+        if($unbound){
+            $this->pending($user,$contact);
+            // First contact never runs keywords or treats this message as a manuscript.
+            if(!$contact){$this->reply($token,'帳號尚待綁定，請聯絡管理員。');return 'PENDING';}
         }
-        $pending=DB::table('ppb_line_pending_contacts')->where('realm_hash',$this->realm())->where('user_hash',$this->policy->userHash($user))->where('status','pending')->exists();
+        $analyst=$binding['analyst'];
         $temporary=$analyst && (in_array($analyst->name,config('ppb_line.temporary_names',[]),true)||in_array($analyst->display_name,config('ppb_line.temporary_names',[]),true));
-        if(!$analyst || $pending || $temporary){$this->pending($user);$this->reply($token,'帳號尚待綁定，請聯絡管理員。');return 'PENDING';}
+        if($analyst && !$temporary && $contact && $contact->status==='pending'){
+            DB::table('ppb_line_pending_contacts')->where('id',$contact->id)->update(['status'=>'resolved','updated_at'=>now()]);
+        }
+        if(!$unbound && ($binding['state']!=='bound' || !$analyst || $analyst->status!=='active' || !$this->policy->allowed((int)$analyst->id))){
+            $this->reply($token,'此帳號目前無法使用上傳功能，請聯絡管理員。');return 'DENIED';
+        }
+        $text=($event['type']==='message' && ($event['message']['type']??null)==='text')?($event['message']['text']??null):null;
+        // Known-record menu (and any future source-verified management commands) precedes temporary-name blocking.
+        $menu=(string)config('ppb_line.webhook_menu_keyword');
+        if(is_string($text) && $menu!=='' && $text===$menu){
+            $links=[];foreach(['analyst','schedule','upload','longtext','stats'] as $page){$id=$this->policy->liffId($page);if($id!=='')$links[]='https://liff.line.me/'.rawurlencode($id);}
+            $this->reply($token,$links?implode("\n",$links):'選單尚未設定。');return 'MENU';
+        }
+        if($unbound || $temporary){$this->reply($token,'帳號尚待綁定，請聯絡管理員。');return 'PENDING';}
+        // Schedule is intentionally AFTER temporary/unbound blocking.
+        $schedule=(string)config('ppb_line.webhook_schedule_keyword');
+        if(is_string($text) && $schedule!=='' && $text===$schedule){
+            $rows=$this->portal->picks((int)$analyst->id,now('Asia/Taipei')->format('Y-m'),'schedule');
+            $this->reply($token,$rows?mb_substr(implode("\n",array_map(fn($r)=>$r['recommended_time'].' '.$r['matchup'],$rows)),0,4900):'目前沒有班表。');return 'SCHEDULE';
+        }
         if($event['type']==='follow')return 'FOLLOW';
         if($event['type']==='postback')return $this->select($user,(int)$analyst->id,(string)($event['postback']['data']??''),$token,$eventHash);
         $message=$event['message']??[];$kind='short';$recommend='';$analysis='';
@@ -64,11 +75,16 @@ class LineWebhook
         $h=hash('sha256',$this->realm().':'.$eventHash);
         return substr($h,0,8).'-'.substr($h,8,4).'-4'.substr($h,13,3).'-a'.substr($h,17,3).'-'.substr($h,20,12);
     }
-    private function pending(string $user): void
+    private function pending(string $user, ?object $existing): void
     {
         $key=['realm_hash'=>$this->realm(),'user_hash'=>$this->policy->userHash($user)];
-        DB::table('ppb_line_pending_contacts')->insertOrIgnore($key+['status'=>'pending','created_at'=>now(),'updated_at'=>now()]);
-        DB::table('ppb_line_pending_contacts')->where($key)->update(['status'=>'pending','updated_at'=>now()]);
+        $values=['status'=>'pending','line_user_id_encrypted'=>Crypt::encryptString($user),'updated_at'=>now()];
+        if(!$existing || $existing->line_display_name_encrypted===null){
+            $name=$this->messaging->profile($user);
+            if($name!==null)$values['line_display_name_encrypted']=Crypt::encryptString($name);
+        }
+        DB::table('ppb_line_pending_contacts')->insertOrIgnore($key+$values+['created_at'=>now()]);
+        DB::table('ppb_line_pending_contacts')->where($key)->update($values);
     }
     private function save(string $user,array $state): void
     {
