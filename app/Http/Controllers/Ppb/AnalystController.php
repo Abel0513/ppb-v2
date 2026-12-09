@@ -24,7 +24,12 @@ class AnalystController extends Controller
                 $like = '%'.addcslashes($keyword, '%_\\').'%';
                 $s->where('name', 'like', $like)->orWhere('display_name', 'like', $like);
             }))->orderByDesc('id')->paginate(20)->withQueryString();
-        return view('ppb.analysts-index', compact('analysts','keyword'));
+        $linePending = null;
+        $actor = Auth::guard('ppb')->user();
+        if ($actor->hasPpbPermission('schedules.manage') && $actor->hasPpbPermission('accounts.manage')) {
+            $linePending = app(\App\Services\Ppb\Line\LinePendingContacts::class)->listing();
+        }
+        return view('ppb.analysts-index', compact('analysts','keyword','linePending'));
     }
 
     public function create(): View { return $this->form(null); }

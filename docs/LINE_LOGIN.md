@@ -359,7 +359,7 @@ ops/legacy-readonly/request.json 與 main 完全一致；沒有重新執行任�
 LINE 顯示名稱（line_user_id_encrypted／line_display_name_encrypted）。名稱從固定 LINE profile
 API 取得且須核對回應 userId；失敗仍保存加密 ID，名稱留空並可於下次重試。不記 token，
 不建立分析師、不寫正式 line_id。follow 可先留紀錄；目前綁定有效且名稱正常時，舊 pending
-自動標 resolved，不再阻擋上傳。待綁定清單 UI 不在本輪。
+自動標 resolved，不再阻擋上傳。第3步未含清單 UI；第4步實作見下節。
 realm 依 mode／Provider／Login channel／Messaging channel／destination 隔離，改 allowlist 不會
 逃過 pending；稿件快取另綁目前 policy context，設定變動會使舊選單失效。
 事件收據以 realm＋事件 HMAC 唯一，不存原始事件、reply token、userId 或訊息內容。
@@ -408,8 +408,8 @@ LineBindings::lookup 只辨識綁定存在性（unbound／bound／ambiguous／un
 綁定也視為異常綁定，拒絕而不建立新待綁定。已存在且名稱正常的綁定即使暫時停用／不在名單，也會將舊 pending 標 resolved；
 投稿資格仍另外拒絕。取消停用／恢復名單後即可重新投稿。
 只修改尚未執行的 create-only 000022，沒有新增 ALTER migration 或執行 migration。
-LINE ID 與顯示名稱只能在後續授權管理流程解密使用；本輪沒有清單／解密 API，回應、
-事件收據與日誌均不輸出其明文。加密 ID 可供下一輪辨識並綁定既有分析師，不能寫正式綁定。
+LINE ID 與顯示名稱只能在後續授權管理流程解密使用；第3步沒有清單；第4步僅在權限頁解密顯示，回應、
+事件收據與日誌均不輸出其明文。加密 ID 已供第4步辨識並測試綁定既有分析師，不能寫正式綁定。
 Profile GET 只用簽章驗證過的來源 ID 與環境 token，無任意網址、無 redirect；限時／限大小，
 不接受來源自報的 displayName。test 模式仍禁止 reply／push／WP／GPT，CI 的 profile GET
 也全部 fake，沒有現場 LINE 查詢。
@@ -418,3 +418,44 @@ Profile GET 只用簽章驗證過的來源 ID 與環境 token，無任意網址�
 停用／名單排除不產生 pending 且恢復資格即可存稿；首次選單關鍵字不得回選單、第二次
 已有紀錄才可回；暫用／待綁定不得查班表；加密值可還原且庫內非明文、profile 身分不符／
 失敗不採用名稱並可重試；MySQL TEMPORARY fixtures 與更新後 000022 欄位一致。
+
+### 第 4 步：既有分析師資料管理中的待綁定清單
+
+清單直接放在既有 `ppb.analysts.index`（實際路徑 `/admin/analysts`）下方，沒有新增分頁、
+分析師建立入口或第二位分析師。原有分析師目錄／搜尋／編輯流程維持；新清單使用獨立
+`pending_page` 分頁參數。僅同時有 schedules.view、schedules.manage、accounts.manage 的
+啟用後台帳號，在自有 HTTPS host 內可看明文 LINE 顯示名稱／LINE ID。名稱缺失時顯示
+「名稱未取得」並保留可辨識 ID；名稱一律 Blade 轉義。頁面 private/no-store，不輸出私人
+值到錯誤、flash 或稽核；不可解密或 ID 與 HMAC 不符者只顯示固定核對訊息，不提供綁定。
+
+管理準備不用開啟登入／webhook／效果旗標；仍須 mode=test、既有 policy／測試 Messaging
+頻道隔離設定完成，且 000020／000022 表存在。未就緒時只顯示說明，不讀取待綁定資料；
+production mode 不列資料、不接受此綁定操作。不改任何 flag 預設值，不新增 migration。
+
+查詢只取目前 realm、status=pending，且目前 Provider／Login channel 的 ppb_line_bindings
+完全沒有相同 user_hash 的紀錄。這裡查的是「綁定存在」，不是 resolve 的啟用／名單結果，
+所以已綁定但停用、或不在試行名單者也不會出現在清單。GET 不修資料、不呼叫 LINE。
+
+`POST /admin/analysts/line-pending/{contact}/bind` 沿用 HTTPS、auth:ppb、啟用、CSRF，
+加上三項上述權限與 20/min 節流。表單只提交既有 analyst_id、版本、必要時的正式姓名，
+不從前端接收 LINE ID／hash／realm／channel。後端重新解密並核對 ID-HMAC；僅可選啟用、
+在測試 allowlist 且目前測試 realm 尚未綁定的既有分析師。正常名稱不因綁定被改名；
+name 或 display_name 仍在既有 temporary_names 精確名單時，須填正式姓名，且不能仍為
+暫用名稱，僅更新那些暫用欄位。不把 LINE 顯示名稱自動當成分析師正式姓名。
+
+同一交易鎖定 analyst→contact，重驗 status／realm／版本、排除已存在的 user／analyst
+測試綁定，呼叫既有 insert-only bindTest，只寫 ppb_line_bindings；pending 標 resolved。
+稽核只寫 actor account ID、數字 contact／analyst ID（event line#<contact>:<analyst>），
+不寫 LINE 明文、姓名、request body／user-agent。稽核失敗連同改名／綁定／狀態全部回滾；
+重送／搶單／唯一鍵衝突拒絕，不覆蓋其他人的綁定。資料庫錯誤不串接含 bindings 的原始
+例外；驗證失敗只回固定代碼且不 flash 請求內容。
+
+不寫 analyst_profiles.line_id、ppb_analysts.line_id／line_name，不建立分析師，不改正式
+OA 綁定。處理後清單即不再列出，下一則有效私訊可照已審流程選場並存稿，不需人工清 pending。
+先前所有私訊、LIFF 規則、統計與 WP 保護不變。待綁定紀錄仍加密保存，僅此權限頁解密顯示。
+
+回歸：LinePendingContactsTest 驗同頁清單／姓名缺失／XSS 轉義／no-store／權限／CSRF、
+停用與名單排除的既有綁定不列、旗標關閉仍可準備測試綁定、正式欄位與分析師數量不變、
+暫用名稱改名、綁定後下一則實際私訊存稿、過期／跨 realm／冒用／已處理／重複拒絕、
+稽核失敗回滾。LineWebhookMysql57Test 沿用 network=none/tmpfs 的 TEMPORARY fixtures，
+驗真 MySQL 的列表／測試綁定／改名／重複拒絕與交易回滾，沒有新測試 DB 或持久測試表。
