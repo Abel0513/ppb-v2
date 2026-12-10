@@ -18,6 +18,7 @@ class LongPostReviewTest extends TestCase
         $html=$result['content'];
         self::assertStringContainsString('class="ppb-long-start" style="font-size:16px; font-weight:600; color:#800000; line-height:16px; margin-bottom:10px;"',$html);
         self::assertStringContainsString('class="ppb-long-heading" style="color:#339966;"',$html);
+        self::assertStringContainsString('<h4><span style="color:#339966;"><strong>▍ 第一節</strong></span></h4>',$html);
         self::assertStringContainsString('class="ppb-long-recommend" style="font-size:25px; font-weight:600; color:#ff0000; line-height:26px; margin-bottom:10px;"',$html);
         self::assertStringContainsString('class="ppb-long-line" style="line-height:1.5;margin:20px 0;"',$html);
         self::assertStringContainsString('font-weight:700;font-size:1rem;color:#0000ff;',$html);

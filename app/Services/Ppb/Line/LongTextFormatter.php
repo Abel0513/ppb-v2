@@ -60,7 +60,7 @@ final class LongTextFormatter
             if ($recommend) {
                 $content .= '<div class="ppb-long-recommend" style="font-size:25px; font-weight:600; color:#ff0000; line-height:26px; margin-bottom:10px;">'.$this->safe($line).'</div>';
             } elseif (str_contains($line, '▍')) {
-                $content .= '<div class="ppb-long-heading" style="color:#339966;"><h4><strong>'.$this->safe($line).'</strong></h4></div>';
+                $content .= '<div class="ppb-long-heading" style="color:#339966;"><h4><span style="color:#339966;"><strong>'.$this->safe($line).'</strong></span></h4></div>';
             } else {
                 $short = mb_strlen($line) < 30 || (preg_match('/^[A-Za-z0-9 , .\'\-()]+$/D', trim($line)) && count(preg_split('/\s+/', trim($line))) < 10);
                 $style = $short ? 'font-weight:700;font-size:1rem;color:#0000ff;' : 'font-weight:400;font-size:1rem;color:#333;';
