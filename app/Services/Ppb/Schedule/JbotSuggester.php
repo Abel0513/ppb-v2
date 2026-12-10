@@ -75,7 +75,7 @@ class JbotSuggester
             if(!preg_match('/^[0-9]{1,10}$/D',$id)||$id==='8888'||!is_string($r['away']??null)||!is_string($r['home']??null)||mb_strlen($r['away'])>150||mb_strlen($r['home'])>150)continue;
             if($this->team($r['away'])===''||$this->team($r['home'])===''||$this->team($r['away'])!==$this->team($f->away_team??'')||$this->team($r['home'])!==$this->team($f->home_team??''))continue;
             $time=is_string($r['time']??null)?mb_substr($r['time'],0,80):null;$parsed=null;
-            if($time!==null&&preg_match('/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?$/D',$time)){
+            if($time!==null&&trim($time)!==''){
                 try{$parsed=CarbonImmutable::parse($time,'Asia/Taipei');}catch(\Throwable $e){}
             }
             if($parsed&&abs($parsed->timestamp-$start->timestamp)>max(0,(int)config('ppb_schedule.jbot_match_window_minutes',15))*60)continue;
