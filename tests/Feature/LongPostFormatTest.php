@@ -1,0 +1,209 @@
+<?php
+namespace Tests\Feature;
+
+use App\Models\{PpbAccount,PpbGame};
+use App\Services\Ppb\{ScheduleManager,ScheduleVersion};
+use App\Services\Ppb\Line\{LineManuscriptEffects,LineOperations,LineMessaging,LongTextFormatter,LongTextReader};
+use Illuminate\Http\Client\Factory;
+use Illuminate\Support\Facades\{DB,Http,Cache};
+use Mockery;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\LineBusinessFixture;
+use Tests\TestCase;
+
+class LongPostFormatTest extends TestCase
+{
+    use LineBusinessFixture;
+    private array $payloads=[];
+    private function production(): void
+    {
+        config(['ppb_line.mode'=>'production','ppb_line.provider_id'=>'200','ppb_line.channel_id'=>'201',
+            'ppb_line.production_analyst_ids'=>[7],'ppb_line.wp_publish_enabled'=>true,
+            'ppb_line.wp_site'=>'https://csdatw.com','ppb_line.wp_user'=>'synthetic','ppb_line.wp_app_password'=>'synthetic']);
+    }
+    private function wp(?callable $raw=null,?string $adjusted=null): void
+    {
+        Http::swap((new Factory)->preventStrayRequests()->fake(function($request)use($raw,$adjusted){
+            if(str_contains($request->url(),'api.openai.com')) return Http::response(['choices'=>[['message'=>['content'=>$adjusted]]]]);
+            if($request->method()==='POST'){$this->payloads[]=$request->data();return Http::response(['post_id'=>123]);}
+            $content=end($this->payloads)['replacements']['{{content}}'];
+            return Http::response(['id'=>123,'status'=>'publish','author'=>17,'content'=>['raw'=>$raw?$raw($content):'<style>.yl-post-card {color:black}</style><div class="yl-post-card">'.$content.'</div>']]);
+        }));
+    }
+    private function pending(): void {DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->update(['wp_status'=>'pending']);}
+    private function state(): object {return DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->sole();}
+    private function staff(): void
+    {
+        $account=Mockery::mock(PpbAccount::class)->makePartial();$account->forceFill(['id'=>71,'is_active'=>true,'name'=>'Synthetic staff']);
+        $roles=Mockery::mock(\Illuminate\Database\Eloquent\Relations\BelongsToMany::class);$roles->shouldReceive('where')->andReturnSelf();$roles->shouldReceive('exists')->andReturn(false);$account->shouldReceive('roles')->andReturn($roles);
+        $account->shouldReceive('hasPpbPermission')->andReturn(true);$this->actingAs($account,'ppb');
+    }
+    private function fillNumber(string $number='12345',array $extra=[])
+    {
+        $this->staff();$game=PpbGame::findOrFail(1);
+        return $this->putJson('https://v2.csdatw.xyz/admin/games/1', $extra+['revision_token'=>ScheduleVersion::game($game),'play_type'=>1,'play_value'=>'2.5','market_type'=>1,'lottery_no'=>$number]);
+    }
+    public function test_webhook_preserves_normalized_bytes_and_number_correction_replaces_same_post(): void
+    {
+        $this->businessDatabase();Cache::flush();
+        config(['ppb_line.webhook_enabled'=>true,'ppb_line.messaging_channel_id'=>'102','ppb_line.production_messaging_channel_id'=>'202',
+            'ppb_line.messaging_channel_secret'=>'synthetic','ppb_line.webhook_destination'=>'U'.str_repeat('c',32)]);
+        DB::statement('CREATE TABLE ppb_line_pending_contacts (id INTEGER PRIMARY KEY,realm_hash TEXT,user_hash TEXT,line_user_id_encrypted TEXT,line_display_name_encrypted TEXT,status TEXT,created_at DATETIME,updated_at DATETIME)');
+        DB::statement('CREATE TABLE ppb_line_webhook_receipts (id INTEGER PRIMARY KEY,realm_hash TEXT,event_hash TEXT,status TEXT,result_code TEXT,created_at DATETIME,updated_at DATETIME)');
+        $messages=new class extends LineMessaging {
+            public array $replies=[];
+            public function reply(string $token,array $message): void {$this->replies[]=$message;}
+            public function push(string $user,string $text): void {}
+        };$this->app->instance(LineMessaging::class,$messages);
+        $text="\r\n運彩分析解盤》A<B & C\r\n\r\n▍ 第一段\r".str_repeat('原文分析內容。',30)."\r\n  \r\n本場推薦\r\n<script>alert(1)</script>\r\n";
+        $sequence=0;
+        $send=function(array $fields)use(&$sequence){
+            $event=$fields+['webhookEventId'=>'format-'.++$sequence,'replyToken'=>'synthetic','source'=>['type'=>'user','userId'=>'U'.str_repeat('a',32)]];
+            $body=json_encode(['destination'=>config('ppb_line.webhook_destination'),'events'=>[$event]],JSON_UNESCAPED_UNICODE);
+            $this->call('POST','https://v2.csdatw.xyz/api/line/webhook',[],[],[],['CONTENT_TYPE'=>'application/json','HTTP_ACCEPT'=>'application/json','HTTP_X_LINE_SIGNATURE'=>base64_encode(hash_hmac('sha256',$body,'synthetic',true))],$body)->assertOk();
+        };
+        $send(['type'=>'message','message'=>['type'=>'text','text'=>$text]]);
+        $send(['type'=>'postback','postback'=>['data'=>$messages->replies[0]['quickReply']['items'][0]['action']['data']]]);
+        $normalized=LongTextFormatter::normalize($text);
+        self::assertSame($normalized,DB::table('ppb_submissions')->where('assignment_id',1)->value('analysis_text'));
+        $this->production();$this->wp();app(LineManuscriptEffects::class)->run(1,'long');
+        self::assertSame('published',$this->state()->wp_status);self::assertStringContainsString('運彩編號8888',$this->payloads[0]['replacements']['{{content}}']);
+        $this->fillNumber()->assertRedirect();self::assertSame('12345',PpbGame::find(1)->lotteryNumber());
+        self::assertCount(2,$this->payloads);$content=$this->payloads[1]['replacements']['{{content}}'];
+        self::assertSame(123,$this->payloads[1]['target_post_id']);self::assertStringContainsString('運彩編號12345',$content);self::assertStringNotContainsString('8888',$content);
+        self::assertSame(count(explode("\n",$normalized))+3,substr_count($content,'<div '));
+        $blank=count(array_filter(explode("\n",$normalized),fn($line)=>trim($line)===''));
+        self::assertSame($blank,substr_count($content,'class="ppb-long-gap"'));
+        self::assertStringNotContainsString('<style',$content);self::assertStringNotContainsString('yl-post-card {',$content);
+        self::assertStringNotContainsString('<script>',$content);self::assertStringContainsString('&lt;script&gt;',$content);
+        $this->pending();Cache::flush();app(LineManuscriptEffects::class)->run(1,'long');
+        self::assertSame($content,$this->payloads[2]['replacements']['{{content}}']);self::assertSame(123,$this->payloads[2]['target_post_id']);
+        self::assertSame($normalized,DB::table('ppb_submissions')->where('assignment_id',1)->value('analysis_text'));
+        Http::assertSentCount(6);
+    }
+    public static function badContents(): array {return [['duplicate'],['css'],['two_cards']];}
+    #[DataProvider('badContents')]
+    public function test_invalid_wp_content_is_uncertain_and_never_reposted(string $kind): void
+    {
+        $this->businessDatabase();$this->sendManuscript(1,true)->assertOk();$this->production();
+        $this->wp(fn($content)=>match($kind){'duplicate'=>$content.$content,'css'=>$content.'yl-post-card { color:red; }','two_cards'=>'<div class="yl-post-card"></div><div class="yl-post-card">'.$content.'</div>',default=>'<p>Missing content</p>'});
+        app(LineManuscriptEffects::class)->run(1,'long');app(LineManuscriptEffects::class)->run(1,'long');
+        self::assertSame('uncertain',$this->state()->wp_status);self::assertNull(DB::table('ppb_games')->value('wp_locked_at'));
+        self::assertSame(1,DB::table('ppb_schedule_events')->where('event','line.publish_content_mismatch')->count());Http::assertSentCount(2);
+    }
+    public function test_liff_trims_only_blank_edge_lines_and_preserves_literal_markup_and_inner_blanks(): void
+    {
+        $this->businessDatabase();$text=" \r\n<p>正文</p>\r\n\r最後\r\n ";
+        $this->sendManuscript(1,true,['text'=>$text])->assertOk();
+        self::assertSame(LongTextFormatter::normalize($text),DB::table('ppb_submissions')->where('assignment_id',1)->value('analysis_text'));
+    }
+    public function test_durable_adjustment_snapshot_survives_cache_clear_and_number_correction(): void
+    {
+        $this->businessDatabase();$text="運彩分析解盤》原稿\n".str_repeat('原文',40);$adjusted="運彩分析解盤》GPT標題\n".str_repeat('校正',40);
+        $this->sendManuscript(1,true,['text'=>$text])->assertOk();$this->production();
+        config(['ppb_line.gpt_adjustment_enabled'=>true,'ppb_line.gpt_api_key'=>'synthetic','ppb_line.gpt_adjustment_model'=>'synthetic']);$this->wp(null,$adjusted);
+        app(LineManuscriptEffects::class)->run(1,'long');$first=$this->payloads[0]['replacements']['{{content}}'];
+        self::assertStringContainsString('校正校正',$first);self::assertSame('運彩分析解盤》原稿',$this->payloads[0]['post_title']);
+        Cache::flush();$this->pending();app(LineManuscriptEffects::class)->run(1,'long');self::assertSame($first,$this->payloads[1]['replacements']['{{content}}']);
+        $this->fillNumber()->assertRedirect();self::assertCount(3,$this->payloads);self::assertStringContainsString('校正校正',$this->payloads[2]['replacements']['{{content}}']);
+        Http::assertSent(fn($r)=>str_contains($r->url(),'api.openai.com'));self::assertCount(1,Http::recorded(fn($r)=>str_contains($r->url(),'api.openai.com')));
+        self::assertStringNotContainsString('校正',DB::table('ppb_schedule_events')->where('event','like','line.render.%')->value('detail_json'));
+        self::assertSame($text,DB::table('ppb_submissions')->where('assignment_id',1)->value('analysis_text'));
+    }
+    public static function lineCounts(): array {return [[10,11,true],[10,9,true],[10,12,false],[10,8,false],[1,2,false]];}
+    #[DataProvider('lineCounts')]
+    public function test_adjustment_line_count_tolerance_is_ten_percent(int $before,int $after,bool $accepted): void
+    {
+        $this->businessDatabase();config(['ppb_line.gpt_adjustment_enabled'=>true,'ppb_line.gpt_api_key'=>'synthetic','ppb_line.gpt_adjustment_model'=>'synthetic']);
+        $original=implode("\n",array_fill(0,$before,str_repeat('原',20)));$adjusted=implode("\n",array_fill(0,$after,str_repeat('改',20)));
+        // Keep character ratio valid even when testing one-to-two lines.
+        if($after===2)$adjusted=implode("\n",array_fill(0,$after,str_repeat('改',10)));
+        Http::swap((new Factory)->preventStrayRequests()->fake(['*'=>Http::response(['choices'=>[['message'=>['content'=>$adjusted]]]])]));
+        self::assertSame($accepted?$adjusted:$original,(new \ReflectionMethod(LineManuscriptEffects::class,'adjust'))->invoke(app(LineManuscriptEffects::class),$original));
+    }
+    public function test_raw_crlf_manuscript_admin_preview_is_one_escaped_pre_wrap_container(): void
+    {
+        $this->businessDatabase();$this->sendManuscript(1,true)->assertOk();$raw="第一段\r\n\r\n<script>第二段</script>\r末段";
+        DB::table('ppb_submissions')->where('assignment_id',1)->update(['analysis_text'=>$raw,'status'=>'approved']);
+        $this->staff();$this->get('https://v2.csdatw.xyz/admin/games/1/manuscripts')->assertOk()
+            ->assertSee('<div style="white-space:pre-wrap;overflow-wrap:anywhere">'.e($raw).'</div>',false)->assertDontSee('<script>第二段</script>',false);
+    }
+    public function test_number_exception_does_not_unlock_matchup_dates_or_existing_number(): void
+    {
+        $this->businessDatabase();$this->sendManuscript(1,true)->assertOk();$this->production();$this->wp();app(LineManuscriptEffects::class)->run(1,'long');
+        $old=DB::table('ppb_games')->where('id',1)->first();$this->fillNumber('13579',['matchup_text'=>'UNAUTHORIZED','starts_at'=>'2027-01-10 00:00:00','notes'=>'erase','game_number'=>99])->assertRedirect();
+        $new=DB::table('ppb_games')->where('id',1)->first();foreach(['matchup_text','starts_at','recommended_at','game_number','wp_locked_at']as$key)self::assertSame($old->$key,$new->$key);
+        self::assertSame('published',$this->state()->wp_status);$this->fillNumber('24680')->assertUnprocessable();self::assertSame('13579',PpbGame::find(1)->lotteryNumber());self::assertCount(2,$this->payloads);
+    }
+    public static function unprovenNumbers(): array
+    {
+        return [['missing_audit'],['explicit_false'],['other_publication'],['uncertain'],['real_number'],['cancelled']];
+    }
+    #[DataProvider('unprovenNumbers')]
+    public function test_number_correction_fails_closed_without_exclusive_placeholder_proof(string $reason): void
+    {
+        $this->businessDatabase();$this->sendManuscript(1,true)->assertOk();$this->production();$this->wp();app(LineManuscriptEffects::class)->run(1,'long');
+        switch($reason){
+            case 'missing_audit': DB::table('ppb_schedule_events')->where('event','line.publish_verified')->delete();break;
+            case 'explicit_false': DB::table('ppb_schedule_events')->where('event','line.publish_verified')->update(['detail_json'=>json_encode(['assignment_id'=>1,'post_id'=>123,'placeholder_number'=>false])]);break;
+            case 'other_publication': DB::table('ppb_publications')->insert(['game_id'=>1,'wp_site'=>'https://csdatw.com','wp_post_id'=>'456','status'=>'published','verified_at'=>now()]);break;
+            case 'uncertain': DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->update(['wp_status'=>'uncertain']);break;
+            case 'real_number': DB::table('ppb_games')->where('id',1)->update(['notes'=>'{"lottery_no":"7777"}']);break;
+            case 'cancelled': DB::table('ppb_games')->where('id',1)->update(['status'=>'cancelled']);break;
+        }
+        self::assertFalse(app(LineOperations::class)->canFillLotteryNumber(PpbGame::find(1)));
+        $this->fillNumber()->assertUnprocessable();self::assertCount(1,$this->payloads);Http::assertSentCount(2);
+    }
+    public function test_existing_native_missing_number_audit_and_flag_off_queue_are_supported(): void
+    {
+        $this->businessDatabase();$this->sendManuscript(1,true)->assertOk();$this->production();$this->wp();app(LineManuscriptEffects::class)->run(1,'long');
+        // Before this change, payload always used 8888 when the locked game's number was absent.
+        DB::table('ppb_schedule_events')->where('event','line.publish_verified')->update(['detail_json'=>'{"assignment_id":1,"post_id":123}']);
+        self::assertTrue(app(LineOperations::class)->canFillLotteryNumber(PpbGame::find(1)));
+        config(['ppb_line.wp_publish_enabled'=>false]);$this->fillNumber()->assertRedirect();
+        self::assertSame('pending',$this->state()->wp_status);self::assertSame(123,(int)$this->state()->wp_post_id);Http::assertSentCount(2);
+        app(LineOperations::class)->republishAfterNumberChange(PpbGame::find(1));Http::assertSentCount(2);
+        config(['ppb_line.wp_publish_enabled'=>true,'ppb_line.mode'=>'test']);app(LineOperations::class)->republishAfterNumberChange(PpbGame::find(1));Http::assertSentCount(2);
+    }
+    public function test_corrupt_render_snapshot_fails_closed_before_any_wp_post(): void
+    {
+        $this->businessDatabase();$this->sendManuscript(1,true)->assertOk();$this->production();$this->wp();app(LineManuscriptEffects::class)->run(1,'long');
+        DB::table('ppb_schedule_events')->where('event','like','line.render.%')->update(['detail_json'=>'{"part":0,"count":1,"data":"corrupt"}']);
+        $this->pending();app(LineManuscriptEffects::class)->run(1,'long');self::assertSame('uncertain',$this->state()->wp_status);Http::assertSentCount(2);
+    }
+    public function test_backend_long_save_preserves_source_whitespace_and_normalizes_only_cr(): void
+    {
+        $this->businessDatabase();$this->staff();$text=" \r\n原稿\r\n\r\n末段\r ";
+        $this->postJson('https://v2.csdatw.xyz/admin/manuscripts/assignments/1/save',['mode'=>'submit','revision_token'=>$this->get('https://v2.csdatw.xyz/admin/games/1/manuscripts')->assertOk()->viewData('tokens')[1],'analysis_text'=>$text])->assertRedirect();
+        self::assertSame(LongTextFormatter::normalize($text),DB::table('ppb_submissions')->where('assignment_id',1)->value('analysis_text'));
+    }
+
+    public function test_number_correction_republishes_approved_verified_long_but_cannot_first_publish_approved(): void
+    {
+        $this->businessDatabase();$this->sendManuscript(1,true)->assertOk();$this->production();$this->wp();
+        DB::table('ppb_submissions')->where('assignment_id',1)->update(['status'=>'approved']);
+        app(LineManuscriptEffects::class)->run(1,'long');Http::assertNothingSent();
+        DB::table('ppb_submissions')->where('assignment_id',1)->update(['status'=>'submitted']);app(LineManuscriptEffects::class)->run(1,'long');
+        DB::table('ppb_submissions')->where('assignment_id',1)->update(['status'=>'approved']);$this->fillNumber()->assertRedirect();
+        self::assertCount(2,$this->payloads);self::assertSame(123,$this->payloads[1]['target_post_id']);self::assertSame('published',$this->state()->wp_status);
+        self::assertSame('approved',DB::table('ppb_submissions')->where('assignment_id',1)->value('status'));Http::assertSentCount(4);
+    }
+    public function test_title_protection_cannot_make_an_oversized_snapshot(): void
+    {
+        $this->businessDatabase();$source="運彩分析解盤》".str_repeat('標',29990)."\n".str_repeat('文',29990);
+        $adjusted=str_repeat('改',59990);config(['ppb_line.gpt_adjustment_enabled'=>true,'ppb_line.gpt_api_key'=>'synthetic','ppb_line.gpt_adjustment_model'=>'synthetic']);
+        // Two lines keep the independent 10% line guard valid.
+        $adjusted=substr_replace($adjusted,"\n",strlen(str_repeat('改',30000)),0);
+        Http::swap((new Factory)->preventStrayRequests()->fake(['*'=>Http::response(['choices'=>[['message'=>['content'=>$adjusted]]]])]));
+        self::assertSame($source,(new \ReflectionMethod(LineManuscriptEffects::class,'renderInput'))->invoke(app(LineManuscriptEffects::class),$source));
+    }
+
+    public function test_number_republish_never_first_publishes_an_unpublished_pending_long(): void
+    {
+        $this->businessDatabase();$this->sendManuscript(1,true)->assertOk();$this->production();$this->wp();
+        DB::table('ppb_games')->where('id',1)->update(['notes'=>'{"lottery_no":"12345"}']);
+        app(LineOperations::class)->republishAfterNumberChange(PpbGame::find(1));
+        Http::assertNothingSent();self::assertSame('pending',$this->state()->wp_status);self::assertCount(0,$this->payloads);
+    }
+
+}

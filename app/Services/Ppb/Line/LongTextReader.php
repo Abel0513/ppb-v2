@@ -18,8 +18,8 @@ class LongTextReader
     public function text(string $text): string
     {
         if (!mb_check_encoding($text, 'UTF-8') || preg_match('/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/', $text)) $this->reject();
-        $text = trim(str_replace("\r\n", "\n", $text));
-        if ($text === '' || !mb_check_encoding($text, 'UTF-8') || str_contains($text, "\0") || mb_strlen($text) > self::MAX_CHARS) $this->reject();
+        $text = LongTextFormatter::normalize($text);
+        if (trim($text) === '' || !mb_check_encoding($text, 'UTF-8') || str_contains($text, "\0") || mb_strlen($text) > self::MAX_CHARS) $this->reject();
         return $text;
     }
 

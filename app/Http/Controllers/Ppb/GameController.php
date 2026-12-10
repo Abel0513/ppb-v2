@@ -593,9 +593,11 @@ class GameController extends Controller
     }
     public function update(Request $request,PpbGame $game,ScheduleManager $manager): RedirectResponse {
         $version=$request->validate(['revision_token'=>['required','regex:/^[a-f0-9]{64}$/D']])['revision_token'];
+        $oldLotteryNumber = $game->lotteryNumber();
         if ($game->hasVerifiedWp() || $game->hasUnresolvedWp()) {
             $analystRule = Rule::exists('ppb_analysts', 'id')->where('status', 'active')->whereIn('user_type', [0, 1]);
             $fields = $request->validate([
+                'lottery_no' => ['sometimes', 'nullable', 'string', 'max:255'],
                 'play_type' => ['required', 'integer', 'between:1,5'],
                 'play_value' => ['nullable', 'string', 'max:160'],
                 'market_type' => ['nullable', 'integer', Rule::in([1, 2])],
@@ -608,10 +610,14 @@ class GameController extends Controller
             ]);
             $slots = ['short' => array_map('intval', $fields['short'] ?? []), 'bonus' => (int) ($fields['bonus_id'] ?? 0),
                 'long' => (int) ($fields['long_id'] ?? 0)];
-            $manager->update($game, $this->playFields($fields), $slots, $version, wpMetadataOnly: true);
+            $manager->update($game, $this->playFields($fields) + array_intersect_key($fields, ['lottery_no' => true]), $slots, $version, wpMetadataOnly: true);
         } else {
             [$data,$slots]=$this->validateInputs($request,$game);
             $manager->update($game,$data,$slots,$version);
+        }
+        $game->refresh();
+        if ($oldLotteryNumber === null && $game->lotteryNumber() !== null) {
+            DB::afterCommit(fn () => app(\App\Services\Ppb\Line\LineOperations::class)->republishAfterNumberChange($game));
         }
         return redirect()->route('ppb.games.show',$game)->with('status','賽事資訊與分析師指派已更新。');
     }

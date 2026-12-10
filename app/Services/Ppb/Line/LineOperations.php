@@ -7,6 +7,46 @@ use Illuminate\Support\Facades\{DB, Http, Schema};
 
 class LineOperations
 {
+    /** Fail closed: only native, verified long posts made with the missing-number fallback. */
+    public function canFillLotteryNumber(PpbGame $game): bool
+    {
+        if ($game->lotteryNumber() !== null || $game->status !== 'scheduled' || $game->hasUnresolvedWp()
+            || !Schema::hasTable('ppb_line_manuscript_states')) return false;
+        $posts = $game->publications()->where('status', '!=', 'failed')->get();
+        if ($posts->isEmpty()) return false;
+        foreach ($posts as $post) {
+            if ($post->status !== 'published' || !$post->verified_at || $post->wp_site !== 'https://csdatw.com') return false;
+            $states = DB::table('ppb_line_manuscript_states as l')->join('ppb_assignments as a', 'a.id', '=', 'l.assignment_id')
+                ->where('a.game_id', $game->id)->where('a.kind', 'long')->where('l.wp_status', 'published')
+                ->where('l.wp_site', $post->wp_site)->where('l.wp_post_id', $post->wp_post_id)->get(['l.assignment_id']);
+            if ($states->count() !== 1) return false;
+            $proven = false;
+            foreach (DB::table('ppb_schedule_events')->where('game_id', $game->id)->where('event', 'line.publish_verified')->pluck('detail_json') as $json) {
+                $detail = json_decode($json, true);
+                if (($detail['assignment_id'] ?? null) === (int) $states[0]->assignment_id && ($detail['post_id'] ?? null) === (int) $post->wp_post_id
+                    && (!array_key_exists('placeholder_number', $detail) || $detail['placeholder_number'] === true)) $proven = true;
+            }
+            if (!$proven) return false;
+        }
+        return true;
+    }
+
+    /** Called after committing the game and pending states. Never retries uncertain work. */
+    public function republishAfterNumberChange(PpbGame $game): void
+    {
+        if (!config('ppb_line.enabled') || config('ppb_line.mode') !== 'production'
+            || !config('ppb_line.wp_publish_enabled') || !app(LinePolicy::class)->ready()) return;
+        foreach ($game->assignments()->where('kind', 'long')->where('status', 'active')->get() as $assignment) {
+            $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $assignment->id)->where('wp_status', 'pending')
+                ->where('wp_site', 'https://csdatw.com')->whereNotNull('wp_post_id')->first();
+            if ($state && DB::table('ppb_publications')->where('game_id', $game->id)->where('wp_site', $state->wp_site)
+                ->where('wp_post_id', (string) $state->wp_post_id)->where('status', 'published')->whereNotNull('verified_at')->exists()) {
+                try { app(LineManuscriptEffects::class)->run($assignment->id, 'long'); }
+                catch (\Throwable $e) { LineAudit::event($game->id, 'line.number_republish_failed', ['assignment_id' => $assignment->id]); }
+            }
+        }
+    }
+
     public function version(PpbAssignment $a): string
     {
         return hash('sha256', json_encode([ScheduleVersion::assignment($a), DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->first()], JSON_THROW_ON_ERROR));

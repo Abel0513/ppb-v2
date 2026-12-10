@@ -27,6 +27,7 @@ class LineMatchPublicationParityTest extends TestCase
     {
         return (new \ReflectionMethod(LineManuscriptEffects::class,'payload'))->invoke(app(LineManuscriptEffects::class),[
             'game'=>PpbGame::findOrFail(1),'analyst'=>PpbAnalyst::findOrFail(7),'a'=>PpbAssignment::findOrFail(1),
+            'render_text'=>(new \ReflectionMethod(LineManuscriptEffects::class,'renderInput'))->invoke(app(LineManuscriptEffects::class),$text),
             's'=>(object)['analysis_text'=>$text],'state'=>(object)['wp_post_id'=>null],
         ]);
     }
@@ -62,7 +63,7 @@ class LineMatchPublicationParityTest extends TestCase
     }
     public function test_no_recognized_original_title_retains_existing_adjusted_title_behavior(): void
     {
-        $this->fixtures();$original=str_repeat('原文分析內容。',20);$adjusted="運彩分析解盤》GPT 標題\n".str_repeat('校正後內容。',20);
+        $this->fixtures();$original=str_repeat('原文分析內容。',10)."\n".str_repeat('原文分析內容。',10);$adjusted="運彩分析解盤》GPT 標題\n".str_repeat('校正後內容。',20);
         config(['ppb_line.gpt_adjustment_enabled'=>true,'ppb_line.gpt_api_key'=>'synthetic','ppb_line.gpt_adjustment_model'=>'synthetic']);
         Http::swap((new Factory)->preventStrayRequests()->fake(['*'=>Http::response(['choices'=>[['message'=>['content'=>$adjusted]]]])]));
         self::assertSame('運彩分析解盤》GPT 標題',$this->payload($original)['post_title']);Http::assertSentCount(1);
