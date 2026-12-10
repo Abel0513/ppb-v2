@@ -158,4 +158,12 @@ class MatchFixtureParityTest extends TestCase
         }
     }
 
+    public function test_unpublished_game_number_keeps_main_string_max255_validation_without_sync_format_rules():void
+    {
+        config(['ppb_line.long_number_swap_enabled'=>true]);
+        foreach(['12A','12345678901','1.5','-1','<b>123</b>',str_repeat('7',255)]as$number){$this->postJson(self::HOST.'/admin/games',$this->payload(['lottery_no'=>$number]))->assertRedirect();self::assertSame($number,PpbGame::orderByDesc('id')->first()->lotteryNumber());}
+        $game=PpbGame::orderByDesc('id')->first();$this->edit($game,['lottery_no'=>'12A'])->assertRedirect();self::assertSame('12A',$game->fresh()->lotteryNumber());
+        $this->postJson(self::HOST.'/admin/games',$this->payload(['lottery_no'=>str_repeat('7',256)]))->assertUnprocessable()->assertJsonValidationErrors('lottery_no');
+    }
+
 }

@@ -612,6 +612,16 @@ class GameController extends Controller
         $version=$request->validate(['revision_token'=>['required','regex:/^[a-f0-9]{64}$/D']])['revision_token'];
         $oldLotteryNumber = $game->lotteryNumber();
         if ($game->hasVerifiedWp() || $game->hasUnresolvedWp()) {
+            $publishedLong=Schema::hasTable('ppb_line_manuscript_states') ? DB::table('ppb_assignments as a')
+                ->join('ppb_line_manuscript_states as s','s.assignment_id','=','a.id')->where('a.game_id',$game->id)
+                ->where('a.kind','long')->where('a.status','active')->whereNotNull('s.wp_post_id')->first(['a.current_analyst_id']) : null;
+            if($publishedLong&&array_key_exists('lottery_no',$request->all())&&$request->input('lottery_no')!==$oldLotteryNumber){
+                $combined=$request->has('long_id')&&(int)$request->input('long_id')!==(int)$publishedLong->current_analyst_id;
+                foreach(['fixture_id'=>'fixture_id','matchup_mode'=>'matchup_mode','matchup_text'=>'matchup_text','manual_matchup'=>'matchup_text','away_team'=>'away_team','home_team'=>'home_team','league'=>'league','manual_league'=>'league','sport'=>'sport']as$input=>$attribute){
+                    if(array_key_exists($input,$request->all())&&trim((string)$request->input($input))!==trim((string)$game->getAttribute($attribute)))$combined=true;
+                }
+                if($combined)throw ValidationException::withMessages(['lottery_no'=>'長文已發布：請分開處理賽事／作者變更與編號同步']);
+            }
             $analystRule = Rule::exists('ppb_analysts', 'id')->where('status', 'active')->whereIn('user_type', [0, 1]);
             $fields = $request->validate([
                 'lottery_no' => ['sometimes', 'nullable', 'string', 'max:255'],
@@ -627,14 +637,14 @@ class GameController extends Controller
             ]);
             $slots = ['short' => array_map('intval', $fields['short'] ?? []), 'bonus' => (int) ($fields['bonus_id'] ?? 0),
                 'long' => (int) ($fields['long_id'] ?? 0)];
-            if (config('ppb_line.long_number_swap_enabled') && array_key_exists('lottery_no',$fields) && $fields['lottery_no']===$oldLotteryNumber) {
+            if ($publishedLong && config('ppb_line.long_number_swap_enabled') && array_key_exists('lottery_no',$fields) && $fields['lottery_no']===$oldLotteryNumber) {
                 $samePlay=true;foreach($this->playFields($fields)as$key=>$value)if($game->getAttribute($key)!==$value)$samePlay=false;
                 if($samePlay&&!array_filter([...$slots['short'],$slots['bonus'],$slots['long']])){
                     ScheduleVersion::assert($version,ScheduleVersion::game($game));
                     return redirect()->route('ppb.games.show',$game)->with('status','編號與賽事資料未變更，未重新發布。');
                 }
             }
-            if (config('ppb_line.long_number_swap_enabled') && array_key_exists('lottery_no', $fields) && $fields['lottery_no'] !== $oldLotteryNumber) {
+            if ($publishedLong && config('ppb_line.long_number_swap_enabled') && array_key_exists('lottery_no', $fields) && $fields['lottery_no'] !== $oldLotteryNumber) {
                 app(\App\Services\Ppb\Line\LongNumberSwap::class)->change($game, $fields['lottery_no'], $this->playFields($fields), $slots, $version);
                 return redirect()->route('ppb.games.show', $game)->with('status', '賽事編號已更新並核對，原文章與發布日期保留。');
             }

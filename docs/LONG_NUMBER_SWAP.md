@@ -13,7 +13,11 @@ clone-from-template 流程；本批沒有開啟任何旗標、修改環境、mig
 回復為 8888；仍由同一個 ScheduleManager 在原 month/type mutex、game/assignment/state
 鎖及 revision_token 下檢查。其他 WP 鎖定欄位與 G/E 編號限制不變。
 重送相同編號不發 WP、不建立備份；獨立的玩法更新仍依既有管理流程處理。
-新編號採數字 1–255 位，拒絕空白、HTML、包含 8888。
+編號格式僅在已發布長文同步時檢查，依舊碼 `Application/Common/Library/LongNumberRepair.php:5-9`：
+舊號與新號皆須為字串／數值，先 trim；空字串與 `0` 視為清空、正規化為 `8888`；
+其餘完全符合 `/^[0-9]{1,10}$/D`，保留前導零。允許直接填 `8888`（等同清空），
+也允許 `188889`。錯誤訊息：「編號格式錯誤：只能填 1–10 位數字，留空或填 0 代表清空（8888）」。
+一般未發布長文的賽事儲存維持 main 的 string／max:255，沒有新增數字格式限制（舊碼 AdminScheduleController.class.php:1310）。
 
 ## 可信基線（舊文章不自動採用）
 
@@ -39,7 +43,11 @@ APP_KEY 變動、基線遺失／損壞、不同節點未共享私有儲存均會
 - POST `/wp-json/wp/v2/posts/{id}`，僅在日期變動時回復 `{date,date_gmt}`，再 GET 驗證。
 
 僅更換 `_elementor_data[1].elements[1]`、id=`2fbce247`、text-editor 的
-`settings.editor` 標頭 `運彩編號8888｜`，以及 title 開頭相同標頭。
+`settings.editor` 中以 `/(運彩編號\s*)([0-9]+)(?=\s*[｜|])/u` 找到的唯一標頭，
+以及 title 的對應標頭。依 LongNumberRepair.php:24、27、32–48：舊號、新號都先正規化；
+現有號只能等於舊號或新號，已為新號時不寫 WP。數字位置不得超過正文前 500 bytes。
+只替換該段數字，不以搜尋 `8888` 子字串定位；正文及其他 JSON 欄位的相同數字完整保留。
+發布後 rendered 亦須恰好一個標頭且為新號（:60）。
 不含這個標頭的既有標題保留原樣。對原始 JSON 字串定位替換數字，避免重新序列化，
 其他 JSON／HTML 位元組不變。送入 clone 的內容從**原始 editor** 剝離模板固定前後綴，
 不使用 rendered 回灌，不重新格式化、不 strip_tags、不讀 GPT。
@@ -53,7 +61,7 @@ APP_KEY 變動、基線遺失／損壞、不同節點未共享私有儲存均會
 - content.raw 非空、meta 未暴露為原始 JSON 字串、widget 路徑／id／類型／數量不符。
 - rendered 未包含且僅包含完整原始 editor 一次（保守逐位元組檢查，不猜測 HTML 等價）。
 - 文章與上次基線的非日期雜湊不同，或模板／其他 widget 結構改變。
-- editor 中舊號不是剛好一次、標頭不符、title 有不明編號標頭、數字編碼不能安全定位。
+- editor 編號標頭不是恰一次、現有號不等於新舊號、位置超過 500 bytes、title 有不明編號標頭、數字編碼不能安全定位。
 - LongTextFormatter 發現重複／CSS 污染，或 editor 可見文字出現 style／裸 CSS，或有 style/script 元素。
 - 自訂 page settings、processing／uncertain、其他未解決發布紀錄、非 active／非允許分析師。
 - ID／作者／狀態／slug／URL 不符，備份失敗、revision 過期或 claim 已更換。
@@ -113,3 +121,11 @@ finally 再讀 status、id、author、標題／slug 前綴，全部確認屬於�
 只印 PASS／FAIL、id、編號、SHA256、計數；不印帳密、token、Authorization、文章全文或完整 query。
 成功末行 `RESULT: LIVE_DRAFT_DATE_RESTORE_EXERCISED_PASS`，失敗 exit 非零。
 本輪僅以 Http::fake 驗證指令，沒有連真站建立／刪除任何草稿。
+
+
+## 同步時禁止合併變更
+
+依 `AdminScheduleController.class.php:1446-1452`，編號改變且長文已有 WP 文章 ID 時，
+若同時要求改長文分析師或對戰組合，整筆拒絕：「長文已發布：請分開處理賽事／作者變更與編號同步」。
+這個檢查不擴張到一般賽事編號格式驗證；既有其他 WP 鎖保持。
+WP 已為目標號時不建立備份、不寫遠端，只在原 ScheduleManager 閘門內同步本地編號與基線。

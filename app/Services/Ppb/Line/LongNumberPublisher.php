@@ -13,7 +13,8 @@ class LongNumberPublisher
 
     public function prepare(array $base, ?string $number): array
     {
-        $this->doc->number($number);
+        $old = $this->doc->number($base['number']);
+        $desired = $this->doc->number($number ?? '');
         $before = $this->doc->snapshot($this->wp->post($base['post']['id']), $base['post']['status']);
         $this->doc->clean($before);
         $template = $this->doc->template($this->wp->template());
@@ -21,12 +22,15 @@ class LongNumberPublisher
             throw new LongNumberException('SWAP_MANUAL_LAYOUT');
         }
         $this->doc->content($before, $template);
-        if (! $this->doc->matches($before, $base['post'], false)) {
+        $expected = $this->doc->replace($base['post'], $old, $desired);
+        $noop = $this->doc->matches($before, $expected, false);
+        if (! $this->doc->matches($before, $base['post'], false) && ! $noop) {
             throw new LongNumberException('SWAP_MANUAL_CONTENT');
         }
-        $after = $this->doc->replace($before, $base['number'], $number ?? '8888');
+        $after = $this->doc->replace($before, $old, $desired);
+        $this->doc->verifyNumber($after, $desired);
 
-        return compact('before', 'after', 'base', 'template', 'number');
+        return compact('before', 'after', 'base', 'template', 'number', 'noop', 'desired');
     }
 
     public function backup(array $prepared): string
@@ -71,6 +75,9 @@ class LongNumberPublisher
         if (! $this->doc->matches($latest, $before) || $this->doc->template($this->wp->template()) !== $template) {
             throw new LongNumberException('SWAP_PREWRITE_CHANGED');
         }
+        if ($prepared['noop']) {
+            return ['post' => $latest, 'date_restore_writes' => 0];
+        }
         if ($beforeSend) {
             $beforeSend();
         }
@@ -90,6 +97,7 @@ class LongNumberPublisher
             }
         }
         $this->doc->clean($actual);
+        $this->doc->verifyNumber($actual, $prepared['desired']);
         if (! $this->doc->matches($actual, $after)) {
             throw new LongNumberException('SWAP_VERIFY_FAILED');
         }

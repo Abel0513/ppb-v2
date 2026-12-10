@@ -125,7 +125,7 @@ final class LongNumberDocument
         }
         $tree = $this->tree($raw);
         $editor = $tree[1]['elements'][1]['settings']['editor'];
-        if (substr_count($editor, '8888') > 1) {
+        if (preg_match_all(self::NUMBER_HEADER, $editor) > 1) {
             throw new LongNumberException('SWAP_TEMPLATE_NUMBER');
         }
         if (substr_count($editor, '{{content}}') !== 1) {
@@ -161,24 +161,79 @@ final class LongNumberDocument
         return hash('sha256', json_encode($copy, JSON_THROW_ON_ERROR));
     }
 
-    public function number(?string $number): void
+    /** Legacy Application/Common/Library/LongNumberRepair.php:5-9. */
+    public function number(mixed $number): string
     {
-        if ($number !== null && (! preg_match('/^[0-9]{1,255}$/D', $number) || str_contains($number, '8888'))) {
+        if (! is_string($number) && ! is_int($number) && ! is_float($number)) {
             throw new LongNumberException('SWAP_NUMBER_INVALID');
         }
+        $number = trim((string) $number);
+        if ($number === '' || $number === '0') {
+            return '8888';
+        }
+        if (! preg_match('/^[0-9]{1,10}$/D', $number)) {
+            throw new LongNumberException('SWAP_NUMBER_INVALID');
+        }
+
+        return $number;
     }
 
-    public function replace(array $before, string $old, string $new): array
+    private const NUMBER_HEADER = '/(運彩編號\s*)([0-9]+)(?=\s*[｜|])/u';
+
+    private function header(string $text, string $code): array
     {
-        $editor = $this->editor($before);
-        $needle = '運彩編號'.$old.'｜';
-        if (substr_count($editor, $old) !== 1 || substr_count($editor, $needle) !== 1) {
-            throw new LongNumberException('SWAP_PLACEHOLDER_COUNT');
+        if (preg_match_all(self::NUMBER_HEADER, $text, $matches, PREG_OFFSET_CAPTURE) !== 1) {
+            throw new LongNumberException($code);
         }
-        $nextEditor = str_replace($needle, '運彩編號'.$new.'｜', $editor);
+
+        return ['number' => $matches[2][0][0], 'offset' => $matches[2][0][1]];
+    }
+
+    /** Translate a decoded byte boundary to its original JSON token boundary, without reserializing siblings. */
+    private function tokenOffset(string $token, int $offset): int
+    {
+        $decoded = 0;
+        for ($i = 1; $i < strlen($token) - 1;) {
+            if ($decoded === $offset) {
+                return $i;
+            }
+            $length = 1;
+            if ($token[$i] === '\\') {
+                $length = ($token[$i + 1] ?? '') === 'u' ? 6 : 2;
+                if ($length === 6 && preg_match('/^\\\\u[dD][89aAbB][0-9a-fA-F]{2}\\\\u[dD][c-fC-F][0-9a-fA-F]{2}$/', substr($token, $i, 12))) {
+                    $length = 12;
+                }
+                $piece = json_decode('"'.substr($token, $i, $length).'"', true, 512, JSON_THROW_ON_ERROR);
+                $decoded += strlen($piece);
+            } else {
+                $decoded++;
+            }
+            $i += $length;
+        }
+        if ($decoded === $offset) {
+            return strlen($token) - 1;
+        }
+        throw new LongNumberException('SWAP_META_ENCODING');
+    }
+
+    public function replace(array $before, mixed $old, mixed $new): array
+    {
+        $old = $this->number($old);
+        $new = $this->number($new);
+        $editor = $this->editor($before);
+        $header = $this->header($editor, 'SWAP_PLACEHOLDER_COUNT');
+        if ($header['offset'] > 500) {
+            throw new LongNumberException('SWAP_HEADER_POSITION');
+        }
+        if (! in_array($header['number'], [$old, $new], true)) {
+            throw new LongNumberException('SWAP_NUMBER_MISMATCH');
+        }
+        if ($header['number'] === $new) {
+            return $before;
+        }
+        $nextEditor = substr_replace($editor, $new, $header['offset'], strlen($header['number']));
         $raw = $before['elementor'];
         $matches = [];
-        // Locate JSON string tokens without reserializing any sibling bytes or escape styles.
         for ($i = 0,$length = strlen($raw); $i < $length; $i++) {
             if ($raw[$i] === '"') {
                 $start = $i;
@@ -197,21 +252,33 @@ final class LongNumberDocument
                 }
             }
         }
-        if (count($matches) !== 1 || substr_count($matches[0][1], $old) !== 1) {
+        if (count($matches) !== 1) {
             throw new LongNumberException('SWAP_META_ENCODING');
         }
         [$start,$token] = $matches[0];
+        $from = $this->tokenOffset($token, $header['offset']);
+        $to = $this->tokenOffset($token, $header['offset'] + strlen($header['number']));
         $next = $before;
-        $next['elementor'] = substr_replace($raw, str_replace($old, $new, $token), $start, strlen($token));
+        $next['elementor'] = substr_replace($raw, substr_replace($token, $new, $from, $to - $from), $start, strlen($token));
         $next['rendered'] = str_replace($editor, $nextEditor, $before['rendered']);
         if (str_contains($before['title'], '運彩編號')) {
-            if (! str_starts_with($before['title'], $needle) || substr_count($before['title'], $old) !== 1) {
+            $title = $this->header($before['title'], 'SWAP_TITLE_MISMATCH');
+            if (! in_array($title['number'], [$old, $new], true)) {
                 throw new LongNumberException('SWAP_TITLE_MISMATCH');
             }
-            $next['title'] = substr_replace($before['title'], $new, strlen('運彩編號'), strlen($old));
+            $next['title'] = substr_replace($before['title'], $new, $title['offset'], strlen($title['number']));
         }
 
         return $next;
+    }
+
+    public function verifyNumber(array $post, mixed $expected): void
+    {
+        $expected = $this->number($expected);
+        $actual = $this->header($post['rendered'], 'SWAP_RENDERED_MISMATCH');
+        if ($actual['number'] !== $expected) {
+            throw new LongNumberException('SWAP_RENDERED_MISMATCH');
+        }
     }
 
     public function matches(array $post, array $expected, bool $dates = true): bool

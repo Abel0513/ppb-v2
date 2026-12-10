@@ -106,16 +106,13 @@ class LongNumberSwap
     {
         $messages = ['SWAP_BASELINE_MISSING' => '此文章為舊版發布，不支援自動補號。', 'SWAP_RAW_CONTENT' => 'WP 文章有非 Elementor 原始內容，禁止替換編號。',
             'SWAP_MANUAL_LAYOUT' => 'WP 版面或模板已變更，禁止替換編號。', 'SWAP_MANUAL_CONTENT' => 'WP 內容與上次發布雜湊不同，禁止替換編號。',
-            'SWAP_NUMBER_INVALID' => '編號須為最多255位數字，不能含空白、HTML 或 8888。', 'SWAP_RESTORE_UNCERTAIN' => '更新結果待人工核對，已封鎖自動重送。'];
+            'SWAP_NUMBER_INVALID' => '編號格式錯誤：只能填 1–10 位數字，留空或填 0 代表清空（8888）', 'SWAP_RESTORE_UNCERTAIN' => '更新結果待人工核對，已封鎖自動重送。'];
         throw ValidationException::withMessages(['lottery_no' => ($messages[$code] ?? '編號更新已封鎖，請人工核對。').' ['.$code.']']);
     }
 
     public function change(PpbGame $hint, ?string $number, array $fields, array $slots, string $version): array
     {
         $old = $hint->lotteryNumber();
-        if ($number === $old) {
-            return ['status' => 'unchanged'];
-        }
         $job = null;
         $base = null;
         $before = null;
@@ -129,7 +126,12 @@ class LongNumberSwap
             if (DB::transactionLevel() !== 0) {
                 throw new LongNumberException('SWAP_IN_TRANSACTION');
             }
-            $this->doc->number($number);
+            $oldNormalized = $this->doc->number($old ?? '');
+            $desired = $this->doc->number($number ?? '');
+            $number = $desired === '8888' ? null : $desired;
+            if ($oldNormalized === $desired) {
+                return ['status' => 'unchanged'];
+            }
             if (DB::table('ppb_line_manuscript_states as s')->join('ppb_assignments as a', 'a.id', '=', 's.assignment_id')->where('a.game_id', $hint->id)->whereIn('s.wp_status', ['processing', 'uncertain'])->exists()) {
                 throw new LongNumberException('SWAP_PUBLICATION_BUSY');
             }
@@ -145,11 +147,29 @@ class LongNumberSwap
             }
             $state = $states[0];
             $base = $this->read((int) $state->wp_post_id);
-            if ($base['game_id'] !== $hint->id || $base['assignment_id'] !== (int) $state->assignment_id || $base['number'] !== ($old ?? '8888')) {
+            if ($base['game_id'] !== $hint->id || $base['assignment_id'] !== (int) $state->assignment_id || $this->doc->number($base['number']) !== $oldNormalized) {
                 throw new LongNumberException('SWAP_NUMBER_MISMATCH');
             }
             $prepared = $this->publisher->prepare($base, $number);
             $before = $prepared['before'];
+            if ($prepared['noop']) {
+                $base['post'] = $prepared['before'];
+                $base['number'] = $desired;
+                $base['filled_by_swap'] = $number !== null;
+                DB::transaction(function () use ($hint, $fields, $slots, $version, $number, $state, $base) {
+                    app(ScheduleManager::class)->update($hint, array_replace($fields, ['lottery_no' => $number]), $slots, $version, true);
+                    $a = PpbAssignment::whereKey($state->assignment_id)->lockForUpdate()->firstOrFail();
+                    $s = DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->lockForUpdate()->sole();
+                    $author = PpbAnalyst::whereKey($a->current_analyst_id)->where('status', 'active')->first();
+                    if ($s->wp_status !== 'pending' || (int) $s->wp_post_id !== $base['post']['id'] || ! $author || ! app(LinePolicy::class)->allowed($author->id) || (int) $author->author_id !== $base['post']['author']) {
+                        throw new LongNumberException('SWAP_AUTHOR_CHANGED');
+                    }
+                    DB::table('ppb_line_manuscript_states')->where('assignment_id', $state->assignment_id)->update(['wp_status' => 'published', 'updated_at' => now()]);
+                    $this->save($base);
+                });
+
+                return ['status' => 'unchanged'];
+            }
             $backup = $this->publisher->backup($prepared);
             $job = DB::transaction(function () use ($hint, $fields, $slots, $version, $number, $state, $base) {
                 app(ScheduleManager::class)->update($hint, array_replace($fields, ['lottery_no' => $number]), $slots, $version, true);

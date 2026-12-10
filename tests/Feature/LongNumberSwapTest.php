@@ -174,7 +174,7 @@ class LongNumberSwapTest extends TestCase
 
     public static function invalidNumbers(): array
     {
-        return [[''], [' '], ['123 45'], ['<b>123</b>'], ['8888'], ['188889'], [str_repeat('1', 256)], ['12A']];
+        return [['12A'], ['12345678901'], ['1.5'], ['-1'], ['<b>123</b>'], ['123 45']];
     }
 
     #[DataProvider('invalidNumbers')]
@@ -326,7 +326,7 @@ class LongNumberSwapTest extends TestCase
 
     public static function placeholderCounts(): array
     {
-        return [['沒有佔位'], ['運彩編號8888｜ 比賽8888'], ['運彩編號9999｜ 比賽']];
+        return [['沒有佔位'], ['運彩編號8888｜ 運彩編號8888｜'], ['運彩編號9999｜ 比賽']];
     }
 
     #[DataProvider('placeholderCounts')]
@@ -341,7 +341,7 @@ class LongNumberSwapTest extends TestCase
             $doc->replace($doc->snapshot($this->wp->p), '8888', '12345');
             self::fail('Invalid placeholder accepted');
         } catch (LongNumberException $e) {
-            self::assertSame('SWAP_PLACEHOLDER_COUNT', $e->reason);
+            self::assertSame(str_contains($editor, '9999') ? 'SWAP_NUMBER_MISMATCH' : 'SWAP_PLACEHOLDER_COUNT', $e->reason);
         }self::assertSame(0, $this->wp->pushes);
     }
 
@@ -616,7 +616,7 @@ class LongNumberSwapTest extends TestCase
             }if ($case === 'marker') {
                 $raw[1]['elements'][1]['settings']['editor'] = 'no content marker';
             }if ($case === 'duplicate_number') {
-                $raw[1]['elements'][1]['settings']['editor'] = '8888 8888 {{content}}';
+                $raw[1]['elements'][1]['settings']['editor'] = '運彩編號8888｜ 運彩編號8888｜{{content}}';
             }$t['meta']['_elementor_data'] = json_encode($raw);
             try {
                 $doc->template($t);
@@ -646,7 +646,7 @@ class LongNumberSwapTest extends TestCase
     public function test_l12_admin_form_post_uses_guarded_swap_owned_change_noop_and_clear(): void
     {
         $this->prepare();
-        $this->form('335', ['matchup_text' => 'forbidden', 'starts_at' => '2030-01-01', 'notes' => 'erase'])->assertRedirect();
+        $this->form('335', ['starts_at' => '2030-01-01', 'notes' => 'erase'])->assertRedirect();
         self::assertSame('A @ H', PpbGame::find(1)->matchup_text);
         $this->form('336')->assertRedirect();
         $events = DB::table('ppb_schedule_events')->count();
@@ -668,7 +668,160 @@ class LongNumberSwapTest extends TestCase
         app(LongNumberSwap::class)->remember($game, 1, $this->wp->p, FakeLongNumberWp::CONTENT, $this->wp->p['title']['raw']);
         Storage::disk('local')->assertMissing('long-number-baselines/301.json');
         self::assertSame('9999', PpbGame::find(1)->lotteryNumber());
-        self::assertSame(['code' => 'SWAP_PLACEHOLDER_COUNT'], json_decode(DB::table('ppb_schedule_events')->where('event', 'line.number_baseline_blocked')->value('detail_json'), true));
+        self::assertSame(['code' => 'SWAP_NUMBER_MISMATCH'], json_decode(DB::table('ppb_schedule_events')->where('event', 'line.number_baseline_blocked')->value('detail_json'), true));
+    }
+
+    public static function legacyNumbers(): array
+    {
+        return [['0', '8888'], ['', '8888'], ['  ', '8888'], [' 0 ', '8888'], ['0123', '0123'], ['8888', '8888'], ['188889', '188889'], ['1234567890', '1234567890'], [' 0123 ', '0123']];
+    }
+
+    #[DataProvider('legacyNumbers')]
+    public function test_l09_legacy_numbers_normalize_and_replace_without_touching_other_digits(string $input, string $expected): void
+    {
+        $this->prepare();
+        $this->change('335');
+        $before = $this->wp->p;
+        $this->change($input);
+        $post = $this->wp->p;
+        self::assertSame(str_replace('運彩編號335｜', '運彩編號'.$expected.'｜', $before['content']['rendered']), $post['content']['rendered']);
+        self::assertSame($expected === '8888' ? null : $expected, PpbGame::find(1)->lotteryNumber());
+        self::assertSame(2, $this->wp->pushes);
+        Http::assertNothingSent();
+    }
+
+    public function test_l09_old_nonnumeric_number_fails_closed_before_any_remote_read_or_write(): void
+    {
+        $this->prepare();
+        DB::table('ppb_games')->where('id', 1)->update(['notes' => '{"lottery_no":"12A"}']);
+        $reads = $this->wp->reads;
+        $this->rejected('335', 'SWAP_NUMBER_INVALID');
+        self::assertSame($reads, $this->wp->reads);
+        self::assertSame(0, $this->wp->pushes);
+        self::assertSame('12A', PpbGame::find(1)->lotteryNumber());
+    }
+
+    public function test_l09_number_scalar_contract_matches_legacy_for_both_arguments(): void
+    {
+        $doc = app(LongNumberDocument::class);
+        self::assertSame('123', $doc->number(123));
+        self::assertSame('12', $doc->number(12.0));
+        self::assertSame('8888', $doc->number(0));
+        foreach ([null, true, [], new \stdClass, 1.5, -1, '12345678901'] as $value) {
+            try {
+                $doc->number($value);
+                self::fail('Bad scalar accepted');
+            } catch (LongNumberException $e) {
+                self::assertSame('SWAP_NUMBER_INVALID', $e->reason);
+            }
+        }
+    }
+
+    public function test_l07_legacy_header_regex_preserves_whitespace_pipes_body_numbers_and_json_escapes(): void
+    {
+        $this->prepare(false);
+        $doc = app(LongNumberDocument::class);
+        $tree = json_decode($this->wp->p['meta']['_elementor_data'], true);
+        $editor = '<article>😀<div>運彩編號  8888 | A@H</div><p>球員 8888 與 188889，😀</p></article>';
+        $tree[1]['elements'][1]['settings']['editor'] = $editor;
+        $this->wp->setTree($tree);
+        foreach ([JSON_UNESCAPED_UNICODE, 0] as $options) {
+            $p = $this->wp->p;
+            $p['meta']['_elementor_data'] = json_encode($tree, $options);
+            $p['title']['raw'] = '運彩編號 8888 | A < B';
+            $before = $doc->snapshot($p);
+            $next = $doc->replace($before, ' 0 ', '0123');
+            self::assertSame(str_replace('運彩編號  8888 |', '運彩編號  0123 |', $editor), $doc->editor($next));
+            self::assertSame('運彩編號 0123 | A < B', $next['title']);
+            self::assertSame(1, substr_count($doc->editor($next), '球員 8888 與 188889'));
+            self::assertSame($next, $doc->replace($next, '8888', '0123'));
+            $doc->verifyNumber($next, '0123');
+        }
+    }
+
+    public function test_l07_header_digits_at_500_bytes_are_allowed_and_501_are_blocked(): void
+    {
+        $this->prepare(false);
+        $doc = app(LongNumberDocument::class);
+        $tree = json_decode($this->wp->p['meta']['_elementor_data'], true);
+        foreach ([500, 501] as $offset) {
+            $tree[1]['elements'][1]['settings']['editor'] = str_repeat('x', $offset - strlen('運彩編號')).'運彩編號8888｜';
+            $this->wp->setTree($tree);
+            $post = $doc->snapshot($this->wp->p);
+            try {
+                $next = $doc->replace($post, '8888', '335');
+                self::assertSame(500, $offset);
+                self::assertStringContainsString('運彩編號335｜', $doc->editor($next));
+            } catch (LongNumberException $e) {
+                self::assertSame(501, $offset);
+                self::assertSame('SWAP_HEADER_POSITION', $e->reason);
+            }
+        }
+    }
+
+    public function test_l02_remote_already_target_is_noop_with_zero_remote_writes_and_no_backup(): void
+    {
+        $this->prepare();
+        $doc = app(LongNumberDocument::class);
+        $before = $doc->snapshot($this->wp->p);
+        $next = $doc->replace($before, '8888', '335');
+        $this->wp->p['meta']['_elementor_data'] = $next['elementor'];
+        $this->wp->p['content']['rendered'] = $next['rendered'];
+        $this->wp->p['title']['raw'] = $next['title'];
+        self::assertSame(['status' => 'unchanged'], $this->change('335'));
+        self::assertSame(0, $this->wp->pushes);
+        self::assertCount(0, Storage::disk('local')->files('long-number-backups'));
+        self::assertSame('335', PpbGame::find(1)->lotteryNumber());
+    }
+
+    public function test_l15_rendered_must_have_exactly_one_header_not_just_contain_the_new_number(): void
+    {
+        $this->prepare(false);
+        $doc = app(LongNumberDocument::class);
+        $post = $doc->snapshot($this->wp->p);
+        foreach (['運彩編號335｜ 運彩編號335｜', '運彩編號336｜', '運彩編號335｜ 運彩編號8888｜'] as $rendered) {
+            $post['rendered'] = $rendered;
+            try {
+                $doc->verifyNumber($post, '335');
+                self::fail('Bad rendered headers accepted');
+            } catch (LongNumberException $e) {
+                self::assertSame('SWAP_RENDERED_MISMATCH', $e->reason);
+            }
+        }
+    }
+
+    public static function combinedChanges(): array
+    {
+        return [['long_id', 8], ['matchup_text', 'Different@Match'], ['fixture_id', 99]];
+    }
+
+    #[DataProvider('combinedChanges')]
+    public function test_l09_published_number_and_author_or_matchup_change_are_rejected_together(string $field, mixed $value): void
+    {
+        $this->prepare();
+        $before = [DB::table('ppb_games')->get()->toJson(), DB::table('ppb_assignments')->get()->toJson()];
+        $this->form('335', [$field => $value])->assertSessionHasErrors(['lottery_no' => '長文已發布：請分開處理賽事／作者變更與編號同步']);
+        self::assertSame(0, $this->wp->pushes);
+        self::assertSame($before, [DB::table('ppb_games')->get()->toJson(), DB::table('ppb_assignments')->get()->toJson()]);
+        Http::assertNothingSent();
+    }
+
+    public function test_l09_http_format_error_uses_owner_confirmed_chinese_message(): void
+    {
+        $this->prepare();
+        $this->form('12345678901')->assertSessionHasErrors(['lottery_no' => '編號格式錯誤：只能填 1–10 位數字，留空或填 0 代表清空（8888） [SWAP_NUMBER_INVALID]']);
+        self::assertSame(0, $this->wp->pushes);
+        Http::assertNothingSent();
+    }
+
+    public function test_l09_old_zero_alias_is_normalized_before_placeholder_authorization(): void
+    {
+        $this->prepare(false);
+        DB::table('ppb_games')->where('id', 1)->update(['notes' => '{"lottery_no":"0"}']);
+        $this->remember();
+        $this->change('0123');
+        self::assertSame('0123', PpbGame::find(1)->lotteryNumber());
+        self::assertSame(1, $this->wp->pushes);
     }
 
     private function rememberOff(): void

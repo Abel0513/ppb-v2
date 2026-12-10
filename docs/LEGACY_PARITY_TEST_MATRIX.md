@@ -27,7 +27,7 @@
 | L06 | custom layout | 本 PR 已有 | LongNumberSwapTest::test_each_blocker_prevents_any_wp_or_business_write（manual sibling／duplicate widget） |
 | L07 | duplicate number | 本 PR 已有 | LongNumberSwapTest::test_placeholder_must_appear_exactly_once_in_the_expected_header |
 | L08 | CSS／style | 本 PR 已有 | LongNumberSwapTest::test_each_blocker_prevents_any_wp_or_business_write（style text／bare CSS） |
-| L09 | invalid number | 本 PR 已有 | LongNumberSwapTest::test_invalid_number_is_rejected_without_reads_or_writes（8 cases） |
+| L09 | invalid number | 本 PR 已有 | LongNumberSwapTest::test_invalid_number_is_rejected_without_reads_or_writes（12A／11位／小數／負數／HTML／內含空白）、test_l09_legacy_numbers_normalize_and_replace_without_touching_other_digits、test_l09_old_nonnumeric_number_fails_closed_before_any_remote_read_or_write、test_l09_http_format_error_uses_owner_confirmed_chinese_message |
 | L10 | custom page settings | 本 PR 已有 | LongNumberSwapTest::test_each_blocker_prevents_any_wp_or_business_write（custom page settings） |
 | L11 | 模板 20855／指定 widget 相容 | 新增 | LongNumberSwapTest::test_l11_template_shape_and_expanded_widget_placeholder_are_checked |
 | L12 | 8888→335→335→336→清空 | 新增 | LongNumberSwapTest::test_l12_owned_full_sequence_and_l20_exactly_three_private_backups、test_l12_admin_form_post_uses_guarded_swap_owned_change_noop_and_clear |
@@ -48,8 +48,18 @@ LongNumberLiveDraftTest 的 `test_live_draft_without_confirm_only_describes_plan
 
 ## L11 合約差異
 
-目前模板以 `{{content}}` 接收稿件，本期依業主「若只能選一個，以展開後 widget 為主」的決定，必須證明展開後指定 editor 內舊號恰一次。原模板同時驗證 20855、路徑、唯一 id、widget 類型、唯一 content 槽；若原模板有兩個以上字面 8888，明確封鎖。模板僅有 `{{content}}`、沒有字面 8888 時不憑空改寫模板或強制加入 8888。
+目前模板以 `{{content}}` 接收稿件，本期依業主「若只能選一個，以展開後 widget 為主」的決定，必須證明展開後指定 editor 內舊號恰一次。原模板同時驗證 20855、路徑、唯一 id、widget 類型、唯一 content 槽；若原模板有重複的編號標頭，明確封鎖。模板僅有 `{{content}}`、沒有字面 8888 時不憑空改寫模板或強制加入 8888。
 
 ## L19 的交易與稽核
 
 外部 HTTP 不在 DB transaction 內。失敗後以補償交易還原原始 notes／玩法與 state；原 verified publication 不刷新，該次 line-UUID receipt 保留並標 failed 供稽核。結果不明仍為 uncertain，必須先人工核對，不能自動重試；核對採用成功後才可再次送出。這個稽核 receipt 不因「本地回滾」而刪除。
+
+
+## 舊碼編號格式核對後補強
+
+依 LongNumberRepair.php:5–9、24、27、32–48、60 及 AdminScheduleController.class.php:1310、1446–1452：
+- `LongNumberSwapTest::test_l09_number_scalar_contract_matches_legacy_for_both_arguments`：字串／數值、trim 與空／0 正規化。
+- `test_l07_legacy_header_regex_preserves_whitespace_pipes_body_numbers_and_json_escapes`、`test_l07_header_digits_at_500_bytes_are_allowed_and_501_are_blocked`：唯一標頭、位置、保留其他數字及 JSON 位元組。
+- `test_l02_remote_already_target_is_noop_with_zero_remote_writes_and_no_backup`、`test_l15_rendered_must_have_exactly_one_header_not_just_contain_the_new_number`：已是新號不寫 WP，rendered 僅可一個正確標頭。
+- `test_l09_published_number_and_author_or_matchup_change_are_rejected_together`：已發布長文同步時，作者／對戰組合同改整筆拒絕。
+- `MatchFixtureParityTest::test_unpublished_game_number_keeps_main_string_max255_validation_without_sync_format_rules`：一般新增／編輯維持 string／max:255，沒有加格式限制。

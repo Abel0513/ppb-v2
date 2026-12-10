@@ -156,9 +156,9 @@ class ScheduleManager
                     $ownedClear = config('ppb_line.long_number_swap_enabled')
                         && app(\App\Services\Ppb\Line\LongNumberSwap::class)->canClear($locked);
                     if($ownedClear){
-                        if($data['lottery_no']!==null&&!is_string($data['lottery_no']))$this->reject('編號格式不合法。');
-                        try{app(\App\Services\Ppb\Line\LongNumberDocument::class)->number($data['lottery_no']);}
-                        catch(\App\Services\Ppb\Line\LongNumberException $e){$this->reject('編號格式不合法。');}
+                        if($data['lottery_no']!==null&&!is_string($data['lottery_no']))$this->reject('編號格式錯誤：只能填 1–10 位數字，留空或填 0 代表清空（8888）');
+                        try{app(\App\Services\Ppb\Line\LongNumberDocument::class)->number($data['lottery_no']??'');}
+                        catch(\App\Services\Ppb\Line\LongNumberException $e){$this->reject('編號格式錯誤：只能填 1–10 位數字，留空或填 0 代表清空（8888）');}
                     }
                     if (!$ownedClear && (!is_string($data['lottery_no']) || trim($data['lottery_no']) === '' || $data['lottery_no'] === '8888'
                         || !app(\App\Services\Ppb\Line\LineOperations::class)->canFillLotteryNumber($locked))) {

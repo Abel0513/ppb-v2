@@ -10,7 +10,9 @@ class LineOperations
     /** Fail closed: only native, verified long posts made with the missing-number fallback. */
     public function canFillLotteryNumber(PpbGame $game): bool
     {
-        if ($game->lotteryNumber() !== null || $game->status !== 'scheduled' || $game->hasUnresolvedWp()
+        $placeholder=$game->lotteryNumber()===null;
+        if(config('ppb_line.long_number_swap_enabled')){try{$placeholder=app(LongNumberDocument::class)->number($game->lotteryNumber()??'')==='8888';}catch(LongNumberException $e){return false;}}
+        if (!$placeholder || $game->status !== 'scheduled' || $game->hasUnresolvedWp()
             || !Schema::hasTable('ppb_line_manuscript_states')) return false;
         $posts = $game->publications()->where('status', '!=', 'failed')->get();
         if ($posts->isEmpty()) return false;
