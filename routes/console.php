@@ -10,3 +10,6 @@ Artisan::command('inspire', function () {
 // Application scheduler registration only; no host Cron/service is installed or changed.
 \Illuminate\Support\Facades\Schedule::command('ppb:line-expire-processing')->everyFiveMinutes()->withoutOverlapping()
     ->when(fn () => (bool) config('ppb_line.enabled'));
+
+\Illuminate\Support\Facades\Schedule::command('ppb:sync-official-schedule')->everyTenMinutes()->withoutOverlapping()
+    ->when(fn () => (bool) config('ppb_schedule.sync_enabled'));

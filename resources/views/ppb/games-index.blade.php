@@ -33,6 +33,7 @@
           <label class="ppb-shift-filter"><span>日期</span><input type="text" name="match_date" value="{{ $matchDate }}" placeholder="賽事推薦時間" aria-label="賽事推薦時間" onfocus="this.type='date'" onblur="if(!this.value)this.type='text'"></label>
           <button class="ppb-shift-search-btn" type="submit">搜尋</button>
           @if($canManage)
+            <a href="{{ route('ppb.schedule-sync.status') }}">官方賽程同步狀態</a>
             <button type="button" class="ppb-shift-add-btn ppb-open-game-modal" aria-haspopup="dialog">新增賽事</button>
           @endif
         </form>

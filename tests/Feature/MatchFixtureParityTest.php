@@ -42,6 +42,8 @@ class MatchFixtureParityTest extends TestCase
     }
     private function payload(array $more=[]): array
     {
+        $selected=DB::table('ppb_sport_fixtures')->where('id',$more['fixture_id']??1)->first();
+        $more+=['fixture_stamp'=>$selected?\App\Services\Ppb\Schedule\FixtureIdentity::stamp($selected):null];
         return $more+['game_type'=>1,'match_date'=>'2026-12-10','match_time'=>'11:00','matchup_mode'=>'fixture','fixture_id'=>1,'play_type'=>5,'manual_play'=>'看盤'];
     }
     private function edit(PpbGame $game,array $more=[])
