@@ -5,7 +5,7 @@ use App\Models\{PpbAssignment, PpbGame, PpbAnalyst};
 use App\Services\Ppb\GameStartTime;
 use App\Services\Ppb\Evaluation\{EvaluationPerformance, EvaluationSubjects};
 use Carbon\CarbonImmutable;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\{DB,Schema};
 
 class AnalystPortal
 {
@@ -91,6 +91,8 @@ class AnalystPortal
             $own = $rows->count() <= 1 && $this->owns($row, $a, (int) $a->current_analyst_id);
             $archive = $own && $row && $row->status === 'legacy_imported' && $a->kind !== 'long'
                 ? DB::table('ppb_legacy_pick_contents')->where('source_pick_id', $row->legacy_source_pick_id)->where('game_id', $a->game_id)->where('kind', $a->kind)->first() : null;
+            $revision=$this->version($a,$row,$game);
+            $draft = \Illuminate\Support\Facades\Schema::hasTable('ppb_manuscript_drafts') ? DB::table('ppb_manuscript_drafts')->where('assignment_id',$a->id)->where('analyst_id',$id)->first() : null;
             $out[] = ['pick_id' => $a->id, 'gid' => $game->id, 'kind' => $a->kind, 'slot_no' => $a->slot_no,
                 'date_label' => $game->recommended_at->timezone('Asia/Taipei')->format('m/d H:i'),
                 'recommended_time' => $game->recommended_at->timezone('Asia/Taipei')->format('Y-m-d H:i'),
@@ -104,7 +106,7 @@ class AnalystPortal
                 'play_value' => $game->play_value,
                 'publication_status' => DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->value('wp_status') ?? 'pending',
                 'editable' => $own && $this->editable($a, $game, $row, $page === 'upload' ? 'short' : 'long'),
-                'revision_token' => $this->version($a, $row, $game)];
+                'revision_token' => $revision, 'draft' => $draft ? ['recommend_pick'=>$draft->recommend_pick,'short_analysis'=>$draft->body,'seq'=>(int)$draft->draft_seq,'stale'=>$draft->base_revision!==$revision] : null];
         }
         usort($out, fn ($a, $b) => [$a['recommended_time'], $a['gid'], $a['kind'], $a['slot_no']] <=> [$b['recommended_time'], $b['gid'], $b['kind'], $b['slot_no']]);
         return $out;
@@ -204,15 +206,16 @@ class AnalystPortal
         return $out;
     }
 
-    public function submit(int $id, int $assignmentId, string $kind, string $text, string $recommend, string $revision, string $requestId, bool $directMessage = false): void
+    public function submit(int $id, int $assignmentId, string $kind, string $text, string $recommend, string $revision, string $requestId, bool $directMessage = false, ?string $rawText = null, ?array $rawFile = null): void
     {
+        $rawText ??= $text;
         if ($kind === 'long') $text = app(LongTextReader::class)->text($text);
         $hint = PpbAssignment::whereKey($assignmentId)->firstOrFail();
         abort_unless($this->accessible($hint, $id, $kind), 404);
         app(GameStartTime::class)->assertUploadOpen($hint->game);
         abort_unless(!$directMessage || $this->messageAccessible($hint, $id, $kind), 404);
         $hash = hash('sha256', json_encode([$id, $assignmentId, $kind, $text, $recommend, $revision], JSON_THROW_ON_ERROR));
-        DB::transaction(function () use ($hint, $id, $assignmentId, $kind, $text, $recommend, $revision, $requestId, $hash, $directMessage) {
+        try { DB::transaction(function () use ($hint, $id, $assignmentId, $kind, $text, $recommend, $revision, $requestId, $hash, $directMessage, $rawText, $rawFile) {
             $game = PpbGame::whereKey($hint->game_id)->lockForUpdate()->firstOrFail();
             $a = PpbAssignment::whereKey($assignmentId)->lockForUpdate()->firstOrFail();
             $a->setRelation('game', $game);
@@ -220,6 +223,7 @@ class AnalystPortal
             app(GameStartTime::class)->assertUploadOpen($game, lock: true);
             $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->lockForUpdate()->first();
             abort_if($state && $state->wp_status === 'processing', 409, 'LINE_PUBLICATION_IN_PROGRESS');
+            abort_if(Schema::hasTable('ppb_expert_publications') && DB::table('ppb_expert_publications')->where('assignment_id',$a->id)->where('status','processing')->lockForUpdate()->exists(),409,'LINE_PUBLICATION_IN_PROGRESS');
             $jsonRequest = "JSON_EXTRACT(CASE WHEN JSON_VALID(detail_json) THEN detail_json ELSE '{}' END, '$.request_id')";
             if (DB::connection()->getDriverName() !== 'sqlite') $jsonRequest = 'JSON_UNQUOTE('.$jsonRequest.')';
             $event = DB::table('ppb_schedule_events')->where('game_id', $game->id)->where('event', 'line.manuscript_submitted')
@@ -271,11 +275,13 @@ class AnalystPortal
             }
             if ($state) DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->update($metadata);
             else DB::table('ppb_line_manuscript_states')->insert($metadata + ['assignment_id' => $a->id, 'created_at' => now()]);
+            app(ManuscriptArchive::class)->record('assignment',$a->id,$id,$a->kind,$directMessage?'line_dm':'liff',$rawText,$requestId,$rawFile);
+            DB::table('ppb_manuscript_drafts')->where('assignment_id',$a->id)->where('analyst_id',$id)->delete();
             if ($row && $row->status === 'approved') LineAudit::event($game->id, 'line.reapproval_required', ['assignment_id' => $a->id, 'submission_id' => $submissionId]);
             DB::table('ppb_schedule_events')->insert(['game_id' => $game->id, 'actor_id' => null,
                 'event' => 'line.manuscript_submitted', 'detail_json' => json_encode(['actor_boundary' => 'line_analyst',
                     'analyst_id' => $id, 'assignment_id' => $a->id, 'submission_id' => $submissionId,
                     'request_id' => $requestId, 'payload_sha256' => $hash, 'absence' => $absence], JSON_THROW_ON_ERROR), 'created_at' => now()]);
-        }, 3);
+        }, 3); } catch (\Illuminate\Database\QueryException $e) { app(ManuscriptArchive::class)->unavailable(); }
     }
 }

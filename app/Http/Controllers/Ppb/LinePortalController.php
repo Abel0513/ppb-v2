@@ -22,12 +22,15 @@ class LinePortalController extends Controller
         if ($page === 'analyst') return response()->view('ppb.line.home', ['label' => $analyst->display_name ?: $analyst->name]);
         $month = $this->month($request);
         $label = $analyst->display_name ?: $analyst->name;
-        $picks = in_array($page, ['schedule', 'upload', 'longtext'], true) ? $this->portal->picks((int) $analyst->id, $month, $page) : [];
+        $standalone=$page==='longtext' && $request->query('mode')==='standalone';
+        $canChooseAuthor=$standalone && app(\App\Services\Ppb\Line\StandalonePosts::class)->mayChooseAuthor($analyst->id);
+        $authors=$canChooseAuthor?PpbAnalyst::where('status','active')->where('author_id','>',0)->orderBy('id')->get():collect();
+        $picks = !$standalone && in_array($page, ['schedule', 'upload', 'longtext'], true) ? $this->portal->picks((int) $analyst->id, $month, $page) : [];
         if ($page === 'upload') $picks = array_values(array_filter($picks, fn ($p) => $p['editable']));
         if ($page === 'longtext') $picks = array_values(array_filter($picks, fn ($p) => $p['is_long'] && $p['editable']));
         $videos = $page === 'schedule' ? $this->portal->videos((int) $analyst->id, $month) : [];
         $stats = $page === 'stats' ? $this->portal->stats((int) $analyst->id, $month) : [];
-        return response()->view('ppb.line.portal', compact('page', 'month', 'label', 'picks', 'videos', 'stats'));
+        return response()->view('ppb.line.portal', compact('page', 'month', 'label', 'picks', 'videos', 'stats','standalone','canChooseAuthor','authors'));
     }
 
     public function submit(Request $request)
@@ -45,10 +48,13 @@ class LinePortalController extends Controller
         $assignment = PpbAssignment::whereKey($data['pick_id'])->firstOrFail();
         abort_unless($this->portal->accessible($assignment, (int) $analyst->id, $kind), 404);
         $reader = app(LongTextReader::class);
+        $rawFile=null;
+        $rawText=(string)$request->input($kind==='long'?'text':'short_analysis','');
         if ($kind === 'long') {
             $mode = $data['mode'] ?? 'text';
             abort_if(($mode === 'text' && $request->hasFile('file')) || ($mode === 'file' && trim((string) ($data['text'] ?? '')) !== ''), 422, 'LINE_CONTENT_MODE_CONFLICT');
             abort_if($mode === 'file' && !$request->hasFile('file'), 422, 'LINE_FILE_REQUIRED');
+            if ($mode==='file') $rawFile=app(\App\Services\Ppb\Line\ManuscriptArchive::class)->fileMeta($request->file('file'));
             $text = $mode === 'file' ? $reader->read($request->file('file')) : $reader->text((string) ($data['text'] ?? ''));
         } else {
             abort_if($request->hasFile('file'), 422);
@@ -56,7 +62,7 @@ class LinePortalController extends Controller
             abort_if(trim($data['recommend_pick']) === '', 422);
         }
         $this->portal->submit((int) $analyst->id, (int) $data['pick_id'], $kind, $text,
-            trim((string) ($data['recommend_pick'] ?? '')), $data['revision_token'], $data['request_id']);
+            trim((string) ($data['recommend_pick'] ?? '')), $data['revision_token'], $data['request_id'], false, $rawFile ? (strtolower($request->file('file')->getClientOriginalExtension())==='txt' ? (string)file_get_contents($request->file('file')->getRealPath()) : $text) : $rawText, $rawFile);
         try {
             app(\App\Services\Ppb\Line\LineManuscriptEffects::class)->run((int) $data['pick_id'], $kind);
         } catch (\Throwable $e) {
@@ -69,6 +75,33 @@ class LinePortalController extends Controller
         $message = '上傳成功，已存 V2；'.(['published' => '已發布', 'uncertain' => '發布待核對', 'processing' => '發布處理中'][$status] ?? '待發布').'。';
         if ($request->expectsJson()) return response()->json(['code' => 200, 'msg' => $message, 'publication_status' => $status]);
         return redirect()->route('ppb.line.liff.'.($kind === 'long' ? 'longtext' : 'upload'))->with('line_status', $message);
+    }
+
+    public function standalone(Request $request)
+    {
+        $analyst=$request->attributes->get('ppb_line_analyst');
+        $data=$request->validate(['category'=>['required','integer','between:1,9999999'],'author_analyst_id'=>['nullable','integer','min:1'],
+            'request_id'=>['required','uuid'],'mode'=>['nullable',Rule::in(['text','file'])],'text'=>['nullable','string','max:60000'],'file'=>['nullable','file','max:5120'],
+            'pick_id'=>['prohibited'],'line_id'=>['prohibited'],'analyst_id'=>['prohibited'],'url'=>['prohibited']]);
+        $service=app(\App\Services\Ppb\Line\StandalonePosts::class);
+        abort_if(isset($data['author_analyst_id'])&&!$service->mayChooseAuthor($analyst->id),422,'LINE_AUTHOR_PICKER_DENIED');
+        $mode=$data['mode']??'text';$reader=app(LongTextReader::class);$raw=(string)$request->input('text','');$file=null;
+        abort_if(($mode==='text'&&$request->hasFile('file'))||($mode==='file'&&trim($raw)!==''),422,'LINE_CONTENT_MODE_CONFLICT');
+        if($mode==='file'){
+            abort_unless($request->hasFile('file'),422,'LINE_FILE_REQUIRED');$file=app(\App\Services\Ppb\Line\ManuscriptArchive::class)->fileMeta($request->file('file'));
+            $text=$reader->read($request->file('file'));$raw=$file['raw_file_ext']==='txt'?(string)file_get_contents($request->file('file')->getRealPath()):$text;
+        }else$text=$reader->text($raw);
+        $post=$service->submit($analyst->id,$data,$text,$raw,$file);$service->publish($post->id);
+        $status=\Illuminate\Support\Facades\DB::table('ppb_standalone_posts')->where('id',$post->id)->value('status');
+        if($request->expectsJson())return response()->json(['id'=>$post->id,'status'=>$status]);
+        return redirect()->route('ppb.line.liff.longtext',['mode'=>'standalone'])->with('line_status','上傳成功，已保存獨立長文。');
+    }
+    public function draft(Request $request)
+    {
+        $data=$request->validate(['pick_id'=>['required','integer','min:1'],'revision_token'=>['required','regex:/^[a-f0-9]{64}$/D'],
+            'draft_seq'=>['required','integer','min:1'],'recommend_pick'=>['nullable','string','max:3000'],'short_analysis'=>['nullable','string','max:60000'],
+            'line_id'=>['prohibited'],'analyst_id'=>['prohibited'],'author_id'=>['prohibited'],'url'=>['prohibited']]);
+        return response()->json(['saved'=>app(\App\Services\Ppb\Line\ManuscriptDrafts::class)->save($request->attributes->get('ppb_line_analyst')->id,$data)]);
     }
 
     public function content(Request $request, int $assignment)

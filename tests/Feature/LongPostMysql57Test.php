@@ -17,7 +17,7 @@ class LongPostMysql57Test extends TestCase
     {
         $this->businessDatabase();$original=implode("\r\n\r\n",array_fill(0,40,str_repeat('長文段落',350)));
         $this->sendManuscript(1,true,['text'=>$original])->assertOk();
-        $tables=['ppb_analysts','ppb_games','ppb_assignments','ppb_submissions','ppb_line_manuscript_states','ppb_schedule_events'];$data=[];
+        $tables=['ppb_analysts','ppb_games','ppb_assignments','ppb_submissions','ppb_line_manuscript_states','ppb_schedule_events','ppb_manuscript_versions'];$data=[];
         foreach($tables as$table)$data[$table]=DB::table($table)->get()->map(fn($row)=>(array)$row)->all();
         $server=new DisposableMysql57;
         try{
@@ -33,9 +33,11 @@ class LongPostMysql57Test extends TestCase
                 'ppb_publications (id BIGINT AUTO_INCREMENT PRIMARY KEY,game_id BIGINT,wp_site VARCHAR(120),wp_post_id VARCHAR(60),status VARCHAR(24),verified_at DATETIME NULL,created_at DATETIME NULL,updated_at DATETIME NULL)',
                 'ppb_schedule_scopes (month_key VARCHAR(7),game_type INT,UNIQUE(month_key,game_type))',
                 'ppb_substitutions (id BIGINT PRIMARY KEY,assignment_id BIGINT)',
+                'ppb_legacy_pick_contents (source_pick_id BIGINT PRIMARY KEY,game_id BIGINT,kind VARCHAR(16),legacy_analyst_id BIGINT,legacy_is_win TINYINT,legacy_is_substitute TINYINT)',
             ]as$table)DB::statement('CREATE TEMPORARY TABLE '.$table.' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci');
+            \Tests\Support\ManuscriptSchema::temporary();
             // MySQL information_schema intentionally omits temporary tables; only discovery is adapted.
-            Schema::partialMock()->shouldReceive('hasTable')->andReturnUsing(fn($table)=>in_array($table,['ppb_line_manuscript_states'],true));
+            Schema::partialMock()->shouldReceive('hasTable')->andReturnUsing(fn($table)=>in_array($table,['ppb_line_manuscript_states','ppb_manuscript_drafts','ppb_expert_publications'],true));
             foreach($data as$table=>$rows)if($rows)DB::table($table)->insert($rows);
             config(['ppb_line.mode'=>'production','ppb_line.provider_id'=>'200','ppb_line.channel_id'=>'201','ppb_line.production_analyst_ids'=>[7],
                 'ppb_line.wp_publish_enabled'=>true,'ppb_line.wp_site'=>'https://csdatw.com','ppb_line.wp_user'=>'synthetic','ppb_line.wp_app_password'=>'synthetic']);
@@ -55,6 +57,19 @@ class LongPostMysql57Test extends TestCase
             self::assertCount(3,$payloads);self::assertSame(123,$payloads[2]['target_post_id']);self::assertStringContainsString('運彩編號54321',$payloads[2]['replacements']['{{content}}']);
             self::assertSame(str_replace("\r\n","\n",$original),DB::table('ppb_submissions')->where('assignment_id',1)->value('analysis_text'));
             Http::assertSentCount(6);self::assertSame(0,(int)$pdo->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='mysql' AND TABLE_NAME LIKE 'ppb_%'")->fetchColumn());
+            // New primitives exercise real MySQL upsert, version sequencing and both unique indexes.
+            $portal=app(\App\Services\Ppb\Line\AnalystPortal::class);
+            $drafts=app(\App\Services\Ppb\Line\ManuscriptDrafts::class);
+            $draft=['pick_id'=>3,'revision_token'=>$portal->version(\App\Models\PpbAssignment::find(3),DB::table('ppb_submissions')->where('assignment_id',3)->first(),PpbGame::find(1)),'draft_seq'=>2,'recommend_pick'=>'測試','short_analysis'=>'MySQL draft'];
+            self::assertTrue($drafts->save(7,$draft));$draft['draft_seq']=1;$draft['short_analysis']='old';self::assertFalse($drafts->save(7,$draft));
+            self::assertSame('MySQL draft',DB::table('ppb_manuscript_drafts')->sole()->body);
+            $archive=app(\App\Services\Ppb\Line\ManuscriptArchive::class);$version=$archive->latest('assignment',1);self::assertSame(2,$version->version_no);self::assertSame($original,$version->raw_text);
+            $service=app(\App\Services\Ppb\Line\StandalonePosts::class);$request=(string)\Illuminate\Support\Str::uuid();$data=['category'=>376,'request_id'=>$request];$post=$service->submit(7,$data,'獨立原文','獨立原文');self::assertSame($post->id,$service->submit(7,$data,'獨立原文','獨立原文')->id);
+            self::assertSame(1,DB::table('ppb_standalone_posts')->count());
+            $expert=['assignment_id'=>3,'wp_site'=>'https://csdatw.com','wp_expert_id'=>777,'status'=>'uncertain','payload_sha256'=>str_repeat('a',64),'created_at'=>now(),'updated_at'=>now()];DB::table('ppb_expert_publications')->insert($expert);
+            self::assertTrue(PpbGame::find(1)->hasUnresolvedWp());
+            try{$expert['assignment_id']=2;DB::table('ppb_expert_publications')->insert($expert);self::fail('Expert site/ID uniqueness missing');}catch(\Illuminate\Database\QueryException $e){self::assertSame('23000',$e->errorInfo[0]);}
+            Http::assertSentCount(6);
             fwrite(STDOUT,"\nLONG_POST_MYSQL57 TEMPORARY/TEXT(65535)/event(40)/encrypted_chunks/idempotence/number_correction PASS\n");
         }finally{DB::disconnect('mysql');DB::purge('mysql');$server->destroy();self::assertFalse(is_dir($server->directory));}
     }

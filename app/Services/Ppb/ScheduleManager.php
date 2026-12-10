@@ -34,7 +34,7 @@ class ScheduleManager
             ->whereNotNull('verified_at')->orderBy('id')->lockForUpdate()->first(['id'])!==null;
     }
     private function unresolvedWp(PpbGame $game): bool {
-        return $game->publications()->where('status','!=','failed')
+        return (Schema::hasTable('ppb_expert_publications') && DB::table('ppb_expert_publications as ep')->join('ppb_assignments as a','a.id','=','ep.assignment_id')->where('a.game_id',$game->id)->whereIn('ep.status',['processing','uncertain'])->lockForUpdate()->first(['ep.id'])!==null) || $game->publications()->where('status','!=','failed')
             ->where(fn($q)=>$q->where('status','!=','published')->orWhereNull('verified_at'))
             ->orderBy('id')->lockForUpdate()->first(['id'])!==null;
     }
@@ -60,6 +60,7 @@ class ScheduleManager
     }
     private function removeEmptyLineState(array $ids): void
     {
+        if (Schema::hasTable('ppb_manuscript_drafts')) DB::table('ppb_manuscript_drafts')->whereIn('assignment_id',$ids)->delete();
         if (Schema::hasTable('ppb_line_manuscript_states')) DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $ids)
             ->where('open_substitute', false)->where('wp_status', 'pending')->whereNull('content_sha256')->whereNull('wp_post_id')->delete();
     }

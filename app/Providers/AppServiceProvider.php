@@ -23,6 +23,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        RateLimiter::for('ppb-line-draft',function(Request $request){try{$a=app(LineSession::class)->analyst($request);return Limit::perMinute(90)->by('draft-analyst:'.$a->id);}catch(LineAuthException $e){return Limit::perMinute(20)->by('draft-ip:'.$request->ip());}});
         RateLimiter::for('ppb-line-auth', fn (Request $request) => Limit::perMinute(20)->by('ip:'.$request->ip()));
         RateLimiter::for('ppb-line-portal', function (Request $request) {
             if (!config('ppb_line.enabled')) return Limit::perMinute(60)->by('ip:'.$request->ip());

@@ -532,3 +532,7 @@ LINE 回覆／推播而不碰 WP／GPT。每案使用新 Http fake，避免吞 s
 - 送出時先驗證本人／代班權限，再檢查開賽；交易內取得目前賽事與指派鎖後再檢查，綁定賽程採 locking read，首次稿件／指派／缺勤寫入前重驗。拒絕文字為「此場比賽已開賽，無法上傳。」；LIFF JSON 422／HTML 表單錯誤，LINE 回文字；若長文進度回覆已送出而交易內才跨過開賽，另推播同一拒絕文字。
 - 開賽拒絕不進入效果層，不寫稿件、指派、缺勤、發布狀態或 WP；保留原有 webhook 收件／防重回條。推薦時間窗的現有上下界、10 分鐘選單、10 秒選項去重與長文 120 秒防重不變。已開賽時先回明確拒絕，避免被既有長文冷卻訊息掩蓋。
 - 班表歷史仍可查閱。沒有改 LINE 正式設定、旗標預設、migration gate、workflow、.env／IAM；沒有實際 LINE／WP 發送或部署。
+
+### 投稿入口補齊（000023，尚未部署）
+
+新增不綁賽事長文 `/liff/longtext?mode=standalone`、短文草稿與私有原稿版本；詳見 [MANUSCRIPT_ARCHIVE.md](MANUSCRIPT_ARCHIVE.md)。新設定名稱：`PPB_LINE_STANDALONE_AUTHOR_PICKER_IDS`、`PPB_LINE_WP_EXPERT_PUBLISH_ENABLED`、`PPB_LINE_WP_EXPERT_REST_BASE`。Experts REST base 預設空白，新開關 false；WP 總閘仍關閉，test 模式不呼叫 WP／GPT。新 migration 只 create，維持 migrate=false，不曾在正式執行。

@@ -25,6 +25,7 @@ trait LineSqliteFixture
             'ppb_submissions (id INTEGER PRIMARY KEY,assignment_id INTEGER,game_id INTEGER,submitted_analyst_id INTEGER,kind TEXT,status TEXT,analysis_text TEXT,recommend_pick TEXT,legacy_source_pick_id INTEGER NULL)',
             'ppb_schedule_events (id INTEGER PRIMARY KEY,game_id INTEGER,actor_id INTEGER NULL,event TEXT,detail_json TEXT)',
         ] as $table)DB::statement('CREATE TABLE '.$table);
+        (require database_path('migrations/2026_12_11_000023_create_ppb_manuscript_features.php'))->up();
         foreach([7,8] as $id){
             DB::table('ppb_analysts')->insert(['id'=>$id,'name'=>'Synthetic '.$id,'status'=>'active','line_id'=>'FORMAL_UNCHANGED_'.$id,'line_name'=>'Formal '.$id]);
             DB::table('ppb_line_bindings')->insert(['id'=>$id,'analyst_id'=>$id,'provider_id'=>'100','channel_id'=>'101','user_hash'=>$this->lineHash($id)]);

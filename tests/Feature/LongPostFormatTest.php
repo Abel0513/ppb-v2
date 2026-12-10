@@ -66,14 +66,16 @@ class LongPostFormatTest extends TestCase
         $send(['type'=>'postback','postback'=>['data'=>$messages->replies[0]['quickReply']['items'][0]['action']['data']]]);
         $normalized=LongTextFormatter::normalize($text);
         self::assertSame($normalized,DB::table('ppb_submissions')->where('assignment_id',1)->value('analysis_text'));
+        $originalVersion=app(\App\Services\Ppb\Line\ManuscriptArchive::class)->latest('assignment',1);
+        self::assertSame($text,$originalVersion->raw_text);self::assertSame('line_dm',$originalVersion->source);
         $this->production();$this->wp();app(LineManuscriptEffects::class)->run(1,'long');
         self::assertSame('published',$this->state()->wp_status);self::assertStringContainsString('運彩編號8888',$this->payloads[0]['replacements']['{{content}}']);
         $this->fillNumber()->assertRedirect();self::assertSame('12345',PpbGame::find(1)->lotteryNumber());
         self::assertCount(2,$this->payloads);$content=$this->payloads[1]['replacements']['{{content}}'];
         self::assertSame(123,$this->payloads[1]['target_post_id']);self::assertStringContainsString('運彩編號12345',$content);self::assertStringNotContainsString('8888',$content);
-        self::assertSame(count(explode("\n",$normalized))+3,substr_count($content,'<div '));
+        self::assertSame(count(array_filter(explode("\n",$normalized),fn($l)=>trim($l)!==''))+3,substr_count($content,'<div '));
         $blank=count(array_filter(explode("\n",$normalized),fn($line)=>trim($line)===''));
-        self::assertSame($blank,substr_count($content,'class="ppb-long-gap"'));
+        self::assertSame(0,substr_count($content,'class="ppb-long-gap"'));
         self::assertStringNotContainsString('<style',$content);self::assertStringNotContainsString('yl-post-card {',$content);
         self::assertStringNotContainsString('<script>',$content);self::assertStringContainsString('&lt;script&gt;',$content);
         $this->pending();Cache::flush();app(LineManuscriptEffects::class)->run(1,'long');
@@ -176,6 +178,7 @@ class LongPostFormatTest extends TestCase
         $this->businessDatabase();$this->staff();$text=" \r\n原稿\r\n\r\n末段\r ";
         $this->postJson('https://v2.csdatw.xyz/admin/manuscripts/assignments/1/save',['mode'=>'submit','revision_token'=>$this->get('https://v2.csdatw.xyz/admin/games/1/manuscripts')->assertOk()->viewData('tokens')[1],'analysis_text'=>$text])->assertRedirect();
         self::assertSame(LongTextFormatter::normalize($text),DB::table('ppb_submissions')->where('assignment_id',1)->value('analysis_text'));
+        $v=app(\App\Services\Ppb\Line\ManuscriptArchive::class)->latest('assignment',1);self::assertSame($text,$v->raw_text);self::assertSame('admin',$v->source);
     }
 
     public function test_number_correction_republishes_approved_verified_long_but_cannot_first_publish_approved(): void
@@ -190,7 +193,7 @@ class LongPostFormatTest extends TestCase
     }
     public function test_title_protection_cannot_make_an_oversized_snapshot(): void
     {
-        $this->businessDatabase();$source="運彩分析解盤》".str_repeat('標',29990)."\n".str_repeat('文',29990);
+        $this->businessDatabase();$source="運彩分析解盤》".str_repeat('標',149)."\n".str_repeat('文',59800);
         $adjusted=str_repeat('改',59990);config(['ppb_line.gpt_adjustment_enabled'=>true,'ppb_line.gpt_api_key'=>'synthetic','ppb_line.gpt_adjustment_model'=>'synthetic']);
         // Two lines keep the independent 10% line guard valid.
         $adjusted=substr_replace($adjusted,"\n",strlen(str_repeat('改',30000)),0);

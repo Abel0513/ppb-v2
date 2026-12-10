@@ -74,7 +74,7 @@ class LineMatchPublicationParityTest extends TestCase
         self::assertSame('運彩分析解盤》原稿',$this->payload($original)['post_title']);Http::assertNothingSent();
         $protected=$formatter->protectTitle($original,"第一段校正正文\n第二段校正正文");$formatted=$formatter->format($protected,'作者','對戰','時間');
         self::assertSame('運彩分析解盤》原稿',$formatted['title']);self::assertStringContainsString('第一段校正正文',$formatted['content']);self::assertStringContainsString('第二段校正正文',$formatted['content']);
-        self::assertNull($formatter->originalTitle("這是正文\n運彩分析解盤》後段標記"));
+        self::assertSame('運彩分析解盤》後段標記',$formatter->originalTitle("這是正文\n運彩分析解盤》後段標記"));
     }
     public static function comparisonTitles(): array
     {

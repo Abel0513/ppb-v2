@@ -50,6 +50,7 @@ class LinePortalMysql57Test extends TestCase
                 'ppb_legacy_pick_contents (source_pick_id BIGINT PRIMARY KEY,game_id BIGINT,kind VARCHAR(16),legacy_analyst_id BIGINT,legacy_is_win TINYINT,legacy_is_substitute TINYINT)',
             ];
             foreach($sql as $table)DB::statement('CREATE TEMPORARY TABLE '.$table.' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci');
+            \Tests\Support\ManuscriptSchema::temporary();
             $user='U'.str_repeat('a',32);
             foreach([7,8,9] as $id)DB::table('ppb_analysts')->insert(['id'=>$id,'name'=>$id===7?'<script>alert(1)</script>':'Other private label','display_name'=>null,'status'=>'active','line_id'=>$id===7?$user:null,'line_name'=>'Formal name']);
             foreach(range(1,8) as $id)DB::table('ppb_games')->insert(['id'=>$id,'home_team'=>'Home','away_team'=>'Away','matchup_text'=>'<script>alert(1)</script>對戰','play_type'=>1,'play_value'=>'2.5','status'=>'scheduled','recommended_at'=>$id===4?'2026-12-01 03:00:00':'2026-12-20 03:00:00']);

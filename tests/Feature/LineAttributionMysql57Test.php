@@ -27,6 +27,7 @@ class LineAttributionMysql57Test extends TestCase
             ] as $table) DB::statement('CREATE TEMPORARY TABLE '.$table.' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
             // hasTable information_schema does not list TEMPORARY tables; mock only schema discovery,
             // while every SQL read, SHA2/JSON_ARRAY and attribution decision is real MySQL.
+            \Tests\Support\ManuscriptSchema::temporary();
             \Illuminate\Support\Facades\Schema::partialMock()->shouldReceive('hasTable')->andReturnUsing(fn($t)=>$t==='ppb_legacy_analyst_links');
             DB::table('ppb_legacy_analyst_links')->insert(['legacy_analyst_id'=>90,'analyst_id'=>8]);
             foreach([[1,7,'pick',1],[2,8,'pick',2],[3,8,'pick',1],[4,8,'pick',2],[5,7,'bonus',2],[6,8,'bonus',1],[7,7,'long',1]] as [$id,$original,$kind,$result]) {

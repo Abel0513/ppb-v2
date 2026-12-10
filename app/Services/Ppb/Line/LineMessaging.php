@@ -52,7 +52,8 @@ class LineMessaging
                 && !preg_match('/[\x00-\x1f\x7f]/u',$name) ? $name : null;
         }catch(\Throwable $e){return null;}
     }
-    public function file(string $id, string $name): string
+    public function file(string $id, string $name): string { return $this->fileWithSource($id,$name)['text']; }
+    public function fileWithSource(string $id, string $name): array
     {
         abort_unless(preg_match('/^[0-9]{1,32}$/D',$id) && in_array(strtolower(pathinfo($name,PATHINFO_EXTENSION)),['docx','odt','txt','pdf'],true),422,'LINE_FILE_TYPE');
         $token=(string)config('ppb_line.messaging_api_token');abort_if($token==='',503,'LINE_FILE_CONFIG');
@@ -67,8 +68,11 @@ class LineMessaging
             // Http fakes do not implement sink. Only copy a bounded fake/body if sink was empty.
             if(filesize($path)===0){$body=$res->body();abort_if(strlen($body)>LongTextReader::MAX_BYTES,422,'LINE_FILE_LIMIT');file_put_contents($path,$body);}
             clearstatcache(true,$path);abort_if(filesize($path)>LongTextReader::MAX_BYTES,422,'LINE_FILE_LIMIT');
-            return app(LongTextReader::class)->read(new UploadedFile($path,'manuscript.'.strtolower(pathinfo($name,PATHINFO_EXTENSION)),null,null,true));
-        } catch(\Throwable $e){abort(422,'LINE_FILE_INVALID');}
+            $file=new UploadedFile($path,$name,null,null,true);
+            $source=app(ManuscriptArchive::class)->fileMeta($file);
+            $text=app(LongTextReader::class)->read($file);
+            return ['text'=>$text,'source'=>$source,'raw_text'=>strtolower($file->getClientOriginalExtension())==='txt'?(string)file_get_contents($path):$text];
+        } catch(\Throwable $e){if($e instanceof \Symfony\Component\HttpKernel\Exception\HttpException && $e->getStatusCode()===503)throw $e;abort(422,'LINE_FILE_INVALID');}
         finally {if(is_file($path))unlink($path);}
     }
 }

@@ -1,6 +1,16 @@
 <?php
 
 return [
+    'wp_expert_publish_enabled' => env('PPB_LINE_WP_EXPERT_PUBLISH_ENABLED', false),
+    'wp_expert_rest_base' => env('PPB_LINE_WP_EXPERT_REST_BASE', ''),
+    'standalone_category_templates' => [376 => 27624],
+    'standalone_default_template' => 20855,
+    'standalone_tags' => [145,151,119],
+    'standalone_author_picker_analyst_ids' => array_values(array_filter(array_map(
+        static fn($id) => preg_match('/^[1-9][0-9]*$/D',trim($id)) ? (int)trim($id) : null,
+        explode(',',(string)env('PPB_LINE_STANDALONE_AUTHOR_PICKER_IDS','3,5,35,49')),
+    ))),
+    'archive_retention_months' => 24,
     'webhook_enabled' => env('PPB_LINE_WEBHOOK_ENABLED', false),
     'messaging_send_enabled' => env('PPB_LINE_MESSAGING_SEND_ENABLED', false),
     'messaging_channel_secret' => env('PPB_LINE_MESSAGING_CHANNEL_SECRET', ''),

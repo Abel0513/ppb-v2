@@ -19,6 +19,8 @@ Route::middleware([PpbLineEnabled::class])->group(function () {
         }
         Route::get('/analyst', [LineLoginController::class, 'home'])->name('ppb.line.home');
         Route::middleware(PpbLineAnalyst::class)->group(function () {
+            Route::post('/liff/longtext/standalone',[LinePortalController::class,'standalone'])->name('ppb.line.longtext.standalone');
+            Route::post('/liff/upload/draft',[LinePortalController::class,'draft'])->withoutMiddleware('throttle:ppb-line-portal')->middleware('throttle:ppb-line-draft')->name('ppb.line.upload.draft');
             Route::post('/liff/upload', [LinePortalController::class, 'submit'])->defaults('kind', 'short')->name('ppb.line.upload');
             Route::post('/liff/longtext', [LinePortalController::class, 'submit'])->defaults('kind', 'long')->name('ppb.line.longtext');
             Route::get('/liff/longtext/content/{assignment}', [LinePortalController::class, 'content'])->whereNumber('assignment')->name('ppb.line.content');
