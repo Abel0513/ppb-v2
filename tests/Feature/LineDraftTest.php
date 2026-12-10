@@ -25,7 +25,7 @@ class LineDraftTest extends TestCase
     }
     public function test_authority_kind_kickoff_and_session_are_rechecked():void
     {
-        $this->businessDatabase();$this->saveDraft(['pick_id'=>2])->assertNotFound();$this->saveDraft(['pick_id'=>1])->assertNotFound();$this->saveDraft(['analyst_id'=>8])->assertStatus(422);DB::table('ppb_games')->where('id',1)->update(['starts_at'=>now()->toDateTimeString()]);$this->saveDraft()->assertStatus(422);self::assertSame(0,DB::table('ppb_manuscript_drafts')->count());$this->withSession(['ppb_line_identity'=>null]);$this->saveDraft()->assertForbidden();Http::assertNothingSent();
+        $this->businessDatabase();DB::table('ppb_assignments')->where('id',2)->update(['kind'=>'pick']);DB::table('ppb_submissions')->where('id',2)->update(['kind'=>'pick']);$this->saveDraft(['pick_id'=>2])->assertNotFound();$this->saveDraft(['pick_id'=>1])->assertNotFound();$this->saveDraft(['analyst_id'=>8])->assertStatus(422);DB::table('ppb_games')->where('id',1)->update(['starts_at'=>now()->toDateTimeString()]);$this->saveDraft()->assertStatus(422);self::assertSame(0,DB::table('ppb_manuscript_drafts')->count());$this->withSession(['ppb_line_identity'=>null]);$this->saveDraft()->assertForbidden();Http::assertNothingSent();
     }
     public function test_failed_draft_write_does_not_expose_manuscript_in_query_errors():void
     {
