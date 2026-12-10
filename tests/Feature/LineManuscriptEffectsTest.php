@@ -138,4 +138,19 @@ class LineManuscriptEffectsTest extends TestCase
         self::assertSame('uncertain',DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_status'));
         self::assertNull(DB::table('ppb_games')->value('wp_locked_at'));self::assertSame(1,DB::table('ppb_schedule_events')->where('event','line.publish_late_result')->count());
     }
+    public static function returnedLinks(): array
+    {
+        return [['https://csdatw.com/view/123',null,'https://csdatw.com/view/123'],[null,'https://csdatw.com/posts/123','https://csdatw.com/posts/123'],[null,null,null],['https://external.invalid/post',null,null],['javascript:alert(1)',null,null],['https://csdatw.com/123' . "\nprivate",null,null]];
+    }
+    #[\PHPUnit\Framework\Attributes\DataProvider('returnedLinks')]
+    public function test_only_wp_returned_verified_safe_link_is_forwarded(?string $view,?string $link,?string $expected): void
+    {
+        $this->businessDatabase();$this->sendManuscript(1,true)->assertOk();$this->productionEffects();config(['ppb_line.wp_publish_enabled'=>true]);
+        Http::swap((new Factory)->preventStrayRequests()->fake(function($r)use($view,$link){
+            if($r->method()==='POST')return Http::response(['post_id'=>123,'view'=>$view]);
+            return Http::response(['id'=>123,'status'=>'publish','author'=>17,'link'=>$link]);
+        }));
+        self::assertSame($expected,app(LineManuscriptEffects::class)->run(1,'long'));
+        self::assertSame('published',DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_status'));Http::assertSentCount(2);
+    }
 }

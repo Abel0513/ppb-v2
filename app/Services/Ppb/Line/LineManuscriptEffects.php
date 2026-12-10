@@ -10,20 +10,20 @@ use Illuminate\Support\Str;
  * No retry/redirect/logging; uncertain WP outcomes require reconciliation, never blind repost. */
 class LineManuscriptEffects
 {
-    public function run(int $assignmentId, ?string $submittedKind = null): void
+    public function run(int $assignmentId, ?string $submittedKind = null): ?string
     {
-        if (!config('ppb_line.enabled') || config('ppb_line.mode') !== 'production' || !app(LinePolicy::class)->ready()) return;
+        if (!config('ppb_line.enabled') || config('ppb_line.mode') !== 'production' || !app(LinePolicy::class)->ready()) return null;
         $a = PpbAssignment::findOrFail($assignmentId);
-        if (!PpbAnalyst::whereKey($a->current_analyst_id)->where('status', 'active')->exists() || !app(LinePolicy::class)->allowed((int) $a->current_analyst_id)) return;
+        if (!PpbAnalyst::whereKey($a->current_analyst_id)->where('status', 'active')->exists() || !app(LinePolicy::class)->allowed((int) $a->current_analyst_id)) return null;
         $submission = DB::table('ppb_submissions')->where('assignment_id', $a->id)->sole();
-        if ($submission->kind !== $a->kind) return;
-        if ($submittedKind !== null && ($submittedKind === 'long' ? $submission->kind !== 'long' : !in_array($submission->kind, ['pick', 'bonus'], true))) return;
+        if ($submission->kind !== $a->kind) return null;
+        if ($submittedKind !== null && ($submittedKind === 'long' ? $submission->kind !== 'long' : !in_array($submission->kind, ['pick', 'bonus'], true))) return null;
         if ($a->kind !== 'long') {
             if (config('ppb_line.gpt_scoring_enabled', false)) $this->score($a);
-            return;
+            return null;
         }
-        if (!config('ppb_line.wp_publish_enabled', false)) return;
-        $this->publish($a);
+        if (!config('ppb_line.wp_publish_enabled', false)) return null;
+        return $this->publish($a);
     }
 
     private function score(PpbAssignment $a): void
@@ -59,11 +59,11 @@ class LineManuscriptEffects
         return $site === 'https://csdatw.com' ? $site : null;
     }
 
-    private function publish(PpbAssignment $hint): void
+    private function publish(PpbAssignment $hint): ?string
     {
         $site = $this->site();
         $user = (string) config('ppb_line.wp_user'); $password = (string) config('ppb_line.wp_app_password');
-        if (!$site || $user === '' || $password === '') return;
+        if (!$site || $user === '' || $password === '') return null;
         // Claim is durable before sending. A crash after send remains processing, blocking duplicates.
         $job = DB::transaction(function () use ($hint, $site) {
             $game = PpbGame::whereKey($hint->game_id)->lockForUpdate()->firstOrFail();
@@ -87,7 +87,7 @@ class LineManuscriptEffects
             LineAudit::event($game->id, 'line.publish_started', ['assignment_id' => $a->id]);
             return compact('game', 'a', 's', 'state', 'analyst', 'request');
         }); // No transaction retries around external calls.
-        if (!$job) return;
+        if (!$job) return null;
         try {
             $payload = $this->payload($job);
             $res = Http::withBasicAuth($user, $password)->withoutRedirecting()->timeout(30)
@@ -99,7 +99,7 @@ class LineManuscriptEffects
                 ->get($site.'/wp-json/wp/v2/posts/'.$postId, ['context' => 'edit']);
             if (!$verify->successful() || $verify->json('id') !== $postId || $verify->json('status') !== 'publish'
                 || $verify->json('author') !== (int) $job['analyst']->author_id) throw new \RuntimeException('LINE_WP_UNVERIFIED');
-            DB::transaction(function () use ($job, $site, $postId) {
+            $published=DB::transaction(function () use ($job, $site, $postId) {
                 $scope = $job['game'];
                 DB::table('ppb_schedule_scopes')->insertOrIgnore(['month_key' => $scope->month_key, 'game_type' => $scope->game_type]);
                 DB::table('ppb_schedule_scopes')->where('month_key', $scope->month_key)->where('game_type', $scope->game_type)->lockForUpdate()->first();
@@ -108,7 +108,7 @@ class LineManuscriptEffects
                 $current = DB::table('ppb_line_manuscript_states')->where('assignment_id', $job['a']->id)->lockForUpdate()->first();
                 if (!$current || $current->wp_status !== 'processing' || $current->wp_request_id !== $job['request']) {
                     LineAudit::event($scope->id, 'line.publish_late_result', ['assignment_id' => $job['a']->id]);
-                    return;
+                    return false;
                 }
                 app(VerifiedWpRecorder::class)->recordVerifiedPublication($job['game'], $site, (string) $postId);
                 DB::table('ppb_line_manuscript_states')->where('assignment_id', $job['a']->id)->where('wp_request_id', $job['request'])
@@ -116,12 +116,19 @@ class LineManuscriptEffects
                 DB::table('ppb_publications')->where('wp_site', $site)->where('wp_post_id', 'line-'.$job['request'])
                     ->update(['status' => 'failed', 'updated_at' => now()]); // resolved placeholder, never a verified post
                 LineAudit::event($scope->id, 'line.publish_verified', ['assignment_id' => $job['a']->id, 'post_id' => $postId]);
+                return true;
             });
+            if($published)foreach([$verify->json('link'),$res->json('view'),$res->json('link')] as $url){
+                if(!is_string($url)||strlen($url)>2048||preg_match('/[\x00-\x20\x7f]/',$url)||!filter_var($url,FILTER_VALIDATE_URL))continue;
+                $parts=parse_url($url);
+                if(($parts['scheme']??null)==='https'&&($parts['host']??null)==='csdatw.com'&&!isset($parts['user'])&&!isset($parts['pass'])&&(!isset($parts['port'])||$parts['port']===443))return $url;
+            }
         } catch (\Throwable $e) {
             DB::table('ppb_line_manuscript_states')->where('assignment_id', $hint->id)->where('wp_request_id', $job['request'])
                 ->update(['wp_status' => 'uncertain', 'updated_at' => now()]);
             // Unresolved publication holds numbering; no automatic retry/create on timeout.
         }
+        return null;
     }
 
     private function adjust(string $text): string

@@ -162,9 +162,9 @@ class LineWebhookTest extends TestCase
         $this->setupWebhook();DB::table('ppb_submissions')->delete();DB::table('ppb_assignments')->delete();
         foreach(range(10,24) as $id)DB::table('ppb_assignments')->insert(['id'=>$id,'game_id'=>1,'current_analyst_id'=>7,'original_analyst_id'=>7,'kind'=>'pick','slot_no'=>$id,'status'=>'active']);
         $text="推\n".str_repeat('文',40);$this->send([$this->event(['message'=>['text'=>$text]])])->assertOk();
-        $items=end($this->messaging->replies)['quickReply']['items'];self::assertCount(11,$items);
-        $this->travel(599)->seconds();$this->click(end($items)['action']['data']);self::assertSame('MENU_PAGE',$this->code());
-        $items=end($this->messaging->replies)['quickReply']['items'];self::assertCount(6,$items);$option=$items[0]['action']['data'];
+        $items=end($this->messaging->replies)['quickReply']['items'];self::assertCount(12,$items);
+        $this->travel(599)->seconds();$next=array_values(array_filter($items,fn($i)=>$i['action']['label']==='下一頁'))[0];$this->click($next['action']['data']);self::assertSame('MENU_PAGE',$this->code());
+        $items=end($this->messaging->replies)['quickReply']['items'];self::assertCount(7,$items);$option=$items[0]['action']['data'];
         $this->travel(1)->seconds();$this->click($option);self::assertSame('MENU_EXPIRED',$this->code());self::assertSame(0,DB::table('ppb_submissions')->count());
     }
     public function test_cache_encrypts_original_and_unknown_option_is_rejected(): void
@@ -198,12 +198,12 @@ class LineWebhookTest extends TestCase
         }
         $this->send([$this->event(['message'=>['type'=>'file','id'=>'123','fileName'=>'draft.txt','fileSize'=>2]],'d')])->assertOk();self::assertSame('PENDING',$this->code());self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
     }
-    public function test_first_unbound_menu_stops_then_known_pending_menu_works_but_schedule_stays_blocked(): void
+    public function test_each_unbound_message_stops_even_when_matching_menu_or_schedule_keyword(): void
     {
         $this->setupWebhook();config(['ppb_line.webhook_menu_keyword'=>'synthetic-menu','ppb_line.webhook_schedule_keyword'=>'synthetic-schedule']);
         $before=$this->businessSnapshot();
         $this->send([$this->event(['message'=>['text'=>'synthetic-menu']],'d')])->assertOk();self::assertSame('PENDING',$this->code());self::assertArrayNotHasKey('quickReply',end($this->messaging->replies));
-        $this->send([$this->event(['message'=>['text'=>'synthetic-menu']],'d')])->assertOk();self::assertSame('MENU',$this->code());
+        $this->send([$this->event(['message'=>['text'=>'synthetic-menu']],'d')])->assertOk();self::assertSame('PENDING',$this->code());
         $this->send([$this->event(['message'=>['text'=>'synthetic-schedule']],'d')])->assertOk();self::assertSame('PENDING',$this->code());
         self::assertSame(1,DB::table('ppb_line_pending_contacts')->count());self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
     }
