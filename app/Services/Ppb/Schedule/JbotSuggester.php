@@ -8,7 +8,7 @@ class JbotSuggester
     private const CODES=['NBA','MLB','CPB','NPB','KBO','FTB','ICE','TNS','VLB','BSK','BSE','BAD','TBT','LOL','CST'];
     private function result(string $status,?array $suggestion=null,string $current=''):array
     {
-        $messages=['disabled'=>'建議功能尚未啟用','unmapped_sport'=>'此球種尚未設定對照','no_fixture'=>'找不到賽程','empty'=>'目前尚無開盤資料','ambiguous'=>'找到多場相符賽事，請人工確認','no_match'=>'沒有相符的賽事','busy'=>'請稍後再試','rate_limited'=>'查詢暫時受限，請稍後再試','error'=>'暫時無法取得建議編號','ok'=>'請核對隊名與時間後再套用'];
+        $messages=['disabled'=>'建議功能尚未啟用','unmapped_sport'=>'此球種尚未設定對照','no_fixture'=>'找不到賽程','empty'=>'目前尚無開盤資料','ambiguous'=>'找到多場相符賽事，請人工確認','no_match'=>'沒有相符的賽事','busy'=>'請稍後再試','rate_limited'=>'查詢暫時受限，請稍後再試','daily_limit'=>'今日 JBOT 查詢次數已達上限','error'=>'暫時無法取得建議編號','ok'=>'請核對隊名與時間後再套用'];
         return ['status'=>$status,'message'=>$messages[$status],'suggestion'=>$suggestion,'replaces'=>$suggestion!==null&&$current!==''&&$current!==$suggestion['id']];
     }
     public function suggest(int $fixtureId,string $current=''):array
@@ -39,24 +39,39 @@ class JbotSuggester
             $quota=Cache::lock('ppb:jbot:quota-lock',15);if(!$quota->get())return Cache::get($key.':stale')??['status'=>'busy'];
             try{
                 $last=Cache::get('ppb:jbot:last-call');
-                // Clock is shared with Laravel travelTo tests and uses subsecond precision.
                 $now=CarbonImmutable::now()->getTimestampMs()/1000;
+                if(config('ppb_schedule.jbot_base_url')!==self::URL)return ['status'=>'error'];
+                $dailyKey='ppb:jbot:daily:'.CarbonImmutable::now('Asia/Taipei')->format('Y-m-d');
+                $used=(int)Cache::get($dailyKey,0);
+                $cap=max(0,min(150,(int)config('ppb_schedule.jbot_daily_call_cap',100)));
+                if($used >= $cap)return Cache::get($key.':stale')??['status'=>'daily_limit'];
                 if($last!==null&&$now-(float)$last<max(5,(int)config('ppb_schedule.jbot_min_interval_seconds',5)))return Cache::get($key.':stale')??['status'=>'busy'];
+                // One shared cache lock covers reservation, HTTP and usage reconciliation.
+                // Production uses CACHE_STORE=database; tests use their isolated in-memory store.
+                Cache::put($dailyKey,$used+1,172800);
                 Cache::put('ppb:jbot:last-call',$now,86400);
+                $out=['status'=>'error'];$ttl=30;
+                try{
+                    $res=Http::withHeaders(['X-JBot-Token'=>config('ppb_schedule.jbot_token')])->withoutRedirecting()->timeout(8)->get(self::URL,['sport'=>$sport,'date'=>$date,'mode'=>'close']);
+                    $json=null;
+                    if(strlen($res->body())<=8000000){
+                        try{$json=json_decode($res->body(),false,512,JSON_THROW_ON_ERROR);}catch(\Throwable $e){}
+                    }
+                    $upstreamUsed=$json->user->day_used??null;$upstreamLimit=$json->user->day_limit??null;
+                    if(is_numeric($upstreamUsed)&&is_numeric($upstreamLimit)&&is_finite((float)$upstreamUsed)&&is_finite((float)$upstreamLimit)
+                        &&(float)$upstreamUsed>=0&&(float)$upstreamUsed<=PHP_INT_MAX&&(float)$upstreamLimit>=0){
+                        Cache::put($dailyKey,max((int)Cache::get($dailyKey,0),(int)ceil((float)$upstreamUsed)),172800);
+                    }
+                    if($res->status()===429){Cache::put('ppb:jbot:backoff',true,300);$out=['status'=>'rate_limited'];$ttl=300;}
+                    elseif($res->status()===200&&$json!==null){
+                        $rows=null;
+                        foreach([$json,$json->data??null,$json->data->matches??null,$json->matches??null,$json->result??null]as$candidate)if(is_array($candidate)&&array_is_list($candidate)){$rows=$candidate;break;}
+                        if($rows===null||count($rows)>5000)throw new \RuntimeException();
+                        $out=['status'=>$rows?'data':'empty','rows'=>array_map(fn($r)=>is_object($r)?(array)$r:$r,$rows)];$ttl=$rows?max(600,(int)config('ppb_schedule.jbot_cache_seconds',600)):60;
+                    }
+                }catch(\Throwable $e){/* No response, exception, credential or team logging. */}
+                Cache::put($key,$out,$ttl);if(($out['status']??null)==='data')Cache::put($key.':stale',$out,max(1200,$ttl*2));return $out;
             }finally{$quota->release();}
-            $out=['status'=>'error'];$ttl=30;
-            try{
-                if(config('ppb_schedule.jbot_base_url')!==self::URL)throw new \RuntimeException();
-                $res=Http::withHeaders(['X-JBot-Token'=>config('ppb_schedule.jbot_token')])->withoutRedirecting()->timeout(8)->get(self::URL,['sport'=>$sport,'date'=>$date,'mode'=>'close']);
-                if($res->status()===429){Cache::put('ppb:jbot:backoff',true,300);$out=['status'=>'rate_limited'];$ttl=300;}
-                elseif($res->status()===200&&strlen($res->body())<=8000000){
-                    $json=json_decode($res->body(),false,512,JSON_THROW_ON_ERROR);$rows=null;
-                    foreach([$json,$json->data??null,$json->data->matches??null,$json->matches??null,$json->result??null]as$candidate)if(is_array($candidate)&&array_is_list($candidate)){$rows=$candidate;break;}
-                    if($rows===null||count($rows)>5000)throw new \RuntimeException();
-                    $out=['status'=>$rows?'data':'empty','rows'=>array_map(fn($r)=>is_object($r)?(array)$r:$r,$rows)];$ttl=$rows?max(600,(int)config('ppb_schedule.jbot_cache_seconds',600)):60;
-                }
-            }catch(\Throwable $e){/* Generic cached error, never response/exception/credential logging. */}
-            Cache::put($key,$out,$ttl);if(($out['status']??null)==='data')Cache::put($key.':stale',$out,max(1200,$ttl*2));return $out;
         }finally{$lock->release();}
     }
     private function normalize(string $s):string
