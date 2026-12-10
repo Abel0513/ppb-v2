@@ -2,6 +2,7 @@
 namespace App\Services\Ppb\Line;
 
 use App\Models\PpbAssignment;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\{Cache,Crypt,DB};
 use Illuminate\Support\Str;
 
@@ -22,8 +23,8 @@ class LineWebhook
         $unbound=$binding['state']==='unbound';
         if($unbound){
             $this->pending($user,$contact);
-            // First contact never runs keywords or treats this message as a manuscript.
-            if(!$contact){$this->reply($token,'帳號尚待綁定，請聯絡管理員。');return 'PENDING';}
+            // Every genuinely unbound message stops here; delivery retries remain receipt-deduplicated.
+            $this->reply($token,'歡迎加入CSDA運彩協會，請通知管理者綁定分析師編號。');return 'PENDING';
         }
         $analyst=$binding['analyst'];
         $temporary=$analyst && (in_array($analyst->name,config('ppb_line.temporary_names',[]),true)||in_array($analyst->display_name,config('ppb_line.temporary_names',[]),true));
@@ -34,20 +35,19 @@ class LineWebhook
             $this->reply($token,'此帳號目前無法使用上傳功能，請聯絡管理員。');return 'DENIED';
         }
         $text=($event['type']==='message' && ($event['message']['type']??null)==='text')?($event['message']['text']??null):null;
+        if($event['type']==='follow'){$this->reply($token,'歡迎回到CSDA運彩協會。');return 'FOLLOW';}
         // Known-record menu (and any future source-verified management commands) precedes temporary-name blocking.
         $menu=(string)config('ppb_line.webhook_menu_keyword');
         if(is_string($text) && $menu!=='' && $text===$menu){
             $links=[];foreach(['analyst','schedule','upload','longtext','stats'] as $page){$id=$this->policy->liffId($page);if($id!=='')$links[]='https://liff.line.me/'.rawurlencode($id);}
             $this->reply($token,$links?implode("\n",$links):'選單尚未設定。');return 'MENU';
         }
-        if($unbound || $temporary){$this->reply($token,'帳號尚待綁定，請聯絡管理員。');return 'PENDING';}
+        if($temporary){$this->reply($token,'未綁定!!請通知管理者綁定分析師編號。');return 'PENDING';}
         // Schedule is intentionally AFTER temporary/unbound blocking.
         $schedule=(string)config('ppb_line.webhook_schedule_keyword');
         if(is_string($text) && $schedule!=='' && $text===$schedule){
-            $rows=$this->portal->picks((int)$analyst->id,now('Asia/Taipei')->format('Y-m'),'schedule');
-            $this->reply($token,$rows?mb_substr(implode("\n",array_map(fn($r)=>$r['recommended_time'].' '.$r['matchup'],$rows)),0,4900):'目前沒有班表。');return 'SCHEDULE';
+            $this->reply($token,mb_substr($this->scheduleText((int)$analyst->id),0,4900));return 'SCHEDULE';
         }
-        if($event['type']==='follow')return 'FOLLOW';
         if($event['type']==='postback')return $this->select($user,(int)$analyst->id,(string)($event['postback']['data']??''),$token,$eventHash);
         $message=$event['message']??[];$kind='short';$recommend='';$analysis='';
         if(($message['type']??null)==='file'){
@@ -57,11 +57,11 @@ class LineWebhook
         }elseif(is_string($text)){
             $length=mb_strlen($text,'UTF-8');
             try{$this->reader->text($text);}catch(\Throwable $e){$this->reply($token,'文字格式或長度不符。');return 'TEXT_REJECTED';}
-            if($length<18){$this->reply($token,'內容過短，請補充分析。');return 'TEXT_TOO_SHORT';}
+            if($length<18){$this->reply($token,'不要和我聊天.. 我沒空😦');return 'TEXT_TOO_SHORT';}
             $lines=array_values(array_filter(preg_split('/\R/u',$text),fn($s)=>preg_match('/\S/u',$s)));
             $recommend=preg_replace('/^\s+|\s+$/u','',array_shift($lines)??'');$analysis=implode("\n",$lines);
-            if($length<100 && trim($analysis)===''){$this->reply($token,'請將推薦與分析分行提供。');return 'BODY_REQUIRED';}
-            if($length>=120 && $length<200){$this->reply($token,'此長度不屬於短文或長文，請調整後重送。');return 'TEXT_GAP';}
+            if($length<100 && trim($analysis)===''){$this->reply($token,"🚫上傳推薦+短文，請【換行】將推薦與短文區隔。\n\n範例:\n我的推薦\n響尾蛇Nelson近期回穩，近2場都繳出優質先發，在主場防禦率僅2字頭，對手打擊率才2，本場要單隊打大不容易");return 'BODY_REQUIRED';}
+            if($length>=120 && $length<200){$this->reply($token,'短文長度限制為120字。');return 'TEXT_GAP';}
             if($length>=200){$kind='long';$analysis=$this->reader->text($text);$recommend='';}
             $original=$text;
         }else return 'IGNORED';
@@ -69,6 +69,30 @@ class LineWebhook
         foreach($choices as &$choice)$choice['token']=Str::random(32);unset($choice);
         $state=['menu'=>Str::random(32),'analyst'=>(int)$analyst->id,'kind'=>$kind,'original'=>$original,'text'=>$analysis,'recommend'=>$recommend,'choices'=>$choices,'expires'=>now()->timestamp+600];
         $this->save($user,$state);$this->menu($token,$state,0);return 'MENU_READY';
+    }
+    private function dateType($time, bool $bonus, bool $long): string
+    {
+        $date=$time instanceof \DateTimeInterface?CarbonImmutable::instance($time):CarbonImmutable::parse($time,'Asia/Taipei');
+        $date=$date->tz('Asia/Taipei');
+        return $date->format('n/j').'('.['日','一','二','三','四','五','六'][$date->dayOfWeek].') '.($bonus?'BONUS':($long?'分析文':'推薦+短文'));
+    }
+    private function successText(PpbAssignment $a, ?string $link=null): string
+    {
+        $matchup=trim((string)$a->game->matchup_text);
+        if($matchup==='')$matchup='未知賽事';
+        else{$parts=explode('@',$matchup);$home=trim($parts[count($parts)-1]);$away=preg_replace('/.*\s/','',trim($parts[0]));$matchup=$away.'@'.$home;}
+        return $this->dateType($a->game->recommended_at,$a->kind==='bonus',$a->kind==='long')."\n【".$matchup."】\n上傳成功。✅".($link!==null?"\n".$link:'');
+    }
+    private function scheduleText(int $id): string
+    {
+        $rows=$this->portal->picks($id,now('Asia/Taipei')->format('Y-m'),'schedule');
+        if(!$rows)return '目前沒有安排您的班次，請聯繫排班人員確認。';
+        $uploaded=DB::table('ppb_submissions')->whereIn('assignment_id',array_column($rows,'pick_id'))->where('submitted_analyst_id',$id)
+            ->whereIn('status',['submitted','approved','changes_requested','legacy_imported'])
+            ->where(fn($q)=>$q->whereNotNull('submitted_at')->orWhere('status','legacy_imported'))->pluck('assignment_id')->all();
+        $parts=[];foreach($rows as $row)$parts[]=$this->dateType($row['recommended_time'],(bool)$row['is_bonus'],(bool)$row['is_long'])
+            ."\n【".$row['matchup'].'】'.(in_array($row['pick_id'],$uploaded)?'':"\n🆘未上傳!");
+        return implode("\n\n",$parts);
     }
     private function requestId(string $eventHash): string
     {
@@ -95,11 +119,13 @@ class LineWebhook
         if($token==='')return;$items=[];
         foreach(array_slice($state['choices'],$page*10,10) as $choice)$items[]=['type'=>'action','action'=>['type'=>'postback','label'=>mb_substr($choice['label'],0,20),'data'=>'dm:'.$state['menu'].':s:'.$choice['token']]];
         foreach([$page-1=>'上一頁',$page+1=>'下一頁'] as $p=>$label)if($p>=0 && $p*10<count($state['choices']))$items[]=['type'=>'action','action'=>['type'=>'postback','label'=>$label,'data'=>'dm:'.$state['menu'].':p:'.$p]];
-        $message=['type'=>'text','text'=>$items?'請選擇上傳場次（10 分鐘內有效）。':'目前沒有可上傳場次。'];
+        $message=['type'=>'text','text'=>$items?'請選擇要上傳的場次：':'目前沒有安排您的班次，請聯繫排班人員確認。'];
+        if($items)$items[]=['type'=>'action','action'=>['type'=>'postback','label'=>'取消上傳','data'=>'cancel_upload']];
         if($items)$message['quickReply']=['items'=>$items];$this->messaging->reply($token,$message);
     }
     private function select(string $user,int $id,string $data,string $reply,string $eventHash): string
     {
+        if($data==='cancel_upload'){Cache::forget($this->key($user));$this->reply($reply,'已取消上傳。');return 'CANCELLED';}
         try{$raw=Cache::get($this->key($user));$state=is_string($raw)?json_decode(Crypt::decryptString($raw),true,32,JSON_THROW_ON_ERROR):null;}catch(\Throwable $e){$state=null;}
         if(!$state || $state['expires']<=now()->timestamp || $state['analyst']!==$id || !preg_match('/^dm:([A-Za-z0-9]{32}):(s|p):([A-Za-z0-9]{1,32})$/D',$data,$m)||!hash_equals($state['menu'],$m[1])){$this->reply($reply,'選單已失效，請重新傳送稿件。');return 'MENU_EXPIRED';}
         if($m[2]==='p'){
@@ -111,21 +137,24 @@ class LineWebhook
         $cool='ppb-line-dm-option:'.$this->realm().':'.hash('sha256',$data);
         if(!Cache::add($cool,true,10))return 'DUPLICATE_OPTION';
         $longCool='ppb-line-dm-long:'.$this->realm().':'.$choice['id'];
-        if($state['kind']==='long' && !Cache::add($longCool,true,120)){$this->reply($reply,'同一場長文請稍後再傳。');return 'LONG_COOLDOWN';}
+        if($state['kind']==='long' && !Cache::add($longCool,true,120)){$this->reply($reply,'⏳ 分析文上傳中，請稍候...');return 'LONG_COOLDOWN';}
+        if($state['kind']==='long')$this->reply($reply,'⏳ 分析文上傳中，請稍候...');
         try{
             $this->portal->submit($id,$choice['id'],$state['kind'],$state['text'],$state['recommend'],$choice['revision'],$this->requestId($eventHash),true);
         }catch(\Throwable $e){
             if($state['kind']==='long')Cache::forget($longCool);
-            $this->reply($reply,'場次或權限已變更，請重新傳送稿件選擇場次。');return 'SUBMISSION_REJECTED';
+            $error='場次或權限已變更，請重新傳送稿件選擇場次。';
+            if($state['kind']==='long')$this->messaging->push($user,$error);else $this->reply($reply,$error);return 'SUBMISSION_REJECTED';
         }
         $a=PpbAssignment::with('game')->findOrFail($choice['id']);
         $row=DB::table('ppb_submissions')->where('assignment_id',$a->id)->sole();
         $state['choices'][$index]['revision']=$this->portal->version($a,$row,$a->game);$this->save($user,$state);
-        $this->reply($reply,'稿件已保存。');
-        try{app(LineManuscriptEffects::class)->run($a->id,$state['kind']);}catch(\Throwable $e){try{LineAudit::event($a->game_id,'line.effects_unavailable',['assignment_id'=>$a->id]);}catch(\Throwable $ignored){/* No raw error logging. */}}
+        if($state['kind']!=='long')$this->reply($reply,$this->successText($a));
+        $link=null;
+        try{$link=app(LineManuscriptEffects::class)->run($a->id,$state['kind']);}catch(\Throwable $e){try{LineAudit::event($a->game_id,'line.effects_unavailable',['assignment_id'=>$a->id]);}catch(\Throwable $ignored){/* No raw error logging. */}}
         if($state['kind']==='long'){
-            $status=DB::table('ppb_line_manuscript_states')->where('assignment_id',$a->id)->value('wp_status');
-            $this->messaging->push($user,$status==='published'?'長文已發布。':'長文已保存，待發布或核對。');
+            if(config('ppb_line.mode')!=='production' || !config('ppb_line.wp_publish_enabled'))$link=null;
+            $this->messaging->push($user,$this->successText($a,$link));
         }
         return 'SAVED';
     }
