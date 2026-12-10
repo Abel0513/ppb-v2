@@ -2,6 +2,7 @@
 namespace App\Services\Ppb\Line;
 
 use App\Models\{PpbAssignment, PpbGame, PpbAnalyst};
+use App\Services\Ppb\GameStartTime;
 use App\Services\Ppb\Evaluation\{EvaluationPerformance, EvaluationSubjects};
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -56,7 +57,7 @@ class AnalystPortal
     public function editable(PpbAssignment $assignment, PpbGame $game, ?object $row, ?string $uploadKind = null): bool
     {
         $now = CarbonImmutable::now('UTC');
-        return $assignment->status === 'active' && $game->status === 'scheduled' && $game->recommended_at
+        return !app(GameStartTime::class)->hasStarted($game) && $assignment->status === 'active' && $game->status === 'scheduled' && $game->recommended_at
             && $game->recommended_at->gte($now->subHour())
             && (($uploadKind !== 'short' && $assignment->kind === 'long') || $game->recommended_at->lte($now->addDay()));
     }
@@ -83,6 +84,7 @@ class AnalystPortal
             ->orderBy('game_id')->orderBy('kind')->orderBy('slot_no')->get();
         $out = [];
         foreach ($assignments as $a) {
+            if (in_array($page, ['upload', 'longtext'], true) && app(GameStartTime::class)->hasStarted($a->game)) continue;
             $open = $this->open($a);
             if ($page === 'schedule' ? ((int) $a->current_analyst_id !== $id || $open) : !$this->accessible($a, $id, $page === 'longtext' ? 'long' : 'short')) continue;
             $rows = $this->rows($a->id); $row = $rows->count() === 1 ? $rows->first() : null; $game = $a->game;
@@ -179,7 +181,7 @@ class AnalystPortal
     /** Direct-message policy differs from LIFF; never use client-supplied author/LINE IDs. */
     public function messageAccessible(PpbAssignment $a, int $id, string $kind): bool
     {
-        if (!$this->accessible($a, $id, $kind) || $a->game->status !== 'scheduled' || !$a->game->recommended_at) return false;
+        if (!$this->accessible($a, $id, $kind) || app(GameStartTime::class)->hasStarted($a->game) || $a->game->status !== 'scheduled' || !$a->game->recommended_at) return false;
         $now = CarbonImmutable::now('UTC'); $time = $a->game->recommended_at;
         if (!$time->gt($now->subHour())) return false;
         if ($kind === 'long') return (int) $a->current_analyst_id === $id && !$this->open($a);
@@ -206,12 +208,16 @@ class AnalystPortal
     {
         if ($kind === 'long') $text = app(LongTextReader::class)->text($text);
         $hint = PpbAssignment::whereKey($assignmentId)->firstOrFail();
-        abort_unless($directMessage ? $this->messageAccessible($hint, $id, $kind) : $this->accessible($hint, $id, $kind), 404);
+        abort_unless($this->accessible($hint, $id, $kind), 404);
+        app(GameStartTime::class)->assertUploadOpen($hint->game);
+        abort_unless(!$directMessage || $this->messageAccessible($hint, $id, $kind), 404);
         $hash = hash('sha256', json_encode([$id, $assignmentId, $kind, $text, $recommend, $revision], JSON_THROW_ON_ERROR));
         DB::transaction(function () use ($hint, $id, $assignmentId, $kind, $text, $recommend, $revision, $requestId, $hash, $directMessage) {
             $game = PpbGame::whereKey($hint->game_id)->lockForUpdate()->firstOrFail();
             $a = PpbAssignment::whereKey($assignmentId)->lockForUpdate()->firstOrFail();
+            $a->setRelation('game', $game);
             abort_unless($this->accessible($a, $id, $kind) && $a->game_id === $game->id, 404);
+            app(GameStartTime::class)->assertUploadOpen($game, lock: true);
             $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->lockForUpdate()->first();
             abort_if($state && $state->wp_status === 'processing', 409, 'LINE_PUBLICATION_IN_PROGRESS');
             $jsonRequest = "JSON_EXTRACT(CASE WHEN JSON_VALID(detail_json) THEN detail_json ELSE '{}' END, '$.request_id')";
@@ -228,6 +234,7 @@ class AnalystPortal
             abort_unless($rows->count() <= 1 && $this->owns($rows->first(), $a, (int) $a->current_analyst_id), 409, 'LINE_SUBMISSION_CONFLICT');
             $row = $rows->first();
             abort_unless(hash_equals($this->version($a, $row, $game), $revision), 409, 'LINE_REVISION_STALE');
+            app(GameStartTime::class)->assertUploadOpen($game, lock: true);
             abort_unless($directMessage ? $this->messageAccessible($a, $id, $kind) : $this->editable($a, $game, $row, $kind), 422, 'LINE_SUBMISSION_CLOSED');
             $absence = null;
             if ($this->open($a)) {

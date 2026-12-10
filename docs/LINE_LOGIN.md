@@ -524,3 +524,11 @@ LINE 回覆／推播而不碰 WP／GPT。每案使用新 Http fake，避免吞 s
 - 補號僅限沒有實際台彩編號、全部有效 WP 紀錄均可對回 V2 已驗證 long 的賽事；每篇都需有 `line.publish_verified` 證據。新紀錄另標明當時使用佔位編號；舊版無此欄位的原生發布紀錄，因舊版 payload 缺號必為 8888 且發布後禁止改號，允許以原始 assignment／post ID 對照確認。其他來源、無證據、uncertain 或已有真編號皆拒絕。未更動對戰、日期、G/E 編號及既有名額的鎖。
 - 補號與已發布 long 的 pending 狀態在同一交易保存，保留 WP ID；交易提交後才呼叫效果層。實際重發只在 production＋LINE enabled＋WP publish enabled＋policy ready 時進行。旗標關閉時僅留 pending，後續需在已授權流程觸發；不新增 Cron 或自動重送 uncertain。
 - 仍須在獲准開測後確認實際 clone-from-template 接收端採整篇取代、template 20855 的排版，以及 WP context=edit 的 raw／rendered 表示形式。本批僅使用 Http::fake，不曾連線寫入 WP／LINE／GPT；保留 PR #167 的所有回覆文字與取消流程。
+
+### 開賽後禁止分析師上傳（LINE／LIFF）
+
+- `GameStartTime` 從原發布流程抽出既有 PR163／164 的解析：賽事 `starts_at` 優先，再讀同一 `fixture_id` 綁定賽程的 `starts_at`；資料庫時間沿用 UTC 解析，轉 Asia/Taipei 與伺服器現在時間比較。恰好開賽（now >= start）就停止上傳。沒有兩項時間時不新增截止，沿用現行推薦時間窗，絕不依隊名／相近時間猜其他賽程。
+- LINE 私訊／LIFF 短文、長文與可接代班的列表均排除已開賽場次。LINE 的舊選單翻頁只重畫仍可用的原選項，不延長 600 秒期限、不新增選項或更新原 revision；舊選項直接點選仍經伺服器判定並明確回覆。
+- 送出時先驗證本人／代班權限，再檢查開賽；交易內取得目前賽事與指派鎖後再檢查，綁定賽程採 locking read，首次稿件／指派／缺勤寫入前重驗。拒絕文字為「此場比賽已開賽，無法上傳。」；LIFF JSON 422／HTML 表單錯誤，LINE 回文字；若長文進度回覆已送出而交易內才跨過開賽，另推播同一拒絕文字。
+- 開賽拒絕不進入效果層，不寫稿件、指派、缺勤、發布狀態或 WP；保留原有 webhook 收件／防重回條。推薦時間窗的現有上下界、10 分鐘選單、10 秒選項去重與長文 120 秒防重不變。已開賽時先回明確拒絕，避免被既有長文冷卻訊息掩蓋。
+- 班表歷史仍可查閱。沒有改 LINE 正式設定、旗標預設、migration gate、workflow、.env／IAM；沒有實際 LINE／WP 發送或部署。

@@ -130,10 +130,20 @@ class LineWebhook
         if(!$state || $state['expires']<=now()->timestamp || $state['analyst']!==$id || !preg_match('/^dm:([A-Za-z0-9]{32}):(s|p):([A-Za-z0-9]{1,32})$/D',$data,$m)||!hash_equals($state['menu'],$m[1])){$this->reply($reply,'選單已失效，請重新傳送稿件。');return 'MENU_EXPIRED';}
         if($m[2]==='p'){
             if(!ctype_digit($m[3])||strlen($m[3])>6||(int)$m[3]*10>=count($state['choices']))return 'INVALID_OPTION';
-            $this->menu($reply,$state,(int)$m[3]);return 'MENU_PAGE';
+            // Re-render only still-available choices; keep original tokens/expiry for clear stale-click errors.
+            $ids = array_column($this->portal->messagePicks($id,$state['kind']), 'id');
+            $display = $state;
+            $display['choices'] = array_values(array_filter($state['choices'],fn($choice)=>in_array($choice['id'],$ids,true)));
+            $page = min((int)$m[3],max(0,(int)ceil(count($display['choices'])/10)-1));
+            $this->menu($reply,$display,$page);return 'MENU_PAGE';
         }
         $index=null;foreach($state['choices'] as $i=>$choice)if(hash_equals($choice['token'],$m[3])){$index=$i;break;}
         if($index===null)return 'INVALID_OPTION';$choice=$state['choices'][$index];
+        $current = PpbAssignment::with('game')->find($choice['id']);
+        if ($current && $this->portal->accessible($current,$id,$state['kind'])
+            && app(\App\Services\Ppb\GameStartTime::class)->hasStarted($current->game)) {
+            $this->reply($reply,\App\Services\Ppb\GameStartTime::CLOSED_MESSAGE);return 'SUBMISSION_REJECTED';
+        }
         $cool='ppb-line-dm-option:'.$this->realm().':'.hash('sha256',$data);
         if(!Cache::add($cool,true,10))return 'DUPLICATE_OPTION';
         $longCool='ppb-line-dm-long:'.$this->realm().':'.$choice['id'];
@@ -143,7 +153,8 @@ class LineWebhook
             $this->portal->submit($id,$choice['id'],$state['kind'],$state['text'],$state['recommend'],$choice['revision'],$this->requestId($eventHash),true);
         }catch(\Throwable $e){
             if($state['kind']==='long')Cache::forget($longCool);
-            $error='場次或權限已變更，請重新傳送稿件選擇場次。';
+            $error = $e instanceof \Illuminate\Validation\ValidationException && isset($e->errors()['kickoff'])
+                ? \App\Services\Ppb\GameStartTime::CLOSED_MESSAGE : '場次或權限已變更，請重新傳送稿件選擇場次。';
             if($state['kind']==='long')$this->messaging->push($user,$error);else $this->reply($reply,$error);return 'SUBMISSION_REJECTED';
         }
         $a=PpbAssignment::with('game')->findOrFail($choice['id']);
