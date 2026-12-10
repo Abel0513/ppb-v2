@@ -85,4 +85,11 @@ class LineMatchPublicationParityTest extends TestCase
     {
         $this->fixtures();self::assertSame($title,$this->payload($title."\n正文")['post_title']);Http::assertNothingSent();
     }
+    public function test_s15_payload_uses_bound_fixture_id_among_same_teams_with_different_times():void
+    {
+        $this->fixtures();DB::table('ppb_sport_fixtures')->update(['away_team'=>'SameAway','home_team'=>'SameHome']);DB::table('ppb_sport_fixtures')->insert(['id'=>3,'starts_at'=>'2027-01-02 07:00:00','away_team'=>'SameAway','home_team'=>'SameHome']);
+        DB::table('ppb_games')->where('id',1)->update(['matchup_text'=>'SameAway @ SameHome','fixture_id'=>2,'starts_at'=>null]);$before=DB::table('ppb_sport_fixtures')->get()->toJson();
+        $content=$this->payload('本人原稿')['replacements']['{{content}}'];self::assertStringContainsString('賽事時間：1月2日 10:00',$content);self::assertStringNotContainsString('賽事時間：1月2日 15:00',$content);self::assertStringContainsString('SameAway @ SameHome',$content);self::assertSame($before,DB::table('ppb_sport_fixtures')->get()->toJson());Http::assertNothingSent();
+    }
+
 }

@@ -153,8 +153,13 @@ class ScheduleManager
                 if (!$verified) $this->reject('WP 狀態已變更，請重新讀取賽事。');
                 $numberChanged = array_key_exists('lottery_no', $data) && $data['lottery_no'] !== $locked->lotteryNumber();
                 if ($numberChanged) {
-                    $ownedClear = config('ppb_line.long_number_swap_enabled') && $data['lottery_no'] === null
+                    $ownedClear = config('ppb_line.long_number_swap_enabled')
                         && app(\App\Services\Ppb\Line\LongNumberSwap::class)->canClear($locked);
+                    if($ownedClear){
+                        if($data['lottery_no']!==null&&!is_string($data['lottery_no']))$this->reject('編號格式不合法。');
+                        try{app(\App\Services\Ppb\Line\LongNumberDocument::class)->number($data['lottery_no']);}
+                        catch(\App\Services\Ppb\Line\LongNumberException $e){$this->reject('編號格式不合法。');}
+                    }
                     if (!$ownedClear && (!is_string($data['lottery_no']) || trim($data['lottery_no']) === '' || $data['lottery_no'] === '8888'
                         || !app(\App\Services\Ppb\Line\LineOperations::class)->canFillLotteryNumber($locked))) {
                         $this->reject('僅可補填已確認以 8888 佔位發布的長文編號。');

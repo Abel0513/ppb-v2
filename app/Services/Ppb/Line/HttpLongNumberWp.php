@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\Http;
 /** No guessed meta-write endpoint: only the owner's GET, clone and date-restore endpoints. */
 class HttpLongNumberWp implements LongNumberWp
 {
-    private function client()
+    protected function client()
     {
         if (DB::transactionLevel() !== 0) {
             throw new LongNumberException('SWAP_IN_TRANSACTION');

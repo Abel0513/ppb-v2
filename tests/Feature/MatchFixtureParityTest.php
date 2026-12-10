@@ -145,4 +145,17 @@ class MatchFixtureParityTest extends TestCase
         self::assertSame('12/11 00:05｜League Away@Home',$label::format((object)['starts_at'=>'2026-12-10 16:05:00','league'=>'League','away_team'=>'Away','home_team'=>'Home']));
     }
 
+    public function test_s13_html_json_night_labels_keep_fixture_ids_stamps_and_recommendation_slots():void
+    {
+        $this->fixture(2,['starts_at'=>'2026-12-10 15:30:00']);$this->fixture(3,['starts_at'=>'2026-12-10 16:30:00']);
+        $expected=[1=>'12/10 12:00｜League Away@Home',2=>'12/10 23:30｜League Away@Home',3=>'12/11 00:30｜League Away@Home'];
+        $items=$this->getJson(self::HOST.'/admin/games/form-options?date=2026-12-10')->assertOk()->json('fixtures');self::assertSame($expected,array_column($items,'label','id'));
+        $this->postJson(self::HOST.'/admin/games',$this->payload())->assertRedirect();$game=PpbGame::firstOrFail();
+        foreach(['/admin/games/create?match_date=2026-12-10','/admin/games/'.$game->id.'/edit']as$url){
+            $html=$this->get(self::HOST.$url)->assertOk()->getContent();$dom=new \DOMDocument;@$dom->loadHTML($html);$x=new \DOMXPath($dom);
+            foreach($expected as$id=>$label){$option=$x->query('//select[@id="fixtureSelect"]/option[@value="'.$id.'"]')->item(0);self::assertSame($label,trim($option->textContent));self::assertSame(\App\Services\Ppb\Schedule\FixtureIdentity::stamp(DB::table('ppb_sport_fixtures')->where('id',$id)->first()),$option->getAttribute('data-stamp'));}
+            $times=[];foreach($x->query('//select[@name="match_time"]/option')as$o)$times[]=$o->getAttribute('value');self::assertSame(['','11:00','16:00'],$times);
+        }
+    }
+
 }

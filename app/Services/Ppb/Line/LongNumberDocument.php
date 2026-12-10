@@ -5,14 +5,14 @@ namespace App\Services\Ppb\Line;
 /** Byte-preserving operations on the single owner-confirmed Elementor editor. No rendering. */
 final class LongNumberDocument
 {
-    public function snapshot(array $p): array
+    public function snapshot(array $p, string $expectedStatus = 'publish'): array
     {
         foreach (['id', 'author', 'status', 'slug', 'link', 'date', 'date_gmt', 'title', 'content', 'meta'] as $k) {
             if (! array_key_exists($k, $p)) {
                 throw new LongNumberException('SWAP_POST_SHAPE');
             }
         }
-        if (! is_int($p['id']) || ! is_int($p['author']) || $p['author'] <= 0 || $p['status'] !== 'publish') {
+        if (! is_int($p['id']) || ! is_int($p['author']) || $p['author'] <= 0 || ! in_array($expectedStatus, ['publish', 'draft'], true) || $p['status'] !== $expectedStatus) {
             throw new LongNumberException('SWAP_POST_IDENTITY');
         }
         foreach (['slug', 'link', 'date', 'date_gmt'] as $k) {
@@ -125,6 +125,9 @@ final class LongNumberDocument
         }
         $tree = $this->tree($raw);
         $editor = $tree[1]['elements'][1]['settings']['editor'];
+        if (substr_count($editor, '8888') > 1) {
+            throw new LongNumberException('SWAP_TEMPLATE_NUMBER');
+        }
         if (substr_count($editor, '{{content}}') !== 1) {
             throw new LongNumberException('SWAP_TEMPLATE_MARKER');
         }
@@ -213,6 +216,6 @@ final class LongNumberDocument
 
     public function matches(array $post, array $expected, bool $dates = true): bool
     {
-        return hash_equals($this->fingerprint($expected),$this->fingerprint($post)) && (! $dates || [$post['date'], $post['date_gmt']] === [$expected['date'], $expected['date_gmt']]);
+        return hash_equals($this->fingerprint($expected), $this->fingerprint($post)) && (! $dates || [$post['date'], $post['date_gmt']] === [$expected['date'], $expected['date_gmt']]);
     }
 }

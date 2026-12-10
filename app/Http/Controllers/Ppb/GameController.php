@@ -10,6 +10,7 @@ use App\Services\Ppb\Evaluation\LegacyPickRows;
 use App\Services\Ppb\Evaluation\LocalEvaluationData;
 use App\Services\Ppb\LegacyUnsettledCount;
 use App\Services\Ppb\ScheduleManager;
+use App\Services\Ppb\ScheduleVersion;
 use App\Services\Ppb\SchedulePickDisplay;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
@@ -626,6 +627,13 @@ class GameController extends Controller
             ]);
             $slots = ['short' => array_map('intval', $fields['short'] ?? []), 'bonus' => (int) ($fields['bonus_id'] ?? 0),
                 'long' => (int) ($fields['long_id'] ?? 0)];
+            if (config('ppb_line.long_number_swap_enabled') && array_key_exists('lottery_no',$fields) && $fields['lottery_no']===$oldLotteryNumber) {
+                $samePlay=true;foreach($this->playFields($fields)as$key=>$value)if($game->getAttribute($key)!==$value)$samePlay=false;
+                if($samePlay&&!array_filter([...$slots['short'],$slots['bonus'],$slots['long']])){
+                    ScheduleVersion::assert($version,ScheduleVersion::game($game));
+                    return redirect()->route('ppb.games.show',$game)->with('status','編號與賽事資料未變更，未重新發布。');
+                }
+            }
             if (config('ppb_line.long_number_swap_enabled') && array_key_exists('lottery_no', $fields) && $fields['lottery_no'] !== $oldLotteryNumber) {
                 app(\App\Services\Ppb\Line\LongNumberSwap::class)->change($game, $fields['lottery_no'], $this->playFields($fields), $slots, $version);
                 return redirect()->route('ppb.games.show', $game)->with('status', '賽事編號已更新並核對，原文章與發布日期保留。');

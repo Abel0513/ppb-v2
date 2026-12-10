@@ -15,7 +15,7 @@ use Illuminate\Validation\ValidationException;
 /** Guarded number-only saga: local claim -> one WP write -> verified finalize or one compensation. */
 class LongNumberSwap
 {
-    public function __construct(private LongNumberWp $wp, private LongNumberDocument $doc) {}
+    public function __construct(private LongNumberWp $wp, private LongNumberDocument $doc, private LongNumberPublisher $publisher) {}
 
     private function ready(): bool
     {
@@ -51,14 +51,7 @@ class LongNumberSwap
 
     private function file(string $path, string $bytes): void
     {
-        try {
-            $disk = Storage::disk('local');
-            if (! $disk->put($path, $bytes, ['visibility' => 'private']) || ! hash_equals(hash('sha256', $bytes), hash('sha256', $disk->get($path)))) {
-                throw new \RuntimeException;
-            }
-        } catch (\Throwable $e) {
-            throw new LongNumberException('SWAP_BACKUP_FAILED');
-        }
+        $this->publisher->privateFile($path, $bytes);
     }
 
     /** Called only with this adapter's just-verified original publication, never a user-supplied post. */
@@ -74,13 +67,18 @@ class LongNumberSwap
             $post = $this->doc->snapshot($verified);
             $tree = $this->doc->template($this->wp->template());
             $this->doc->clean($post);
-            $a = PpbAssignment::findOrFail($assignment);
-            $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $assignment)->first();
-            if ($a->kind !== 'long' || (int) $a->game_id !== $game->id || $state?->wp_status !== 'published' || (int) $state?->wp_post_id !== $post['id']
-                || $title !== $post['title'] || $this->doc->content($post, $tree) !== $content) {
-                throw new LongNumberException('SWAP_BASELINE_UNPROVEN');
-            }
-            $this->save(['game_id' => $game->id, 'assignment_id' => $assignment, 'post' => $post, 'template' => $tree, 'number' => $game->lotteryNumber() ?? '8888', 'filled_by_swap' => false]);
+            DB::transaction(function () use ($game, $assignment, $post, $tree, $content, $title) {
+                $locked = PpbGame::whereKey($game->id)->lockForUpdate()->firstOrFail();
+                $a = PpbAssignment::whereKey($assignment)->lockForUpdate()->firstOrFail();
+                $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $assignment)->lockForUpdate()->first();
+                if ($a->kind !== 'long' || (int) $a->game_id !== $locked->id || $state?->wp_status !== 'published' || (int) $state?->wp_post_id !== $post['id']
+                    || $title !== $post['title'] || $this->doc->content($post, $tree) !== $content) {
+                    throw new LongNumberException('SWAP_BASELINE_UNPROVEN');
+                }
+                $number = $locked->lotteryNumber() ?? '8888';
+                $this->doc->replace($post, $number, $number);
+                $this->save(['game_id' => $locked->id, 'assignment_id' => $assignment, 'post' => $post, 'template' => $tree, 'number' => $number, 'filled_by_swap' => false]);
+            });
         } catch (\Throwable $e) {
             LineAudit::event($game->id, 'line.number_baseline_blocked', ['code' => $e instanceof LongNumberException ? $e->reason : 'SWAP_BASELINE_UNPROVEN']);
         }
@@ -106,7 +104,7 @@ class LongNumberSwap
 
     private function reject(string $code): never
     {
-        $messages = ['SWAP_BASELINE_MISSING' => '缺少可信的上次發布版面基線，請先人工核對。', 'SWAP_RAW_CONTENT' => 'WP 文章有非 Elementor 原始內容，禁止替換編號。',
+        $messages = ['SWAP_BASELINE_MISSING' => '此文章為舊版發布，不支援自動補號。', 'SWAP_RAW_CONTENT' => 'WP 文章有非 Elementor 原始內容，禁止替換編號。',
             'SWAP_MANUAL_LAYOUT' => 'WP 版面或模板已變更，禁止替換編號。', 'SWAP_MANUAL_CONTENT' => 'WP 內容與上次發布雜湊不同，禁止替換編號。',
             'SWAP_NUMBER_INVALID' => '編號須為最多255位數字，不能含空白、HTML 或 8888。', 'SWAP_RESTORE_UNCERTAIN' => '更新結果待人工核對，已封鎖自動重送。'];
         throw ValidationException::withMessages(['lottery_no' => ($messages[$code] ?? '編號更新已封鎖，請人工核對。').' ['.$code.']']);
@@ -135,7 +133,7 @@ class LongNumberSwap
             if (DB::table('ppb_line_manuscript_states as s')->join('ppb_assignments as a', 'a.id', '=', 's.assignment_id')->where('a.game_id', $hint->id)->whereIn('s.wp_status', ['processing', 'uncertain'])->exists()) {
                 throw new LongNumberException('SWAP_PUBLICATION_BUSY');
             }
-            if ($number !== null && ! app(LineOperations::class)->canFillLotteryNumber($hint)) {
+            if ($number !== null && ! app(LineOperations::class)->canFillLotteryNumber($hint) && ! $this->canClear($hint)) {
                 throw new LongNumberException('SWAP_NUMBER_NOT_PLACEHOLDER');
             }
             if ($number === null && ! $this->canClear($hint)) {
@@ -150,21 +148,9 @@ class LongNumberSwap
             if ($base['game_id'] !== $hint->id || $base['assignment_id'] !== (int) $state->assignment_id || $base['number'] !== ($old ?? '8888')) {
                 throw new LongNumberException('SWAP_NUMBER_MISMATCH');
             }
-            $before = $this->doc->snapshot($this->wp->post((int) $state->wp_post_id));
-            $this->doc->clean($before);
-            $template = $this->doc->template($this->wp->template());
-            if ($template !== $base['template']) {
-                throw new LongNumberException('SWAP_MANUAL_LAYOUT');
-            }
-            $this->doc->content($before, $template);
-            if (! hash_equals($this->doc->fingerprint($base['post']), $this->doc->fingerprint($before))) {
-                throw new LongNumberException('SWAP_MANUAL_CONTENT');
-            }
-            $after = $this->doc->replace($before, $old ?? '8888', $number ?? '8888');
-            $content = $this->doc->content($after, $template);
-            $backup = 'long-number-backups/'.now()->format('Ymd-His-u').'-'.Str::uuid().'.json';
-            $this->file($backup, json_encode(['before' => $before, 'base' => $base], JSON_THROW_ON_ERROR));
-            $this->prune();
+            $prepared = $this->publisher->prepare($base, $number);
+            $before = $prepared['before'];
+            $backup = $this->publisher->backup($prepared);
             $job = DB::transaction(function () use ($hint, $fields, $slots, $version, $number, $state, $base) {
                 app(ScheduleManager::class)->update($hint, array_replace($fields, ['lottery_no' => $number]), $slots, $version, true);
                 $a = PpbAssignment::whereKey($state->assignment_id)->lockForUpdate()->firstOrFail();
@@ -180,33 +166,15 @@ class LongNumberSwap
                 DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->update(['wp_status' => 'processing', 'wp_request_id' => $request, 'updated_at' => now()]);
                 DB::table('ppb_publications')->insert(['game_id' => $hint->id, 'wp_site' => 'https://csdatw.com', 'wp_post_id' => 'line-'.$request, 'status' => 'uploading', 'created_at' => now(), 'updated_at' => now()]);
 
-                return ['request' => $request, 'assignment_id' => $a->id];
+                return ['request' => $request, 'assignment_id' => $a->id,
+                    'restore_game' => array_intersect_key($hint->getRawOriginal(), array_flip(['notes', 'play_type', 'play_value', 'market_type', 'updated_at'])),
+                    'restore_state' => array_intersect_key((array) $state, array_flip(['wp_status', 'wp_request_id', 'updated_at']))];
             });
-            // Guard a concurrent WP edit after preflight, without holding database locks.
-            $latest = $this->doc->snapshot($this->wp->post($before['id']));
-            if (! $this->doc->matches($latest, $before)) {
-                throw new LongNumberException('SWAP_PREWRITE_CHANGED');
-            }
-            $this->assertClaim($job);
-            $attempted = true;
-            $this->wp->push($before['id'], $before, $content, $after['title']);
-            $actual = $this->doc->snapshot($this->wp->post($before['id']));
-            if ([$actual['date'], $actual['date_gmt']] !== [$before['date'], $before['date_gmt']]) {
-                try {
-                    $this->wp->dates($before['id'], $before['date'], $before['date_gmt']);
-                    $actual = $this->doc->snapshot($this->wp->post($before['id']));
-                    if ([$actual['date'], $actual['date_gmt']] !== [$before['date'], $before['date_gmt']]) {
-                        throw new \RuntimeException;
-                    }
-                } catch (\Throwable $e) {
-                    $dateFailed = true;
-                    throw new LongNumberException('SWAP_DATE_RESTORE_FAILED');
-                }
-            }
-            $this->doc->clean($actual);
-            if (! $this->doc->matches($actual, $after)) {
-                throw new LongNumberException('SWAP_VERIFY_FAILED');
-            }
+            $result = $this->publisher->perform($prepared, function () use ($job, &$attempted) {
+                $this->assertClaim($job);
+                $attempted = true;
+            });
+            $actual = $result['post'];
             $next = $base;
             $next['post'] = $actual;
             $next['number'] = $number ?? '8888';
@@ -217,29 +185,20 @@ class LongNumberSwap
             return ['status' => 'published'];
         } catch (\Throwable $e) {
             $code = $e instanceof LongNumberException ? $e->reason : ($e instanceof ValidationException ? 'SWAP_LOCAL_REJECTED' : 'SWAP_FAILED');
+            $dateFailed = $code === 'SWAP_DATE_RESTORE_FAILED';
             LineAudit::event($hint->id, 'line.number_swap_blocked', ['code' => $code]);
             if ($job) {
                 try {
                     $this->assertClaim($job);
                 } catch (\Throwable $lost) {
+                    DB::table('ppb_publications')->where('game_id', $hint->id)->where('wp_post_id', 'line-'.$job['request'])->where('status', 'uploading')->update(['status' => 'failed', 'updated_at' => now()]);
                     $this->reject('SWAP_RESTORE_UNCERTAIN');
                 }
                 $restored = false;
                 if ($attempted && $backup) {
-                    try {
-                        $saved = json_decode(Storage::disk('local')->get($backup), true, 128, JSON_THROW_ON_ERROR);
-                        $original = $saved['before'];
-                        $this->wp->push($original['id'], $original, $this->doc->content($original, $saved['base']['template']), $original['title']);
-                        $rest = $this->doc->snapshot($this->wp->post($original['id']));
-                        if (! $dateFailed && [$rest['date'], $rest['date_gmt']] !== [$original['date'], $original['date_gmt']]) {
-                            $this->wp->dates($original['id'], $original['date'], $original['date_gmt']);
-                            $rest = $this->doc->snapshot($this->wp->post($original['id']));
-                        }
-                        $restored = $this->doc->matches($rest, $original);
-                        if ($restored) {
-                            $this->save($saved['base']);
-                        }
-                    } catch (\Throwable $restoreError) {
+                    $restored = $this->publisher->restore($backup, $dateFailed);
+                    if ($restored) {
+                        $this->save($base);
                     }
                     LineAudit::event($hint->id, 'line.number_swap_restored', ['code' => $restored ? 'SWAP_RESTORED' : 'SWAP_RESTORE_UNCERTAIN']);
                 } elseif (! $attempted) {
@@ -255,18 +214,6 @@ class LongNumberSwap
         }
     }
 
-    private function prune(): void
-    {
-        $disk = Storage::disk('local');
-        $files = $disk->files('long-number-backups');
-        sort($files, SORT_STRING);
-        foreach (array_slice($files, 0, max(0, count($files) - 30)) as $file) {
-            if (! $disk->delete($file)) {
-                throw new LongNumberException('SWAP_BACKUP_FAILED');
-            }
-        }
-    }
-
     private function assertClaim(array $job): void
     {
         $owned = DB::table('ppb_line_manuscript_states')->where('assignment_id', $job['assignment_id'])->where('wp_status', 'processing')->where('wp_request_id', $job['request'])->exists();
@@ -277,7 +224,7 @@ class LongNumberSwap
 
     private function finish(PpbGame $hint, array $job, string $status, bool $rollback, ?string $old): void
     {
-        DB::transaction(function () use ($hint, $job, $status, $rollback, $old) {
+        DB::transaction(function () use ($hint, $job, $status, $rollback) {
             DB::table('ppb_schedule_scopes')->insertOrIgnore(['month_key' => $hint->month_key, 'game_type' => $hint->game_type]);
             DB::table('ppb_schedule_scopes')->where('month_key', $hint->month_key)->where('game_type', $hint->game_type)->lockForUpdate()->first();
             $game = PpbGame::whereKey($hint->id)->lockForUpdate()->firstOrFail();
@@ -287,22 +234,15 @@ class LongNumberSwap
                 throw new LongNumberException('SWAP_FINISH_CHANGED');
             }
             if ($rollback) {
-                $notes = json_decode((string) $game->notes, true) ?? [];
-                if ($old === null) {
-                    unset($notes['lottery_no']);
-                } else {
-                    $notes['lottery_no'] = $old;
-                }
-                $game->forceFill(['notes' => json_encode($notes, JSON_THROW_ON_ERROR)])->save();
+                $game->forceFill($job['restore_game'])->save();
             }
-            if ($status === 'published') {
+            if ($status === 'published' && ! $rollback) {
                 app(VerifiedWpRecorder::class)->recordVerifiedPublication($game, 'https://csdatw.com', new WpId('post', (int) $s->wp_post_id));
             }
-            DB::table('ppb_line_manuscript_states')->where('assignment_id',$job['assignment_id'])->update(['wp_status' => $status, 'wp_request_id' => null, 'updated_at' => now()]);
-            if ($status === 'published') {
-                DB::table('ppb_publications')->where('game_id',$game->id)->where('wp_post_id','line-'.$job['request'])->update(['status' => 'failed', 'updated_at' => now()]);
-            }
-            LineAudit::event($game->id,'line.number_swap_finished',['code' => $status === 'published' ? ($rollback ? 'SWAP_ROLLED_BACK' : 'SWAP_PUBLISHED') : 'SWAP_UNCERTAIN']);
+            $stateValues = $rollback && $status === 'published' ? $job['restore_state'] : ['wp_status' => $status, 'wp_request_id' => null, 'updated_at' => now()];
+            DB::table('ppb_line_manuscript_states')->where('assignment_id', $job['assignment_id'])->update($stateValues);
+            DB::table('ppb_publications')->where('game_id', $game->id)->where('wp_post_id', 'line-'.$job['request'])->update(['status' => 'failed', 'updated_at' => now()]);
+            LineAudit::event($game->id, 'line.number_swap_finished', ['code' => $status === 'published' ? ($rollback ? 'SWAP_ROLLED_BACK' : 'SWAP_PUBLISHED') : 'SWAP_UNCERTAIN']);
         });
     }
 }

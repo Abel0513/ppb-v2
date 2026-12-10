@@ -34,9 +34,10 @@ class LineOperations
     /** Called after committing the game and pending states. Never retries uncertain work. */
     public function republishAfterNumberChange(PpbGame $game): void
     {
-        if (config('ppb_line.long_number_swap_enabled')) {
-            LineAudit::event($game->id, 'line.number_swap_blocked', ['code' => 'SWAP_GUARDED_ENTRY_REQUIRED']);
-            return; // Never fall back to a full render while number-only mode is enabled.
+        if(config('ppb_line.long_number_swap_enabled')) {
+            if(!Schema::hasTable('ppb_line_manuscript_states')||!DB::table('ppb_line_manuscript_states as s')->join('ppb_assignments as a','a.id','=','s.assignment_id')->where('a.game_id',$game->id)->where('a.kind','long')->where('s.wp_status','pending')->whereNotNull('s.wp_post_id')->exists())return;
+            LineAudit::event($game->id,'line.number_swap_blocked',['code'=>'SWAP_GUARDED_ENTRY_REQUIRED']);
+            throw \Illuminate\Validation\ValidationException::withMessages(['lottery_no'=>'請透過賽事編輯進行安全補號；舊版文章不支援自動補號。 [SWAP_GUARDED_ENTRY_REQUIRED]']);
         }
         if (!Schema::hasTable('ppb_line_manuscript_states')) return;
         foreach ($game->assignments()->where('kind', 'long')->where('status', 'active')->get() as $assignment) {

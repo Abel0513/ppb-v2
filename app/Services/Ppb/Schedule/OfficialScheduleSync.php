@@ -53,7 +53,7 @@ class OfficialScheduleSync
     public function run(bool $explicitPreview=false,?string $approve=null):array
     {
         $started=now();$mode=$explicitPreview?'preview':($approve!==null||config('ppb_schedule.sync_mode')==='apply'?'apply':'preview');
-        $result=['result'=>'disabled','exit'=>0,'mode'=>$mode,'counts'=>[],'udt'=>null,'digest'=>null];$lock=null;
+        $result=['result'=>'disabled','exit'=>0,'mode'=>$mode,'counts'=>[],'udt'=>null,'digest'=>null];$lock=null;$pendingBackup=null;$rollbackSnapshot=null;$mutationFailed=false;
         try{
             if(!$explicitPreview&&!config('ppb_schedule.sync_enabled')){if($approve!==null)$result['exit']=1;return $result;}
             if($approve!==null&&(!preg_match('/^[a-f0-9]{64}$/D',$approve)||$explicitPreview))throw new ScheduleSyncException('APPROVAL_INVALID');
@@ -69,26 +69,36 @@ class OfficialScheduleSync
                 });
                 return $result;
             }
-            $result=DB::transaction(function()use($snapshot,$approve,$result){
+            $result=DB::transaction(function()use($snapshot,$approve,$result,&$pendingBackup,&$mutationFailed,&$rollbackSnapshot){
+                $rollbackSnapshot=[$this->state(),DB::table('ppb_sport_fixtures')->orderBy('id')->get()->all()];
                 DB::table('ppb_schedule_sync_states')->insertOrIgnore(['name'=>self::NAME,'row_count'=>0,'created_at'=>now(),'updated_at'=>now()]);
                 $s=$this->state(true);$before=$this->existing(true);$b=$this->build($snapshot,$before,$s);$r=array_replace($result,['digest'=>$b['digest'],'counts'=>$b['counts']]);
                 if($approve!==null&&!hash_equals($b['digest'],$approve))throw new ScheduleSyncException('APPROVAL_MISMATCH');
                 if($b['unchanged'])return array_replace($r,['result'=>'unchanged']);
                 if($b['reason']&&$approve===null){$this->review($snapshot,$b);return array_replace($r,['result'=>'review_required']);}
                 $raw=DB::table('ppb_sport_fixtures')->orderBy('id')->get()->map(fn($r)=>(array)$r)->all();
-                $this->privateJson('schedule-sync/backups/'.now()->format('Ymd-His-u').'-'.$snapshot['udt'].'.json',$raw);
+                $pendingBackup='schedule-sync/backups/'.now()->format('Ymd-His-u').'-'.$snapshot['udt'].'.json';
+                $this->privateJson($pendingBackup,$raw);
+                try {
                 foreach($b['plan']['delete']as$d)DB::table('ppb_sport_fixtures')->where('id',$d['id'])->delete();
                 foreach($b['plan']['update']as$u)DB::table('ppb_sport_fixtures')->where('id',$u['id'])->update(FixtureIdentity::columns($u['row'])+['updated_at'=>now()]);
                 foreach($b['plan']['insert']as$i)DB::table('ppb_sport_fixtures')->insert(FixtureIdentity::columns($i)+['source'=>self::NAME,'source_id'=>sha1(FixtureIdentity::key($i)),'created_at'=>now(),'updated_at'=>now()]);
                 if(!$this->verify($snapshot,$before,$b['plan']))throw new ScheduleSyncException('verification_failed');
                 DB::table('ppb_schedule_sync_states')->where('name',self::NAME)->update(['udt'=>$snapshot['udt'],'row_count'=>count($snapshot['rows']),'fingerprint'=>$snapshot['fingerprint'],'verified_keys'=>json_encode($b['plan']['verified_keys'],JSON_THROW_ON_ERROR),'applied_at'=>now(),'review_digest'=>null,'review_reason'=>null,'review_plan_path'=>null,'last_run_at'=>now(),'last_mode'=>'apply','last_result'=>'applied','last_counts'=>json_encode($b['counts']),'updated_at'=>now()]);
                 return array_replace($r,['result'=>'applied']);
+                } catch(\Throwable $e) { $mutationFailed=true; throw $e; }
             }); // No retries around transaction/commit uncertainty.
             if($result['result']==='applied'){try{$files=Storage::disk('local')->files('schedule-sync/backups');sort($files,SORT_STRING);foreach(array_slice($files,0,max(0,count($files)-30))as$f)if(!Storage::disk('local')->delete($f))throw new \RuntimeException();}catch(\Throwable $e){$result['counts']['backup_cleanup_failed']=1;}}
             return $result;
         }catch(ScheduleSyncException $e){$result['result']=$e->getMessage();$result['exit']=1;return $result;}
         catch(\Throwable $e){$result['result']=$mode==='apply'?'uncertain_commit':'error';$result['exit']=1;return $result;}
         finally{
+            // Delete a failed attempt's file only after proving the SQL rollback restored both snapshots.
+            // Commit uncertainty retains recovery material; no blind cleanup or transaction retry.
+            if($mutationFailed&&$pendingBackup&&$rollbackSnapshot){try {
+                $after=[$this->state(),DB::table('ppb_sport_fixtures')->orderBy('id')->get()->all()];
+                if(DB::transactionLevel()===0&&json_encode($after,JSON_THROW_ON_ERROR)===json_encode($rollbackSnapshot,JSON_THROW_ON_ERROR))Storage::disk('local')->delete($pendingBackup);
+            } catch(\Throwable $ignored) {}}
             if($lock)$lock->release();
             // History is bounded and contains only numbers/codes, never fixtures, input or exception messages.
             try{if(Schema::hasTable('ppb_schedule_sync_runs')){DB::table('ppb_schedule_sync_runs')->insert(['mode'=>$mode,'result'=>$result['result'],'udt'=>$result['udt'],'digest'=>$result['digest'],'counts'=>json_encode($result['counts']),'started_at'=>$started,'finished_at'=>now()]);$cut=DB::table('ppb_schedule_sync_runs')->orderByDesc('id')->skip(199)->value('id');if($cut)DB::table('ppb_schedule_sync_runs')->where('id','<',$cut)->delete();}}catch(\Throwable $e){/* Never expose the original query/exception. */}

@@ -3,12 +3,13 @@
 `PPB_LONG_NUMBER_SWAP_ENABLED` 預設 false。關閉時保留既有補填後完整 render／
 clone-from-template 流程；本批沒有開啟任何旗標、修改環境、migration 或正式 WP。
 開啟後仍須 LINE enabled、production、policy ready、wp_publish_enabled 全部成立。
-測試模式不得使用此機制對 WP 寫入，也不會呼叫 GPT。
+一般業務入口在測試模式不得對 WP 寫入，也不會呼叫 GPT。
+下文獨立 `--confirm` 草稿指令依業主明示例外不限制 mode，但只能操作本次自建草稿。
 
 ## 範圍與既有鎖
 
 只處理 ScheduleManager 已允許的「缺號、以 8888 佔位的已驗證長文」，
-不開放改寫已有實際編號。唯一額外例外是**由本機制填入且有可信基線**的編號可清空，
+不開放改寫非本機制填入的實際編號。**由本機制填入且有可信基線**的編號可改為另一合法號碼，或清空，
 回復為 8888；仍由同一個 ScheduleManager 在原 month/type mutex、game/assignment/state
 鎖及 revision_token 下檢查。其他 WP 鎖定欄位與 G/E 編號限制不變。
 重送相同編號不發 WP、不建立備份；獨立的玩法更新仍依既有管理流程處理。
@@ -22,7 +23,9 @@ clone-from-template 流程；本批沒有開啟任何旗標、修改環境、mig
 基線存於 `storage/app/private/long-number-baselines/{post_id}.json`（0600、HMAC），
 包含上次確認的 title、原始 Elementor JSON、rendered、日期、身份與模板結構。
 沒有舊文章的原始結構雜湊時，**禁止以目前 WP 內容反推「從未人工修改」**：
-缺少基線就封鎖。不得為解鎖補號而自動整篇重發舊文章。
+缺少基線回 `SWAP_BASELINE_MISSING`，後台顯示「此文章為舊版發布，不支援自動補號」。
+不建立 lazy baseline，不回退完整重發；不得為解鎖補號而自動整篇重發舊文章。
+`remember()` 在 game／assignment／state 鎖下讀取編號並比對標頭，避免使用傳入舊 model 的編號。
 APP_KEY 變動、基線遺失／損壞、不同節點未共享私有儲存均會封鎖，須人工處理。
 
 ## WP 合約（依業主唯讀確認的端點）
@@ -69,7 +72,8 @@ Elementor 若會自行正規化 JSON 或渲染 HTML，逐位元組檢查會保�
 推送後讀回完整比較；date/date_gmt 若變動，僅回復日期並再讀回。
 寫入／驗證失敗時，最多一次以備份 editor/title 補償回寫，再讀回比對；不盲目循環重送。
 復原確定成功才回復本地編號與 published；不明、ID mismatch、日期還原失敗均標 uncertain，
-保留未解決 publication 阻止後續自動寫入。日期還原失敗不再重試日期。
+該次 line-UUID receipt 標 failed，避免 uploading 佔位永久阻塞；manuscript state 的 uncertain 仍阻止自動重送。
+必須先人工核對採用成功，才可再次送出。日期還原失敗不再重試日期。
 claim 已失去時不寫 WP、不覆蓋後來工作者的狀態，由既有人工核對流程處理。
 
 ## 與舊站差異與驗證
@@ -80,3 +84,32 @@ claim 已失去時不寫 WP、不覆蓋後來工作者的狀態，由既有人�
 覆蓋新路徑位元組、身份／日期、每個封鎖條件、冪等、清空、備份、補償與 HTTP 合約。
 無新增 migration，release.json migrate=false 不變。回復本功能可關閉新旗標；
 uncertain 不得藉關旗標直接重送，須先依既有核對流程人工處理。
+
+
+## 可重跑測試與手動草稿驗收
+
+S01–S15、L01–L22 完整對照見 [LEGACY_PARITY_TEST_MATRIX.md](LEGACY_PARITY_TEST_MATRIX.md)。
+正式補號與草稿指令共用 `LongNumberPublisher`，同一個 prepare／備份／push／讀回／還原日期／補償實作；
+草稿只使用記憶體 baseline，不寫真實 V2 賽事或資料庫。
+
+合併、部署後，**僅由管理員同意後在伺服器手動執行**：
+
+```sh
+php artisan ppb:long-number-live-draft-test
+# 上行只說明計畫，零 HTTP；取得管理員同意後才執行下行。
+php artisan ppb:long-number-live-draft-test --confirm
+```
+
+前置條件只讀既有 PPB_LINE_WP_SITE／PPB_LINE_WP_USER／PPB_LINE_WP_APP_PASSWORD，
+site 必須是 https://csdatw.com，mode 不限。指令只在自己程序中暫時啟用新旗標，finally 還原 config；
+不修改 .env、不排程、不接受任意 post id。建立唯一 `ppb-v2-longnumber-test-{uuid}` 草稿，
+逐步 8888→335→335（零寫入）→336→清空；每步驗證 id／slug／link、Elementor、rendered。
+三次真正更新有三份私有備份。日期自然漂移時回復並驗證恰一次還原；
+若沒有自然漂移，只將本次草稿日期改為前一天，再更新一次（額外一份備份），
+確認控制漂移與日期還原路徑；若依然無法觸發日期漂移則明確 FAIL。
+
+finally 再讀 status、id、author、標題／slug 前綴，全部確認屬於本次自建草稿才 DELETE force=true。
+若已非草稿或身份不符，**不更新、不刪除**並 FAIL。這是唯一額外允許的 DELETE，絕不清 Elementor 全域快取。
+只印 PASS／FAIL、id、編號、SHA256、計數；不印帳密、token、Authorization、文章全文或完整 query。
+成功末行 `RESULT: LIVE_DRAFT_DATE_RESTORE_EXERCISED_PASS`，失敗 exit 非零。
+本輪僅以 Http::fake 驗證指令，沒有連真站建立／刪除任何草稿。

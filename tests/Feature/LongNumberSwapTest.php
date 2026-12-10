@@ -2,15 +2,21 @@
 
 namespace Tests\Feature;
 
+use App\Models\PpbAccount;
+use App\Models\PpbAssignment;
 use App\Models\PpbGame;
 use App\Services\Ppb\Line\HttpLongNumberWp;
 use App\Services\Ppb\Line\LineManuscriptEffects;
+use App\Services\Ppb\Line\LineOperations;
 use App\Services\Ppb\Line\LongNumberDocument;
 use App\Services\Ppb\Line\LongNumberException;
 use App\Services\Ppb\Line\LongNumberSwap;
 use App\Services\Ppb\Line\LongNumberWp;
 use App\Services\Ppb\ScheduleVersion;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
@@ -426,6 +432,245 @@ class LongNumberSwapTest extends TestCase
         self::assertSame(0, $this->wp->reads);
     }
 
+    private function staff(): void
+    {
+        $a = \Mockery::mock(PpbAccount::class)->makePartial();
+        $a->forceFill(['id' => 71, 'name' => 'Synthetic staff', 'is_active' => true]);
+        $a->shouldReceive('hasPpbPermission')->andReturn(true);
+        $roles = \Mockery::mock(BelongsToMany::class);
+        $roles->shouldReceive('where')->andReturnSelf();
+        $roles->shouldReceive('exists')->andReturn(false);
+        $a->shouldReceive('roles')->andReturn($roles);
+        $this->actingAs($a, 'ppb');
+    }
+
+    private function form(?string $n, array $extra = [])
+    {
+        $this->staff();
+
+        return $this->post('https://v2.csdatw.xyz/admin/games/1', $extra + ['_method' => 'PUT', 'revision_token' => ScheduleVersion::game(PpbGame::find(1)), 'lottery_no' => $n, 'play_type' => 1, 'play_value' => '2.5', 'market_type' => 1]);
+    }
+
+    public function test_l12_owned_full_sequence_and_l20_exactly_three_private_backups(): void
+    {
+        $this->prepare();
+        $original = $this->wp->p;
+        $this->change('335');
+        $hash = hash('sha256', json_encode($this->wp->p));
+        $tables = [DB::table('ppb_games')->get()->toJson(), DB::table('ppb_line_manuscript_states')->get()->toJson(), DB::table('ppb_publications')->get()->toJson(), DB::table('ppb_schedule_events')->get()->toJson()];
+        $commits = 0;
+        Event::listen(TransactionCommitted::class, function () use (&$commits) {
+            $commits++;
+        });
+        self::assertSame(['status' => 'unchanged'], $this->change('335'));
+        self::assertSame(0, $commits);
+        self::assertSame(1, $this->wp->pushes);
+        self::assertSame($hash, hash('sha256', json_encode($this->wp->p)));
+        self::assertSame($tables, [DB::table('ppb_games')->get()->toJson(), DB::table('ppb_line_manuscript_states')->get()->toJson(), DB::table('ppb_publications')->get()->toJson(), DB::table('ppb_schedule_events')->get()->toJson()]);
+        $this->change('336');
+        self::assertSame('336', PpbGame::find(1)->lotteryNumber());
+        $this->change(null);
+        self::assertSame($original, $this->wp->p);
+        self::assertNull(PpbGame::find(1)->lotteryNumber());
+        self::assertSame(3, $this->wp->pushes);
+        self::assertSame(0, $this->wp->dateWrites);
+        $files = Storage::disk('local')->files('long-number-backups');
+        self::assertCount(3, $files);
+        foreach ($files as $f) {
+            self::assertSame(0600, fileperms(Storage::disk('local')->path($f)) & 0777);
+            self::assertStringNotContainsString('password', Storage::disk('local')->get($f));
+            self::assertStringNotContainsString('Authorization', Storage::disk('local')->get($f));
+        }Http::assertNothingSent();
+    }
+
+    public function test_l13_l14_number_changes_preserve_structural_numeric_and_all_article_regions(): void
+    {
+        $this->prepare(false);
+        $tree = json_decode($this->wp->p['meta']['_elementor_data'], true);
+        $tree[0]['settings']['numeric'] = 8888;
+        $template = json_decode($this->wp->t['meta']['_elementor_data'], true);
+        $template[0]['settings']['numeric'] = 8888;
+        $this->wp->t['meta']['_elementor_data'] = json_encode($template, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
+        $body = '<h4>heading</h4><p>paragraph 1</p><p>paragraph 2</p><p>paragraph 3</p><div>recommendation</div>';
+        $tree[1]['elements'][1]['settings']['editor'] = str_replace('<div class="ppb-long-end">', $body.'<div class="ppb-long-end">', $tree[1]['elements'][1]['settings']['editor']);
+        $this->wp->setTree($tree);
+        app(LongNumberSwap::class)->remember(PpbGame::find(1), 1, $this->wp->p, app(LongNumberDocument::class)->content(app(LongNumberDocument::class)->snapshot($this->wp->p), $template), $this->wp->p['title']['raw']);
+        $before = $this->wp->p;
+        $raw = $before['meta']['_elementor_data'];
+        foreach (['335', '336', null] as $n) {
+            $this->change($n);
+            $post = $this->wp->p;
+            $after = json_decode($post['meta']['_elementor_data'], true);
+            self::assertSame(8888, $after[0]['settings']['numeric']);
+            $maskedBefore = $tree;
+            $maskedAfter = $after;
+            $maskedBefore[1]['elements'][1]['settings']['editor'] = 'MASK';
+            $maskedAfter[1]['elements'][1]['settings']['editor'] = 'MASK';
+            self::assertSame($maskedBefore, $maskedAfter);
+            $oldEditor = $tree[1]['elements'][1]['settings']['editor'];
+            $nextEditor = str_replace('運彩編號8888｜', '運彩編號'.($n ?? '8888').'｜', $oldEditor);
+            self::assertSame($nextEditor, $after[1]['elements'][1]['settings']['editor']);
+            foreach (['heading', 'paragraph 1', 'paragraph 2', 'paragraph 3', 'recommendation', '署名'] as $part) {
+                self::assertSame(1, substr_count($post['content']['rendered'], $part));
+            }foreach (['id', 'slug', 'link'] as $k) {
+                self::assertSame($before[$k], $post[$k]);
+            }
+        }
+        self::assertSame($raw, $this->wp->p['meta']['_elementor_data']);
+    }
+
+    public function test_l15_wrong_rendered_number_compensates_without_changing_elementor_or_local_number(): void
+    {
+        $this->prepare();
+        $before = $this->wp->p;
+        $this->wp->wrongRendered = true;
+        $this->rejected('335', 'SWAP_RENDERED_MISMATCH');
+        self::assertSame($before, $this->wp->p);
+        self::assertNull(PpbGame::find(1)->lotteryNumber());
+        self::assertSame(2, $this->wp->pushes);
+    }
+
+    public function test_l17_another_game_may_keep_the_same_lottery_number_under_existing_rules(): void
+    {
+        $this->prepare();
+        DB::table('ppb_games')->insert(['id' => 2, 'status' => 'scheduled', 'month_key' => '2026-12', 'game_type' => 1, 'notes' => '{"lottery_no":"335"}']);
+        $this->change('335');
+        self::assertSame('335', PpbGame::find(1)->lotteryNumber());
+        self::assertSame('335', PpbGame::find(2)->lotteryNumber());
+        self::assertSame(1, $this->wp->pushes);
+    }
+
+    public function test_l18_short_bonus_analysts_states_and_expert_publications_are_untouched(): void
+    {
+        $this->prepare();
+        foreach ([[4, 'pick', 1], [5, 'pick', 2], [6, 'pick', 4], [7, 'pick', 5], [8, 'bonus', 1]] as [$id,$kind,$slot]) {
+            DB::table('ppb_assignments')->insert(['id' => $id, 'game_id' => 1, 'current_analyst_id' => 7, 'original_analyst_id' => 7, 'kind' => $kind, 'slot_no' => $slot, 'status' => 'active']);
+            DB::table('ppb_line_manuscript_states')->insert(['assignment_id' => $id, 'wp_status' => 'pending']);
+            DB::table('ppb_expert_publications')->insert(['id' => $id, 'assignment_id' => $id, 'wp_expert_id' => 1000 + $id, 'status' => 'published', 'wp_site' => 'https://csdatw.com', 'payload_sha256' => str_repeat('a', 64)]);
+        }
+        $snapshot = [DB::table('ppb_assignments')->orderBy('id')->get()->toJson(), DB::table('ppb_line_manuscript_states')->where('assignment_id', '!=', 1)->orderBy('assignment_id')->get()->toJson(), DB::table('ppb_expert_publications')->get()->toJson()];
+        $this->change('335');
+        self::assertSame($snapshot, [DB::table('ppb_assignments')->orderBy('id')->get()->toJson(), DB::table('ppb_line_manuscript_states')->where('assignment_id', '!=', 1)->orderBy('assignment_id')->get()->toJson(), DB::table('ppb_expert_publications')->get()->toJson()]);
+        Http::assertNothingSent();
+    }
+
+    public function test_l19_compensation_restores_raw_notes_states_and_original_publication_without_retry(): void
+    {
+        $this->prepare();
+        $game = DB::table('ppb_games')->where('id', 1)->first();
+        $state = DB::table('ppb_line_manuscript_states')->get()->toJson();
+        $pub = DB::table('ppb_publications')->where('wp_post_id', '301')->get()->toJson();
+        $this->wp->failFirstPush = true;
+        try {
+            app(LongNumberSwap::class)->change(PpbGame::find(1), '335', ['play_type' => 3, 'play_value' => '17', 'market_type' => 2], [], ScheduleVersion::game(PpbGame::find(1)));
+            self::fail('Expected failure');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('SWAP_PUSH_FAILED', $e->errors()['lottery_no'][0]);
+        }
+        self::assertEquals($game, DB::table('ppb_games')->where('id', 1)->first());
+        self::assertSame($state, DB::table('ppb_line_manuscript_states')->get()->toJson());
+        self::assertSame($pub, DB::table('ppb_publications')->where('wp_post_id', '301')->get()->toJson());
+        self::assertSame(['failed'], DB::table('ppb_publications')->where('wp_post_id', 'like', 'line-%')->pluck('status')->all());
+        self::assertSame(2, $this->wp->pushes);
+    }
+
+    public function test_l19_uncertain_receipt_is_failed_and_manual_reconcile_allows_a_later_retry(): void
+    {
+        $this->prepare();
+        $this->wp->failEveryPush = true;
+        $this->rejected('335', 'SWAP_RESTORE_UNCERTAIN');
+        self::assertSame(['failed'], DB::table('ppb_publications')->where('wp_post_id', 'like', 'line-%')->pluck('status')->all());
+        self::assertFalse(PpbGame::find(1)->hasUnresolvedWp());
+        $this->wp->failEveryPush = false;
+        config(['ppb_line.wp_site' => 'https://csdatw.com', 'ppb_line.wp_user' => 'synthetic', 'ppb_line.wp_app_password' => bin2hex(random_bytes(16))]);
+        Http::fake(['*' => Http::response($this->wp->p)]);
+        $a = PpbAssignment::find(1);
+        $ops = app(LineOperations::class);
+        $ops->reconcile($a, $ops->version($a), 71);
+        self::assertSame('published', DB::table('ppb_line_manuscript_states')->where('assignment_id', 1)->value('wp_status'));
+        $this->change('335');
+        self::assertTrue(app(LongNumberSwap::class)->canClear(PpbGame::find(1)));
+        self::assertSame('335', PpbGame::find(1)->lotteryNumber());
+    }
+
+    public function test_l11_template_shape_and_expanded_widget_placeholder_are_checked(): void
+    {
+        $this->prepare(false);
+        $doc = app(LongNumberDocument::class);
+        $tree = $doc->template($this->wp->t);
+        $post = $doc->snapshot($this->wp->p);
+        $doc->content($post, $tree);
+        self::assertSame(1, substr_count($doc->editor($post), '8888'));
+        $originalTemplate = $this->wp->t;
+        $this->remember();
+        foreach (['id', 'widget', 'marker', 'duplicate_number'] as $case) {
+            $t = $originalTemplate;
+            $raw = json_decode($t['meta']['_elementor_data'], true);
+            $expected = match ($case) {
+                'id' => 'SWAP_TEMPLATE_ID','widget' => 'SWAP_WIDGET_STRUCTURE','marker' => 'SWAP_TEMPLATE_MARKER','duplicate_number' => 'SWAP_TEMPLATE_NUMBER'
+            };
+            if ($case === 'id') {
+                $t['id'] = 99;
+            }if ($case === 'widget') {
+                $raw[1]['elements'][1]['id'] = 'wrong';
+            }if ($case === 'marker') {
+                $raw[1]['elements'][1]['settings']['editor'] = 'no content marker';
+            }if ($case === 'duplicate_number') {
+                $raw[1]['elements'][1]['settings']['editor'] = '8888 8888 {{content}}';
+            }$t['meta']['_elementor_data'] = json_encode($raw);
+            try {
+                $doc->template($t);
+                self::fail('Bad template accepted');
+            } catch (LongNumberException $e) {
+                self::assertSame($expected, $e->reason);
+            }
+            $this->wp->t = $t;
+            $this->rejected('335', $expected);
+            self::assertSame(0, $this->wp->pushes);
+        }
+        $this->wp->t = $originalTemplate;
+    }
+
+    public function test_l03_admin_form_missing_baseline_has_clear_chinese_error_without_lazy_or_fallback(): void
+    {
+        $this->prepare(false);
+        $before = DB::table('ppb_games')->get()->toJson();
+        $this->form('335')->assertSessionHasErrors(['lottery_no' => '此文章為舊版發布，不支援自動補號。 [SWAP_BASELINE_MISSING]']);
+        self::assertSame(0, $this->wp->reads);
+        self::assertSame(0, $this->wp->pushes);
+        Storage::disk('local')->assertMissing('long-number-baselines/301.json');
+        self::assertSame($before, DB::table('ppb_games')->get()->toJson());
+        Http::assertNothingSent();
+    }
+
+    public function test_l12_admin_form_post_uses_guarded_swap_owned_change_noop_and_clear(): void
+    {
+        $this->prepare();
+        $this->form('335', ['matchup_text' => 'forbidden', 'starts_at' => '2030-01-01', 'notes' => 'erase'])->assertRedirect();
+        self::assertSame('A @ H', PpbGame::find(1)->matchup_text);
+        $this->form('336')->assertRedirect();
+        $events = DB::table('ppb_schedule_events')->count();
+        $this->form('336')->assertRedirect();
+        self::assertSame($events, DB::table('ppb_schedule_events')->count());
+        $this->form(null)->assertRedirect();
+        self::assertNull(PpbGame::find(1)->lotteryNumber());
+        self::assertSame(3, $this->wp->pushes);
+        Http::assertNothingSent();
+    }
+
+    public function test_l19_remember_reads_lottery_number_under_lock_and_rejects_racing_number(): void
+    {
+        $this->prepare(false);
+        $game = PpbGame::find(1);
+        $this->wp->onTemplate = function () {
+            DB::table('ppb_games')->where('id', 1)->update(['notes' => '{"lottery_no":"9999"}']);
+        };
+        app(LongNumberSwap::class)->remember($game, 1, $this->wp->p, FakeLongNumberWp::CONTENT, $this->wp->p['title']['raw']);
+        Storage::disk('local')->assertMissing('long-number-baselines/301.json');
+        self::assertSame('9999', PpbGame::find(1)->lotteryNumber());
+        self::assertSame(['code' => 'SWAP_PLACEHOLDER_COUNT'], json_decode(DB::table('ppb_schedule_events')->where('event', 'line.number_baseline_blocked')->value('detail_json'), true));
+    }
+
     private function rememberOff(): void
     {
         app(LongNumberSwap::class)->remember(PpbGame::find(1), 1, $this->wp->p, FakeLongNumberWp::CONTENT, $this->wp->p['title']['raw']);
@@ -463,6 +708,10 @@ final class FakeLongNumberWp implements LongNumberWp
 
     public bool $wrongSlug = false;
 
+    public bool $wrongRendered = false;
+
+    public $onTemplate = null;
+
     public function __construct()
     {
         $tree = [['id' => 'sibling', 'settings' => ['label' => 'keep / 空白 & < >'], 'elements' => []], ['id' => 'section', 'elements' => [['id' => 'other', 'settings' => []], ['id' => '2fbce247', 'elType' => 'widget', 'widgetType' => 'text-editor', 'settings' => ['editor' => '<article>{{content}}</article>']]]]];
@@ -496,13 +745,17 @@ final class FakeLongNumberWp implements LongNumberWp
             ($this->onSecondPost)();
         }
 
-return $this->p;
+        return $this->p;
     }
 
     public function template(): array
     {
         $this->outside();
         $this->reads++;
+
+        if ($this->onTemplate) {
+            ($this->onTemplate)();
+        }
 
         return $this->t;
     }
@@ -524,6 +777,9 @@ return $this->p;
         if ($this->wrongSlug && $this->pushes === 1) {
             $this->p['slug'] = 'wrong';
         }
+        if ($this->wrongRendered && $this->pushes === 1) {
+            $this->p['content']['rendered'] = str_replace('335', '999', $this->p['content']['rendered']);
+        }
         if ($this->wrongId && $this->pushes === 1) {
             throw new LongNumberException('LINE_WP_ID_MISMATCH');
         }
@@ -531,10 +787,10 @@ return $this->p;
             throw new LongNumberException('SWAP_PUSH_FAILED');
         }
 
-return $id;
+        return $id;
     }
 
-    public function dates(int $id,string $date,string $gmt): void
+    public function dates(int $id, string $date, string $gmt): void
     {
         $this->outside();
         $this->dateWrites++;
