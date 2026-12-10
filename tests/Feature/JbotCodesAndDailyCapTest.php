@@ -32,7 +32,7 @@ class JbotCodesAndDailyCapTest extends TestCase
     }
     public function test_mapping_values_are_exactly_the_fifteen_documented_codes_and_default_is_disabled():void
     {
-        $this->scheduleDatabase();$c=require config_path('ppb_schedule.php');$codes=(new \ReflectionClass(JbotSuggester::class))->getConstant('CODES');$expected=['NBA','MLB','CPB','NPB','KBO','FTB','ICE','TNS','VLB','BSK','BSE','BAD','TBT','LOL','CST'];self::assertSame($expected,$codes);$mapped=array_values(array_unique(array_merge(array_values($c['jbot_sport_map']['leagues']),array_values($c['jbot_sport_map']['sports']))));sort($mapped);sort($codes);self::assertSame($codes,$mapped);self::assertFalse($c['jbot_enabled']);self::assertSame(100,$c['jbot_daily_call_cap']);
+        $this->scheduleDatabase();$c=require config_path('ppb_schedule.php');$codes=(new \ReflectionClass(JbotSuggester::class))->getConstant('CODES');$expected=['NBA','MLB','CPB','NPB','KBO','FTB','ICE','TNS','VLB','BSK','BSE','BAD','TBT','LOL','CST'];self::assertSame($expected,$codes);$mapped=array_values(array_unique(array_merge(array_values($c['jbot_sport_map']['leagues']),array_values($c['jbot_sport_map']['sports']))));sort($mapped);sort($codes);self::assertSame($codes,$mapped);self::assertFalse($c['jbot_enabled']);self::assertSame(300,$c['jbot_daily_call_cap']);
     }
     public function test_cap_prevents_a_new_http_call_even_when_within_the_global_interval():void
     {
@@ -48,7 +48,7 @@ class JbotCodesAndDailyCapTest extends TestCase
     }
     public function test_numeric_upstream_usage_includes_the_legacy_consumption_and_never_decreases():void
     {
-        $this->setupJbot();$this->fixture(2,['starts_at'=>'2026-12-11 04:00:00']);Http::fake(['*'=>Http::response($this->response()+['user'=>['day_used'=>'120','day_limit'=>'300']])]);self::assertSame('ok',$this->suggest()['status']);self::assertSame(120,Cache::get($this->key()));$this->travel(5)->seconds();self::assertSame('daily_limit',$this->suggest(2)['status']);Http::assertSentCount(1);
+        $this->setupJbot();$this->fixture(2,['starts_at'=>'2026-12-11 04:00:00']);Http::fake(['*'=>Http::response($this->response()+['user'=>['day_used'=>'300','day_limit'=>'300']])]);self::assertSame('ok',$this->suggest()['status']);self::assertSame(300,Cache::get($this->key()));$this->travel(5)->seconds();self::assertSame('daily_limit',$this->suggest(2)['status']);Http::assertSentCount(1);
     }
     public static function usage():array{return [[0,300,1],['bad',300,1],[null,300,1],[2,'bad',1],[2,300,2],[1.1,300,2]];}
     #[\PHPUnit\Framework\Attributes\DataProvider('usage')]
@@ -56,9 +56,9 @@ class JbotCodesAndDailyCapTest extends TestCase
     {
         $this->setupJbot();Http::fake(['*'=>Http::response($this->response()+['user'=>['day_used'=>$used,'day_limit'=>$limit]])]);self::assertSame('ok',$this->suggest()['status']);self::assertSame($expected,Cache::get($this->key()));Http::assertSentCount(1);
     }
-    public function test_cap_configuration_cannot_exceed_one_hundred_fifty():void
+    public function test_cap_configuration_cannot_exceed_three_hundred():void
     {
-        $this->setupJbot();$this->fixture(2,['starts_at'=>'2026-12-11 04:00:00']);config(['ppb_schedule.jbot_daily_call_cap'=>999]);Cache::put($this->key(),149,172800);Http::fake(['*'=>Http::response($this->response())]);self::assertSame('ok',$this->suggest()['status']);self::assertSame(150,Cache::get($this->key()));self::assertSame('daily_limit',$this->suggest(2)['status']);Http::assertSentCount(1);
+        $this->setupJbot();$this->fixture(2,['starts_at'=>'2026-12-11 04:00:00']);config(['ppb_schedule.jbot_daily_call_cap'=>999]);Cache::put($this->key(),299,172800);Http::fake(['*'=>Http::response($this->response())]);self::assertSame('ok',$this->suggest()['status']);self::assertSame(300,Cache::get($this->key()));self::assertSame('daily_limit',$this->suggest(2)['status']);Http::assertSentCount(1);
     }
     public function test_busy_disabled_and_backoff_do_not_increment_the_counter():void
     {
@@ -75,6 +75,13 @@ class JbotCodesAndDailyCapTest extends TestCase
     public function test_removing_only_response_caches_does_not_reset_daily_consumption():void
     {
         $this->setupJbot();config(['ppb_schedule.jbot_daily_call_cap'=>1]);Http::fake(['*'=>Http::response($this->response())]);self::assertSame('ok',$this->suggest()['status']);Cache::forget('ppb:jbot:v1:NBA:2026-12-10');Cache::forget('ppb:jbot:v1:NBA:2026-12-10:stale');self::assertSame('daily_limit',$this->suggest()['status']);self::assertSame(1,Cache::get($this->key()));Http::assertSentCount(1);
+    }
+
+    public static function nonpositiveCaps():array{return [[0],[-1]];}
+    #[\PHPUnit\Framework\Attributes\DataProvider('nonpositiveCaps')]
+    public function test_nonpositive_cap_remains_zero_and_makes_no_http_request(int $cap):void
+    {
+        $this->setupJbot();config(['ppb_schedule.jbot_daily_call_cap'=>$cap]);self::assertSame('daily_limit',$this->suggest()['status']);self::assertNull(Cache::get($this->key()));Http::assertNothingSent();
     }
 
 }

@@ -43,7 +43,7 @@ class JbotSuggester
                 if(config('ppb_schedule.jbot_base_url')!==self::URL)return ['status'=>'error'];
                 $dailyKey='ppb:jbot:daily:'.CarbonImmutable::now('Asia/Taipei')->format('Y-m-d');
                 $used=(int)Cache::get($dailyKey,0);
-                $cap=max(0,min(150,(int)config('ppb_schedule.jbot_daily_call_cap',100)));
+                $cap=max(0,min(300,(int)config('ppb_schedule.jbot_daily_call_cap',300)));
                 if($used >= $cap)return Cache::get($key.':stale')??['status'=>'daily_limit'];
                 if($last!==null&&$now-(float)$last<max(5,(int)config('ppb_schedule.jbot_min_interval_seconds',5)))return Cache::get($key.':stale')??['status'=>'busy'];
                 // One shared cache lock covers reservation, HTTP and usage reconciliation.
