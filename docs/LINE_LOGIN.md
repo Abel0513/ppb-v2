@@ -513,3 +513,14 @@ LINE 回覆／推播而不碰 WP／GPT。每案使用新 Http fake，避免吞 s
 
 未做：舊系統管理員指令（更新官網／代班／更新長文）與圖文選單 flex，留待後續原文對齊。
 本輪不更動 .env、正式 OA 綁定、旗標預設、release manifest、migration、部署或主機設定。
+
+### 長文格式與補號重發布（本批未部署）
+
+- 長文來源只將 CRLF／單獨 CR 正規化為 LF；前後空白、空白行、HTML 樣式文字皆保存在 `analysis_text`。LIFF 長文及管理端長文保存不套全域 trim，短文規則維持原樣。
+- Formatter 每個來源行輸出一個 div；空白行為 `ppb-long-gap`＋br。所有文字經跳脫，replacement 不含 style／script；樣式屬於 WP template 20855。本批不更動 WP template。
+- 同 assignment／來源 SHA-256 的校稿輸入以加密快照保存在既有 `ppb_schedule_events`，不是限時快取。密文分段適配既有 event VARCHAR(40)／detail_json TEXT，不新增表或欄位、不將原稿或校稿明文寫入事件。來源不同會建立新的快照；密文損壞會停止發布而非改用不一致的文字。APP_KEY 必須依既有方式保存；更換金鑰前須另行評估快照可讀性。
+- GPT 仍為獨立旗標且預設關閉；維持 0.6–1.6 字數比例限制，另要求行數差異不超過原文的 10%，否則採原稿。
+- POST 一律傳完整 replacement；已驗證 ID 透過 target_post_id 更新，不讀 WP 既有內容來組稿。GET context=edit 後要求獨立 start／end 固定標記各一次、yl-post-card 至多一個，且 style 標籤外沒有裸 `yl-post-card {`。不符即 uncertain＋`line.publish_content_mismatch`，不會自動再 POST。
+- 補號僅限沒有實際台彩編號、全部有效 WP 紀錄均可對回 V2 已驗證 long 的賽事；每篇都需有 `line.publish_verified` 證據。新紀錄另標明當時使用佔位編號；舊版無此欄位的原生發布紀錄，因舊版 payload 缺號必為 8888 且發布後禁止改號，允許以原始 assignment／post ID 對照確認。其他來源、無證據、uncertain 或已有真編號皆拒絕。未更動對戰、日期、G/E 編號及既有名額的鎖。
+- 補號與已發布 long 的 pending 狀態在同一交易保存，保留 WP ID；交易提交後才呼叫效果層。實際重發只在 production＋LINE enabled＋WP publish enabled＋policy ready 時進行。旗標關閉時僅留 pending，後續需在已授權流程觸發；不新增 Cron 或自動重送 uncertain。
+- 仍須在獲准開測後確認實際 clone-from-template 接收端採整篇取代、template 20855 保留固定標記及排版，以及 WP context=edit 可回傳 content.raw。本批僅使用 Http::fake，不曾連線寫入 WP／LINE／GPT；保留 PR #167 的所有回覆文字與取消流程。

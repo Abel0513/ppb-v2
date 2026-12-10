@@ -150,6 +150,20 @@ class ScheduleManager
             }
             if ($wpMetadataOnly) {
                 if (!$verified) $this->reject('WP 狀態已變更，請重新讀取賽事。');
+                $numberChanged = array_key_exists('lottery_no', $data) && $data['lottery_no'] !== $locked->lotteryNumber();
+                if ($numberChanged) {
+                    if (!is_string($data['lottery_no']) || trim($data['lottery_no']) === '' || $data['lottery_no'] === '8888'
+                        || !app(\App\Services\Ppb\Line\LineOperations::class)->canFillLotteryNumber($locked)) {
+                        $this->reject('僅可補填已確認以 8888 佔位發布的長文編號。');
+                    }
+                    $notes = json_decode((string) $locked->notes, true);
+                    if (!is_array($notes)) $notes = ['notes' => $locked->notes];
+                    $notes['lottery_no'] = $data['lottery_no'];
+                    $locked->notes = json_encode($notes, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+                    DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $children->where('kind', 'long')->pluck('id'))
+                        ->where('wp_status', 'published')->update(['wp_status' => 'pending', 'updated_at' => now()]);
+                    $this->event($locked->id, 'line.number_corrected', ['assignment_ids' => $children->where('kind', 'long')->pluck('id')->all()]);
+                }
                 $locked->update(array_intersect_key($data, array_flip(['play_type', 'play_value', 'market_type'])));
                 $this->fillPublishedSlots($locked, $children, $slots);
                 $this->event($locked->id, 'game.updated', ['number' => $locked->display_code, 'wp_metadata_only' => true]);

@@ -82,6 +82,6 @@ class LongTextReaderTest extends TestCase
         $pdf.="trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n".$xref."\n%%EOF\n";
         if(!is_executable('/usr/bin/pdftotext')||!is_executable('/usr/bin/prlimit'))$this->expectException(ValidationException::class);
         $text=(new LongTextReader)->read(UploadedFile::fake()->createWithContent('analysis.pdf',$pdf));
-        self::assertSame('PDF plain text',$text);
+        self::assertSame("PDF plain text\n\n",$text);
     }
 }

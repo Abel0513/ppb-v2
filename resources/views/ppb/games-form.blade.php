@@ -56,6 +56,7 @@
 @if($errors->any())<div class="error" style="margin-bottom:16px"><strong>請修正以下資料：</strong><ul style="margin:5px 0">@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>@endif
 @php
   $wpHeld = $game && ($game->hasVerifiedWp() || $game->hasUnresolvedWp());
+  $canFillLottery = $game && app(\App\Services\Ppb\Line\LineOperations::class)->canFillLotteryNumber($game);
   $holdSlots = $wpHeld && ($game->hasUnresolvedWp() || $game->hasRenumberBlockingHistory());
 @endphp
 @if($wpHeld)<p class="notice">此賽事的 WP 發布已鎖定或待核對。賽事編號、對戰組合、推薦時段和既有名額為唯讀。送出時會重新檢查發布與歷史關聯。</p>@endif
@@ -68,7 +69,7 @@
       $lotteryNumber = $game->lotteryNumber();
       $lotteryValue = $wpHeld ? $lotteryNumber : old('lottery_no', $lotteryNumber);
     @endphp
-    <label class="field-label" style="grid-column:1/-1">台彩賽事編號<input class="field" name="lottery_no" placeholder="請輸入台彩賽事編號" maxlength="255" value="{{ $lotteryValue }}" @readonly($wpHeld)></label>
+    <label class="field-label" style="grid-column:1/-1">台彩賽事編號<input class="field" name="lottery_no" placeholder="請輸入台彩賽事編號" maxlength="255" value="{{ $lotteryValue }}" @readonly($wpHeld && !$canFillLottery)></label>
     @if($wpHeld)<label class="field-label">賽事編號<input class="field" value="{{ $game->display_code }}" readonly></label>@endif
 @endif
 <label class="field-label">賽事類型

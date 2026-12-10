@@ -72,7 +72,10 @@ class LineManuscriptEffects
             $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->lockForUpdate()->first();
             if ($a->kind !== 'long' || $s->kind !== 'long') return null;
             if ($state && $state->wp_request_id && DB::table('ppb_publications')->where('wp_post_id', 'line-'.$state->wp_request_id)->where('status', '!=', 'failed')->exists()) return null;
-            if (!$state || $state->wp_status !== 'pending' || !in_array($s->status, ['submitted', 'changes_requested'], true) || $game->status !== 'scheduled'
+            $approvedUpdate = $s->status === 'approved' && $state && $state->wp_post_id
+                && DB::table('ppb_publications')->where('game_id', $game->id)->where('wp_site', $site)
+                    ->where('wp_post_id', (string) $state->wp_post_id)->where('status', 'published')->whereNotNull('verified_at')->exists();
+            if (!$state || $state->wp_status !== 'pending' || (!in_array($s->status, ['submitted', 'changes_requested'], true) && !$approvedUpdate) || $game->status !== 'scheduled'
                 || (int) $s->submitted_analyst_id !== (int) $a->current_analyst_id
                 || !hash_equals((string) $state->content_sha256, hash('sha256', $s->analysis_text))) return null;
             $analyst = PpbAnalyst::whereKey($a->current_analyst_id)->where('status', 'active')->first();
@@ -89,6 +92,7 @@ class LineManuscriptEffects
         }); // No transaction retries around external calls.
         if (!$job) return null;
         try {
+            $job['render_text']=app(LineRenderSnapshot::class)->prepare($job,fn()=>$this->renderInput($job['s']->analysis_text));
             $payload = $this->payload($job);
             $res = Http::withBasicAuth($user, $password)->withoutRedirecting()->timeout(30)
                 ->post($site.'/wp-json/yl/v1/clone-from-template', $payload);
@@ -99,6 +103,10 @@ class LineManuscriptEffects
                 ->get($site.'/wp-json/wp/v2/posts/'.$postId, ['context' => 'edit']);
             if (!$verify->successful() || $verify->json('id') !== $postId || $verify->json('status') !== 'publish'
                 || $verify->json('author') !== (int) $job['analyst']->author_id) throw new \RuntimeException('LINE_WP_UNVERIFIED');
+            if(!app(LongTextFormatter::class)->validPublishedContent($verify->json('content.raw'))){
+                LineAudit::event($job['game']->id,'line.publish_content_mismatch',['assignment_id'=>$job['a']->id,'request_id'=>$job['request']]);
+                throw new \RuntimeException('LINE_WP_CONTENT_MISMATCH');
+            }
             $published=DB::transaction(function () use ($job, $site, $postId) {
                 $scope = $job['game'];
                 DB::table('ppb_schedule_scopes')->insertOrIgnore(['month_key' => $scope->month_key, 'game_type' => $scope->game_type]);
@@ -115,7 +123,7 @@ class LineManuscriptEffects
                     ->update(['wp_status' => 'published', 'wp_post_id' => $postId, 'updated_at' => now()]);
                 DB::table('ppb_publications')->where('wp_site', $site)->where('wp_post_id', 'line-'.$job['request'])
                     ->update(['status' => 'failed', 'updated_at' => now()]); // resolved placeholder, never a verified post
-                LineAudit::event($scope->id, 'line.publish_verified', ['assignment_id' => $job['a']->id, 'post_id' => $postId]);
+                LineAudit::event($scope->id, 'line.publish_verified', ['assignment_id' => $job['a']->id, 'post_id' => $postId, 'placeholder_number'=>$job['game']->lotteryNumber()===null]);
                 return true;
             });
             if($published)foreach([$verify->json('link'),$res->json('view'),$res->json('link')] as $url){
@@ -154,8 +162,19 @@ class LineManuscriptEffects
             if (!is_string($adjusted)) return $text;
             $adjusted = app(LongTextReader::class)->text($adjusted);
             $ratio = mb_strlen($adjusted) / max(1, mb_strlen($text));
-            return $ratio >= 0.6 && $ratio <= 1.6 ? $adjusted : $text;
+            $lines=substr_count(LongTextFormatter::normalize($text), "\n")+1;
+            $adjustedLines=substr_count($adjusted, "\n")+1;
+            return $ratio >= 0.6 && $ratio <= 1.6 && abs($adjustedLines-$lines)*10 <= $lines ? $adjusted : $text;
         } catch (\Throwable $e) { return $text; } // Source fallback to original, never log response/key/article.
+    }
+
+    private function renderInput(string $text): string
+    {
+        try {
+            return app(LongTextReader::class)->text(app(LongTextFormatter::class)->protectTitle($text, $this->adjust($text)));
+        } catch (\Throwable $e) {
+            return $text; // Title protection must not create an oversized, unreadable snapshot.
+        }
     }
 
     private function payload(array $job): array
@@ -169,7 +188,7 @@ class LineManuscriptEffects
             ? $fixture->away_team.' @ '.$fixture->home_team : $game->matchup_text;
         $formatter = app(LongTextFormatter::class);
         $original = $job['s']->analysis_text;
-        $formatted = $formatter->format($formatter->protectTitle($original, $this->adjust($original)), $name,
+        $formatted = $formatter->format($job['render_text'] ?? $original, $name,
             '運彩編號'.($game->lotteryNumber() ?? '8888').'｜'.$matchup,
             $start->tz('Asia/Taipei')->format('n月j日 H:i'));
         $payload = ['template_id' => 20855, 'post_type' => 'post', 'post_status' => 'publish',

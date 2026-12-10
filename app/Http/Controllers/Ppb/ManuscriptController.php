@@ -150,9 +150,11 @@ class ManuscriptController extends Controller
         $kind = $assignment->kind;
         abort_unless(in_array($kind, ['pick', 'bonus', 'long'], true), 422);
         $recommend = trim((string) ($data['recommend_pick'] ?? ''));
-        $analysis = trim((string) ($data['analysis_text'] ?? ''));
+        $analysis = $kind === 'long'
+            ? \App\Services\Ppb\Line\LongTextFormatter::normalize((string) ($data['analysis_text'] ?? ''))
+            : trim((string) ($data['analysis_text'] ?? ''));
         if ($data['mode'] === 'submit') {
-            if ($analysis === '' || ($kind !== 'long' && $recommend === '')) {
+            if (trim($analysis) === '' || ($kind !== 'long' && $recommend === '')) {
                 throw ValidationException::withMessages(['analysis_text' => '正式送稿須填寫分析內容；短文與 BONUS 另須填寫推薦選擇。']);
             }
         }
