@@ -6,7 +6,7 @@ return [
     'jbot_enabled'=>env('PPB_JBOT_SUGGEST_ENABLED',false),
     'jbot_token'=>env('PPB_JBOT_TOKEN',''),
     'jbot_base_url'=>'https://api.sportsbot.tech/v2/odds',
-    'jbot_daily_call_cap'=>env('PPB_JBOT_DAILY_CALL_CAP',100),
+    'jbot_daily_call_cap'=>env('PPB_JBOT_DAILY_CALL_CAP',300),
     'jbot_cache_seconds'=>env('PPB_JBOT_CACHE_SECONDS',600),
     'jbot_min_interval_seconds'=>env('PPB_JBOT_MIN_INTERVAL_SECONDS',5),
     'jbot_match_window_minutes'=>env('PPB_JBOT_MATCH_WINDOW_MINUTES',15),
