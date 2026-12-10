@@ -2,8 +2,8 @@
 namespace App\Services\Ppb\Line;
 
 use App\Models\{PpbAssignment, PpbAnalyst, PpbGame};
-use App\Services\Ppb\VerifiedWpRecorder;
-use Illuminate\Support\Facades\{DB, Http, Schema};
+use App\Services\Ppb\{VerifiedWpRecorder, GameStartTime};
+use Illuminate\Support\Facades\{DB, Http};
 use Illuminate\Support\Str;
 
 /** External effects are independent opt-ins. Test realm never even reads service credentials.
@@ -181,9 +181,9 @@ class LineManuscriptEffects
     {
         $game = $job['game']; $name = $job['analyst']->display_name ?: $job['analyst']->name;
         // ID binding only: never select a different fixture by team names or nearest time.
-        $fixture = $game->fixture_id && Schema::hasTable('ppb_sport_fixtures')
-            ? DB::table('ppb_sport_fixtures')->where('id', $game->fixture_id)->first() : null;
-        $start = $game->starts_at ?? ($fixture?->starts_at ? \Carbon\CarbonImmutable::parse($fixture->starts_at, 'UTC') : null) ?? $game->recommended_at;
+        $times = app(GameStartTime::class);
+        $fixture = $times->fixture($game);
+        $start = $times->actual($game, $fixture) ?? $game->recommended_at;
         $matchup = $fixture && trim((string) $fixture->away_team) !== '' && trim((string) $fixture->home_team) !== ''
             ? $fixture->away_team.' @ '.$fixture->home_team : $game->matchup_text;
         $formatter = app(LongTextFormatter::class);
