@@ -114,6 +114,8 @@ Route::prefix('admin')->middleware([
         ->whereIn('type', ['legacy', 'v2'])->whereNumber('id')
         ->middleware([PpbCan::class.':schedules.view', PpbCan::class.':evaluations.view', PpbCan::class.':evaluations.manage'])
         ->name('ppb.schedule.videos.receipt');
+    Route::get('/schedule-sync', [\App\Http\Controllers\Ppb\ScheduleSyncController::class,'status'])->middleware(PpbCan::class.':schedules.manage')->name('ppb.schedule-sync.status');
+    Route::get('/games/jbot-suggestion', [\App\Http\Controllers\Ppb\ScheduleSyncController::class,'suggestion'])->middleware([PpbCan::class.':schedules.manage','throttle:30,1'])->name('ppb.games.jbot-suggestion');
     Route::get('/games/form-options', [GameController::class, 'formOptions'])->middleware(PpbCan::class.':schedules.manage')->name('ppb.games.form-options');
     Route::get('/games/create', [GameController::class, 'create'])->middleware(PpbCan::class.':schedules.manage')->name('ppb.games.create');
     Route::post('/games', [GameController::class, 'store'])->middleware([PpbCan::class.':schedules.manage','throttle:20,1'])->name('ppb.games.store');

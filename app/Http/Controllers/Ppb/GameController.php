@@ -280,6 +280,8 @@ class GameController extends Controller
             ->orderByRaw('CASE WHEN starts_at >= ? AND starts_at < ? THEN 0 WHEN starts_at IS NULL THEN 2 ELSE 1 END',
                 [$date->utc()->toDateTimeString(), $date->addDay()->utc()->toDateTimeString()])
             ->orderBy('starts_at')->orderBy('sport')->orderBy('id')->get();
+        $filter=app(\App\Services\Ppb\Schedule\VerifiedFixtureFilter::class);$keys=$filter->verifiedKeys();
+        $fixtures=$fixtures->filter(fn($r)=>$filter->accepts($r,$keys))->values();
         if ($selectedId && !$fixtures->contains('id', $selectedId)) {
             $selected = DB::table('ppb_sport_fixtures')->where('id', $selectedId)->first();
             if ($selected) $fixtures->push($selected);
@@ -378,7 +380,7 @@ class GameController extends Controller
         $input = $request->validate(['date' => ['required', 'date_format:Y-m-d'], 'fixture_id' => ['nullable', 'integer', 'min:1']]);
         $date = CarbonImmutable::createFromFormat('!Y-m-d', $input['date'], 'Asia/Taipei');
         $fixtures = $this->fixturesForDate($date, (int) ($input['fixture_id'] ?? 0))->map(fn ($fixture) => [
-            'id' => $fixture->id, 'sport' => $fixture->sport,
+            'id' => $fixture->id, 'sport' => $fixture->sport, 'stamp'=>\App\Services\Ppb\Schedule\FixtureIdentity::stamp($fixture),
             'label' => ($fixture->starts_at ? CarbonImmutable::parse($fixture->starts_at, 'UTC')->tz('Asia/Taipei')->format('m/d').'｜' : '')
                 .$fixture->league.' '.$fixture->away_team.'@'.$fixture->home_team,
         ]);
@@ -441,6 +443,7 @@ class GameController extends Controller
             'match_time'=>['required',Rule::in(['11:00','16:00'])],
             'matchup_mode'=>['required',Rule::in(['manual','fixture'])],
             'fixture_id'=>['nullable','integer','exists:ppb_sport_fixtures,id'],
+            'fixture_stamp'=>['nullable'],
             'manual_league'=>['nullable','string','max:50'],
             'manual_matchup'=>['nullable','string','max:255'],
             'play_type'=>['required',Rule::in(['1','2','3','4','5',1,2,3,4,5])],
@@ -493,6 +496,11 @@ class GameController extends Controller
                 || !$game->recommended_at?->equalTo($dt->utc())
                 || $game->sport !== $sport || $game->league !== ($league ?: null) || $game->home_team !== $home || $game->away_team !== $away
                 || $game->matchup_text !== trim(($league !== '' ? $league.' ' : '').$matchup);
+            if ($matchChanged && (!$game || (int)$game->fixture_id !== (int)$fixtureId || $game->matchup_mode !== 'fixture')) {
+                $filter=app(\App\Services\Ppb\Schedule\VerifiedFixtureFilter::class);
+                if(!$filter->accepts($fixture,$filter->verifiedKeys()) || !hash_equals(\App\Services\Ppb\Schedule\FixtureIdentity::stamp($fixture),(is_string($v['fixture_stamp']??null)?$v['fixture_stamp']:'')))
+                    throw ValidationException::withMessages(['fixture_id'=>'賽程已更新，請重新整理後選擇']);
+            }
             if ($matchChanged) {
                 if (!$fixture->starts_at) throw ValidationException::withMessages(['fixture_id' => '此賽程尚未提供開賽時間，無法確認晚於推薦時間；請先補齊賽程或改用手動填寫。']);
                 if (CarbonImmutable::parse($fixture->starts_at, 'UTC')->lte($dt->utc())) {
@@ -579,7 +587,15 @@ class GameController extends Controller
             'market_type' => in_array($playType, [1, 2, 3], true) ? (int) $v['market_type'] : null];
     }
 
+    private function lockChosenFixture(Request $request):void
+    {
+        if($request->input('matchup_mode')==='fixture' && filter_var($request->input('fixture_id'),FILTER_VALIDATE_INT))
+            DB::table('ppb_sport_fixtures')->where('id',(int)$request->input('fixture_id'))->lockForUpdate()->first();
+    }
+
     public function store(Request $request,ScheduleManager $manager): RedirectResponse {
+        return DB::transaction(function()use($request,$manager){
+        $this->lockChosenFixture($request);
         [$data,$slots,$v]=$this->validateInputs($request);
         $position=$v['position']??'append';
         $game=$manager->create($data,$slots,$position,!empty($v['anchor_id'])?(int)$v['anchor_id']:null);
@@ -590,6 +606,7 @@ class GameController extends Controller
                 ->with('status','賽事 '.$game->display_code.' 已插入，已定位至班表。');
         }
         return redirect()->route('ppb.games.show',$game)->with('status','賽事 '.$game->display_code.' 已建立。');
+        });
     }
     public function update(Request $request,PpbGame $game,ScheduleManager $manager): RedirectResponse {
         $version=$request->validate(['revision_token'=>['required','regex:/^[a-f0-9]{64}$/D']])['revision_token'];
@@ -612,8 +629,11 @@ class GameController extends Controller
                 'long' => (int) ($fields['long_id'] ?? 0)];
             $manager->update($game, $this->playFields($fields) + array_intersect_key($fields, ['lottery_no' => true]), $slots, $version, wpMetadataOnly: true);
         } else {
-            [$data,$slots]=$this->validateInputs($request,$game);
-            $manager->update($game,$data,$slots,$version);
+            DB::transaction(function()use($request,$game,$manager,$version){
+                $this->lockChosenFixture($request);
+                [$data,$slots]=$this->validateInputs($request,$game);
+                $manager->update($game,$data,$slots,$version);
+            });
         }
         $game->refresh();
         if ($oldLotteryNumber === null && $game->lotteryNumber() !== null) {
