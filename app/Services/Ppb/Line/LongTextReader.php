@@ -18,6 +18,7 @@ class LongTextReader
     public function text(string $text): string
     {
         if (!mb_check_encoding($text, 'UTF-8') || preg_match('/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/', $text)) $this->reject();
+        if(mb_strlen($text)>self::MAX_CHARS)$this->reject();
         $text = LongTextFormatter::normalize($text);
         if (trim($text) === '' || !mb_check_encoding($text, 'UTF-8') || str_contains($text, "\0") || mb_strlen($text) > self::MAX_CHARS) $this->reject();
         return $text;
@@ -53,7 +54,7 @@ class LongTextReader
                 if (!$process->isSuccessful()) $this->reject();
             } catch (\Throwable $e) { $this->reject(); }
             finally { if ($process->isRunning()) $process->stop(0); }
-            return $this->text($out);
+            return $this->text($this->joinPdfWraps($out));
         }
         if (!class_exists(\ZipArchive::class) || !in_array($mime, ['application/zip', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.oasis.opendocument.text'], true)) $this->reject();
         $zip = new \ZipArchive;
@@ -80,9 +81,44 @@ class LongTextReader
                 $namespace = $extension === 'docx' ? 'http://schemas.openxmlformats.org/wordprocessingml/2006/main' : 'urn:oasis:names:tc:opendocument:xmlns:text:1.0';
                 $xpath->registerNamespace('t', $namespace);
                 $parts = [];
-                foreach ($xpath->query('//t:p | //t:h') as $node) $parts[] = $node->textContent;
+                foreach ($xpath->query('//t:p | //t:h') as $node) $parts[] = $this->runs($node,$namespace);
                 return $this->text(implode("\n", $parts));
             } finally { libxml_clear_errors(); libxml_use_internal_errors($previous); }
         } finally { $zip->close(); }
     }
+
+private function runs(\DOMNode $n, string $ns): string {
+    $o = '';
+    foreach ($n->childNodes as $c) {
+        if ($c instanceof \DOMText) { $o .= $c->data; continue; }
+        if (!$c instanceof \DOMElement) continue;
+        switch ($c->localName) {
+            case 'br': if ($c->getAttributeNS($ns, 'type') !== 'page') $o .= "\n"; break;   // docx soft break
+            case 'line-break': $o .= "\n"; break;                                           // odt
+            case 'tab': $o .= ' '; break;
+            case 's': $count=max(1,(int)$c->getAttributeNS($ns,'c')); if($count>self::MAX_CHARS)$this->reject();$o.=str_repeat(' ',$count);break;
+            case 'noBreakHyphen': $o .= '-'; break;
+            case 'instrText': case 'delText': case 'rPr': case 'pPr': break;               // field codes / deleted text / properties
+            default: $o .= $this->runs($c, $ns);
+        }
+    }
+    if(mb_strlen($o)>self::MAX_CHARS)$this->reject();
+    return $o;
+}
+
+private function joinPdfWraps(string $text): string {
+    $lines = explode("\n", $text); $out = []; $physLen = 0;
+    $max = max(array_map(fn($l) => mb_strlen(trim($l)), $lines)); // visual width ≈ longest line
+    foreach ($lines as $l) {
+        $prev = $out ? end($out) : null; $t = trim($l);
+        $wrap = $prev !== null && trim($prev) !== '' && $t !== ''
+            && $physLen >= 0.85 * $max                              // previous line filled the visual width
+            && !preg_match('/[。！？!?：:」』）)】\]；;]$/u', trim($prev))     // and is not a finished sentence
+            && !preg_match('/^(?:▍|本場推薦|運彩編號|賽事時間|文[\/／]|[#＃]|[—－─━\-]{3,})/u', $t);
+        if ($wrap) $out[count($out) - 1] = rtrim($prev).$t; else $out[] = $l;
+        $physLen = mb_strlen($t);
+    }
+    return implode("\n", $out);
+}
+
 }

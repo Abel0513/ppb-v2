@@ -37,7 +37,7 @@ class LineWebhookController
             try{
                 if(!DB::table('ppb_line_webhook_receipts')->insertOrIgnore(['realm_hash'=>$realm,'event_hash'=>$eventHash,'status'=>'processing','created_at'=>now(),'updated_at'=>now()]))continue;
                 $code='FAILED';
-                try{$code=$webhook->event($user,$event,$eventHash);}catch(\Throwable $e){$code='REJECTED';}
+                try{$code=$webhook->event($user,$event,$eventHash);}catch(\Throwable $e){if($e instanceof \Symfony\Component\HttpKernel\Exception\HttpException && $e->getStatusCode()===503){DB::table('ppb_line_webhook_receipts')->where('realm_hash',$realm)->where('event_hash',$eventHash)->delete();throw $e;}$code='REJECTED';}
                 DB::table('ppb_line_webhook_receipts')->where('realm_hash',$realm)->where('event_hash',$eventHash)
                     ->update(['status'=>'done','result_code'=>$code,'updated_at'=>now()]);
             }finally{$lock->release();}

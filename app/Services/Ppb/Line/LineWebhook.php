@@ -49,11 +49,11 @@ class LineWebhook
             $this->reply($token,mb_substr($this->scheduleText((int)$analyst->id),0,4900));return 'SCHEDULE';
         }
         if($event['type']==='postback')return $this->select($user,(int)$analyst->id,(string)($event['postback']['data']??''),$token,$eventHash);
-        $message=$event['message']??[];$kind='short';$recommend='';$analysis='';
+        $message=$event['message']??[];$kind='short';$recommend='';$analysis='';$rawFile=null;
         if(($message['type']??null)==='file'){
             if(!is_string($message['fileName']??null)||!is_string($message['id']??null)||!is_numeric($message['fileSize']??null)||$message['fileSize']<0||$message['fileSize']>LongTextReader::MAX_BYTES){$this->reply($token,'檔案格式或大小不符。');return 'FILE_REJECTED';}
-            try{$analysis=$this->reader->text($this->messaging->file($message['id'],$message['fileName']));}catch(\Throwable $e){$this->reply($token,'檔案無法安全解析，請重新提供支援格式。');return 'FILE_REJECTED';}
-            $kind='long';$original=$analysis;
+            try{$download=$this->messaging->fileWithSource($message['id'],$message['fileName']);$analysis=$this->reader->text($download['text']);$rawFile=$download['source'];}catch(\Throwable $e){if($e instanceof \Symfony\Component\HttpKernel\Exception\HttpException && $e->getStatusCode()===503)throw $e;$this->reply($token,'檔案無法安全解析，請重新提供支援格式。');return 'FILE_REJECTED';}
+            $kind='long';$original=$download['raw_text'];
         }elseif(is_string($text)){
             $length=mb_strlen($text,'UTF-8');
             try{$this->reader->text($text);}catch(\Throwable $e){$this->reply($token,'文字格式或長度不符。');return 'TEXT_REJECTED';}
@@ -67,7 +67,7 @@ class LineWebhook
         }else return 'IGNORED';
         $choices=$this->portal->messagePicks((int)$analyst->id,$kind);
         foreach($choices as &$choice)$choice['token']=Str::random(32);unset($choice);
-        $state=['menu'=>Str::random(32),'analyst'=>(int)$analyst->id,'kind'=>$kind,'original'=>$original,'text'=>$analysis,'recommend'=>$recommend,'choices'=>$choices,'expires'=>now()->timestamp+600];
+        $state=['menu'=>Str::random(32),'analyst'=>(int)$analyst->id,'kind'=>$kind,'original'=>$original,'raw_file'=>$rawFile,'text'=>$analysis,'recommend'=>$recommend,'choices'=>$choices,'expires'=>now()->timestamp+600];
         $this->save($user,$state);$this->menu($token,$state,0);return 'MENU_READY';
     }
     private function dateType($time, bool $bonus, bool $long): string
@@ -150,8 +150,9 @@ class LineWebhook
         if($state['kind']==='long' && !Cache::add($longCool,true,120)){$this->reply($reply,'⏳ 分析文上傳中，請稍候...');return 'LONG_COOLDOWN';}
         if($state['kind']==='long')$this->reply($reply,'⏳ 分析文上傳中，請稍候...');
         try{
-            $this->portal->submit($id,$choice['id'],$state['kind'],$state['text'],$state['recommend'],$choice['revision'],$this->requestId($eventHash),true);
+            $this->portal->submit($id,$choice['id'],$state['kind'],$state['text'],$state['recommend'],$choice['revision'],$this->requestId($eventHash),true,$state['original'],$state['raw_file']??null);
         }catch(\Throwable $e){
+            if($e instanceof \Symfony\Component\HttpKernel\Exception\HttpException && $e->getStatusCode()===503){Cache::forget($cool);if($state['kind']==='long')Cache::forget($longCool);throw $e;}
             if($state['kind']==='long')Cache::forget($longCool);
             $error = $e instanceof \Illuminate\Validation\ValidationException && isset($e->errors()['kickoff'])
                 ? \App\Services\Ppb\GameStartTime::CLOSED_MESSAGE : '場次或權限已變更，請重新傳送稿件選擇場次。';

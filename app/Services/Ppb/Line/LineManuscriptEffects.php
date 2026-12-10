@@ -20,6 +20,7 @@ class LineManuscriptEffects
         if ($submittedKind !== null && ($submittedKind === 'long' ? $submission->kind !== 'long' : !in_array($submission->kind, ['pick', 'bonus'], true))) return null;
         if ($a->kind !== 'long') {
             if (config('ppb_line.gpt_scoring_enabled', false)) $this->score($a);
+            app(ExpertPublisher::class)->publish($a);
             return null;
         }
         if (!config('ppb_line.wp_publish_enabled', false)) return null;
@@ -94,6 +95,10 @@ class LineManuscriptEffects
         try {
             $job['render_text']=app(LineRenderSnapshot::class)->prepare($job,fn()=>$this->renderInput($job['s']->analysis_text));
             $payload = $this->payload($job);
+            $archive=app(ManuscriptArchive::class);$version=$archive->latest('assignment',$job['a']->id);
+            if(!$version)$archive->unavailable();
+            if($job['render_text']!==$job['s']->analysis_text)$archive->attachAdjusted($version->id,$job['render_text']);
+            $archive->attachRender($version->id,$payload['replacements']['{{content}}']);
             $res = Http::withBasicAuth($user, $password)->withoutRedirecting()->timeout(30)
                 ->post($site.'/wp-json/yl/v1/clone-from-template', $payload);
             $postId = $res->json('post_id');
@@ -107,7 +112,7 @@ class LineManuscriptEffects
                 LineAudit::event($job['game']->id,'line.publish_content_mismatch',['assignment_id'=>$job['a']->id,'request_id'=>$job['request']]);
                 throw new \RuntimeException('LINE_WP_CONTENT_MISMATCH');
             }
-            $published=DB::transaction(function () use ($job, $site, $postId) {
+            $published=DB::transaction(function () use ($job, $site, $postId, $verify, $version) {
                 $scope = $job['game'];
                 DB::table('ppb_schedule_scopes')->insertOrIgnore(['month_key' => $scope->month_key, 'game_type' => $scope->game_type]);
                 DB::table('ppb_schedule_scopes')->where('month_key', $scope->month_key)->where('game_type', $scope->game_type)->lockForUpdate()->first();
@@ -118,7 +123,8 @@ class LineManuscriptEffects
                     LineAudit::event($scope->id, 'line.publish_late_result', ['assignment_id' => $job['a']->id]);
                     return false;
                 }
-                app(VerifiedWpRecorder::class)->recordVerifiedPublication($job['game'], $site, (string) $postId);
+                app(ManuscriptArchive::class)->attachPublished($version->id,(string)($verify->json('content.raw')?:($verify->json('content.rendered')??'')),new WpId('post',$postId));
+                app(VerifiedWpRecorder::class)->recordVerifiedPublication($job['game'], $site, new WpId('post', $postId));
                 DB::table('ppb_line_manuscript_states')->where('assignment_id', $job['a']->id)->where('wp_request_id', $job['request'])
                     ->update(['wp_status' => 'published', 'wp_post_id' => $postId, 'updated_at' => now()]);
                 DB::table('ppb_publications')->where('wp_site', $site)->where('wp_post_id', 'line-'.$job['request'])
@@ -189,7 +195,7 @@ class LineManuscriptEffects
         $formatter = app(LongTextFormatter::class);
         $original = $job['s']->analysis_text;
         $formatted = $formatter->format($job['render_text'] ?? $original, $name,
-            '運彩編號'.($game->lotteryNumber() ?? '8888').'｜'.$matchup,
+            '運彩編號'.($game->lotteryNumber() ?? '8888').'｜ '.$matchup,
             $start->tz('Asia/Taipei')->format('n月j日 H:i'));
         $payload = ['template_id' => 20855, 'post_type' => 'post', 'post_status' => 'publish',
             'post_author' => (int) $job['analyst']->author_id, 'categories' => [117], 'tags' => [145, 151, 119],

@@ -30,7 +30,7 @@ class PpbGame extends Model
     }
     /** Upload outcome unresolved: hold all renumber/cancel operations until reconciled. */
     public function hasUnresolvedWp(): bool {
-        return $this->publications()->where('status','!=','failed')
+        return (\Illuminate\Support\Facades\Schema::hasTable('ppb_expert_publications') && \Illuminate\Support\Facades\DB::table('ppb_expert_publications as ep')->join('ppb_assignments as a','a.id','=','ep.assignment_id')->where('a.game_id',$this->id)->whereIn('ep.status',['processing','uncertain'])->exists()) || $this->publications()->where('status','!=','failed')
             ->where(function ($q) {
                 $q->where('status','!=','published')->orWhereNull('verified_at');
             })->exists();

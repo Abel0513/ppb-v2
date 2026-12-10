@@ -2,6 +2,7 @@
 namespace App\Services\Ppb;
 
 use App\Models\PpbGame;
+use App\Services\Ppb\Line\WpId;
 use App\Models\PpbPublication;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -21,7 +22,9 @@ class VerifiedWpRecorder
             throw ValidationException::withMessages(['wp'=>'分析師（短文五位互不重複、BONUS、必要長文）及核稿人員尚未補齊。']);
         }
     }
-    public function recordVerifiedPublication(PpbGame $game,string $wpSite,string $wpPostId): void {
+    public function recordVerifiedPublication(PpbGame $game,string $wpSite,WpId $wp): void {
+        if ($wp->kind !== 'post') throw new \InvalidArgumentException('POST_ID_REQUIRED');
+        $wpPostId=(string)$wp->id;
         if (trim($wpSite)==='' || trim($wpPostId)==='' || strlen($wpSite)>120 || strlen($wpPostId)>60) {
             throw ValidationException::withMessages(['wp'=>'WP 已發布文章的來源或 ID 無效。']);
         }

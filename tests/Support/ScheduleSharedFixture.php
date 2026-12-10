@@ -26,6 +26,7 @@ final class ScheduleSharedFixture
             if(str_contains($sql,'CREATE TABLE ppb_publications '))$sql=str_replace('status VARCHAR(24),','wp_site VARCHAR(120),wp_post_id VARCHAR(60),status VARCHAR(24),created_at DATETIME NULL,updated_at DATETIME NULL,',$sql);
             $pdo->exec($sql);
         }
+        foreach(ManuscriptSchema::sql()as$sql)$pdo->exec('CREATE TABLE '.$sql.' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci');
         $pdo->exec('ALTER TABLE ppb_publications ADD UNIQUE(wp_site,wp_post_id), ADD INDEX(game_id,status,verified_at)');
         // Mirror relevant deployed FK/unique contracts (all inside disposable RAM).
         foreach([
@@ -41,7 +42,7 @@ final class ScheduleSharedFixture
     public static function reset(\PDO $pdo):void
     {
         $pdo->exec('SET FOREIGN_KEY_CHECKS=0');
-        foreach(['ppb_auth_audits','ppb_schedule_events','ppb_publications','ppb_substitutions','ppb_submissions','ppb_assignments','ppb_games','ppb_analysts','ppb_accounts','ppb_schedule_scopes'] as $table)$pdo->exec('TRUNCATE '.$table);
+        foreach(['ppb_manuscript_versions','ppb_manuscript_drafts','ppb_standalone_posts','ppb_expert_publications','ppb_auth_audits','ppb_schedule_events','ppb_publications','ppb_substitutions','ppb_submissions','ppb_assignments','ppb_games','ppb_analysts','ppb_accounts','ppb_schedule_scopes'] as $table)$pdo->exec('TRUNCATE '.$table);
         $pdo->exec('SET FOREIGN_KEY_CHECKS=1');
         $pdo->exec("INSERT INTO ppb_accounts VALUES(41,'Fixture A','fixture-a',1),(42,'Fixture B','fixture-b',1)");
         foreach([9,10,11,12] as $id)$pdo->exec("INSERT INTO ppb_analysts (id,name,display_name,status,user_type) VALUES($id,'Fixture','Fixture','active',1)");

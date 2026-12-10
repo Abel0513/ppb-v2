@@ -69,7 +69,7 @@ try{
             $manager->update($game,['month_key'=>$game->month_key,'game_type'=>$game->game_type,'notes'=>$spec['notes']??'Fixture update'],$slots,$version);break;
         case 'append':$manager->create(['month_key'=>$game->month_key,'game_type'=>$game->game_type,'matchup_text'=>'Appended fixture'],['short'=>[]]);break;
         case 'insert_before':$manager->create(['month_key'=>$game->month_key,'game_type'=>$game->game_type,'matchup_text'=>'Inserted fixture'],['short'=>[]],'before',$gid);break;
-        case 'wp_verified_fixture':(new App\Services\Ppb\VerifiedWpRecorder)->recordVerifiedPublication($game,'fixture.invalid','fixture-post');break;
+        case 'wp_verified_fixture':(new App\Services\Ppb\VerifiedWpRecorder)->recordVerifiedPublication($game,'fixture.invalid',new App\Services\Ppb\Line\WpId('post',999999));break;
         case 'wp_pending_fixture':
             $db->transaction(function()use($db,$game){
                 $db->table('ppb_schedule_scopes')->where('month_key',$game->month_key)->where('game_type',$game->game_type)->lockForUpdate()->first();

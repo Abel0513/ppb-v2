@@ -142,7 +142,7 @@ class LineWebhookTest extends TestCase
     public function test_txt_file_is_long_even_when_short_and_url_ids_are_rejected(): void
     {
         $this->setupWebhook();Http::swap((new Factory)->preventStrayRequests()->fake(['https://api-data.line.me/v2/bot/message/123/content'=>Http::response('短檔案')]));
-        $this->send([$this->event(['message'=>['type'=>'file','id'=>'123','fileName'=>'稿.txt','fileSize'=>9]])])->assertOk();self::assertSame('MENU_READY',$this->code());$this->click($this->option());self::assertSame('SAVED',$this->code());self::assertSame('短檔案',DB::table('ppb_submissions')->where('assignment_id',1)->value('analysis_text'));Http::assertSentCount(1);
+        $this->send([$this->event(['message'=>['type'=>'file','id'=>'123','fileName'=>'稿.txt','fileSize'=>9]])])->assertOk();self::assertSame('MENU_READY',$this->code());$this->click($this->option());self::assertSame('SAVED',$this->code());self::assertSame('短檔案',DB::table('ppb_submissions')->where('assignment_id',1)->value('analysis_text'));$v=app(\App\Services\Ppb\Line\ManuscriptArchive::class)->latest('assignment',1);self::assertSame('line_dm',$v->source);self::assertSame('txt',$v->raw_file_ext);self::assertSame('短檔案',\Illuminate\Support\Facades\Storage::disk('local')->get($v->raw_file_path));Http::assertSentCount(1);
         $this->send([$this->event(['message'=>['type'=>'file','id'=>'https://internal/private','fileName'=>'稿.txt','fileSize'=>9]])])->assertOk();self::assertSame('FILE_REJECTED',$this->code());Http::assertSentCount(1);
     }
     public static function deniedIdentities(): array {return [['missing'],['inactive'],['allowlist'],['dangling'],['ambiguous']];}
@@ -253,4 +253,15 @@ class LineWebhookTest extends TestCase
             $this->send([$this->event([],'d')])->assertOk();self::assertSame('Recovered LINE name',\Illuminate\Support\Facades\Crypt::decryptString(DB::table('ppb_line_pending_contacts')->value('line_display_name_encrypted')));self::assertSame(1,DB::table('ppb_line_pending_contacts')->count());
         }
     }
+    public function test_archive_failure_is_retryable_without_consuming_menu_or_webhook_receipt(): void
+    {
+        $this->setupWebhook();$this->send([$this->event(['message'=>['text'=>str_repeat('文',220)]])])->assertOk();
+        $event=$this->event(['type'=>'postback','postback'=>['data'=>$this->option()]]);$before=$this->businessSnapshot();
+        $archive=\Mockery::mock(\App\Services\Ppb\Line\ManuscriptArchive::class)->makePartial();
+        $archive->shouldReceive('record')->once()->ordered()->andThrow(new \Symfony\Component\HttpKernel\Exception\HttpException(503,'LINE_ARCHIVE_UNAVAILABLE'));
+        $archive->shouldReceive('record')->once()->ordered()->passthru();$this->app->instance(\App\Services\Ppb\Line\ManuscriptArchive::class,$archive);
+        $this->send([$event])->assertStatus(503)->assertJsonPath('message','LINE_ARCHIVE_UNAVAILABLE');self::assertSame($before,$this->businessSnapshot());self::assertSame(0,DB::table('ppb_manuscript_versions')->count());
+        $this->send([$event])->assertOk();self::assertSame('SAVED',$this->code());self::assertSame(1,DB::table('ppb_manuscript_versions')->count());Http::assertNothingSent();
+    }
+
 }

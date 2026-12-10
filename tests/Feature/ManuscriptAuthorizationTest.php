@@ -76,6 +76,7 @@ class ManuscriptAuthorizationTest extends TestCase
             DB::statement('CREATE TEMPORARY TABLE ppb_schedule_events (id BIGINT AUTO_INCREMENT PRIMARY KEY,game_id BIGINT,actor_id BIGINT,event VARCHAR(40),detail_json TEXT,created_at DATETIME) ENGINE=InnoDB');
             DB::statement('CREATE TEMPORARY TABLE ppb_substitutions (id BIGINT AUTO_INCREMENT PRIMARY KEY,assignment_id BIGINT,from_analyst_id BIGINT,to_analyst_id BIGINT,performed_by_account_id BIGINT,reason VARCHAR(255),changed_at DATETIME) ENGINE=InnoDB');
             DB::statement('CREATE TEMPORARY TABLE ppb_auth_audits (id BIGINT AUTO_INCREMENT PRIMARY KEY,account_id BIGINT,event VARCHAR(120),ip VARCHAR(45),user_agent VARCHAR(255),created_at DATETIME) ENGINE=InnoDB');
+            \Tests\Support\ManuscriptSchema::temporary();
             DB::table('ppb_analysts')->insert([['id'=>9,'account_id'=>70,'name'=>'Analyst fixture','display_name'=>'<script>fixture</script>','status'=>'active','user_type'=>1],['id'=>10,'account_id'=>72,'name'=>'Substitute fixture','display_name'=>'Substitute','status'=>'active','user_type'=>0]]);
             foreach([1,2] as $id)DB::table('ppb_games')->insert(['id'=>$id,'status'=>'scheduled','reviewer_analyst_id'=>9,'matchup_text'=>'Fixture match','home_team'=>'Home','away_team'=>'Away','recommended_at'=>'2026-11-15 04:00:00']);
             DB::table('ppb_assignments')->insert(['id'=>1,'game_id'=>1,'original_analyst_id'=>9,'current_analyst_id'=>9,'kind'=>'pick','slot_no'=>1,'status'=>'active']);

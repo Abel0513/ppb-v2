@@ -158,7 +158,7 @@ class ManuscriptController extends Controller
                 throw ValidationException::withMessages(['analysis_text' => '正式送稿須填寫分析內容；短文與 BONUS 另須填寫推薦選擇。']);
             }
         }
-        DB::transaction(function () use ($assignment, $accountId, $data, $kind, $recommend, $analysis) {
+        try { DB::transaction(function () use ($assignment, $accountId, $data, $kind, $recommend, $analysis) {
             $game = PpbGame::whereKey($assignment->game_id)->lockForUpdate()->firstOrFail();
             $current = PpbAssignment::whereKey($assignment->id)->lockForUpdate()->firstOrFail();
             if ($current->status !== 'active' || $current->game_id !== $game->id || $current->kind !== $kind ||
@@ -207,11 +207,12 @@ class ManuscriptController extends Controller
                     'created_at' => now(),
                 ]));
             }
+            app(\App\Services\Ppb\Line\ManuscriptArchive::class)->record('assignment',$current->id,(int)$current->current_analyst_id,$kind,'admin',(string)($data['analysis_text']??''));
             $this->event($game->id, $accountId,
                 $status === 'submitted' ? 'manuscript.submitted' : 'manuscript.draft_saved',
                 ['submission_id' => $id, 'assignment_id' => $current->id, 'kind' => $kind]
             );
-        }, 3);
+        }, 3); } catch (\Illuminate\Database\QueryException $e) { app(\App\Services\Ppb\Line\ManuscriptArchive::class)->unavailable(); }
         return redirect()->route('ppb.manuscripts.game', $assignment->game_id)
             ->with('status', $data['mode'] === 'submit' ? '稿件已正式送審。' : '草稿已儲存。');
     }

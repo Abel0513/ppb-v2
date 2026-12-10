@@ -89,7 +89,7 @@ class PpbBatchVerify extends Command {
                 $this->pass($g1->game_number===1 && $g2->game_number===2 && $g3->game_number===3,'APPEND_G1_G2_G3');
                 $insert=$manager->create($base,$empty,'before',$g2->id);
                 $this->pass($insert->game_number===2 && $g2->fresh()->game_number===3 && $g3->fresh()->game_number===4,'INSERT_SHIFT_SAFE');
-                $recorder->recordVerifiedPublication($g2,'verify.invalid','batch-verified-only');
+                $recorder->recordVerifiedPublication($g2,'verify.invalid',new \App\Services\Ppb\Line\WpId('post',999999));
                 $this->pass($g2->fresh()->hasVerifiedWp() && $g2->fresh()->wp_locked_at!==null,'ANY_PUBLISHED_LOCK');
                 PpbPublication::where('game_id',$g2->id)->update(['status'=>'removed']);
                 $this->pass($g2->fresh()->hasVerifiedWp(),'HISTORICAL_WP_LOCK_IRREVERSIBLE');

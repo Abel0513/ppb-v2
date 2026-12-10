@@ -34,14 +34,17 @@ class LineOperations
     /** Called after committing the game and pending states. Never retries uncertain work. */
     public function republishAfterNumberChange(PpbGame $game): void
     {
-        if (!config('ppb_line.enabled') || config('ppb_line.mode') !== 'production'
-            || !config('ppb_line.wp_publish_enabled') || !app(LinePolicy::class)->ready()) return;
+        if (!Schema::hasTable('ppb_line_manuscript_states')) return;
         foreach ($game->assignments()->where('kind', 'long')->where('status', 'active')->get() as $assignment) {
             $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $assignment->id)->where('wp_status', 'pending')
                 ->where('wp_site', 'https://csdatw.com')->whereNotNull('wp_post_id')->first();
             if ($state && DB::table('ppb_publications')->where('game_id', $game->id)->where('wp_site', $state->wp_site)
                 ->where('wp_post_id', (string) $state->wp_post_id)->where('status', 'published')->whereNotNull('verified_at')->exists()) {
-                try { app(LineManuscriptEffects::class)->run($assignment->id, 'long'); }
+                try {
+                    app(ManuscriptArchive::class)->republish($assignment->id);
+                    // Archive the correction even with effects disabled; run() enforces all external gates.
+                    app(LineManuscriptEffects::class)->run($assignment->id, 'long');
+                }
                 catch (\Throwable $e) { LineAudit::event($game->id, 'line.number_republish_failed', ['assignment_id' => $assignment->id]); }
             }
         }
@@ -134,7 +137,7 @@ class LineOperations
             $a = PpbAssignment::whereKey($hint->id)->lockForUpdate()->firstOrFail();
             $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->lockForUpdate()->first();
             ScheduleVersion::assert($version, $this->version($a));
-            if ($post) app(VerifiedWpRecorder::class)->recordVerifiedPublication($game, 'https://csdatw.com', (string) $post['id']);
+            if ($post) app(VerifiedWpRecorder::class)->recordVerifiedPublication($game, 'https://csdatw.com', new WpId('post', $post['id']));
             if ($state->wp_request_id) DB::table('ppb_publications')->where('game_id', $game->id)->where('wp_site', 'https://csdatw.com')
                 ->where('wp_post_id', 'line-'.$state->wp_request_id)->update(['status' => 'failed', 'updated_at' => now()]);
             DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->update(['wp_status' => $post ? 'published' : 'pending',
