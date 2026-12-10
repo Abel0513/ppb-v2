@@ -103,7 +103,7 @@ class LineManuscriptEffects
                 ->get($site.'/wp-json/wp/v2/posts/'.$postId, ['context' => 'edit']);
             if (!$verify->successful() || $verify->json('id') !== $postId || $verify->json('status') !== 'publish'
                 || $verify->json('author') !== (int) $job['analyst']->author_id) throw new \RuntimeException('LINE_WP_UNVERIFIED');
-            if(!app(LongTextFormatter::class)->validPublishedContent($verify->json('content.raw'))){
+            if(!app(LongTextFormatter::class)->validPublishedContent($verify->json('content.raw'), $verify->json('content.rendered'))){
                 LineAudit::event($job['game']->id,'line.publish_content_mismatch',['assignment_id'=>$job['a']->id,'request_id'=>$job['request']]);
                 throw new \RuntimeException('LINE_WP_CONTENT_MISMATCH');
             }

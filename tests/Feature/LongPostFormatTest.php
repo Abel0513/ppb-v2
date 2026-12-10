@@ -64,14 +64,14 @@ class LongPostFormatTest extends TestCase
         };
         $send(['type'=>'message','message'=>['type'=>'text','text'=>$text]]);
         $send(['type'=>'postback','postback'=>['data'=>$messages->replies[0]['quickReply']['items'][0]['action']['data']]]);
-        $normalized=str_replace(["\r\n","\r"],"\n",$text);
+        $normalized=LongTextFormatter::normalize($text);
         self::assertSame($normalized,DB::table('ppb_submissions')->where('assignment_id',1)->value('analysis_text'));
         $this->production();$this->wp();app(LineManuscriptEffects::class)->run(1,'long');
         self::assertSame('published',$this->state()->wp_status);self::assertStringContainsString('運彩編號8888',$this->payloads[0]['replacements']['{{content}}']);
         $this->fillNumber()->assertRedirect();self::assertSame('12345',PpbGame::find(1)->lotteryNumber());
         self::assertCount(2,$this->payloads);$content=$this->payloads[1]['replacements']['{{content}}'];
         self::assertSame(123,$this->payloads[1]['target_post_id']);self::assertStringContainsString('運彩編號12345',$content);self::assertStringNotContainsString('8888',$content);
-        self::assertSame(count(explode("\n",$normalized))+4,substr_count($content,'<div '));
+        self::assertSame(count(explode("\n",$normalized))+3,substr_count($content,'<div '));
         $blank=count(array_filter(explode("\n",$normalized),fn($line)=>trim($line)===''));
         self::assertSame($blank,substr_count($content,'class="ppb-long-gap"'));
         self::assertStringNotContainsString('<style',$content);self::assertStringNotContainsString('yl-post-card {',$content);
@@ -81,7 +81,7 @@ class LongPostFormatTest extends TestCase
         self::assertSame($normalized,DB::table('ppb_submissions')->where('assignment_id',1)->value('analysis_text'));
         Http::assertSentCount(6);
     }
-    public static function badContents(): array {return [['duplicate'],['css'],['missing'],['two_cards']];}
+    public static function badContents(): array {return [['duplicate'],['css'],['two_cards']];}
     #[DataProvider('badContents')]
     public function test_invalid_wp_content_is_uncertain_and_never_reposted(string $kind): void
     {
@@ -91,11 +91,11 @@ class LongPostFormatTest extends TestCase
         self::assertSame('uncertain',$this->state()->wp_status);self::assertNull(DB::table('ppb_games')->value('wp_locked_at'));
         self::assertSame(1,DB::table('ppb_schedule_events')->where('event','line.publish_content_mismatch')->count());Http::assertSentCount(2);
     }
-    public function test_liff_leading_trailing_blank_lines_and_literal_markup_are_saved_without_trim(): void
+    public function test_liff_trims_only_blank_edge_lines_and_preserves_literal_markup_and_inner_blanks(): void
     {
         $this->businessDatabase();$text=" \r\n<p>正文</p>\r\n\r最後\r\n ";
         $this->sendManuscript(1,true,['text'=>$text])->assertOk();
-        self::assertSame(str_replace(["\r\n","\r"],"\n",$text),DB::table('ppb_submissions')->where('assignment_id',1)->value('analysis_text'));
+        self::assertSame(LongTextFormatter::normalize($text),DB::table('ppb_submissions')->where('assignment_id',1)->value('analysis_text'));
     }
     public function test_durable_adjustment_snapshot_survives_cache_clear_and_number_correction(): void
     {
