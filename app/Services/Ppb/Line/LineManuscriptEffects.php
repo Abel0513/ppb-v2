@@ -132,6 +132,9 @@ class LineManuscriptEffects
                 LineAudit::event($scope->id, 'line.publish_verified', ['assignment_id' => $job['a']->id, 'post_id' => $postId, 'placeholder_number'=>$job['game']->lotteryNumber()===null]);
                 return true;
             });
+            if ($published && config('ppb_line.long_number_swap_enabled')) {
+                app(LongNumberSwap::class)->remember($job['game'], $job['a']->id, $verify->json(), $payload['replacements']['{{content}}'], $payload['post_title']);
+            }
             if($published)foreach([$verify->json('link'),$res->json('view'),$res->json('link')] as $url){
                 if(!is_string($url)||strlen($url)>2048||preg_match('/[\x00-\x20\x7f]/',$url)||!filter_var($url,FILTER_VALIDATE_URL))continue;
                 $parts=parse_url($url);

@@ -381,8 +381,7 @@ class GameController extends Controller
         $date = CarbonImmutable::createFromFormat('!Y-m-d', $input['date'], 'Asia/Taipei');
         $fixtures = $this->fixturesForDate($date, (int) ($input['fixture_id'] ?? 0))->map(fn ($fixture) => [
             'id' => $fixture->id, 'sport' => $fixture->sport, 'stamp'=>\App\Services\Ppb\Schedule\FixtureIdentity::stamp($fixture),
-            'label' => ($fixture->starts_at ? CarbonImmutable::parse($fixture->starts_at, 'UTC')->tz('Asia/Taipei')->format('m/d').'｜' : '')
-                .$fixture->league.' '.$fixture->away_team.'@'.$fixture->home_team,
+            'label' => \App\Services\Ppb\Schedule\FixtureLabel::format($fixture),
         ]);
         return response()->json(['fixtures' => $fixtures, 'absences' => (object) $this->absenceCounts()],
             200, ['Cache-Control' => 'private, no-store']);
@@ -627,6 +626,10 @@ class GameController extends Controller
             ]);
             $slots = ['short' => array_map('intval', $fields['short'] ?? []), 'bonus' => (int) ($fields['bonus_id'] ?? 0),
                 'long' => (int) ($fields['long_id'] ?? 0)];
+            if (config('ppb_line.long_number_swap_enabled') && array_key_exists('lottery_no', $fields) && $fields['lottery_no'] !== $oldLotteryNumber) {
+                app(\App\Services\Ppb\Line\LongNumberSwap::class)->change($game, $fields['lottery_no'], $this->playFields($fields), $slots, $version);
+                return redirect()->route('ppb.games.show', $game)->with('status', '賽事編號已更新並核對，原文章與發布日期保留。');
+            }
             $manager->update($game, $this->playFields($fields) + array_intersect_key($fields, ['lottery_no' => true]), $slots, $version, wpMetadataOnly: true);
         } else {
             DB::transaction(function()use($request,$game,$manager,$version){

@@ -18,3 +18,11 @@
 沒有換fixture、手動模式及新增流程均保留原處理，不依這次修正重設既存覆寫值。時間驗證、去重、PR163發布／標題、migration及migrate=false均不改；沒有正式資料回填。
 
 新增回歸：test_edit_changed_fixture_uses_new_kickoff_when_old_time_is_form_prefill，從真實編輯HTML讀出舊預填值再切換fixture，包含儲存秒數與表單分鐘精度差異；另有test_edit_fixture_change_preserves_only_this_requests_explicit_kickoff的4個案例覆蓋明確覆寫、空白及不換fixture。
+
+## 下拉開賽時間（HTML 與日期切換 JSON）
+
+`FixtureLabel::format()` 為兩條路徑的共同來源：將 `starts_at` 的 UTC 值轉為
+Asia/Taipei，顯示 `m/d HH:mm｜聯賽 客隊@主隊`；空值顯示
+`時間未定｜聯賽 客隊@主隊`。同日同隊、不同時間的比賽仍為不同選項。
+沒有改動五欄去重、fixture_id、data-stamp、日期切換 JS 或 VerifiedFixtureFilter。
+目前綁定的過期／未驗證場次仍保留顯示；新增選取仍須驗證與正確 stamp。

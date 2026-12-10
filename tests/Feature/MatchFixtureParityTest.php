@@ -124,7 +124,9 @@ class MatchFixtureParityTest extends TestCase
         $before=DB::table('ppb_sport_fixtures')->orderBy('id')->get()->toJson();
         $html=$this->get(self::HOST.'/admin/games/create?match_date=2026-12-10')->assertOk()->getContent();
         $dom=new \DOMDocument();@$dom->loadHTML($html);$xpath=new \DOMXPath($dom);self::assertSame(6,$xpath->query('//select[@id="fixtureSelect"]/option[@data-sport]')->length);
+        foreach([1=>'12/10 12:00｜League Away@Home',3=>'12/10 13:00｜League Away@Home'] as $id=>$label) self::assertSame($label,trim($xpath->query('//select[@id="fixtureSelect"]/option[@value="'.$id.'"]')->item(0)->textContent));
         $items=$this->getJson(self::HOST.'/admin/games/form-options?date=2026-12-10')->assertOk()->json('fixtures');self::assertCount(6,$items);self::assertContains(1,array_column($items,'id'));self::assertNotContains(2,array_column($items,'id'));
+        self::assertSame('12/10 12:00｜League Away@Home',array_column($items,'label','id')[1]);self::assertSame('12/10 13:00｜League Away@Home',array_column($items,'label','id')[3]);
         $this->postJson(self::HOST.'/admin/games',$this->payload(['fixture_id'=>2]))->assertRedirect();$game=PpbGame::firstOrFail();
         $html=$this->get(self::HOST.'/admin/games/'.$game->id.'/edit')->assertOk()->getContent();@$dom->loadHTML($html);$xpath=new \DOMXPath($dom);self::assertSame('2',$xpath->query('//select[@id="fixtureSelect"]/option[@selected]')->item(0)->getAttribute('value'));self::assertSame(6,$xpath->query('//select[@id="fixtureSelect"]/option[@data-sport]')->length);
         $items=$this->getJson(self::HOST.'/admin/games/form-options?date=2026-12-11&fixture_id=2')->assertOk()->json('fixtures');self::assertContains(2,array_column($items,'id'));self::assertNotContains(1,array_column($items,'id'));
@@ -136,4 +138,11 @@ class MatchFixtureParityTest extends TestCase
         $items=$this->getJson(self::HOST.'/admin/games/form-options?date=2026-12-10&fixture_id=303')->assertOk()->json('fixtures');self::assertSame([1,302,303],array_column($items,'id'));
         self::assertSame(303,DB::table('ppb_sport_fixtures')->count());
     }
+    public function test_shared_fixture_label_handles_unknown_time_and_taipei_midnight(): void
+    {
+        $label=\App\Services\Ppb\Schedule\FixtureLabel::class;
+        self::assertSame('時間未定｜League Away@Home',$label::format((object)['starts_at'=>null,'league'=>'League','away_team'=>'Away','home_team'=>'Home']));
+        self::assertSame('12/11 00:05｜League Away@Home',$label::format((object)['starts_at'=>'2026-12-10 16:05:00','league'=>'League','away_team'=>'Away','home_team'=>'Home']));
+    }
+
 }

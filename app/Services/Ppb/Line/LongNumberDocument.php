@@ -1,0 +1,218 @@
+<?php
+
+namespace App\Services\Ppb\Line;
+
+/** Byte-preserving operations on the single owner-confirmed Elementor editor. No rendering. */
+final class LongNumberDocument
+{
+    public function snapshot(array $p): array
+    {
+        foreach (['id', 'author', 'status', 'slug', 'link', 'date', 'date_gmt', 'title', 'content', 'meta'] as $k) {
+            if (! array_key_exists($k, $p)) {
+                throw new LongNumberException('SWAP_POST_SHAPE');
+            }
+        }
+        if (! is_int($p['id']) || ! is_int($p['author']) || $p['author'] <= 0 || $p['status'] !== 'publish') {
+            throw new LongNumberException('SWAP_POST_IDENTITY');
+        }
+        foreach (['slug', 'link', 'date', 'date_gmt'] as $k) {
+            if (! is_string($p[$k]) || $p[$k] === '') {
+                throw new LongNumberException('SWAP_POST_SHAPE');
+            }
+        }
+        if (! preg_match('~^https://csdatw\.com/[^\s]*$~D', $p['link'])) {
+            throw new LongNumberException('SWAP_POST_IDENTITY');
+        }
+        if (! is_string($p['title']['raw'] ?? null) || ! is_string($p['content']['raw'] ?? null) || ! is_string($p['content']['rendered'] ?? null)) {
+            throw new LongNumberException('SWAP_POST_SHAPE');
+        }
+        if ($p['content']['raw'] !== '') {
+            throw new LongNumberException('SWAP_RAW_CONTENT');
+        }
+        $meta = $p['meta']['_elementor_data'] ?? null;
+        if (! is_string($meta) || strlen($meta) > 8000000) {
+            throw new LongNumberException('SWAP_META_UNAVAILABLE');
+        }
+        $settings = $p['meta']['_elementor_page_settings'] ?? [];
+        if (is_string($settings) && $settings !== '') {
+            $decoded = json_decode($settings, true);
+            if (json_last_error() === JSON_ERROR_NONE) {
+                $settings = $decoded;
+            }
+        }
+        if (! in_array($settings, [null, '', []], true)) {
+            throw new LongNumberException('SWAP_PAGE_SETTINGS');
+        }
+        $this->tree($meta);
+
+        return ['id' => $p['id'], 'author' => $p['author'], 'status' => $p['status'], 'slug' => $p['slug'], 'link' => $p['link'],
+            'date' => $p['date'], 'date_gmt' => $p['date_gmt'], 'title' => $p['title']['raw'], 'raw' => '', 'rendered' => $p['content']['rendered'], 'elementor' => $meta, 'page_settings' => []];
+    }
+
+    public function tree(string $raw): array
+    {
+        try {
+            $tree = json_decode($raw, true, 128, JSON_THROW_ON_ERROR);
+        } catch (\Throwable $e) {
+            throw new LongNumberException('SWAP_META_INVALID');
+        }
+        $w = $tree[1]['elements'][1] ?? null;
+        if (! is_array($w) || ($w['id'] ?? null) !== '2fbce247' || ($w['elType'] ?? null) !== 'widget' || ($w['widgetType'] ?? null) !== 'text-editor' || ! is_string($w['settings']['editor'] ?? null)) {
+            throw new LongNumberException('SWAP_WIDGET_STRUCTURE');
+        }
+        $ids = 0;
+        array_walk_recursive($tree, function ($value, $key) use (&$ids) {
+            if ($key === 'id' && $value === '2fbce247') {
+                $ids++;
+            }
+        });
+        if ($ids !== 1) {
+            throw new LongNumberException('SWAP_WIDGET_STRUCTURE');
+        }
+
+        return $tree;
+    }
+
+    public function editor(array $post): string
+    {
+        return $this->tree($post['elementor'])[1]['elements'][1]['settings']['editor'];
+    }
+
+    public function clean(array $post): void
+    {
+        $editor = $this->editor($post);
+        if (! app(LongTextFormatter::class)->validPublishedContent('', $post['rendered']) || ! app(LongTextFormatter::class)->validPublishedContent('', $editor)) {
+            throw new LongNumberException('SWAP_CSS_POLLUTION');
+        }
+        $previous = libxml_use_internal_errors(true);
+        try {
+            $doc = new \DOMDocument;
+            $doc->loadHTML('<?xml encoding="UTF-8">'.$editor, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
+            $visible = [];
+            foreach ((new \DOMXPath($doc))->query('//text()') as $node) {
+                $visible[] = $node->nodeValue;
+            }
+            if ($doc->getElementsByTagName('style')->length || $doc->getElementsByTagName('script')->length || preg_match('/\bstyle\b|yl-post-card\s*\{/iu', implode("\n", $visible))) {
+                throw new LongNumberException('SWAP_CSS_POLLUTION');
+            }
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previous);
+        }
+        if ($editor === '' || substr_count($post['rendered'], $editor) !== 1) {
+            throw new LongNumberException('SWAP_RENDERED_MISMATCH');
+        }
+    }
+
+    public function template(array $template): array
+    {
+        if (($template['id'] ?? null) !== 20855) {
+            throw new LongNumberException('SWAP_TEMPLATE_ID');
+        }
+        $raw = $template['meta']['_elementor_data'] ?? null;
+        if (! is_string($raw)) {
+            throw new LongNumberException('SWAP_TEMPLATE_META');
+        }
+        $settings = $template['meta']['_elementor_page_settings'] ?? [];
+        if (is_string($settings) && $settings !== '') {
+            $settings = json_decode($settings, true);
+            if (json_last_error() !== JSON_ERROR_NONE) {
+                throw new LongNumberException('SWAP_PAGE_SETTINGS');
+            }
+        }
+        if (! in_array($settings, [null, '', []], true)) {
+            throw new LongNumberException('SWAP_PAGE_SETTINGS');
+        }
+        $tree = $this->tree($raw);
+        $editor = $tree[1]['elements'][1]['settings']['editor'];
+        if (substr_count($editor, '{{content}}') !== 1) {
+            throw new LongNumberException('SWAP_TEMPLATE_MARKER');
+        }
+
+        return $tree;
+    }
+
+    public function content(array $post, array $templateTree): string
+    {
+        $tree = $this->tree($post['elementor']);
+        $editor = $tree[1]['elements'][1]['settings']['editor'];
+        $pattern = $templateTree[1]['elements'][1]['settings']['editor'];
+        $tree[1]['elements'][1]['settings']['editor'] = '{{content}}';
+        $templateTree[1]['elements'][1]['settings']['editor'] = '{{content}}';
+        if ($tree !== $templateTree) {
+            throw new LongNumberException('SWAP_MANUAL_LAYOUT');
+        }
+        [$prefix,$suffix] = explode('{{content}}', $pattern, 2);
+        if (! str_starts_with($editor, $prefix) || ! str_ends_with($editor, $suffix) || strlen($editor) < strlen($prefix) + strlen($suffix)) {
+            throw new LongNumberException('SWAP_TEMPLATE_MARKER');
+        }
+
+        return substr($editor, strlen($prefix), strlen($editor) - strlen($prefix) - strlen($suffix));
+    }
+
+    public function fingerprint(array $post): string
+    {
+        $copy = $post;
+        unset($copy['date'],$copy['date_gmt']);
+
+        return hash('sha256', json_encode($copy, JSON_THROW_ON_ERROR));
+    }
+
+    public function number(?string $number): void
+    {
+        if ($number !== null && (! preg_match('/^[0-9]{1,255}$/D', $number) || str_contains($number, '8888'))) {
+            throw new LongNumberException('SWAP_NUMBER_INVALID');
+        }
+    }
+
+    public function replace(array $before, string $old, string $new): array
+    {
+        $editor = $this->editor($before);
+        $needle = '運彩編號'.$old.'｜';
+        if (substr_count($editor, $old) !== 1 || substr_count($editor, $needle) !== 1) {
+            throw new LongNumberException('SWAP_PLACEHOLDER_COUNT');
+        }
+        $nextEditor = str_replace($needle, '運彩編號'.$new.'｜', $editor);
+        $raw = $before['elementor'];
+        $matches = [];
+        // Locate JSON string tokens without reserializing any sibling bytes or escape styles.
+        for ($i = 0,$length = strlen($raw); $i < $length; $i++) {
+            if ($raw[$i] === '"') {
+                $start = $i;
+                for ($i++; $i < $length; $i++) {
+                    if ($raw[$i] === '\\') {
+                        $i++;
+
+                        continue;
+                    }if ($raw[$i] === '"') {
+                        break;
+                    }
+                }
+                $token = substr($raw, $start, $i - $start + 1);
+                if (json_decode($token, true) === $editor) {
+                    $matches[] = [$start, $token];
+                }
+            }
+        }
+        if (count($matches) !== 1 || substr_count($matches[0][1], $old) !== 1) {
+            throw new LongNumberException('SWAP_META_ENCODING');
+        }
+        [$start,$token] = $matches[0];
+        $next = $before;
+        $next['elementor'] = substr_replace($raw, str_replace($old, $new, $token), $start, strlen($token));
+        $next['rendered'] = str_replace($editor, $nextEditor, $before['rendered']);
+        if (str_contains($before['title'], '運彩編號')) {
+            if (! str_starts_with($before['title'], $needle) || substr_count($before['title'], $old) !== 1) {
+                throw new LongNumberException('SWAP_TITLE_MISMATCH');
+            }
+            $next['title'] = substr_replace($before['title'], $new, strlen('運彩編號'), strlen($old));
+        }
+
+        return $next;
+    }
+
+    public function matches(array $post, array $expected, bool $dates = true): bool
+    {
+        return hash_equals($this->fingerprint($expected),$this->fingerprint($post)) && (! $dates || [$post['date'], $post['date_gmt']] === [$expected['date'], $expected['date_gmt']]);
+    }
+}

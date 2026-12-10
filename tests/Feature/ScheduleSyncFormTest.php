@@ -22,7 +22,7 @@ class ScheduleSyncFormTest extends TestCase
     public function test_no_state_is_unfiltered_then_only_verified_are_listed_with_stamps():void
     {
         $this->setupForm();$this->fixture(2,['home_team'=>'Other']);$this->fixture(3);$url='https://v2.csdatw.xyz/admin/games/form-options?date=2026-12-10';$before=$this->snapshot();$r=$this->getJson($url)->assertOk();self::assertCount(2,$r->json('fixtures'));self::assertSame(FixtureIdentity::stamp(DB::table('ppb_sport_fixtures')->where('id',1)->first()),$r->json('fixtures.0.stamp'));
-        $this->approved();$r=$this->getJson($url)->assertOk();self::assertCount(1,$r->json('fixtures'));self::assertSame(1,$r->json('fixtures.0.id'));self::assertSame($before,$this->snapshot());$this->get('https://v2.csdatw.xyz/admin/games/create?match_date=2026-12-10')->assertOk()->assertSee('name="fixture_stamp"',false)->assertSee('data-stamp="',false);Http::assertNothingSent();
+        $this->approved();$r=$this->getJson($url)->assertOk();self::assertCount(1,$r->json('fixtures'));self::assertSame(1,$r->json('fixtures.0.id'));self::assertSame($before,$this->snapshot());$this->get('https://v2.csdatw.xyz/admin/games/create?match_date=2026-12-10')->assertOk()->assertSee('name="fixture_stamp"',false)->assertSee('data-stamp="',false)->assertDontSee('測試客@Other');Http::assertNothingSent();
     }
     public function test_corrupt_state_fails_closed_and_reports_only_sanitized_code_once():void
     {
@@ -30,7 +30,7 @@ class ScheduleSyncFormTest extends TestCase
     }
     public function test_new_selection_requires_current_stamp_even_without_accepted_state():void
     {
-        $this->setupForm();$payload=$this->payload();$this->postJson('https://v2.csdatw.xyz/admin/games',$payload+[])->assertRedirect();self::assertSame(1,DB::table('ppb_games')->count());$payload['fixture_stamp']=str_repeat('0',40);$this->postJson('https://v2.csdatw.xyz/admin/games',$payload)->assertUnprocessable()->assertJsonValidationErrors('fixture_id')->assertJsonPath('errors.fixture_id.0','賽程已更新，請重新整理後選擇');self::assertSame(1,DB::table('ppb_games')->count());
+        $this->setupForm();$payload=$this->payload();$this->postJson('https://v2.csdatw.xyz/admin/games',$payload+[])->assertRedirect();self::assertSame(1,DB::table('ppb_games')->count());self::assertSame(DB::table('ppb_sport_fixtures')->where('id',1)->value('starts_at'),DB::table('ppb_games')->value('starts_at'));$payload['fixture_stamp']=str_repeat('0',40);$this->postJson('https://v2.csdatw.xyz/admin/games',$payload)->assertUnprocessable()->assertJsonValidationErrors('fixture_id')->assertJsonPath('errors.fixture_id.0','賽程已更新，請重新整理後選擇');self::assertSame(1,DB::table('ppb_games')->count());
     }
     public function test_fixture_changed_after_form_load_or_removed_from_verified_cannot_be_submitted():void
     {
@@ -38,8 +38,12 @@ class ScheduleSyncFormTest extends TestCase
     }
     public function test_existing_binding_still_visible_and_editable_outside_verified():void
     {
-        $this->setupForm();$this->postJson('https://v2.csdatw.xyz/admin/games',$this->payload())->assertRedirect();$game=PpbGame::firstOrFail();$this->approved([]);$this->getJson('https://v2.csdatw.xyz/admin/games/form-options?date=2026-12-10&fixture_id=1')->assertOk()->assertJsonPath('fixtures.0.id',1);
-        $this->putJson('https://v2.csdatw.xyz/admin/games/'.$game->id,$this->payload(['revision_token'=>ScheduleVersion::game($game),'fixture_stamp'=>null,'notes'=>'原綁定沿用']))->assertRedirect();self::assertSame(1,(int)$game->fresh()->fixture_id);Http::assertNothingSent();
+        $this->setupForm();$this->postJson('https://v2.csdatw.xyz/admin/games',$this->payload())->assertRedirect();$game=PpbGame::firstOrFail();$this->approved([]);$this->getJson('https://v2.csdatw.xyz/admin/games/form-options?date=2026-12-20&fixture_id=1')->assertOk()->assertJsonPath('fixtures.0.id',1)->assertJsonPath('fixtures.0.label','12/10 12:00｜美國職籃 測試客@測試主');
+        $this->get('https://v2.csdatw.xyz/admin/games/'.$game->id.'/edit?match_date=2026-12-20')->assertOk()->assertSee('12/10 12:00｜美國職籃 測試客@測試主');
+        $this->putJson('https://v2.csdatw.xyz/admin/games/'.$game->id,$this->payload(['revision_token'=>ScheduleVersion::game($game),'fixture_stamp'=>null,'notes'=>'原綁定沿用']))->assertRedirect();self::assertSame(1,(int)$game->fresh()->fixture_id);
+        DB::table('ppb_sport_fixtures')->where('id',1)->update(['starts_at'=>null]);
+        $this->getJson('https://v2.csdatw.xyz/admin/games/form-options?date=2026-12-20&fixture_id=1')->assertOk()->assertJsonPath('fixtures.0.label','時間未定｜美國職籃 測試客@測試主');
+        $this->get('https://v2.csdatw.xyz/admin/games/'.$game->id.'/edit')->assertOk()->assertSee('時間未定｜美國職籃 測試客@測試主');Http::assertNothingSent();
     }
     public function test_status_page_and_jbot_form_never_expose_token_and_application_is_explicit():void
     {

@@ -34,6 +34,10 @@ class LineOperations
     /** Called after committing the game and pending states. Never retries uncertain work. */
     public function republishAfterNumberChange(PpbGame $game): void
     {
+        if (config('ppb_line.long_number_swap_enabled')) {
+            LineAudit::event($game->id, 'line.number_swap_blocked', ['code' => 'SWAP_GUARDED_ENTRY_REQUIRED']);
+            return; // Never fall back to a full render while number-only mode is enabled.
+        }
         if (!Schema::hasTable('ppb_line_manuscript_states')) return;
         foreach ($game->assignments()->where('kind', 'long')->where('status', 'active')->get() as $assignment) {
             $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $assignment->id)->where('wp_status', 'pending')
