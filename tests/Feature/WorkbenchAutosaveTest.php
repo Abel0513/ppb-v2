@@ -44,4 +44,20 @@ class WorkbenchAutosaveTest extends TestCase
         $this->save()->assertOk();self::assertSame(['type'=>'legacy','id'=>40],$before);self::assertSame($before,$subjects->forNative(7));
         self::assertSame($archive,DB::table('ppb_legacy_pick_contents')->get()->toJson());$state=DB::table('ppb_line_manuscript_states')->sole();self::assertNull($state->score_typos);self::assertNull($state->score_tone);Http::assertNothingSent();
     }
+    public function test_review_d18_long_assignment_is_never_an_autosave_target():void
+    {
+        $this->businessDatabase();$before=$this->businessSnapshot();
+        $this->save(['pick_id'=>1,'recommend_pick'=>'不得改長文','short_analysis'=>'不得覆寫'])->assertNotFound();
+        self::assertSame($before,$this->businessSnapshot());self::assertSame(0,DB::table('ppb_line_manuscript_states')->count());Http::assertNothingSent();
+    }
+    public function test_review_upload_page_uses_official_values_even_when_an_old_draft_exists():void
+    {
+        $this->businessDatabase();DB::table('ppb_submissions')->where('id',3)->update(['recommend_pick'=>'正式推薦','analysis_text'=>'正式短文']);
+        DB::table('ppb_manuscript_drafts')->insert(['assignment_id'=>3,'analyst_id'=>7,'draft_seq'=>1,'base_revision'=>$this->token(3),'recommend_pick'=>'舊草稿推薦','body'=>'舊草稿不得蓋回']);
+        $page=$this->get('https://v2.csdatw.xyz/liff/upload')->assertOk();
+        $page->assertSee("text.value=pick?.short_analysis??''",false)->assertSee("rec.value=pick?.recommend_pick??''",false)->assertDontSee('pick?.draft?.short_analysis',false)->assertDontSee('pick?.draft?.recommend_pick',false);
+        $this->save(['recommend_pick'=>'正式推薦','short_analysis'=>'正式短文!'])->assertOk();
+        self::assertSame('正式短文!',DB::table('ppb_submissions')->where('id',3)->value('analysis_text'));Http::assertNothingSent();
+    }
+
 }

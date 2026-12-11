@@ -151,6 +151,11 @@ class ScheduleManager
             $children=$locked->assignments()->orderBy('id')->lockForUpdate()->get();
             ScheduleVersion::assert($expectedVersion,ScheduleVersion::game($locked,$children));
             if ($locked->status==='cancelled') $this->reject('已取消的賽事只能查看歷史。');
+            if(!empty($slots['_content']))foreach($children->where('status','active')->whereIn('kind',['pick','bonus']) as $a){
+                $key=$a->kind==='bonus'?'b':(string)$a->slot_no;if(!isset($slots['_content'][$key]))continue;
+                $s=app(\App\Services\Ppb\Line\AssignmentManuscripts::class)->row($a,true);
+                if($s&&$s->assignment_id===null)DB::table('ppb_submissions')->where('id',$s->id)->whereNull('assignment_id')->update(['assignment_id'=>$a->id]);
+            }
             $verified = $this->verifiedWp($locked);
             if ($this->unresolvedWp($locked)) {
                 $this->reject('已有 WP 發布或待查紀錄，先確認 WP 狀態才可編輯。');
@@ -194,6 +199,7 @@ class ScheduleManager
                     }
                     $next=$child->kind==='pick'?($slots['short'][$child->slot_no]??null):($child->kind==='bonus'?($slots['bonus']??null):($child->kind==='long'?($slots['long']??null):null));
                     if($next && (int)$next!==(int)$child->current_analyst_id){
+                        $this->preserveImportedAuthor($child);
                         $identity=['current_analyst_id'=>(int)$next];
                         // ADM:1365-1426 changes an ordinary pick's analyst, not its substitution marker.
                         if((int)$child->original_analyst_id===(int)$child->current_analyst_id)$identity['original_analyst_id']=(int)$next;
@@ -204,6 +210,7 @@ class ScheduleManager
                 $missing=$slots;
                 foreach($children as $child){if($child->kind==='pick')unset($missing['short'][$child->slot_no]);elseif($child->kind==='bonus')$missing['bonus']=0;elseif($child->kind==='long')$missing['long']=0;}
                 $this->fillPublishedSlots($locked, $children, $missing);
+                app(FormManuscripts::class)->apply($locked,$slots['_content']??[]);
                 $this->event($locked->id, 'game.updated', ['number' => $locked->display_code, 'wp_metadata_only' => true]);
                 return $locked;
             }
@@ -216,6 +223,7 @@ class ScheduleManager
             unset($data['game_number'],$data['active_number'],$data['status']);
             $locked->update($data);
             $this->syncSlots($locked,$slots);
+            app(FormManuscripts::class)->apply($locked,$slots['_content']??[]);
             $this->event($locked->id,'game.updated',['number'=>$locked->display_code]);
             return $locked;
         },3);
@@ -275,6 +283,7 @@ class ScheduleManager
             // ADM:1365-1426: backend may reassign a normal/BONUS pick after publication.
             // D19 / ADM:1366-1469: keep the same manuscript on reassignment, with or without Expert.
             if($new && in_array($assignment->kind,['pick','bonus','long'],true)){
+                $this->preserveImportedAuthor($assignment);
                 $identity=['current_analyst_id'=>$new['analyst']];
                 if((int)$assignment->original_analyst_id===(int)$assignment->current_analyst_id)$identity['original_analyst_id']=$new['analyst'];
                 $assignment->update($identity);
@@ -335,10 +344,28 @@ class ScheduleManager
     private function removeAssignments(array $ids):void
     {
         $this->assertAssignmentsRemovable($ids);
+        // D19 / ADM:1391-1395,1422-1425: retain immutable V2 source copies, but mark deleted picks
+        // in the same transaction so read-time monthly reports cannot resurrect those copies.
+        $sources=DB::table('ppb_submissions')->whereIn('assignment_id',$ids)->whereNotNull('legacy_source_pick_id')->pluck('legacy_source_pick_id');
+        if(Schema::hasTable('ppb_line_manuscript_states'))$sources=$sources->concat(DB::table('ppb_line_manuscript_states')->whereIn('assignment_id',$ids)->whereNotNull('legacy_source_pick_id')->pluck('legacy_source_pick_id'));
+        if($sources->isNotEmpty()){
+            $game=DB::table('ppb_assignments')->whereIn('id',$ids)->value('game_id');
+            $this->event((int)$game,'manuscript.legacy_removed',['source_pick_ids'=>$sources->map(fn($id)=>(int)$id)->unique()->values()->all()]);
+        }
         foreach(['ppb_manuscript_drafts','ppb_line_manuscript_states','ppb_substitutions','ppb_expert_publications'] as $table)
             if(Schema::hasTable($table))DB::table($table)->whereIn('assignment_id',$ids)->delete();
         DB::table('ppb_submissions')->whereIn('assignment_id',$ids)->delete();
         DB::table('ppb_assignments')->whereIn('id',$ids)->delete();
+    }
+    private function preserveImportedAuthor(PpbAssignment $a):void
+    {
+        $s=DB::table('ppb_submissions')->where('assignment_id',$a->id)->where('status','legacy_imported')->whereNotNull('legacy_source_pick_id')->lockForUpdate()->first();
+        if(!$s||!Schema::hasTable('ppb_line_manuscript_states'))return;
+        $old=DB::table('ppb_line_manuscript_states')->where('assignment_id',$a->id)->lockForUpdate()->first();
+        if($old&&$old->legacy_source_pick_id)return;
+        $proof=['legacy_source_pick_id'=>$s->legacy_source_pick_id,'source_analyst_id'=>$s->submitted_analyst_id,'updated_at'=>now()];
+        if($old)DB::table('ppb_line_manuscript_states')->where('assignment_id',$a->id)->update($proof);
+        else DB::table('ppb_line_manuscript_states')->insert($proof+['assignment_id'=>$a->id,'created_at'=>now()]);
     }
     private function assertGameRemoval(PpbGame $game):void
     {

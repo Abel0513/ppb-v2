@@ -15,5 +15,12 @@ rec.listeners.input();await tick(400);select.value='4';rec.value='第二推';tex
 await tick(799);assert.equal(requests.length,0);await tick(800);assert.equal(requests.length,1);assert.equal(requests[0].pick_id,'3');assert.equal(requests[0].short_analysis,' 第一段\n\n第二段 ');
 await tick(1199);assert.equal(requests.length,1);await tick(1200);assert.equal(requests.length,2);assert.equal(requests[1].pick_id,'4');assert.equal(requests[1].recommend_pick,'第二推');assert.equal(status.textContent,'✓ 已儲存');
 fail=true;rec.value='';text.value='';text.listeners.input();await tick(2000);assert.equal(requests[2].recommend_pick,'');assert.equal(requests[2].short_analysis,'');assert.equal(status.textContent,'✗ 測試失敗');
+// Review: execute the actual selection handler with a stale draft present.
+context.count=()=>{};select.listeners={};select.addEventListener=(k,f)=>select.listeners[k]=f;
+context.picks[0]={pick_id:3,recommend_pick:'正式推薦',short_analysis:'正式稿\n\n第二段',revision_token:'official',draft:{recommend_pick:'錯誤舊草稿',short_analysis:'不得蓋回'}};
+const selectionLine=view.split('\n').find(line=>line.startsWith("select?.addEventListener('change'"));
+vm.runInNewContext(selectionLine,context);select.value='3';select.listeners.change();
+assert.equal(rec.value,'正式推薦');assert.equal(text.value,'正式稿\n\n第二段');fail=false;text.value+='!';text.listeners.input();await tick(2800);
+assert.equal(requests.at(-1).recommend_pick,'正式推薦');assert.equal(requests.at(-1).short_analysis,'正式稿\n\n第二段!');
 console.log('D18 autosave: 800ms boundary, independent assignment timers, both fields, blank save, success/error statuses PASS');
 })().catch(e=>{console.error(e);process.exitCode=1;});

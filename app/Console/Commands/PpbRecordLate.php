@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\DB;
 class PpbRecordLate extends Command
 {
     protected $signature='ppb:record-late';
-    protected $description='D22: record late attendance only at 11:15/16:15 Taipei; no schedule or messages';
+    protected $description='D22: record late attendance only at 11:15/16:15 Taipei; no LINE messages';
     public function handle():int
     {
         // TSK:117-133: only these two invocations record attendance, not the six reminder runs.

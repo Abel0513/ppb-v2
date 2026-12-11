@@ -122,4 +122,15 @@ class OwnerScheduleRemovalTest extends TestCase
         Http::assertSent(fn($r)=>str_ends_with($r->url(),'/acf/v3/expert/321'));Http::assertSentCount(2);
         self::assertSame(0,DB::table('ppb_evaluation_attendance')->count());
     }
+    public function test_verified_d19_full_form_preserves_raw_text_substitute_marker_and_scores_on_reassignment():void
+    {
+        $this->prepare();$this->published();$this->staff();DB::statement('ALTER TABLE ppb_analysts ADD COLUMN user_type INTEGER DEFAULT 0');
+        DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>3,'open_substitute'=>true,'score_typos'=>17,'score_tone'=>6,'content_sha256'=>str_repeat('a',64)]);
+        $state=DB::table('ppb_line_manuscript_states')->where('assignment_id',3)->sole();
+        $rec=' 推薦 <&> ';$body=" \r\n第一段\n\n第二段 ";DB::table('ppb_submissions')->where('id',3)->update(['recommend_pick'=>$rec,'analysis_text'=>$body]);
+        $this->putJson('https://v2.csdatw.xyz/admin/games/1',['revision_token'=>ScheduleVersion::game(PpbGame::find(1)),'play_type'=>1,'play_value'=>'2.5','market_type'=>1,'short'=>[3=>8],'recommend_pick3'=>$rec,'short_analysis3'=>$body])->assertRedirect();
+        $after=DB::table('ppb_submissions')->where('id',3)->sole();self::assertSame(8,$after->submitted_analyst_id);self::assertSame($rec,$after->recommend_pick);self::assertSame($body,$after->analysis_text);
+        self::assertSame((array)$state,(array)DB::table('ppb_line_manuscript_states')->where('assignment_id',3)->sole());Http::assertNothingSent();
+    }
+
 }

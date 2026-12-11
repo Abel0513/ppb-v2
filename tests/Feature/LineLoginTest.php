@@ -20,6 +20,9 @@ class LineLoginTest extends TestCase
             'ppb_line'=>['enabled'=>true,'mode'=>'test','provider_id'=>'100','channel_id'=>'101','channel_secret'=>'synthetic-secret',
                 'liff_id'=>'101-fixture','production_provider_id'=>'200','production_channel_id'=>'201','test_analyst_ids'=>[7]]]);
         Http::swap((new Factory)->preventStrayRequests());
+        // These are authentication-only fixtures; real workbench queries have separate feature tests.
+        $this->mock(\App\Services\Ppb\Line\AnalystWorkbench::class)->shouldReceive('page')->andReturnUsing(fn($id,$page)=>[
+            'cards'=>collect(),'page'=>$page,'pages'=>1,'analyst'=>$id]);
     }
     private function analyst(): PpbAnalyst
     {

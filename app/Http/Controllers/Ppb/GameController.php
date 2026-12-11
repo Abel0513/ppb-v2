@@ -269,7 +269,9 @@ class GameController extends Controller
         $anchors=PpbGame::query()->whereNotNull('active_number')->where('status','!=','cancelled')
             ->where('month_key','>=',now('Asia/Taipei')->subMonths(2)->format('Y-m'))
             ->orderBy('game_type')->orderBy('game_number')->limit(1000)->get(['id','game_type','game_number','matchup_text','month_key']);
-        return compact('analysts','reviewers','fixtures','selected','anchors','absences');
+        // ADM:1521-1546: edit modal prefills the exact current manuscript values.
+        $slotContent=$game?app(\App\Services\Ppb\Line\AssignmentManuscripts::class)->forGame($game->id):[];
+        return compact('analysts','reviewers','fixtures','selected','anchors','absences','slotContent');
     }
     private function fixturesForDate(CarbonImmutable $date, int $selectedId)
     {
@@ -632,6 +634,13 @@ class GameController extends Controller
     public function update(Request $request,PpbGame $game,ScheduleManager $manager): RedirectResponse {
         $version=$request->validate(['revision_token'=>['required','regex:/^[a-f0-9]{64}$/D']])['revision_token'];
         if($game->status==='cancelled')throw ValidationException::withMessages(['schedule'=>'已取消的賽事只能查看歷史。']);
+        // D19 / shift_edit_modal.tpl:8,539; ADM:1377-1378: full form carries raw text back.
+        $textRules=[];foreach(['1','2','3','4','5','b'] as $slot){$textRules['recommend_pick'.$slot]=['sometimes','nullable','string','max:3000'];$textRules['short_analysis'.$slot]=['sometimes','nullable','string','max:60000'];}
+        $textFields=$request->validate($textRules);$content=[];
+        foreach(['1','2','3','4','5','b'] as $slot){
+            if(array_key_exists('recommend_pick'.$slot,$textFields))$content[$slot]['recommend']=(string)$textFields['recommend_pick'.$slot];
+            if(array_key_exists('short_analysis'.$slot,$textFields))$content[$slot]['analysis']=(string)$textFields['short_analysis'.$slot];
+        }
         $oldLotteryNumber = $game->lotteryNumber();
         if ($game->hasVerifiedWp() || $game->hasUnresolvedWp()) {
             $publishedLong=Schema::hasTable('ppb_line_manuscript_states') ? DB::table('ppb_assignments as a')
@@ -661,6 +670,7 @@ class GameController extends Controller
             ]);
             $slots = ['short' => array_map('intval', $fields['short'] ?? []), 'bonus' => (int) ($fields['bonus_id'] ?? 0),
                 'long' => (int) ($fields['long_id'] ?? 0)];
+            $slots['_content']=$content;
             // D19 / ADM:1391-1395,1422-1425,1462-1468: only explicit empty fields clear slots.
             $slots['_clear']=[];
             foreach($fields['short']??[] as $slot=>$id)if(!$id)$slots['_clear'][]='pick:'.$slot;
@@ -670,7 +680,7 @@ class GameController extends Controller
             if($syncingNumber&&$slots['long']===(int)$publishedLong->current_analyst_id)$slots['long']=0;
             if ($publishedLong && config('ppb_line.long_number_swap_enabled') && array_key_exists('lottery_no',$fields) && $fields['lottery_no']===$oldLotteryNumber) {
                 $samePlay=true;foreach($this->playFields($fields)as$key=>$value)if($game->getAttribute($key)!==$value)$samePlay=false;
-                if($samePlay&&empty($slots['_clear'])&&!array_filter([...$slots['short'],$slots['bonus'],$slots['long']])){
+                if($samePlay&&empty($content)&&empty($slots['_clear'])&&!array_filter([...$slots['short'],$slots['bonus'],$slots['long']])){
                     ScheduleVersion::assert($version,ScheduleVersion::game($game));
                     return redirect()->route('ppb.games.show',$game)->with('status','編號與賽事資料未變更，未重新發布。');
                 }
@@ -693,6 +703,7 @@ class GameController extends Controller
                 DB::transaction(function()use($request,$game,$manager,$version,$slots){
                     $this->lockChosenFixture($request);[$data,$normalSlots]=$this->validateInputs($request,$game);
                     $normalSlots['_clear']=$slots['_clear'];
+                    $normalSlots['_content']=$slots['_content'];
                     $manager->update($game,$data,$normalSlots,$version,wpMetadataOnly:true);
                 });
             }else $manager->update($game, $this->playFields($fields) + array_intersect_key($fields, ['lottery_no' => true]), $slots, $version, wpMetadataOnly: true);
@@ -706,9 +717,10 @@ class GameController extends Controller
                 $manager->assertAssignmentsRemovable($removing->pluck('id')->all());
                 if($removing->contains('kind','long'))app(\App\Services\Ppb\Line\LongPostDeletion::class)->attempt($game,$version);
             }
-            DB::transaction(function()use($request,$game,$manager,$version){
+            DB::transaction(function()use($request,$game,$manager,$version,$content){
                 $this->lockChosenFixture($request);
                 [$data,$slots]=$this->validateInputs($request,$game);
+                $slots['_content']=$content;
                 $manager->update($game,$data,$slots,$version);
             });
         }

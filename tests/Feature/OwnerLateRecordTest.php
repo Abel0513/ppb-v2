@@ -75,4 +75,12 @@ class OwnerLateRecordTest extends TestCase
         $this->artisan('ppb:record-late')->assertSuccessful();self::assertSame(1,DB::table('ppb_schedule_events')->where('event','late.recorded')->count());
         self::assertSame(1,json_decode(DB::table('ppb_schedule_events')->where('event','late.recorded')->value('detail_json'),true)['assignment_id']);Http::assertNothingSent();
     }
+    public function test_verified_d22_scheduler_is_due_only_at_1115_and_1615_taipei():void
+    {
+        $this->prepare();$events=collect(app(\Illuminate\Console\Scheduling\Schedule::class)->events())->filter(fn($e)=>str_contains((string)$e->command,'ppb:record-late'));
+        foreach(['11:00:00'=>0,'11:14:00'=>0,'11:15:00'=>1,'11:16:00'=>0,'16:00:00'=>0,'16:15:00'=>1,'16:16:00'=>0] as $time=>$count){
+            $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-11 '.$time,'Asia/Taipei'));
+            self::assertCount($count,$events->filter(fn($e)=>$e->isDue(app())));
+        }
+    }
 }

@@ -62,7 +62,9 @@ class LocalEvaluationData
             ->orderBy('p.id')->get(['p.id', 'p.game_id', 'p.kind', 'p.assignment_id', 'p.submitted_analyst_id',
                 'p.status', 'p.submitted_at', ...($attendanceOnly ? [] : ['p.recommend_pick', 'p.analysis_text', 'p.content_body']),
                 'a.original_analyst_id', 'g.recommended_at', 'g.game_type', 'g.game_number', 'g.market_type']);
+        $removed=$attendanceOnly?[]:RemovedManuscripts::legacyIds();
         $legacy = $attendanceOnly ? collect() : $range(DB::table('ppb_legacy_pick_contents as p')
+            ->when($removed,fn($q)=>$q->whereIntegerNotInRaw('p.source_pick_id',$removed))
             ->join('ppb_games as g', 'g.id', '=', 'p.game_id')
             ->when($lineMetadata, fn ($q) => $q->whereNotExists(fn ($q) => $q->selectRaw('1')->from('ppb_line_manuscript_states as lm')
                 ->whereColumn('lm.legacy_source_pick_id', 'p.source_pick_id')->whereNotNull('lm.content_sha256')))

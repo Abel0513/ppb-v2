@@ -109,7 +109,8 @@ class LineLoginController extends Controller
         } catch (\Throwable $e) {
             return $this->denied('LINE_AUTH_UNAVAILABLE');
         }
-        return response()->view('ppb.line.home', ['label' => $analyst->display_name ?: $analyst->name]);
+        // ULF:198-423: both the login landing URL and LIFF analyst URL show the same workbench.
+        return app(LinePortalController::class)->page($request,$analyst,'analyst');
     }
 
     public function logout(Request $request)

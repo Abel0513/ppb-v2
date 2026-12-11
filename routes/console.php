@@ -19,4 +19,8 @@ foreach (['11:00','16:00'] as $time) {
     \Illuminate\Support\Facades\Schedule::command('ppb:expert-window-publish')->dailyAt($time)
         ->timezone('Asia/Taipei')->withoutOverlapping();
 }
-// D22: ppb:record-late is deliberately NOT scheduled pending owner timezone verification.
+// D22 verified BT cron id=7/id=11; TSK:117-133. Same opt-in gate as line-expire-processing.
+foreach (['11:15','16:15'] as $time) {
+    \Illuminate\Support\Facades\Schedule::command('ppb:record-late')->dailyAt($time)
+        ->timezone('Asia/Taipei')->withoutOverlapping()->when(fn () => (bool) config('ppb_line.enabled'));
+}

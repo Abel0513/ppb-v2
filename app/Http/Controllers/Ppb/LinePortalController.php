@@ -19,8 +19,13 @@ class LinePortalController extends Controller
 
     public function page(Request $request, PpbAnalyst $analyst, string $page)
     {
-        if ($page === 'analyst') return response()->view('ppb.line.home', ['label' => $analyst->display_name ?: $analyst->name]);
+        if ($page === 'analyst') {
+            $v=$request->validate(['page'=>['nullable','integer','min:1']]);
+            return response()->view('ppb.line.home',app(\App\Services\Ppb\Line\AnalystWorkbench::class)->page($analyst->id,(int)($v['page']??1))
+                +['label'=>$analyst->display_name?:$analyst->name]);
+        }
         $month = $this->month($request);
+        if($page==='longtext')$request->validate(['pick_id'=>['nullable','integer','min:1']]);
         $label = $analyst->display_name ?: $analyst->name;
         $standalone=$page==='longtext' && $request->query('mode')==='standalone';
         $canChooseAuthor=$standalone && app(\App\Services\Ppb\Line\StandalonePosts::class)->mayChooseAuthor($analyst->id);

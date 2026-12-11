@@ -35,7 +35,7 @@
 <div class="card"><label class="field-label" for="game-select">選擇場次</label><select id="game-select" name="pick_id" required><option value="">— {{ count($picks)?'請選擇場次':($page==='longtext'?'目前沒有長文場次':'目前沒有可上傳場次') }} —</option>
 @php $counts=[];$indices=[];foreach($picks as $p)if(!$p['is_bonus'])$counts[$p['gid']]=($counts[$p['gid']]??0)+1; @endphp
 @foreach($picks as $pick)@php $suffix='';if(!$pick['is_bonus']&&($counts[$pick['gid']]??0)>1){$indices[$pick['gid']]=($indices[$pick['gid']]??0)+1;$suffix=['','(一)','(二)','(三)'][$indices[$pick['gid']]]??'('.$indices[$pick['gid']].')';} @endphp
-<option value="{{ $pick['pick_id'] }}">{{ $pick['date_label'].' '.$pick['matchup'].($pick['is_bonus']?'【BONUS】':'').($pick['is_substitute']?'【代班】':'').$suffix.'【'.($pick['publication_status']==='published'?'已發布':($pick['publication_status']==='uncertain'?'發布待核對':'待發布')).'】' }}</option>@endforeach</select>
+<option value="{{ $pick['pick_id'] }}" @selected($page==='longtext'&&(string)request()->query('pick_id')===(string)$pick['pick_id'])>{{ $pick['date_label'].' '.$pick['matchup'].($pick['is_bonus']?'【BONUS】':'').($pick['is_substitute']?'【代班】':'').$suffix.'【'.($pick['publication_status']==='published'?'已發布':($pick['publication_status']==='uncertain'?'發布待核對':'待發布')).'】' }}</option>@endforeach</select>
 <p id="play-type-text"></p><div class="divider"></div>
 @endif
 @if($page==='upload')<label class="field-label" for="recommend-pick">推薦投注</label><input type="text" name="recommend_pick" id="recommend-pick" required maxlength="3000" placeholder="例如：推 大分 52.5"><div class="divider"></div>
@@ -56,8 +56,7 @@ const picks={{ Illuminate\Support\Js::from($picks) }};
 const form=document.getElementById('submission-form'), select=document.getElementById('game-select'), text=document.getElementById('analysis-text'), rec=document.getElementById('recommend-pick');
 const count=()=>document.getElementById('char-num').textContent=Array.from(text.value).length;
 text.addEventListener('input',count);
-let seq=0, draftTimer=null, draftEpoch=0;
-select?.addEventListener('change',()=>{clearTimeout(draftTimer);draftEpoch++;const pick=picks.find(p=>String(p.pick_id)===select.value);text.value=pick?.draft?.short_analysis??pick?.short_analysis??'';if(rec)rec.value=pick?.draft?.recommend_pick??pick?.recommend_pick??'';seq=Math.max(seq,pick?.draft?.seq??0);document.getElementById('revision-token').value=pick?.revision_token||'';document.getElementById('play-type-text').textContent=pick?.play_type?'推薦玩法：'+pick.play_type+' '+(pick.play_value||''):'';const status=document.getElementById('draft-status');if(status)status.textContent=pick?.draft?.stale?'草稿來自舊版本':'';count();});
+select?.addEventListener('change',()=>{const pick=picks.find(p=>String(p.pick_id)===select.value);text.value=pick?.short_analysis??'';if(rec)rec.value=pick?.recommend_pick??'';document.getElementById('revision-token').value=pick?.revision_token||'';document.getElementById('play-type-text').textContent=pick?.play_type?'推薦玩法：'+pick.play_type+' '+(pick.play_value||''):'';const status=document.getElementById('draft-status');if(status)status.textContent='';count();});
 @if($page==='upload')
 // D18 / DSH:1265-1303: each assignment has its own 800ms timer; both fields are official saves.
 const AUTOSAVE_DEBOUNCE_MS=800, autosaveTimers=new Map(), autosaveQueues=new Map();
@@ -74,8 +73,9 @@ text.addEventListener('input',saveDraft);rec.addEventListener('input',saveDraft)
 @endif
 const mode=()=>{const fileMode=form.querySelector('input[name="mode"]:checked')?.value==='file';if(!document.getElementById('panel-file'))return;document.getElementById('panel-file').hidden=!fileMode;document.getElementById('panel-text').hidden=fileMode;text.disabled=fileMode;text.required=!fileMode;const input=document.getElementById('file-input');input.disabled=!fileMode;input.required=fileMode;};
 form.querySelectorAll('input[name="mode"]').forEach(e=>e.addEventListener('change',mode));
-form.addEventListener('reset',()=>{clearTimeout(draftTimer);@if($page==='upload') clearTimeout(autosaveTimers.get(select.value)); @endif draftEpoch++;setTimeout(()=>{mode();count();document.getElementById('revision-token').value='';const play=document.getElementById('play-type-text');if(play)play.textContent='';},0);});
-form.addEventListener('submit',()=>{clearTimeout(draftTimer);@if($page==='upload') clearTimeout(autosaveTimers.get(select.value)); @endif draftEpoch++;const button=document.getElementById('submit-button');button.disabled=true;button.textContent='上傳中...';});
+if(select?.value)select.dispatchEvent(new Event('change'));
+form.addEventListener('reset',()=>{@if($page==='upload') clearTimeout(autosaveTimers.get(select.value)); @endif setTimeout(()=>{mode();count();document.getElementById('revision-token').value='';const play=document.getElementById('play-type-text');if(play)play.textContent='';},0);});
+form.addEventListener('submit',()=>{@if($page==='upload') clearTimeout(autosaveTimers.get(select.value)); @endif const button=document.getElementById('submit-button');button.disabled=true;button.textContent='上傳中...';});
 })();
 </script>
 @endif

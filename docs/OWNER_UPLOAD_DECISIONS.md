@@ -1,28 +1,39 @@
-# D18–D22 與 P9：業主確認的上傳／排班語意
+# D18–D22、P9：業主確認的上傳／排班語意
 
-本批從 main `d73ecee`（已含 #179）開新分支。只採業主本輪列出的舊碼行號；不額外探測舊站。不部署、不操作正式 WP／LINE／資料庫／主機 Cron，不改 .env。`release.json` 保持原檔、migrate=false，既有外部旗標預設維持 false。
+本批從 main `d73ecee`（已含 #179）開新分支，持續於 **PR #180**。依本輪補充的唯讀舊碼證據取代先前未驗證項目。不操作舊站／正式 WP／LINE／資料庫／主機 Cron，不改 .env；release.json 原檔不變、migrate=false，所有既有外部旗標預設維持 false。
 
-| 決定 | 舊碼依據 | V2 實作 | 測試 |
+縮寫：TSK=`Application/Line/Controller/TaskController.class.php`；ULF=`Application/User/Controller/LiffController.class.php`；DSH=`Application/User/View/Liff/dashboard.tpl`；ADM=`Application/Admin/Controller/AdminScheduleController.class.php`。
+
+| 決定 | 舊碼證據 | V2 實作 | 回歸測試 |
 |---|---|---|---|
-| D18 正式稿自動存檔 | `Application/User/View/Liff/dashboard.tpl:1265-1303`；`Application/User/Controller/LiffController.class.php:716-753` | 既有 LIFF 上傳頁的每指派 800ms 計時；新 `/liff/upload/autosave` 與 `WorkbenchAutosave`，只用伺服器目前分析師身分，兩欄 PHP trim 後直接覆寫正式 submission，空白也寫；不經開賽／窗口／GPT／評分／缺勤／Expert 流程 | `WorkbenchAutosaveTest`；可重跑 `node tests/Support/workbench-autosave-test.cjs`，直接執行 Blade 中的實際 JS，以假時鐘測 799/800ms、換指派互不取消、兩欄一起送、空字串與成功／錯誤狀態 |
-| D19 換人保留稿、清空刪稿 | `Application/Admin/Controller/AdminScheduleController.class.php:1366-1469`，特別 :1391-1395、:1422-1425、:1462-1468；Expert :1482-1485 | `ScheduleManager` 保留指派／稿件 id 及文字，只換分析師；清空時刪其稿與指派；`GameController` 先驗證後在交易外 best-effort 刪 WP 長文。原有 Expert 重發入口保留；不改出勤 | `OwnerScheduleRemovalTest`、`LongPostDeletionTest`、既有 `ExpertPublishTest` |
-| D20 刪賽事與補位 | ADM:1722-1792，WP :1754-1757；舊補位 :1771-1776 | `GameController::destroy` 先檢查未決 FK，best-effort 刪長文（不刪 Expert），再 `ScheduleManager::delete` 清理稿／指派／本地依賴、寫 game.deleted，沿用 scope 鎖／版本檢查／同月同類型 compactAfter | `OwnerScheduleRemovalTest`：ok=false、HTTP 500、連線例外、旗標關閉；Expert／出勤／稿件 FK／已取消拒絕；同月同類型補位 |
-| D21 Expert 發布時刻 | `Application/Line/Controller/TaskController.class.php:44-65,319-339`；業主核對 BT cron 11:00、16:00 | `routes/console.php` 各註冊一次 ppb:expert-window-publish，Asia/Taipei、withoutOverlapping；指令本身與 enabled() 不變 | `ExpertWindowPublishTest::test_d21_expert_schedule_has_exact_two_taipei_times_with_overlap_lock_and_late_is_unscheduled` |
-| D22 遲到指令，不註冊排程 | TSK:117-133、:67-115、:104-107、:319-339 | `ppb:record-late` 只在台北 11:15／16:15 分鐘內寫入；推薦時間 ±5400 秒含邊界；所有 active 種類，推薦及內容均 trim 空白且 is_substitute=0；現有出勤覆寫為 1，含 2→1。使用 V2 現有 EvaluationSubjects 對應目前分析師 | `OwnerLateRecordTest`：時刻、邊界、null／空白／0／非空欄位、BONUS／長文、代班排除、2→1、取消／豁免略過及 audit |
-| P9 作者身分連結 | ULF:219；業主已唯讀確認 3/5/35 同名唯一對應 | `2026_12_13_000025_link_standalone_author_picker_analysts.php` 只 insert 3→3、5→5、35→35，source=exact_name_20261211，既有連結不覆寫；不改分析師、舊資料或正式 LINE 綁定 | `AuthorPickerLinksMigrationTest`：兩次 up、既有異向連結保留、無分析師資料變更、down 只刪本 source 的三個確切配對 |
+| D18 工作台列表 | ULF:198-423、204、209-211、257-264、291-311；DSH:807-890 | `/analyst` 與 `/liff/analyst` 共用 `AnalystWorkbench`／`line/home.blade.php`；所有目前分析師被指派的賽事，不看有無稿。首頁推薦時間 ≥ 台北今天 00:00，依時間、類型、舊 game_id（V2 game_number）升冪取 10；其餘頁從剩下的班降冪分頁，再各頁依時間升冪顯示。每張卡列一般 1–5、BONUS、長文與其他保留長文槽 | `AnalystWorkbenchTest`：今天邊界／排序／10 筆／第 2、3 頁／無稿／其他人槽／舊班 |
+| D18 編輯與自動存 | DSH:807-875、1265-1303；ULF:716-753、739-741；長文 DSH:879-890、1189、1252 | 只有第 1 頁本人的一般／BONUS 為輸入框，每指派獨立 800ms。長文無自動存輸入框，開既有長文上傳視窗；其上傳規則不變。後端以 session 分析師 id 重驗本人及 V2 active 指派，只收 pick／bonus；不看頁數／開賽／發布／代班，不評分、不記缺勤、不發 Expert／GPT。兩欄 PHP trim 後直接覆寫正式稿，空字串也寫 | `WorkbenchAutosaveTest`；`AnalystWorkbenchTest`；兩支 Node 假時鐘腳本執行實際前端程式 |
+| D18 顯示與舊草稿 | ULF:363-367；DSH:1265-1303 | 代班後綴 `( 代某某 )` 只顯示，不附加進 input 值；工作台與上傳頁用正式稿，不用舊 draft 預填。舊 draft API 保留；正式存檔刪本人的舊草稿，並回傳 revision；匯入稿保留來源身分證據，讓新正式稿進即時報表，archive 不改 | 原文預填／舊草稿不得蓋回／長文 POST 拒絕且零寫入／代班字尾不寫回／匯入身分與分數不變 |
+| D19 後台整份表單 | `shift_edit_modal.tpl:8,539`；ADM:1521-1546、1366-1469、1373-1380、1377-1378、1391-1395、1422-1425、1462-1468、1482-1485 | `games-form` 帶回 `recommend_pick1..5/b`、`short_analysis1..5/b`，原文預填、HTML 轉義、後端保留原空白／換行，不 trim。換人保留稿與指派 id，寫回表單兩欄；不動代班標記／評分／出勤。一般／BONUS 清空刪稿與槽；長文清空先 best-effort 刪 WP，再刪本地，不受 WP 結果阻擋。既有 Expert 仍 PUT 同一 id＋ACF | `LegacyAdminUiTest` 原文預填；`OwnerScheduleRemovalTest` 換人／清空／raw text／marker／score／WP 失敗／FK 拒絕／同編號明確清空不可誤判無變更 |
+| D20 刪賽事 | ADM:1722-1792、1754-1757；補位 :1771-1776 | 先核對未決 FK，交易外 best-effort 刪長文（不刪 Expert），再由 ScheduleManager 在 scope／版本鎖內刪稿、指派、本地依賴與賽事，寫 game.deleted，沿用同月同類型 compactAfter | `OwnerScheduleRemovalTest`：成功／ok=false／HTTP 500／連線例外／旗標關；Expert／出勤／稿件 FK／取消守門；同月同類型補位 |
+| D21 Expert 時刻 | TSK:44-65、319-339；業主已確認 BT cron | 每天 11:00／16:00 Asia/Taipei，各註冊 ppb:expert-window-publish，withoutOverlapping；指令與 enabled() 不改 | `ExpertWindowPublishTest`：精確 cron／時區／重疊鎖；原指令所有閘門／D8／窗口測試保留 |
+| D22 遲到時刻與條件 | TSK:117-133、67-115、104-107、319-339；業主新增唯讀證據：BT id=7／11 啟用且當天 log 成功，45 天 14 筆遲到均為 11／16 點班，PHP PRC=UTC+8 | **已註冊**每天 11:15／16:15 Asia/Taipei、withoutOverlapping，以 ppb_line.enabled（預設 false）當排程閘門。指令只在這兩分鐘寫，±5400 秒含邊界、所有 active 種類，推薦與內容 trim 均空且沒有任何代班；既有出勤含 2 一律覆寫 1。不做另六次群組提醒 | `OwnerLateRecordTest`、排程 isDue／filtersPass 測試；取消／豁免略過 audit |
+| 月評鑑即時讀取 | ADM:3059、3095-3121 | 不新增評鑑／平均／ratings 寫入。換人／清空／刪賽事後重新讀即時報表。保留的來源 archive 不能讓已刪稿復活：刪稿同交易寫 `manuscript.legacy_removed` 來源 ID 事件，報表讀時僅排除對應 legacy source；原 archive、評分殘列保留 | `OwnerEvaluationReadTest`：原生與匯入稿換人／清空／刪賽事、ratings 不變、無評鑑寫入、無 assignment 稿 FK、無效 JSON 與 native 同號不誤刪 |
+| P9 作者連結 | ULF:219；業主唯讀確認 3／5／35 唯一同名 | 000025 insert-only，3→3、5→5、35→35，source=exact_name_20261211；已有連結不覆寫；不改分析師或正式 LINE 綁定 | `AuthorPickerLinksMigrationTest`：冪等／既有連結保留／down 範圍 |
 
-## 未驗證與本輪不做
+## 前端可重跑驗證
 
-- 工作台版面、DSH:811-815 的可編輯／唯讀條件：沒有重建工作台或猜測顯示條件；只接現有 LIFF 頁自動存檔。原 DM／LIFF「送出」的開賽、時間窗及身分檢查保留；舊草稿 API 保留，前端自動儲存已改走正式稿 API。覆寫匯入稿時沿用原上傳的來源身分證據保存方式，不改 archive／評分，避免既有評鑑身分映射消失。
-- 舊彈窗送出的其他稿件欄位：換人只保留 V2 現有稿件文字，不補猜測欄位。
-- 稿件被評鑑豁免或實際 FK（例如評分）參照：拒絕，說明規則未確認。以實際 schema FK metadata 查核，不猜評分表名稱，不刪其參照。
-- 賽事有 `ppb_game_expert_publications` 或 `ppb_evaluation_attendance`：暫時拒絕刪除，先於 WP 呼叫；不刪 Expert 或出勤資料。
-- 已取消賽事的刪除守門與取消本身的 WP／補號行為不變；D22 遇已取消只寫 `CANCELLED_UNVERIFIED` audit。
-- D22 的 V2 豁免（status=null、waived_submission_id 非空）只寫 `WAIVER_UNVERIFIED` audit，不覆寫。
-- 舊 PHP 時區與舊站是否實際記到遲到尚未確認，因此 **不註冊遲到排程**；不做另外六次 LINE 群組提醒。Expert 只新增 Laravel 排程宣告，沒有安裝／更動主機 Cron。
-- 刪後補位維持 V2 同月同類型及既有鎖／歷史保護；不照搬舊跨月補位。
-- 不動 #106／#115；不更改任何外部旗標預設值、正式服務設定或憑證。
+- `node tests/Support/workbench-autosave-test.cjs`：實際上傳頁 JS，799/800ms、每指派獨立計時、兩欄同送、空值、儲存成功／失敗、正式稿與舊草稿衝突時只用正式稿。
+- `node tests/Support/workbench-dashboard-test.cjs`：實際工作台 JS，多張表單獨立計時、800ms、兩欄正式稿與狀態。
 
-## Migration 閘門與回復
+全是假 DOM／時鐘／fetch，不連正式服務。長文使用現有上傳頁的 iframe 視窗，保留伺服器身分、開賽時間與檔案檢查；無新增舊站讀取或外部取稿。
 
-P9 是業主明確授權的 insert-only 資料 migration，須走既有人工閘門，migrate=false，不由本批或部署自動執行。沒有建表／改表／回填分析師或出勤。up 只對缺少的指定配對 insert；down 只刪 source 與 legacy/native id 都相符的三筆，不刪其他歷史連結。程式回復與 migration down 可分開審查；所有本地刪稿／刪場次操作應遵循既有備份與稽核流程，本 PR 不在正式執行。
+## 仍未決定，維持目前做法
+
+- D20 跨月補位：不照搬舊跨月行為，沿用現有同月同類型 compactAfter 與其安全條件。
+- D20 出勤列與場次 Expert／編號紀錄：有 ppb_evaluation_attendance 或 ppb_game_expert_publications 列暫拒絕刪賽事，先於 WP 呼叫；不刪 Expert 文。已取消賽事的刪除／取消流程維持原狀。
+- D19 稿件被豁免／實際評分 FK 參照：仍拒絕刪除，不猜評分表名、不刪參照。
+- D22 已取消賽事僅寫 CANCELLED_UNVERIFIED audit；attendance_status=null 且 waived_submission_id 非空僅寫 WAIVER_UNVERIFIED audit，不改出勤。
+- ppb_evaluation_ratings 殘列的其他影響未決，本批不改；只驗證被刪／改作者稿件不再被原作者報表選入。
+- 不動 #106／#115、舊系統、舊 DB、正式 WP／LINE／LIFF、主機 Cron、IAM、workflow 或 GitHub variables。
+
+## Migration、資料與回復
+
+P9 是業主授權的 insert-only 資料 migration，走既有 gate；**migrate=false、未在正式執行**。不建表、不改表、不回填分析師或出勤。down 只刪來源及 legacy/native id 都相符的三筆，保留其他連結。
+
+刪稿來源事件是讀取時辨識已刪 archive 的證據，應與原稿 archive 一起保留／備份；不存全文、姓名、憑證或 LINE ID。程式回復不能復原將來管理員實際刪除的資料；需依既有備份／稽核復原。本批只在隔離合成資料測試，未部署或執行正式指令；部署設定仍保留 .env，外部旗標預設不改。
