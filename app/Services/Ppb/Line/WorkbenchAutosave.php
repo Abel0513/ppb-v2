@@ -18,6 +18,16 @@ final class WorkbenchAutosave
             $rows=DB::table('ppb_submissions')->where('assignment_id',$a->id)->orderBy('id')->lockForUpdate()->get();
             abort_if($rows->count()>1,409,'LINE_SUBMISSION_CONFLICT');
             if($row=$rows->first())abort_unless((int)$row->game_id===(int)$game->id&&$row->kind===$a->kind&&(int)$row->submitted_analyst_id===$analyst,409,'LINE_SUBMISSION_CONFLICT');
+            // Keep the existing V2 import-identity proof when the official row becomes native,
+            // as on ordinary portal submission; never change the archived source or score it.
+            if($row&&$row->status==='legacy_imported'&&$row->legacy_source_pick_id!==null){
+                $state=DB::table('ppb_line_manuscript_states')->where('assignment_id',$a->id)->lockForUpdate()->first();
+                if(!$state||!$state->legacy_source_pick_id){
+                    $proof=['legacy_source_pick_id'=>$row->legacy_source_pick_id,'source_analyst_id'=>$row->submitted_analyst_id,'updated_at'=>now()];
+                    if($state)DB::table('ppb_line_manuscript_states')->where('assignment_id',$a->id)->update($proof);
+                    else DB::table('ppb_line_manuscript_states')->insert($proof+['assignment_id'=>$a->id,'created_at'=>now()]);
+                }
+            }
             $values=['submitted_analyst_id'=>$analyst,'recommend_pick'=>trim((string)($data['recommend_pick']??'')),
                 'analysis_text'=>trim((string)($data['short_analysis']??'')),'status'=>'submitted','updated_at'=>now()];
             if($rows->isEmpty())DB::table('ppb_submissions')->insert($values+['assignment_id'=>$a->id,'game_id'=>$game->id,'kind'=>$a->kind,'created_at'=>now()]);
