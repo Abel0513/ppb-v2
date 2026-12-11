@@ -325,4 +325,15 @@ class LegacySnapshotRefreshTest extends TestCase
         self::assertSame(8, DB::table('ppb_submissions')->value('submitted_analyst_id'));
     }
 
+    public function test_000017_name_fallback_cannot_steal_an_already_mapped_native_identity(): void
+    {
+        \Illuminate\Support\Facades\Schema::table('ppb_analysts', fn ($t) => $t->string('line_name')->nullable());
+        \Illuminate\Support\Facades\Schema::create('ppb_legacy_analyst_profiles', function ($t) { $t->unsignedBigInteger('legacy_analyst_id')->primary(); $t->string('line_name')->nullable(); $t->timestamps(); });
+        $this->mock(\App\Services\Ppb\Evaluation\EvaluationSubjects::class)->shouldReceive('mappings')->andReturn([51 => 7]);
+        $this->fixture['analysts'][1]['name'] = 'Internal Label';
+        $this->fixture['analyst_line_names'] = [['legacy_analyst_id' => 55, 'line_name' => 'Must Not Steal']];
+        $this->refresh(true);
+        self::assertNull(DB::table('ppb_analysts')->where('id', 7)->value('line_name'));
+    }
+
 }

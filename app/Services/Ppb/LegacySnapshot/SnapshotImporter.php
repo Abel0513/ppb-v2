@@ -562,7 +562,8 @@ final class SnapshotImporter
             if ($native === null) {
                 $name = collect($snapshot['analysts'])->firstWhere('id', $legacy)['name'] ?? null;
                 $matches = $name === null ? collect() : $this->db->table('ppb_analysts')->where(fn ($q) => $q->where('name', $name)->orWhere('display_name', $name))->get();
-                if ($name !== null && $names->get($name, collect())->count() === 1 && $matches->count() === 1) $native = $matches->first()->id;
+                if ($name !== null && $names->get($name, collect())->count() === 1 && $matches->count() === 1
+                    && !in_array((int) $matches->first()->id, $mapping, true)) $native = $matches->first()->id;
             }
             if ($native !== null) {
                 $analyst = $this->db->table('ppb_analysts')->where('id', $native)->lockForUpdate()->first();
