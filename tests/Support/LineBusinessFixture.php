@@ -31,6 +31,7 @@ trait LineBusinessFixture
             'ppb_schedule_scopes (month_key TEXT,game_type INT,UNIQUE(month_key,game_type))',
         ] as $table) DB::statement('CREATE TABLE '.$table);
         (require database_path('migrations/2026_12_06_000021_create_ppb_line_manuscript_states.php'))->up();
+        (require database_path('migrations/2026_12_11_000024_create_ppb_game_expert_publications.php'))->up();
         DB::table('ppb_analysts')->where('id', 7)->update(['author_id'=>17]);
         DB::table('ppb_games')->insert(['id'=>1,'home_team'=>'H','away_team'=>'A','matchup_text'=>'A @ H',
             'status'=>'scheduled','recommended_at'=>now('UTC')->addHour(),'month_key'=>'2026-12','game_type'=>1,'active_number'=>1,'play_type'=>1]);
@@ -48,4 +49,17 @@ trait LineBusinessFixture
             ...($long?['mode'=>'text','text'=>'本人長文 <script>alert(1)</script>']:['short_analysis'=>'本人短文','recommend_pick'=>'推大分']),
         ]);
     }
+    /** Real portal transaction for message-only offer rules; webhook HTTP/signatures have separate tests. */
+    private function sendMessageManuscript(int $id,bool $long=false,array $extra=[])
+    {
+        $data=$extra+['revision_token'=>$this->token($id),'request_id'=>(string)\Illuminate\Support\Str::uuid(),'short_analysis'=>'本人短文','recommend_pick'=>'推大分','text'=>'本人長文'];
+        try{
+            app(\App\Services\Ppb\Line\AnalystPortal::class)->submit(7,$id,$long?'long':'short',$long?$data['text']:$data['short_analysis'],$long?'':$data['recommend_pick'],$data['revision_token'],$data['request_id'],true);
+            return \Illuminate\Testing\TestResponse::fromBaseResponse(response()->json(['saved'=>true]));
+        }catch(\Throwable $e){
+            $request=\Illuminate\Http\Request::create('/synthetic-message-upload','POST',[],[],[],['HTTP_ACCEPT'=>'application/json']);
+            return \Illuminate\Testing\TestResponse::fromBaseResponse(app(\Illuminate\Contracts\Debug\ExceptionHandler::class)->render($request,$e));
+        }
+    }
+
 }

@@ -82,7 +82,7 @@ class LinePortalController extends Controller
         $analyst=$request->attributes->get('ppb_line_analyst');
         $data=$request->validate(['category'=>['required','integer','between:1,9999999'],'author_analyst_id'=>['nullable','integer','min:1'],
             'request_id'=>['required','uuid'],'mode'=>['nullable',Rule::in(['text','file'])],'text'=>['nullable','string','max:60000'],'file'=>['nullable','file','max:5120'],
-            'pick_id'=>['prohibited'],'line_id'=>['prohibited'],'analyst_id'=>['prohibited'],'url'=>['prohibited']]);
+            'pick_id'=>['prohibited'],'line_id'=>['prohibited'],'analyst_id'=>['prohibited'],'url'=>['prohibited']],['category.required'=>'請選擇文章分類']);
         $service=app(\App\Services\Ppb\Line\StandalonePosts::class);
         abort_if(isset($data['author_analyst_id'])&&!$service->mayChooseAuthor($analyst->id),422,'LINE_AUTHOR_PICKER_DENIED');
         $mode=$data['mode']??'text';$reader=app(LongTextReader::class);$raw=(string)$request->input('text','');$file=null;

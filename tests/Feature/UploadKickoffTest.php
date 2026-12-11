@@ -42,6 +42,7 @@ class UploadKickoffTest extends TestCase
     {
         $this->setupGame($fixture);if($sub)$this->substitute($id);
         $page=$long?'longtext':'upload';$portal=app(AnalystPortal::class);
+        if($sub){self::assertFalse(collect($portal->picks(7,'2026-12',$page))->contains('pick_id',$id));$before=$this->snapshot();$this->sendManuscript($id,$long)->assertNotFound();self::assertSame($before,$this->snapshot());Http::assertNothingSent();return;}
         self::assertTrue(collect($portal->picks(7,'2026-12',$page))->contains('pick_id',$id));
         $this->get('https://v2.csdatw.xyz/liff/'.$page)->assertOk()->assertSee('A @ H');
         $effects=Mockery::mock(LineManuscriptEffects::class);$effects->shouldReceive('run')->once()->with($id,$long?'long':'short')->andReturn(null);$this->app->instance(LineManuscriptEffects::class,$effects);
@@ -143,7 +144,7 @@ class UploadKickoffTest extends TestCase
     public function test_line_pagination_after_kickoff_hides_cached_choices_without_extending_menu_lifetime(): void
     {
         $this->setupGame();$this->setupBot();
-        foreach(range(4,13) as $id)DB::table('ppb_assignments')->insert(['id'=>$id,'game_id'=>1,'current_analyst_id'=>7,'original_analyst_id'=>7,'kind'=>'pick','status'=>'active','slot_no'=>$id]);
+        foreach(range(4,16) as $id)DB::table('ppb_assignments')->insert(['id'=>$id,'game_id'=>1,'current_analyst_id'=>7,'original_analyst_id'=>7,'kind'=>'pick','status'=>'active','slot_no'=>$id]);
         $this->sendBot(false);$oldChoice=$this->choice();
         $next=collect(end($this->messages->replies)['quickReply']['items'])->first(fn($item)=>$item['action']['label']==='下一頁')['action']['data'];
         $before=$this->snapshot();$this->travel(60)->seconds();$this->sendBot(false,$next);

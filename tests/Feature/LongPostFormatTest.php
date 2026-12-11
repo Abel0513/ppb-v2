@@ -73,7 +73,7 @@ class LongPostFormatTest extends TestCase
         $this->fillNumber()->assertRedirect();self::assertSame('12345',PpbGame::find(1)->lotteryNumber());
         self::assertCount(2,$this->payloads);$content=$this->payloads[1]['replacements']['{{content}}'];
         self::assertSame(123,$this->payloads[1]['target_post_id']);self::assertStringContainsString('運彩編號12345',$content);self::assertStringNotContainsString('8888',$content);
-        self::assertSame(count(array_filter(explode("\n",$normalized),fn($l)=>trim($l)!==''))+3,substr_count($content,'<div '));
+        self::assertSame((new \Tests\Support\LegacyLongTextOracle)->format($normalized,'Synthetic 7','運彩編號12345｜&thinsp;A&thinsp;@&thinsp;H','1月1日 00:00')['content'],$content);
         $blank=count(array_filter(explode("\n",$normalized),fn($line)=>trim($line)===''));
         self::assertSame(0,substr_count($content,'class="ppb-long-gap"'));
         self::assertStringNotContainsString('<style',$content);self::assertStringNotContainsString('yl-post-card {',$content);
@@ -101,20 +101,20 @@ class LongPostFormatTest extends TestCase
     }
     public function test_durable_adjustment_snapshot_survives_cache_clear_and_number_correction(): void
     {
-        $this->businessDatabase();$text="運彩分析解盤》原稿\n".str_repeat('原文',40);$adjusted="運彩分析解盤》GPT標題\n".str_repeat('校正',40);
+        $this->businessDatabase();$text="運彩分析解盤》12/31 A @ H By作者\n".str_repeat('原文',40);$adjusted="運彩分析解盤》12/31 GPT @ H By作者\n".str_repeat('校正',40);
         $this->sendManuscript(1,true,['text'=>$text])->assertOk();$this->production();
         config(['ppb_line.gpt_adjustment_enabled'=>true,'ppb_line.gpt_api_key'=>'synthetic','ppb_line.gpt_adjustment_model'=>'synthetic']);$this->wp(null,$adjusted);
         app(LineManuscriptEffects::class)->run(1,'long');$first=$this->payloads[0]['replacements']['{{content}}'];
-        self::assertStringContainsString('校正校正',$first);self::assertSame('運彩分析解盤》原稿',$this->payloads[0]['post_title']);
+        self::assertStringContainsString('校正校正',$first);self::assertSame('運彩分析解盤》12/31 A @ H By作者',$this->payloads[0]['post_title']);
         Cache::flush();$this->pending();app(LineManuscriptEffects::class)->run(1,'long');self::assertSame($first,$this->payloads[1]['replacements']['{{content}}']);
         $this->fillNumber()->assertRedirect();self::assertCount(3,$this->payloads);self::assertStringContainsString('校正校正',$this->payloads[2]['replacements']['{{content}}']);
         Http::assertSent(fn($r)=>str_contains($r->url(),'api.openai.com'));self::assertCount(1,Http::recorded(fn($r)=>str_contains($r->url(),'api.openai.com')));
         self::assertStringNotContainsString('校正',DB::table('ppb_schedule_events')->where('event','like','line.render.%')->value('detail_json'));
         self::assertSame($text,DB::table('ppb_submissions')->where('assignment_id',1)->value('analysis_text'));
     }
-    public static function lineCounts(): array {return [[10,11,true],[10,9,true],[10,12,false],[10,8,false],[1,2,false]];}
+    public static function lineCounts(): array {return [[10,11,true],[10,9,true],[10,12,true],[10,8,true],[1,2,true]];}
     #[DataProvider('lineCounts')]
-    public function test_adjustment_line_count_tolerance_is_ten_percent(int $before,int $after,bool $accepted): void
+    public function test_wpf_1159_has_no_adjustment_line_count_guard(int $before,int $after,bool $accepted): void
     {
         $this->businessDatabase();config(['ppb_line.gpt_adjustment_enabled'=>true,'ppb_line.gpt_api_key'=>'synthetic','ppb_line.gpt_adjustment_model'=>'synthetic']);
         $original=implode("\n",array_fill(0,$before,str_repeat('原',20)));$adjusted=implode("\n",array_fill(0,$after,str_repeat('改',20)));
@@ -174,12 +174,13 @@ class LongPostFormatTest extends TestCase
         DB::table('ppb_schedule_events')->where('event','like','line.render.%')->update(['detail_json'=>'{"part":0,"count":1,"data":"corrupt"}']);
         $this->pending();app(LineManuscriptEffects::class)->run(1,'long');self::assertSame('uncertain',$this->state()->wp_status);Http::assertSentCount(2);
     }
-    public function test_backend_long_save_preserves_source_whitespace_and_normalizes_only_cr(): void
+    public function test_adm_1433_backend_cannot_edit_long_manuscript_content(): void
     {
-        $this->businessDatabase();$this->staff();$text=" \r\n原稿\r\n\r\n末段\r ";
-        $this->postJson('https://v2.csdatw.xyz/admin/manuscripts/assignments/1/save',['mode'=>'submit','revision_token'=>$this->get('https://v2.csdatw.xyz/admin/games/1/manuscripts')->assertOk()->viewData('tokens')[1],'analysis_text'=>$text])->assertRedirect();
-        self::assertSame(LongTextFormatter::normalize($text),DB::table('ppb_submissions')->where('assignment_id',1)->value('analysis_text'));
-        $v=app(\App\Services\Ppb\Line\ManuscriptArchive::class)->latest('assignment',1);self::assertSame($text,$v->raw_text);self::assertSame('admin',$v->source);
+        $this->businessDatabase();$this->staff();$before=DB::table('ppb_submissions')->where('assignment_id',1)->sole()->analysis_text;
+        $page=$this->get('https://v2.csdatw.xyz/admin/games/1/manuscripts')->assertOk();
+        preg_match('/name="revision_token" value="([a-f0-9]{64})"/',$page->getContent(),$m);
+        $this->postJson('https://v2.csdatw.xyz/admin/manuscripts/assignments/1/save',['revision_token'=>$m[1],'mode'=>'save','analysis_text'=>'不允許覆寫'])->assertUnprocessable();
+        self::assertSame($before,DB::table('ppb_submissions')->where('assignment_id',1)->value('analysis_text'));
     }
 
     public function test_number_correction_republishes_approved_verified_long_but_cannot_first_publish_approved(): void
@@ -195,7 +196,7 @@ class LongPostFormatTest extends TestCase
     public function test_title_protection_cannot_make_an_oversized_snapshot(): void
     {
         $this->businessDatabase();$source="運彩分析解盤》".str_repeat('標',149)."\n".str_repeat('文',59800);
-        $adjusted=str_repeat('改',59990);config(['ppb_line.gpt_adjustment_enabled'=>true,'ppb_line.gpt_api_key'=>'synthetic','ppb_line.gpt_adjustment_model'=>'synthetic']);
+        $adjusted=str_repeat('改',60010);config(['ppb_line.gpt_adjustment_enabled'=>true,'ppb_line.gpt_api_key'=>'synthetic','ppb_line.gpt_adjustment_model'=>'synthetic']);
         // Two lines keep the independent 10% line guard valid.
         $adjusted=substr_replace($adjusted,"\n",strlen(str_repeat('改',30000)),0);
         Http::swap((new Factory)->preventStrayRequests()->fake(['*'=>Http::response(['choices'=>[['message'=>['content'=>$adjusted]]]])]));

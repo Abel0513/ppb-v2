@@ -66,7 +66,10 @@ class LinePortalMysql57Test extends TestCase
             $identity=['analyst_id'=>7,'context'=>app(LinePolicy::class)->context(),'user_hash'=>app(LinePolicy::class)->userHash($user),'expires'=>time()+3600];
             $this->withSession(['ppb_line_identity'=>$identity]);
             $this->get(self::HOST.'/liff/schedule?month=2026-12&analyst_id=8')->assertOk()->assertSee('&lt;script&gt;alert(1)&lt;/script&gt;',false)->assertDontSee('Other video private')->assertDontSee('Other private label');
-            $this->get(self::HOST.'/liff/upload?month=2026-12')->assertOk()->assertSee('【BONUS】')->assertSee('(一)')->assertSee('(二)');
+            $this->get(self::HOST.'/liff/upload?month=2026-12')->assertOk()->assertSee('【BONUS】')->assertDontSee('(一)')->assertDontSee('(二)');
+            // LLF:173-179: completed substitutions are not ordinary LIFF short offers either.
+            self::assertNotContains(5,array_column(app(AnalystPortal::class)->picks(7,'2026-12','upload'),'pick_id'));
+            $this->postPick(5)->assertNotFound();
             self::assertSame('讓分',app(AnalystPortal::class)->picks(7,'2026-12')[0]['play_type']);
             $this->get(self::HOST.'/liff/longtext?month=2026-12')->assertOk()->assertSee('.docx,.odt,.txt,.pdf',false);
             $this->postPick(2)->assertNotFound();

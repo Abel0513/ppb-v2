@@ -673,7 +673,18 @@ class GameController extends Controller
                 app(\App\Services\Ppb\Line\LongNumberSwap::class)->change($game, $fields['lottery_no'], $this->playFields($fields), $slots, $version);
                 return redirect()->route('ppb.games.show', $game)->with('status', '賽事編號已更新並核對，原文章與發布日期保留。');
             }
-            $manager->update($game, $this->playFields($fields) + array_intersect_key($fields, ['lottery_no' => true]), $slots, $version, wpMetadataOnly: true);
+        // ADM:1460-1467: clearing the long analyst deletes its published long post and assignment.
+        if($request->has('long_id') && !$request->input('long_id') && config('ppb_line.wp_delete_enabled')) {
+            $deleted=app(\App\Services\Ppb\Line\LongPostDeletion::class)->remove($game,$version,false);
+            if($deleted){$game->refresh();$version=ScheduleVersion::game($game);}
+        }
+            if(!$syncingNumber && $request->has('matchup_mode')){
+                // ADM:1365-1485: published metadata uses the same validated composition as ordinary saving.
+                DB::transaction(function()use($request,$game,$manager,$version){
+                    $this->lockChosenFixture($request);[$data,$normalSlots]=$this->validateInputs($request,$game);
+                    $manager->update($game,$data,$normalSlots,$version,wpMetadataOnly:true);
+                });
+            }else $manager->update($game, $this->playFields($fields) + array_intersect_key($fields, ['lottery_no' => true]), $slots, $version, wpMetadataOnly: true);
         } else {
             DB::transaction(function()use($request,$game,$manager,$version){
                 $this->lockChosenFixture($request);
@@ -685,11 +696,14 @@ class GameController extends Controller
         if ($oldLotteryNumber === null && $game->lotteryNumber() !== null) {
             DB::afterCommit(fn () => app(\App\Services\Ppb\Line\LineOperations::class)->republishAfterNumberChange($game));
         }
+        // ADM:1482-1485: saving an existing game Expert updates the same id.
+        app(\App\Services\Ppb\Line\ExpertPublisher::class)->republishExisting($game);
         return redirect()->route('ppb.games.show',$game)->with('status','賽事資訊與分析師指派已更新。');
     }
     public function destroy(Request $request,PpbGame $game,ScheduleManager $manager): RedirectResponse {
         $version=$request->validate(['revision_token'=>['required','regex:/^[a-f0-9]{64}$/D']])['revision_token'];
-        $manager->delete($game,$version);
+        // ADM:1754-1757: long posts only; Expert articles are not deleted.
+        if(!app(\App\Services\Ppb\Line\LongPostDeletion::class)->remove($game,$version,true))$manager->delete($game,$version);
         return redirect()->route('ppb.games.index')->with('status','賽事已刪除，可安全補位的編號已調整。');
     }
     public function cancel(Request $request,PpbGame $game,ScheduleManager $manager): RedirectResponse {

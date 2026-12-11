@@ -42,20 +42,20 @@ class ManuscriptController extends Controller
             && (int) $row->submitted_analyst_id === (int) $assignment->current_analyst_id;
     }
 
-    private function assertEditableGame(PpbGame $game): void
+    private function assertEditableGame(PpbGame $game, ?string $kind = null): void
     {
         if ($game->status === 'cancelled') {
             throw ValidationException::withMessages(['manuscript' => '已取消賽事的稿件僅供查看。']);
         }
-        // Historical WP success and unresolved WP records are never edited by this
-        // local-only workflow; a separate WP-aware editorial update must be designed.
-        // A review transaction has already read the submission. Use a current
-        // locking read here, not that earlier REPEATABLE READ snapshot.
-        $publication = $game->publications()->where('status', '!=', 'failed')
-            ->orderBy('id')->lockForUpdate()->first(['id']);
-        if ($game->wp_locked_at !== null || $publication !== null) {
-            throw ValidationException::withMessages(['manuscript' => '此場已有 WP 發布或待查紀錄，禁止以新版草稿覆蓋歷史內容。']);
-        }
+        // ADM:1365-1426,1433-1439: backend edits normal/BONUS, never long content.
+
+        // Retain current locking reads: a prior REPEATABLE READ snapshot cannot authorize a write.
+        $pending=$game->publications()->where('status','!=','failed')
+            ->where(fn($q)=>$q->where('status','!=','published')->orWhereNull('verified_at'))->orderBy('id')->lockForUpdate()->first(['id']);
+        $oldExpert=\Illuminate\Support\Facades\Schema::hasTable('ppb_expert_publications') && DB::table('ppb_expert_publications as ep')
+            ->join('ppb_assignments as a','a.id','=','ep.assignment_id')->where('a.game_id',$game->id)->whereIn('ep.status',['processing','uncertain'])->lockForUpdate()->first(['ep.id']);
+        $gameExpert=\Illuminate\Support\Facades\Schema::hasTable('ppb_game_expert_publications') && DB::table('ppb_game_expert_publications')->where('game_id',$game->id)->whereIn('status',['processing','uncertain'])->lockForUpdate()->first(['id']);
+        if($pending || $oldExpert || $gameExpert)throw ValidationException::withMessages(['manuscript'=>'WP 發布結果待查，請先核對。']);
     }
 
     private function latestForAssignment(int $assignmentId): ?object
@@ -116,7 +116,7 @@ class ManuscriptController extends Controller
             })->values();
         $rows = DB::table('ppb_submissions')->where('game_id', $game->id)
             ->orderBy('id')->get()->groupBy('assignment_id');
-        $editable = $game->status !== 'cancelled' && !$game->hasVerifiedWp() && !$game->hasUnresolvedWp();
+        $editable = $game->status !== 'cancelled' && !$game->hasUnresolvedWp(); // ADM:1365-1426: publication does not freeze short/BONUS edits.
         $reviewer = $this->canReview($game);
         $canEdit = [];
         $tokens = [];
@@ -128,10 +128,10 @@ class ManuscriptController extends Controller
             $tokens[$assignment->id] = $records->count() <= 1 ? $this->revision($row, $assignment) : 'conflict';
             $validRows[$assignment->id] = $row && $row->legacy_source_pick_id === null
                 && $row->status !== 'legacy_imported' && $this->matchesAssignment($row, $assignment);
-            $canEdit[$assignment->id] = $editable
+            $canEdit[$assignment->id] = $assignment->kind !== 'long' && $editable
                 && (!$row || $validRows[$assignment->id])
                 && $records->count() <= 1
-                && (!$row || in_array($row->status, ['draft', 'changes_requested'], true));
+                && (!$row || in_array($row->status, ['draft', 'submitted', 'approved', 'changes_requested'], true));
         }
         return view('ppb.manuscripts-game', compact(
             'game', 'assignments', 'rows', 'admin', 'reviewer', 'canEdit', 'tokens', 'editable', 'validRows'
@@ -149,6 +149,8 @@ class ManuscriptController extends Controller
         ]);
         $kind = $assignment->kind;
         abort_unless(in_array($kind, ['pick', 'bonus', 'long'], true), 422);
+        // ADM:1433-1439: content editing is unavailable; editorial review remains separate.
+        if($kind==='long')throw ValidationException::withMessages(['manuscript'=>'長文內容請由分析師透過 LINE／LIFF 上傳。']);
         $recommend = trim((string) ($data['recommend_pick'] ?? ''));
         $analysis = $kind === 'long'
             ? \App\Services\Ppb\Line\LongTextFormatter::normalize((string) ($data['analysis_text'] ?? ''))
@@ -165,7 +167,7 @@ class ManuscriptController extends Controller
                 $current->current_analyst_id !== $assignment->current_analyst_id) {
                 abort(409, '指派資料已異動，請重新整理後操作。');
             }
-            $this->assertEditableGame($game);
+            $this->assertEditableGame($game,$kind);
             $row = $this->latestForAssignment($current->id);
             if ($data['revision_token'] !== $this->revision($row, $current)) {
                 abort(409, '稿件已被其他操作更新，請重新整理，避免覆蓋較新的內容。');
@@ -176,7 +178,7 @@ class ManuscriptController extends Controller
             if ($row && !$this->matchesAssignment($row, $current)) {
                 throw ValidationException::withMessages(['manuscript'=>'稿件來源與指派不一致，須先對帳。']);
             }
-            if ($row && !in_array($row->status, ['draft', 'changes_requested'], true)) {
+            if ($row && !in_array($row->status, ['draft', 'submitted', 'approved', 'changes_requested'], true)) {
                 throw ValidationException::withMessages(['manuscript' => '這筆稿件已送審或屬於歷史資料，不能直接覆蓋。']);
             }
             $status = $data['mode'] === 'submit' ? 'submitted' : 'draft';
@@ -213,6 +215,8 @@ class ManuscriptController extends Controller
                 ['submission_id' => $id, 'assignment_id' => $current->id, 'kind' => $kind]
             );
         }, 3); } catch (\Illuminate\Database\QueryException $e) { app(\App\Services\Ppb\Line\ManuscriptArchive::class)->unavailable(); }
+        // ADM:1482-1485: existing Expert only; external effects run after the save transaction.
+        app(\App\Services\Ppb\Line\ExpertPublisher::class)->republishExisting(PpbGame::findOrFail($assignment->game_id));
         return redirect()->route('ppb.manuscripts.game', $assignment->game_id)
             ->with('status', $data['mode'] === 'submit' ? '稿件已正式送審。' : '草稿已儲存。');
     }
@@ -234,7 +238,7 @@ class ManuscriptController extends Controller
             abort_unless($first, 404);
             $game = PpbGame::whereKey($first->game_id)->lockForUpdate()->firstOrFail();
             abort_unless($this->canReview($game), 403);
-            $this->assertEditableGame($game);
+            $this->assertEditableGame($game,$first->kind);
             $assignment = $first->assignment_id
                 ? PpbAssignment::whereKey($first->assignment_id)->lockForUpdate()->first() : null;
             $row = DB::table('ppb_submissions')->where('id', $submission)->lockForUpdate()->first();

@@ -97,8 +97,9 @@ class ConcurrentScheduleTest extends TestCase
             self::assertSame('submitted',$this->scalar('SELECT status FROM ppb_submissions'));
             foreach(['substitute','save'] as $operation){$this->clear();$this->pair('cancel_then_'.$operation,['op'=>'cancel'],['op'=>$operation],200,422);self::assertSame(0,(int)$this->scalar('SELECT COUNT(*) FROM ppb_substitutions'));self::assertSame(0,(int)$this->scalar('SELECT COUNT(*) FROM ppb_submissions'));}
             foreach(['wp_pending_fixture','wp_verified_fixture'] as $wp)foreach(['substitute','save'] as $operation){
-                $this->clear();$this->pair($wp.'_then_'.$operation,['op'=>$wp],['op'=>$operation],200,422,$wp==='wp_pending_fixture'?'publication_write':'game_lock');
-                self::assertSame(0,(int)$this->scalar('SELECT COUNT(*) FROM ppb_submissions'));self::assertSame(0,(int)$this->scalar('SELECT COUNT(*) FROM ppb_substitutions'));
+                $allowedEdit=$wp==='wp_verified_fixture'&&$operation==='save';
+                $this->clear();$this->pair($wp.'_then_'.$operation,['op'=>$wp],['op'=>$operation],200,$allowedEdit?302:422,$wp==='wp_pending_fixture'?'publication_write':'game_lock');
+                self::assertSame($allowedEdit?1:0,(int)$this->scalar('SELECT COUNT(*) FROM ppb_submissions'));self::assertSame(0,(int)$this->scalar('SELECT COUNT(*) FROM ppb_substitutions'));
             }
             $this->clear();$this->pair('save_then_verified_metadata',['op'=>'save'],['op'=>'wp_verified_fixture'],302,200);
             self::assertSame(9,(int)$this->scalar('SELECT submitted_analyst_id FROM ppb_submissions'));self::assertNotNull($this->scalar('SELECT wp_locked_at FROM ppb_games WHERE id=1'));

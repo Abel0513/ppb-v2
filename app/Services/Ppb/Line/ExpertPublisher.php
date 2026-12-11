@@ -1,54 +1,145 @@
 <?php
 namespace App\Services\Ppb\Line;
+
 use App\Models\{PpbAssignment,PpbGame,PpbAnalyst};
-use Illuminate\Support\Facades\{DB,Http};
+use App\Services\Ppb\GameStartTime;
+use Illuminate\Support\Facades\{DB,Http,Schema};
 use Illuminate\Support\Str;
 
-/** TODO(owner): legacy publishExpert endpoint/ACF schema are unavailable in the supplied Liff sources.
- * Expert post_type is known; REST base/field mapping remain explicitly unconfirmed and default disabled. */
+/** WPF:318-540. D8: one immutable Expert identity per game, not per pick. */
 class ExpertPublisher
 {
-    public function payload(PpbAssignment $a,object $s): array
-    {
-        // TODO(owner): confirm against legacy publishExpert(), including ACF keys and game_number semantics.
-        $g=$a->game;$author=PpbAnalyst::findOrFail($a->current_analyst_id);
-        return ['title'=>'運彩編號'.($g->lotteryNumber()??'8888').'｜'.$g->matchup_text,'status'=>'publish','author'=>(int)$author->author_id,
-            'acf'=>['game_number'=>$g->lotteryNumber()??'8888','recommend_pick'=>$s->recommend_pick,'analysis_text'=>$s->analysis_text,'is_bonus'=>$a->kind==='bonus']];
-    }
     public function acceptId(WpId $id): int {if($id->kind!=='expert')throw new \InvalidArgumentException('EXPERT_ID_REQUIRED');return $id->id;}
-    public function publish(PpbAssignment $hint): void
+    public function existing(PpbGame $game): ?int
     {
-        $base=(string)config('ppb_line.wp_expert_rest_base');
-        if(!config('ppb_line.enabled')||config('ppb_line.mode')!=='production'||!app(LinePolicy::class)->ready()||!config('ppb_line.wp_publish_enabled')||!config('ppb_line.wp_expert_publish_enabled')
-            ||!preg_match('/^[a-z][a-z0-9_-]{0,63}$/D',$base)||in_array($base,['posts','pages','media','users','comments','categories','tags','types','statuses','taxonomies','settings','search'],true)||config('ppb_line.wp_site')!=='https://csdatw.com'||!config('ppb_line.wp_user')||!config('ppb_line.wp_app_password'))return;
-        $job=DB::transaction(function()use($hint){
-            $game=PpbGame::whereKey($hint->game_id)->lockForUpdate()->firstOrFail();$a=PpbAssignment::whereKey($hint->id)->lockForUpdate()->firstOrFail();$a->setRelation('game',$game);
-            if(!in_array($a->kind,['pick','bonus'],true)||$a->status!=='active'||$game->status!=='scheduled')return null;
-            $s=DB::table('ppb_submissions')->where('assignment_id',$a->id)->lockForUpdate()->sole();
-            $author=PpbAnalyst::whereKey($a->current_analyst_id)->where('status','active')->first();
-            if(!$author||(int)$author->author_id<=0||!app(LinePolicy::class)->allowed($author->id)||$s->kind!==$a->kind||(int)$s->submitted_analyst_id!==(int)$a->current_analyst_id||!in_array($s->status,['submitted','approved','changes_requested'],true))return null;
-            $payload=$this->payload($a,$s);$hash=hash('sha256',json_encode($payload,JSON_THROW_ON_ERROR));$old=DB::table('ppb_expert_publications')->where('assignment_id',$a->id)->lockForUpdate()->first();
-            if($old && (in_array($old->status,['processing','uncertain'],true)||($old->status==='published'&&$old->payload_sha256===$hash)))return null;
-            $request=(string)Str::uuid();$values=['wp_request_id'=>$request,'status'=>'processing','payload_sha256'=>$hash,'updated_at'=>now()];
-            if($old)DB::table('ppb_expert_publications')->where('id',$old->id)->update($values);
-            else DB::table('ppb_expert_publications')->insert($values+['assignment_id'=>$a->id,'wp_site'=>'https://csdatw.com','created_at'=>now()]);
-            return compact('game','a','payload','old','request');
+        if(!Schema::hasTable('ppb_game_expert_publications'))return null;
+        $id=DB::table('ppb_game_expert_publications')->where('game_id',$game->id)->value('wp_expert_id');
+        return $id===null?null:(int)$id;
+    }
+    private function enabled(): bool
+    {
+        return config('ppb_line.enabled') && config('ppb_line.mode')==='production' && app(LinePolicy::class)->ready()
+            && config('ppb_line.wp_publish_enabled') && config('ppb_line.wp_expert_publish_enabled')
+            && config('ppb_line.wp_expert_rest_base')==='expert' && config('ppb_line.wp_site')==='https://csdatw.com'
+            && config('ppb_line.wp_user') && config('ppb_line.wp_app_password');
+    }
+    public function republishExisting(PpbGame $game): void
+    {
+        // ADM:1482-1485: backend saving updates only an existing game Expert.
+        if($this->existing($game)!==null)$this->publish($game);
+    }
+    public function publish(PpbGame|PpbAssignment $hint): void
+    {
+        if(!$this->enabled())return;
+        $gameId=$hint instanceof PpbAssignment?$hint->game_id:$hint->id;
+        $job=DB::transaction(function()use($gameId){
+            $game=PpbGame::whereKey($gameId)->lockForUpdate()->firstOrFail();
+            $row=DB::table('ppb_game_expert_publications')->where('game_id',$gameId)->lockForUpdate()->first();
+            if($row && in_array($row->status,['processing','uncertain'],true))return null;
+            $request=(string)Str::uuid();$values=['status'=>'processing','wp_request_id'=>$request,'updated_at'=>now()];
+            if($row)DB::table('ppb_game_expert_publications')->where('id',$row->id)->update($values);
+            else DB::table('ppb_game_expert_publications')->insert($values+['game_id'=>$gameId,'wp_site'=>'https://csdatw.com','created_at'=>now()]);
+            return compact('game','row','request');
         });if(!$job)return;
         try{
-            $client=Http::withBasicAuth(config('ppb_line.wp_user'),config('ppb_line.wp_app_password'))->withoutRedirecting()->timeout(20);
-            $url='https://csdatw.com/wp-json/wp/v2/'.$base;$res=$client->post($url.($job['old']?->wp_expert_id?'/'.$job['old']->wp_expert_id:''),$job['payload']);
-            $id=$res->json('id');if(!$res->successful()||!is_int($id)||$id<=0||($job['old']?->wp_expert_id && (int)$job['old']->wp_expert_id!==$id))throw new \RuntimeException();
-            $verified=$client->get($url.'/'.$id,['context'=>'edit']);
-            if(!$verified->successful()||$verified->json('id')!==$id||$verified->json('status')!=='publish'||$verified->json('author')!==$job['payload']['author']||$verified->json('type')!=='expert')throw new \RuntimeException();
-            $expert=$this->acceptId(new WpId('expert',$id));
-            DB::transaction(function()use($job,$expert){
-                $game=PpbGame::whereKey($job['game']->id)->lockForUpdate()->firstOrFail();PpbAssignment::whereKey($job['a']->id)->lockForUpdate()->firstOrFail();
-                $row=DB::table('ppb_expert_publications')->where('assignment_id',$job['a']->id)->lockForUpdate()->sole();
-                if($row->status!=='processing'||$row->wp_request_id!==$job['request'])return;
-                DB::table('ppb_expert_publications')->where('id',$row->id)->update(['wp_expert_id'=>$expert,'status'=>'published','updated_at'=>now()]);
-                if(!$game->wp_locked_at)$game->forceFill(['wp_locked_at'=>now()])->save();
-                LineAudit::event($game->id,'line.expert_verified',['assignment_id'=>$job['a']->id,'expert_publication_id'=>$row->id]);
-            });
-        }catch(\Throwable $e){DB::table('ppb_expert_publications')->where('assignment_id',$job['a']->id)->where('wp_request_id',$job['request'])->update(['status'=>'uncertain','updated_at'=>now()]);}
+            // No external request occurs inside a DB transaction; uncertain work is never resent.
+            $payload=$this->payload($job['game']);
+            $client=Http::withBasicAuth(config('ppb_line.wp_user'),config('ppb_line.wp_app_password'))->withoutRedirecting()->timeout(30);
+            $base='https://csdatw.com/wp-json/wp/v2/expert';$id=$job['row']?->wp_expert_id;
+            if($id!==null){$res=$client->put($base.'/'.$id,$payload['post']);if(!$res->successful())throw new \RuntimeException();}
+            else{
+                $res=$client->post($base,$payload['post']);$id=$res->json('id');
+                if($res->status()!==201||!is_int($id)||$id<=0)throw new \RuntimeException();
+                // WPF:525: persist the identity immediately, before the second ACF request.
+                DB::table('ppb_game_expert_publications')->where('game_id',$gameId)->where('wp_request_id',$job['request'])->whereNull('wp_expert_id')->update(['wp_expert_id'=>$id,'updated_at'=>now()]);
+            }
+            $acf=$client->post('https://csdatw.com/wp-json/acf/v3/expert/'.$id,['fields'=>$payload['fields']]);
+            if(!$acf->successful())throw new \RuntimeException();
+            DB::table('ppb_game_expert_publications')->where('game_id',$gameId)->where('wp_request_id',$job['request'])->update([
+                'status'=>'published','payload_sha256'=>hash('sha256',json_encode($payload,JSON_THROW_ON_ERROR)),'updated_at'=>now()]);
+            // WPF:508-540: HTTP status only; no author readback and no game-publication latch.
+            LineAudit::event($gameId,'line.expert_published',['expert_id'=>(int)$id]);
+        }catch(\Throwable $e){
+            DB::table('ppb_game_expert_publications')->where('game_id',$gameId)->where('wp_request_id',$job['request'])->update(['status'=>'uncertain','updated_at'=>now()]);
+            LineAudit::event($gameId,'line.expert_uncertain',[]);
+        }
+    }
+    private function picks(PpbGame $game): array
+    {
+        $seen=[];
+        return DB::table('ppb_assignments as a')->leftJoin('ppb_submissions as s','s.assignment_id','=','a.id')
+            ->leftJoin('ppb_legacy_pick_contents as l',fn($join)=>$join->on('l.source_pick_id','=','s.legacy_source_pick_id')->on('l.game_id','=','a.game_id')->on('l.kind','=','a.kind'))
+            ->where('a.game_id',$game->id)->where('a.status','active')->orderBy('a.id')
+            ->get(['s.id as submission_id','s.game_id as submission_game_id','s.kind as submission_kind','s.submitted_analyst_id','a.id','a.kind','a.current_analyst_id','a.original_analyst_id','s.recommend_pick','s.analysis_text','l.legacy_is_substitute','l.recommend_pick as imported_recommend','l.short_analysis as imported_analysis','s.status as submission_status'])->map(function($p)use(&$seen,$game){
+                // Preserve the former per-assignment publisher's identity checks; never guess among duplicates.
+                if(isset($seen[$p->id]) || ($p->submission_id!==null && ((int)$p->submission_game_id!==(int)$game->id || $p->submission_kind!==$p->kind || (int)$p->submitted_analyst_id!==(int)$p->current_analyst_id)))
+                    throw new \RuntimeException('LINE_EXPERT_SUBMISSION_CONFLICT');
+                $seen[$p->id]=true;
+                if($p->submission_status==='legacy_imported'){$p->recommend_pick=$p->imported_recommend;$p->analysis_text=$p->imported_analysis;}
+                return $p;
+            })->all();
+    }
+    private function recommends(PpbGame $game,array $normal): array
+    {
+        // D13: one call for all recommendations; D15 fixes legacy PHP 5.6 string indexing.
+        $fallback=['majority'=>'特殊玩法','_failed'=>true];for($i=1;$i<=5;$i++)$fallback['analyst'.$i]=['recommend'=>'特殊玩法','recommend_pick'=>'特殊玩法'];
+        if(!config('ppb_line.gpt_api_key'))return $fallback;
+        try{
+            $body=['model'=>'gpt-5.4','messages'=>[
+                ['role'=>'system','content'=>'你是運動彩券分析助手，只輸出 JSON，不輸出任何說明。'],
+                ['role'=>'user','content'=>ExpertRecommendPrompt::make(['matchup'=>$game->matchup_text,'play_type'=>$game->play_type,'market_type'=>$game->market_type,'play_value'=>$game->play_value],array_map(fn($p)=>['recommend_pick'=>$p->recommend_pick],$normal))]],
+                'max_completion_tokens'=>300,'response_format'=>['type'=>'json_object']];
+            $res=Http::withToken(config('ppb_line.gpt_api_key'))->withoutRedirecting()->timeout(30)->withBody(json_encode($body,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),'application/json')->post('https://api.openai.com/v1/chat/completions');
+            $text=$res->json('choices.0.message.content');if(!is_string($text))return $fallback;
+            $data=json_decode($text,true);return is_array($data)?$data:$fallback;
+        }catch(\Throwable $e){return $fallback;}
+    }
+    /** WPF:555-607, stable ties preserve the original id order (owner-noted difference). */
+    public static function score(string $rec): int
+    {
+        return (str_contains($rec,'大')?100:(str_contains($rec,'小')?200:300))
+            +(str_contains($rec,'主')?10:(str_contains($rec,'客')?20:(str_contains($rec,'和')?30:0)))
+            +(str_contains($rec,'是')?1:(str_contains($rec,'否')?2:0));
+    }
+    public static function sortAnalysts(array $items): array
+    {
+        usort($items,fn($a,$b)=>($a['is_empty']<=>$b['is_empty'])?:((empty($a['recommend'])<=>empty($b['recommend']))?:((self::score((string)$a['recommend'])<=>self::score((string)$b['recommend']))?:($a['index']<=>$b['index']))));
+        return $items;
+    }
+    public function payload(PpbGame $game): array
+    {
+        $all=$this->picks($game);$normal=array_values(array_filter($all,fn($p)=>$p->kind==='pick'));
+        $recs=$this->recommends($game,$normal);$items=[];$seen=[];
+        for($i=0;$i<5;$i++){
+            $p=$normal[$i]??null;$rec=$recs['analyst'.($i+1)]??['recommend'=>'','recommend_pick'=>''];
+            if(!$p){$items[]=['name'=>'','photo'=>'','recommend'=>($recs['_failed']??false)?'特殊玩法':'','recommend_pick'=>($recs['_failed']??false)?'特殊玩法':'','short_analysis'=>'','is_empty'=>true,'index'=>$i];continue;}
+            $profile=PpbAnalyst::find($p->current_analyst_id);
+            // WPF:373-401: replacement only for is_substitute >1 and duplicate same-analyst picks.
+            $completed=(int)$p->current_analyst_id!==(int)$p->original_analyst_id;
+            $sub=(int)($completed?$p->original_analyst_id:($p->legacy_is_substitute??0));
+            $count=count(array_filter($normal,fn($n)=>(int)$n->current_analyst_id===(int)$p->current_analyst_id));
+            if($sub>1 && $count>1){
+                $native=$completed?$sub:(app(\App\Services\Ppb\Evaluation\EvaluationSubjects::class)->mappings()[$sub]??$sub);
+                $profile=PpbAnalyst::find($native)??$profile;
+            }
+            $name=(string)($profile?->name??'');$photo=(string)($profile?->wp_photo??'');$originalName=$name;
+            // WPF:404-413: track pre-replacement names in id order, before sorting.
+            if($name!==''&&in_array($name,$seen,true)){$name='潔西';$photo='15950';}
+            if($originalName!=='')$seen[]=$originalName;
+            $items[]=['name'=>$name,'photo'=>$photo,'recommend'=>$rec['recommend']??'','recommend_pick'=>(string)($rec['recommend_pick']??''),'short_analysis'=>(string)$p->analysis_text,'is_empty'=>false,'index'=>$i];
+        }
+        $items=self::sortAnalysts($items);
+        $parts=explode('@',(string)$game->matchup_text);$home=trim(end($parts));$away=trim(preg_replace('/.*\s/','',trim($parts[0])));
+        $fixture=app(GameStartTime::class)->fixture($game);$start=$fixture?->starts_at ? \Carbon\CarbonImmutable::parse($fixture->starts_at,'UTC') : $game->recommended_at;
+        $number=$game->lotteryNumber();$number=empty($number)?'8888':$number;
+        // WPF:325,342-345: fixture binding, never fuzzy team/time lookup.
+        $fields=['賽事編號'=>$number,'日期'=>$start?->tz('Asia/Taipei')->format('Y-m-d H:i:s')??'','聯盟'=>$fixture?->league??'','賽事主隊'=>$fixture?->home_team??$home,'賽事客隊'=>$fixture?->away_team??$away];
+        foreach($items as $i=>$item){$n=$i+1;foreach([''=>'name','照片'=>'photo','推薦'=>'recommend','推薦投注'=>'recommend_pick','推薦短文'=>'short_analysis'] as $suffix=>$key)$fields['分析師'.$n.$suffix]=$item[$key];$fields['分析師'.$n.'狀態']='正常';}
+        $fields['合盤推薦']=$recs['majority']??'特殊玩法';$bonus=current(array_filter($all,fn($p)=>$p->kind==='bonus'))?:null;
+        $b=$bonus?PpbAnalyst::find($bonus->current_analyst_id):null;
+        $fields+=['分析師Bonus'=>$b?->name??'','分析師bonus照片'=>(string)($b?->wp_photo??''),'分析師bonus狀態'=>'連勝中','Bonus推薦投注'=>(string)($bonus?->recommend_pick??''),'Bonus推薦短文'=>(string)($bonus?->analysis_text??'')];
+        $long=current(array_filter($all,fn($p)=>$p->kind==='long'))?:null;$fields['有長文']=$long?1:0;
+        if($long)$fields['長文連結']=(string)$long->recommend_pick;
+        return ['post'=>['title'=>now('Asia/Taipei')->format('Ymd').'_'.$number,'status'=>'publish','content'=>''],'fields'=>$fields];
     }
 }

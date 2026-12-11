@@ -152,7 +152,7 @@ class ScheduleManager
             ScheduleVersion::assert($expectedVersion,ScheduleVersion::game($locked,$children));
             if ($locked->status==='cancelled') $this->reject('已取消的賽事只能查看歷史。');
             $verified = $this->verifiedWp($locked);
-            if ($this->unresolvedWp($locked) || ($verified && !$wpMetadataOnly)) {
+            if ($this->unresolvedWp($locked)) {
                 $this->reject('已有 WP 發布或待查紀錄，先確認 WP 狀態才可編輯。');
             }
             if ($wpMetadataOnly) {
@@ -179,14 +179,36 @@ class ScheduleManager
                         ->where('wp_status', 'published')->update(['wp_status' => 'pending', 'updated_at' => now()]);
                     $this->event($locked->id, 'line.number_corrected', ['assignment_ids' => $children->where('kind', 'long')->pluck('id')->all()]);
                 }
-                $locked->update(array_intersect_key($data, array_flip(['play_type', 'play_value', 'market_type'])));
-                $this->fillPublishedSlots($locked, $children, $slots);
+                // ADM:1365-1485: wp_locked_at retains the numbering latch, not a blanket field lock.
+                $metadata=array_diff_key($data,array_flip(['lottery_no','notes','game_number','active_number','status','month_key','game_type']));
+                if(isset($data['notes'])){
+                    $notes=json_decode((string)$data['notes'],true);$oldNotes=json_decode((string)$locked->notes,true);
+                    if(is_array($notes)){$notes['lottery_no']=$oldNotes['lottery_no']??null;$metadata['notes']=json_encode($notes,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);}
+                }
+                $locked->update($metadata);
+                // ADM:1365-1426: submitted short/BONUS attribution is editable; long content is not.
+                foreach($children as $child){
+                    $next=$child->kind==='pick'?($slots['short'][$child->slot_no]??null):($child->kind==='bonus'?($slots['bonus']??null):($child->kind==='long'?($slots['long']??null):null));
+                    if($next && (int)$next!==(int)$child->current_analyst_id){
+                        $identity=['current_analyst_id'=>(int)$next];
+                        // ADM:1365-1426 changes an ordinary pick's analyst, not its substitution marker.
+                        if((int)$child->original_analyst_id===(int)$child->current_analyst_id)$identity['original_analyst_id']=(int)$next;
+                        $child->update($identity);
+                        DB::table('ppb_submissions')->where('assignment_id',$child->id)->update(['submitted_analyst_id'=>(int)$next,'updated_at'=>now()]);
+                    }
+                }
+                $missing=$slots;
+                foreach($children as $child){if($child->kind==='pick')unset($missing['short'][$child->slot_no]);elseif($child->kind==='bonus')$missing['bonus']=0;elseif($child->kind==='long')$missing['long']=0;}
+                $this->fillPublishedSlots($locked, $children, $missing);
                 $this->event($locked->id, 'game.updated', ['number' => $locked->display_code, 'wp_metadata_only' => true]);
                 return $locked;
             }
             if ($data['month_key']!==$locked->month_key || $data['game_type']!==$locked->game_type) {
                 $this->reject('既有賽事不可直接跨月份或 G/E 類型搬移，請使用取消與重新建立。');
             }
+            // ADM:1446-1452: an existing long post retains #177's number-only synchronization gate.
+            if($verified && array_key_exists('lottery_no',$data) && $data['lottery_no']!==$locked->lotteryNumber())
+                $this->reject('已發布長文的編號請使用編號同步流程。');
             unset($data['game_number'],$data['active_number'],$data['status']);
             $locked->update($data);
             $this->syncSlots($locked,$slots);
@@ -245,6 +267,14 @@ class ScheduleManager
             $new=$wanted[$key] ?? null;
             if ($new && (int)$assignment->current_analyst_id===$new['analyst'] && $assignment->status==='active') {
                 $keep[$key]=true; continue;
+            }
+            // ADM:1365-1426: backend may reassign a normal/BONUS pick after publication.
+            if($new && in_array($assignment->kind,['pick','bonus','long'],true) && app(\App\Services\Ppb\Line\ExpertPublisher::class)->existing($game)!==null){
+                $identity=['current_analyst_id'=>$new['analyst']];
+                if((int)$assignment->original_analyst_id===(int)$assignment->current_analyst_id)$identity['original_analyst_id']=$new['analyst'];
+                $assignment->update($identity);
+                DB::table('ppb_submissions')->where('assignment_id',$assignment->id)->update(['submitted_analyst_id'=>$new['analyst'],'updated_at'=>now()]);
+                $keep[$key]=true;continue;
             }
             if ($this->assignmentHistory($assignment)) {
                 $this->reject('此排班已有投稿或代班歷史，不可移除或更換原分析師。');
