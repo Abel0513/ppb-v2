@@ -43,6 +43,7 @@ class AnalystWorkbenchTest extends TestCase
         $page=$this->get('https://v2.csdatw.xyz/liff/analyst')->assertOk();$page->assertSee('( 代Synthetic 8 )')->assertSee('value="推薦原文"',false)->assertDontSee('value="推薦原文( 代',false);
         $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',['pick_id'=>3,'recommend_pick'=>'推薦原文!','short_analysis'=>'短文原文'])->assertOk();
         self::assertSame('推薦原文!',DB::table('ppb_submissions')->where('id',3)->value('recommend_pick'));Http::assertNothingSent();
+        self::assertSame(0,DB::table('ppb_evaluation_attendance')->count());
     }
     public function test_pages_after_the_first_take_ten_descending_records_then_display_each_page_ascending():void
     {
@@ -64,5 +65,15 @@ class AnalystWorkbenchTest extends TestCase
             DB::table('ppb_assignments')->insert(['id'=>$id,'game_id'=>$id,'current_analyst_id'=>7,'original_analyst_id'=>7,'kind'=>'pick','slot_no'=>1,'status'=>'active']);
         }
         self::assertSame([3,1,2],app(AnalystWorkbench::class)->page(7,1)['cards']->pluck('game.id')->all());
+    }
+    public function test_unassigned_games_are_hidden_and_same_display_names_cannot_grant_editing():void
+    {
+        $this->prepare();DB::table('ppb_analysts')->where('id',8)->update(['display_name'=>'Synthetic 7']);
+        DB::table('ppb_assignments')->where('id',2)->update(['kind'=>'pick']);DB::table('ppb_submissions')->where('id',2)->update(['kind'=>'pick']);
+        DB::table('ppb_games')->insert(['id'=>2,'matchup_text'=>'OTHER_GAME_PRIVATE','recommended_at'=>'2026-12-11 03:00:00','game_type'=>1,'game_number'=>2]);
+        DB::table('ppb_assignments')->insert(['id'=>5,'game_id'=>2,'kind'=>'pick','slot_no'=>1,'status'=>'active','current_analyst_id'=>8,'original_analyst_id'=>8]);
+        $page=$this->get('https://v2.csdatw.xyz/liff/analyst')->assertOk();$page->assertDontSee('OTHER_GAME_PRIVATE')->assertDontSee('data-game-id="2"',false)->assertDontSee('data-pick-id="2"',false);
+        $before=$this->businessSnapshot();$this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',['pick_id'=>5,'recommend_pick'=>'偽造','short_analysis'=>'不可寫他人班'])->assertNotFound();
+        self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
     }
 }

@@ -10,7 +10,7 @@ class WorkbenchAutosaveTest extends TestCase
     private function save(array $extra=[]){return $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',$extra+['pick_id'=>3,'recommend_pick'=>' 推薦 ','short_analysis'=>" \n第一段\n\n第二段 \n"]);}
     public function test_d18_writes_both_official_fields_after_kickoff_including_blank_overwrite_without_effects():void
     {
-        $this->businessDatabase();DB::table('ppb_games')->where('id',1)->update(['starts_at'=>now('UTC')->subHours(2),'recommended_at'=>now('UTC')->subDays(2)]);
+        $this->businessDatabase();DB::table('ppb_games')->where('id',1)->update(['starts_at'=>now('UTC')->subHours(2),'recommended_at'=>now('UTC')->subDays(2),'wp_locked_at'=>now()]);
         DB::table('ppb_manuscript_drafts')->insert(['assignment_id'=>3,'analyst_id'=>7,'draft_seq'=>1,'base_revision'=>$this->token(3),'body'=>'舊草稿不可蓋回正式稿']);
         config(['ppb_line.gpt_scoring_enabled'=>true,'ppb_line.gpt_adjustment_enabled'=>true,'ppb_line.wp_publish_enabled'=>true,'ppb_line.wp_expert_publish_enabled'=>true]);
         $this->mock(\App\Services\Ppb\Line\LineManuscriptEffects::class,function($mock){$mock->shouldNotReceive('run');$mock->shouldNotReceive('renderInput');});
