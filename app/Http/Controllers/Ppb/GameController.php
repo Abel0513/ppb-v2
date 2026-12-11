@@ -703,7 +703,9 @@ class GameController extends Controller
     public function destroy(Request $request,PpbGame $game,ScheduleManager $manager): RedirectResponse {
         $version=$request->validate(['revision_token'=>['required','regex:/^[a-f0-9]{64}$/D']])['revision_token'];
         // ADM:1754-1757: long posts only; Expert articles are not deleted.
-        if(!app(\App\Services\Ppb\Line\LongPostDeletion::class)->remove($game,$version,true))$manager->delete($game,$version);
+        app(\App\Services\Ppb\Line\LongPostDeletion::class)->remove($game,$version,true);
+        // Review B1: external deletion does not authorize bypassing the existing V2 delete gates.
+        $manager->delete($game,$version);
         return redirect()->route('ppb.games.index')->with('status','賽事已刪除，可安全補位的編號已調整。');
     }
     public function cancel(Request $request,PpbGame $game,ScheduleManager $manager): RedirectResponse {

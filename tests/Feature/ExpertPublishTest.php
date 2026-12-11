@@ -66,11 +66,11 @@ class ExpertPublishTest extends TestCase
         Http::assertSent(fn($r)=>str_contains($r->url(),'api.openai.com')&&$r['model']==='gpt-5.4'&&$r['max_completion_tokens']===300&&$r['response_format']===['type'=>'json_object']&&$r['messages'][1]['content']===$expected&&$r['messages'][0]['content']==='你是運動彩券分析助手，只輸出 JSON，不輸出任何說明。');
         Http::assertSent(fn($r)=>str_contains($r->url(),'/acf/v3/')&&$r['fields']['合盤推薦']==='原樣合盤'&&$r['fields']['分析師1推薦']==='大分'&&$r['fields']['分析師1推薦投注']==='推薦投注'&&$r['fields']['分析師1照片']==='77');
     }
-    public function test_failed_gpt_fills_every_recommendation_with_owner_d15_fallback_and_still_publishes():void
+    public function test_failed_gpt_uses_d15_for_assigned_seats_and_d17_for_empty_slots():void
     {
         $this->businessDatabase();$this->production();$this->fake();app(ExpertPublisher::class)->publish(PpbGame::find(1));
         $request=Http::recorded(fn($r)=>str_contains($r->url(),'/acf/v3/'))->first()[0];$fields=$request['fields'];
-        for($i=1;$i<=5;$i++){self::assertSame('特殊玩法',$fields['分析師'.$i.'推薦']);self::assertSame('特殊玩法',$fields['分析師'.$i.'推薦投注']);self::assertSame('正常',$fields['分析師'.$i.'狀態']);}
+        for($i=1;$i<=5;$i++){$expected=$i===1?'特殊玩法':'';self::assertSame($expected,$fields['分析師'.$i.'推薦']);self::assertSame($expected,$fields['分析師'.$i.'推薦投注']);self::assertSame('正常',$fields['分析師'.$i.'狀態']);}
         self::assertSame('特殊玩法',$fields['合盤推薦']);self::assertSame('連勝中',$fields['分析師bonus狀態']);self::assertSame('published',DB::table('ppb_game_expert_publications')->sole()->status);
     }
     public function test_legacy_sort_scores_and_stable_ties():void
@@ -167,6 +167,22 @@ class ExpertPublishTest extends TestCase
         try{app(ExpertPublisher::class)->payload(PpbGame::find(1));self::fail('Inconsistent Expert source accepted');}
         catch(\RuntimeException $error){self::assertSame('LINE_EXPERT_SUBMISSION_CONFLICT',$error->getMessage());}
         app(ExpertPublisher::class)->publish(PpbGame::find(1));self::assertSame('uncertain',DB::table('ppb_game_expert_publications')->value('status'));Http::assertNothingSent();
+    }
+
+    public function test_wpf_745_empty_gpt_object_is_failure_with_d15_and_d17_fields():void
+    {
+        $this->businessDatabase();$this->production();$this->fake('{}');app(ExpertPublisher::class)->publish(PpbGame::find(1));
+        $request=Http::recorded(fn($r)=>str_contains($r->url(),'/acf/v3/'))->first()[0];$fields=$request['fields'];
+        self::assertSame('特殊玩法',$fields['分析師1推薦']);self::assertSame('特殊玩法',$fields['分析師1推薦投注']);self::assertSame('特殊玩法',$fields['合盤推薦']);
+        foreach(range(2,5) as $i){foreach(['','照片','推薦','推薦投注','推薦短文'] as $suffix)self::assertSame('',$fields['分析師'.$i.$suffix]);self::assertSame('正常',$fields['分析師'.$i.'狀態']);}
+        self::assertSame('published',DB::table('ppb_game_expert_publications')->value('status'));Http::assertSentCount(3);
+    }
+    public function test_d17_unassigned_slots_ignore_nonempty_gpt_recommendations_even_on_success():void
+    {
+        $this->businessDatabase();$this->production();$json=['majority'=>'合盤'];foreach(range(1,5) as $i)$json['analyst'.$i]=['recommend'=>'主隊','recommend_pick'=>'不應填到空位'];
+        $this->fake(json_encode($json,JSON_UNESCAPED_UNICODE));app(ExpertPublisher::class)->publish(PpbGame::find(1));
+        $fields=Http::recorded(fn($r)=>str_contains($r->url(),'/acf/v3/'))->first()[0]['fields'];self::assertSame('主隊',$fields['分析師1推薦']);
+        foreach(range(2,5) as $i){self::assertSame('',$fields['分析師'.$i.'推薦']);self::assertSame('',$fields['分析師'.$i.'推薦投注']);}
     }
 
 }

@@ -5,12 +5,20 @@ final class LegacyLongTextOracle
 {
     public function format(string $text,string $name,string $gameInfo,string $gameTime,bool $headers=true): array
     {
-        $title=$this->getTitle($text);
+        // WPF:907,911, not just LLF getTitle.
+        $originalTitle=$this->originalTitle($text);
+        $title=$originalTitle!==null?$originalTitle:$this->getTitle($text);
         if($title!==null){$lines=explode("\n",str_replace("\r",'',$text));array_shift($lines);$text=implode("\n",$lines);}
         // Render methods apply the single owner-retained HTML escaping difference.
         $info=str_replace('&amp;thinsp;','&thinsp;',e($gameInfo));
         $html=$headers?$this->gameInfoCSS($info).$this->gameInfoCSS('賽事時間：'.e($gameTime)).$this->gameInfoCSS('文／'.e($name)):'';
         return ['title'=>$title??'運彩分析解盤','content'=>$html.$this->longTextAnalysis($text).$this->signInfoCSS(' '.$name.' 中華民國運動彩券發展協會')];
+    }
+    /** LSR:149-153, literal source oracle. */
+    private function originalTitle($text) {
+        $lines=explode("\n",str_replace("\r",'',(string)$text));$line=trim($lines[0]);
+        if(preg_match('/\d{1,2}\s*[\/月-]\s*\d{1,2}/u',$line)&&preg_match('/[@＠]/u',$line)&&preg_match('/By\s*\S/iu',$line))return $line;
+        return null;
     }
     private function signInfoCSS($signInfo) {
         $parts   = array_map('e',preg_split('/\s+/',trim($signInfo)));

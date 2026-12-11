@@ -91,7 +91,8 @@ class ExpertPublisher
                 'max_completion_tokens'=>300,'response_format'=>['type'=>'json_object']];
             $res=Http::withToken(config('ppb_line.gpt_api_key'))->withoutRedirecting()->timeout(30)->withBody(json_encode($body,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),'application/json')->post('https://api.openai.com/v1/chat/completions');
             $text=$res->json('choices.0.message.content');if(!is_string($text))return $fallback;
-            $data=json_decode($text,true);return is_array($data)?$data:$fallback;
+            // WPF:745-746: an empty decoded object/array is falsy and uses the D15 fallback.
+            $data=json_decode($text,true);return $data && is_array($data)?$data:$fallback;
         }catch(\Throwable $e){return $fallback;}
     }
     /** WPF:555-607, stable ties preserve the original id order (owner-noted difference). */
@@ -111,8 +112,10 @@ class ExpertPublisher
         $all=$this->picks($game);$normal=array_values(array_filter($all,fn($p)=>$p->kind==='pick'));
         $recs=$this->recommends($game,$normal);$items=[];$seen=[];
         for($i=0;$i<5;$i++){
-            $p=$normal[$i]??null;$rec=$recs['analyst'.($i+1)]??['recommend'=>'','recommend_pick'=>''];
-            if(!$p){$items[]=['name'=>'','photo'=>'','recommend'=>($recs['_failed']??false)?'特殊玩法':'','recommend_pick'=>($recs['_failed']??false)?'特殊玩法':'','short_analysis'=>'','is_empty'=>true,'index'=>$i];continue;}
+            $p=$normal[$i]??null;
+            // D17 / WPF:422-430: an unassigned slot never reads GPT recommendations.
+            if(!$p){$items[]=['name'=>'','photo'=>'','recommend'=>'','recommend_pick'=>'','short_analysis'=>'','is_empty'=>true,'index'=>$i];continue;}
+            $rec=$recs['analyst'.($i+1)]??['recommend'=>'','recommend_pick'=>''];
             $profile=PpbAnalyst::find($p->current_analyst_id);
             // WPF:373-401: replacement only for is_substitute >1 and duplicate same-analyst picks.
             $completed=(int)$p->current_analyst_id!==(int)$p->original_analyst_id;

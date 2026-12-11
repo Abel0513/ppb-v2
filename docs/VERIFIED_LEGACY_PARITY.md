@@ -6,8 +6,9 @@
 
 - **D8**：每場賽事只建立一篇 Expert，先保存第一次 POST 回傳的 ID，以後只 PUT 同一 ID。刻意不照舊排程反覆 POST、覆蓋 expert_id 的行為；本批不新增排程或自動發布。
 - **D13**：分析師 1–5 的推薦、推薦投注與合盤推薦使用同一次 GPT 呼叫；prompt 逐字取自 WPF:644–711。模型 gpt-5.4，system、300 tokens、JSON response format、30 秒皆依來源。只由 Expert 發布流程呼叫，Expert 旗標關閉時不呼叫。
-- **D15**：GPT 失敗時，上述十一個欄位均為「特殊玩法」，Expert 繼續依發布旗標送出。這是修正舊 PHP 5.6 將字串以文字鍵索引、取得第一個位元組的 bug，並非逐字沿用舊錯誤輸出。
+- **D15**：GPT 失敗時，有分析師座位的推薦／推薦投注與合盤推薦均為「特殊玩法」，Expert 繼續依發布旗標送出；空位依 D17 保持空字串。這是修正舊 PHP 5.6 將字串以文字鍵索引、取得第一個位元組的 bug，並非逐字沿用舊錯誤輸出。
 - **D16**：保留 LLF:769 `/^[—－]/` **沒有 `u`** 的實際行為。`— 引文`、`－ 清單`、`▍ 小標`、`────` 都會被刪除。行首 `▍` 無法進入後面的 subheadingCSS；行中 `▍` 若未先被其他規則過濾，仍使用舊 subheadingCSS。不得自行加 `u` 修正。
+- **D17**：沒有排分析師的空位，五個資料欄位一律為空字串；不讀取 GPT 結果。只有有分析師的座位才套用 D15，空位狀態仍為「正常」（WPF:422–430）。
 - 排序同分時，舊碼沒有定義順序；V2 穩定保留原始 ID 順序。HTML 跳脫為業主要求保留的安全差異。
 
 ## 必要的 create-only migration 000024
@@ -36,7 +37,7 @@ Expert：POST `/wp/v2/expert` 須 201；更新用 PUT；再 POST `/acf/v3/expert
 
 私訊／LIFF：採伺服器身分；原文切分保留推薦的前後空白及分析內部空行。選單最多十二選項加取消，超過才分頁。私訊自己的短文有 24 小時上限，開放代班沒有上限；LIFF 只列自己的短文非開放代班，沒有 24 小時上限。長文只列本人。開賽後禁止列出與提交維持 PR #169；時間窗於送出時重驗。代班將原負責人出勤覆寫為 2，不以出勤 1 判斷開放。
 
-刪文：獨立 `PPB_LINE_WP_DELETE_ENABLED`，預設 false。僅 production、登入旗標與 policy ready、固定 WP 站點及設定憑證成立才可送出；只 POST `yl/v1/delete-post`，body 為 `{post_id, force:true}`。須 HTTP 成功且 `ok === true`；結果不明標 uncertain，不重試。只處理 long，絕不送 Expert ID。管理員更正一般指派不標記為代班；長文是本人投稿，不走短文／BONUS 的代班缺勤程序。若長文仍被評鑑豁免引用，先阻擋，不自動破壞該關聯。原稿版本及 schedule audit 留存。
+刪文：獨立 `PPB_LINE_WP_DELETE_ENABLED`，預設 false。僅 production、登入旗標與 policy ready、固定 WP 站點及設定憑證成立才可送出；只 POST `yl/v1/delete-post`，body 為 `{post_id, force:true}`。須 HTTP 成功且 `ok === true`；結果不明標 uncertain，不重試。刪整場時，只處理 WP 長文及其處理狀態／稽核，不刪任何 V2 賽事關聯資料、不改原 publication 證據；之後仍由 `ScheduleManager::delete` 的 scope 鎖、WP／投稿／歷史／取消狀態閘門決定能否刪除，並由原方法寫 game.deleted 與補號。取消同樣保留原發布與編號閘門。只處理 long，絕不送 Expert ID。管理員更正一般指派不標記為代班；長文是本人投稿，不走短文／BONUS 的代班缺勤程序。若長文仍被評鑑豁免引用，先阻擋，不自動破壞該關聯。原稿版本及 schedule audit 留存。
 
 ## 刻意保留與不處理項目
 
@@ -73,3 +74,12 @@ Expert：POST `/wp/v2/expert` 須 201；更新用 PUT；再 POST `/acf/v3/expert
 原先 LongPostRules 的推測分類期望已由來源 oracle 取代，全部原對抗案例仍執行，另保留 3000 次隨機比對、冪等與 HTML 跳脫。LLF 前五行、推薦 index>5、PHP trim 與 D16 的實際行為，以來源為準；不再以先前提案的「守恆／錨定」規則作為驗收。
 
 新增／分流的設定名稱：`PPB_LINE_WP_DELETE_ENABLED`、`PPB_LINE_GPT_SCORING_LIFF_MODEL`、`PPB_LINE_GPT_SCORING_MESSAGE_MODEL`。沿用 `PPB_LINE_GPT_ADJUSTMENT_MODEL`、`PPB_LINE_WP_EXPERT_REST_BASE`、`PPB_LINE_WP_EXPERT_PUBLISH_ENABLED` 及既有身分／WP 憑證設定。文件不列任何實際憑證值。
+
+## PR #178 審查修正 B1–B4
+
+- B1：移除 LongPostDeletion 的整場本地刪除分支；GameController 永遠交回原 ScheduleManager::delete。whole-game 模式保留 publication 的 published／verified_at，不能藉由先刪 WP 使 cancel 釋出既有編號。`LongPostDeletionTest::test_delete_game_deletes_long_post_but_never_the_expert_article` 改驗實際後台 DELETE 回原 422、所有原本本地資料保留、scope 路徑有執行；另驗取消仍保留編號與 game.cancelled 事件。
+- B2：依 WPF:907/911，先取 originalTitle，再 fallback getTitle；formatter 與獨立來源 oracle 同步補齊。`VerifiedLegacyParityTest::test_wpf_907_first_line_date_matchup_by_becomes_wp_title_without_prefix` 驗證綁賽事及獨立文的實際 WP payload 標題，且標題行不重複留在內文。
+- B3：依 WPF:745–746，空物件解碼成空陣列也視為失敗。`ExpertPublishTest::test_wpf_745_empty_gpt_object_is_failure_with_d15_and_d17_fields` 驗證 {} 使用失敗預設且照旗標送出 Expert。
+- B4／D17：空位先寫五個空字串並 continue，不取 GPT 結果；既有失敗測試改為只對有分析師座位期待「特殊玩法」，另驗 GPT 成功卻對空位回非空內容時仍不可寫入。
+
+本輪不改 migration、release.json、旗標預設值及 #177；migrate=false、Draft、不合併、不部署、不執行正式 migration。

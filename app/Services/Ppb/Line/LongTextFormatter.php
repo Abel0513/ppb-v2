@@ -41,7 +41,9 @@ final class LongTextFormatter
     public function formatWithReport(string $text,string $name,string $gameInfo,string $gameTime,bool $withGameHeader=true): array
     {
         // WPF:906-921; LLF:342-345: standalone uses the same body algorithm, without game headers.
-        $title=$this->getTitle($text);
+        // WPF:907,911: a valid first-line date/matchup/By title takes precedence, even without the prefix.
+        $originalTitle=$this->originalTitle($text);
+        $title=$originalTitle!==null?$originalTitle:$this->getTitle($text);
         if($title!==null){$lines=explode("\n",str_replace("\r",'',$text));array_shift($lines);$text=implode("\n",$lines);}
         $content=$withGameHeader?$this->gameInfoCSS($gameInfo).$this->gameInfoCSS('賽事時間：'.$gameTime).$this->gameInfoCSS('文／'.$name):'';
         $content.=$this->longTextAnalysis($text).$this->signInfoCSS(' '.$name.' 中華民國運動彩券發展協會');

@@ -41,13 +41,16 @@ class LongPostDeletion
                     if(!$res->successful() || $res->json('ok')!==true)throw new \RuntimeException();
                 }
                 DB::table('ppb_line_manuscript_states')->where('assignment_id',$row->assignment_id)->update(['wp_status'=>'deleted','updated_at'=>now()]);
-                DB::table('ppb_publications')->where('game_id',$game->id)->where('wp_site','https://csdatw.com')->where('wp_post_id',(string)$row->wp_post_id)->update(['status'=>'failed','verified_at'=>null,'updated_at'=>now()]);
+                if(!$wholeGame)DB::table('ppb_publications')->where('game_id',$game->id)->where('wp_site','https://csdatw.com')->where('wp_post_id',(string)$row->wp_post_id)->update(['status'=>'failed','verified_at'=>null,'updated_at'=>now()]);
                 LineAudit::event($game->id,'line.long_deleted',['assignment_id'=>(int)$row->assignment_id,'post_id'=>(int)$row->wp_post_id]);
             }
-            DB::transaction(function()use($job,$wholeGame){
+            // Review B1: whole-game requests delete WP long posts only. The controller must
+            // still invoke ScheduleManager, preserving every local history/numbering gate.
+            if($wholeGame)return true;
+            DB::transaction(function()use($job){
                 $g=PpbGame::whereKey($job['game']->id)->lockForUpdate()->firstOrFail();
                 ScheduleVersion::assert(ScheduleVersion::game($job['game']),ScheduleVersion::game($g));
-                $ids=DB::table('ppb_assignments')->where('game_id',$g->id)->when(!$wholeGame,fn($q)=>$q->where('kind','long'))->lockForUpdate()->pluck('id');
+                $ids=DB::table('ppb_assignments')->where('game_id',$g->id)->where('kind','long')->lockForUpdate()->pluck('id');
                 $subIds=DB::table('ppb_submissions')->whereIn('assignment_id',$ids)->pluck('id');
                 // Preserve evaluation history: a referenced waiver needs explicit reconciliation, never cascade it away.
                 if(DB::table('ppb_evaluation_attendance')->whereIn('waived_submission_id',$subIds)->exists())$this->reject('長文仍有評鑑豁免關聯，請先核對後再刪除。');
@@ -55,13 +58,7 @@ class LongPostDeletion
                     if(Schema::hasTable($table))DB::table($table)->whereIn('assignment_id',$ids)->delete();
                 DB::table('ppb_submissions')->whereIn('assignment_id',$ids)->delete();
                 DB::table('ppb_assignments')->whereIn('id',$ids)->delete();
-                if($wholeGame){
-                    DB::table('ppb_evaluation_attendance')->where('game_id',$g->id)->delete();
-                    DB::table('ppb_publications')->where('game_id',$g->id)->delete();
-                    if(Schema::hasTable('ppb_game_expert_publications'))DB::table('ppb_game_expert_publications')->where('game_id',$g->id)->delete();
-                    // WP Expert is deliberately untouched. Preserve manuscript versions and schedule audit events.
-                    $g->delete();
-                }
+
             });
             return true;
         }catch(\Throwable $e){

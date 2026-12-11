@@ -108,4 +108,20 @@ class VerifiedLegacyParityTest extends TestCase
         self::assertSame(20,$row->score_typos);self::assertSame(10,$row->score_tone);self::assertSame('submitted',DB::table('ppb_submissions')->where('assignment_id',3)->value('status'));Http::assertSentCount(1);
     }
 
+    public static function titlePaths():array{return [[false],[true]];}
+    #[DataProvider('titlePaths')]
+    public function test_wpf_907_first_line_date_matchup_by_becomes_wp_title_without_prefix(bool $standalone):void
+    {
+        $this->businessDatabase();$title='NBA 12/11 湖人 @ 勇士 By一萬哥';$text=$title."\n本文內容。";
+        if($standalone){
+            $id=$this->postJson('https://v2.csdatw.xyz/liff/longtext/standalone',['category'=>117,'mode'=>'text','request_id'=>(string)\Illuminate\Support\Str::uuid(),'text'=>$text])->assertOk()->json('id');
+        }else $this->sendManuscript(1,true,['text'=>$text])->assertOk();
+        $this->production();config(['ppb_line.wp_publish_enabled'=>true,'ppb_line.gpt_adjustment_enabled'=>false,'ppb_line.wp_site'=>'https://csdatw.com','ppb_line.wp_user'=>'synthetic','ppb_line.wp_app_password'=>'synthetic']);$sent=[];
+        Http::swap((new Factory)->preventStrayRequests()->fake(function($r)use(&$sent){if($r->method()==='POST'){$sent[]=$r->data();return Http::response(['post_id'=>123]);}return Http::response(['id'=>123,'status'=>'publish','author'=>17,'content'=>['raw'=>$sent[0]['replacements']['{{content}}']]]);}));
+        if($standalone)app(StandalonePosts::class)->publish($id);else app(LineManuscriptEffects::class)->run(1,'long');
+        self::assertCount(1,$sent);self::assertSame($title,$sent[0]['post_title']);self::assertStringNotContainsString($title,$sent[0]['replacements']['{{content}}']);
+        $oracle=(new \Tests\Support\LegacyLongTextOracle)->format($text,'作者','賽事','時間');self::assertSame($title,$oracle['title']);
+        self::assertSame($oracle,(new LongTextFormatter)->format($text,'作者','賽事','時間'));Http::assertSentCount(2);
+    }
+
 }
