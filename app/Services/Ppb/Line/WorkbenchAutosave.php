@@ -11,10 +11,11 @@ final class WorkbenchAutosave
     {
         $hint=PpbAssignment::findOrFail($data['pick_id']);
         abort_unless($hint->status==='active'&&(int)$hint->current_analyst_id===$analyst&&in_array($hint->kind,['pick','bonus'],true),404);
-        try{return DB::transaction(function()use($hint,$analyst,$data){
+        try{DB::transaction(function()use($hint,$analyst,$data){
             $game=PpbGame::whereKey($hint->game_id)->lockForUpdate()->firstOrFail();
             $a=PpbAssignment::whereKey($hint->id)->lockForUpdate()->firstOrFail();
-            // ULF:739-741: analyst id only; no page/time/published/substitute test. Long is not savePick.
+            // ULF:739-741 identity; D7 owner decision additionally applies the shared kickoff gate.
+            app(\App\Services\Ppb\GameStartTime::class)->assertUploadOpen($game,lock:true);
             abort_unless($a->status==='active'&&(int)$a->current_analyst_id===$analyst&&in_array($a->kind,['pick','bonus'],true),404);
             $row=app(AssignmentManuscripts::class)->row($a,true);
             if($row)abort_unless((int)$row->game_id===(int)$game->id&&$row->kind===$a->kind&&(int)$row->submitted_analyst_id===$analyst,409,'LINE_SUBMISSION_CONFLICT');
@@ -34,8 +35,11 @@ final class WorkbenchAutosave
             if(!$row)DB::table('ppb_submissions')->insert($values+['assignment_id'=>$a->id,'game_id'=>$game->id,'kind'=>$a->kind,'created_at'=>now()]);
             else DB::table('ppb_submissions')->where('id',$row->id)->update($values);
             DB::table('ppb_manuscript_drafts')->where('assignment_id',$a->id)->where('analyst_id',$analyst)->delete();
-            // No kickoff/window check, GPT, scoring, attendance, Expert, or WP effect on this path.
+            // No recommendation window, GPT scoring, or attendance effect on this path.
             return app(AnalystPortal::class)->version($a,DB::table('ppb_submissions')->where('assignment_id',$a->id)->first(),$game);
         });}catch(\Illuminate\Database\QueryException $e){abort(503,'LINE_AUTOSAVE_UNAVAILABLE');}
+        app(\App\Services\Ppb\Schedule\UploadLotteryNumber::class)->fill((int)$hint->game_id);
+        $fresh=$hint->fresh('game');
+        return app(AnalystPortal::class)->version($fresh,DB::table('ppb_submissions')->where('assignment_id',$fresh->id)->first(),$fresh->game);
     }
 }

@@ -70,10 +70,13 @@ class LineOperations
             $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->lockForUpdate()->first();
             ScheduleVersion::assert($version, $this->version($a));
             abort_unless($a->status === 'active' && $game->status === 'scheduled' && in_array($a->kind, ['pick', 'bonus', 'long'], true), 422, 'LINE_OFFER_INACTIVE');
-            abort_if($game->wp_locked_at || $game->publications()->where('status', '!=', 'failed')->lockForUpdate()->exists(), 422, 'LINE_OFFER_PUBLISHED');
-            abort_if(DB::table('ppb_submissions')->where('assignment_id', $a->id)->lockForUpdate()->exists()
-                || $a->substitutions()->lockForUpdate()->exists() || (int) $a->original_analyst_id !== (int) $a->current_analyst_id, 422, 'LINE_OFFER_HAS_HISTORY');
-            abort_if($state && ($state->content_sha256 !== null || $state->wp_status !== 'pending'), 422, 'LINE_OFFER_HAS_HISTORY');
+            // #28 owner decision / legacy toggleSubstitute: a stored own manuscript or WP lock
+            // is not a completed substitute upload. Keep the latter blocked only when linked to a manuscript.
+            $taken=DB::table('ppb_substitutions as x')->join('ppb_submissions as s','s.assignment_id','=','x.assignment_id')
+                ->where('x.assignment_id',$a->id)->whereColumn('s.submitted_analyst_id','x.to_analyst_id')->exists();
+            $importedTaken=DB::table('ppb_submissions as s')->join('ppb_legacy_pick_contents as l','l.source_pick_id','=','s.legacy_source_pick_id')
+                ->where('s.assignment_id',$a->id)->whereColumn('s.game_id','l.game_id')->whereColumn('s.kind','l.kind')->where('l.legacy_is_substitute','>',1)->exists();
+            abort_if($taken||$importedTaken,422,'LINE_OFFER_TAKEN');
             abort_if($state && (bool) $state->open_substitute === $open, 422, 'LINE_OFFER_UNCHANGED');
             if ($state) DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->update(['open_substitute' => $open, 'updated_at' => now()]);
             else DB::table('ppb_line_manuscript_states')->insert(['assignment_id' => $a->id, 'open_substitute' => $open, 'created_at' => now(), 'updated_at' => now()]);

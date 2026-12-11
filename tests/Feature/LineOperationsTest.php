@@ -33,7 +33,7 @@ class LineOperationsTest extends TestCase
     {
         config(['ppb_line.mode'=>'production','ppb_line.provider_id'=>'200','ppb_line.channel_id'=>'201','ppb_line.wp_publish_enabled'=>true,'ppb_line.wp_site'=>'https://csdatw.com','ppb_line.wp_user'=>'synthetic','ppb_line.wp_app_password'=>'synthetic']);
     }
-    public function test_offer_routes_enforce_permission_flag_version_and_no_submission_or_claim(): void
+    public function test_offer_routes_enforce_permission_flag_version_and_block_only_completed_substitute_upload(): void
     {
         $this->businessDatabase();DB::table('ppb_submissions')->delete();$this->staff(false);
         $payload=['open'=>1,'revision_token'=>$this->revision(3)];
@@ -46,9 +46,12 @@ class LineOperationsTest extends TestCase
         self::assertFalse((bool)DB::table('ppb_line_manuscript_states')->where('assignment_id',3)->value('open_substitute'));
         self::assertSame(['line.offer_opened','line.offer_closed'],DB::table('ppb_schedule_events')->where('event','like','line.offer_%')->pluck('event')->all());
         DB::table('ppb_submissions')->insert(['assignment_id'=>3,'game_id'=>1,'submitted_analyst_id'=>7,'kind'=>'pick','status'=>'submitted']);
-        $this->postJson(self::BASE.'3/line-offer',['open'=>1,'revision_token'=>$this->revision(3)])->assertUnprocessable();
+        $this->postJson(self::BASE.'3/line-offer',['open'=>1,'revision_token'=>$this->revision(3)])->assertRedirect();
+        $this->postJson(self::BASE.'3/line-offer',['open'=>0,'revision_token'=>$this->revision(3)])->assertRedirect();
         DB::table('ppb_submissions')->delete();DB::table('ppb_substitutions')->insert(['assignment_id'=>3,'from_analyst_id'=>8,'to_analyst_id'=>7]);
-        $this->postJson(self::BASE.'3/line-offer',['open'=>1,'revision_token'=>$this->revision(3)])->assertUnprocessable();Http::assertNothingSent();
+        $this->postJson(self::BASE.'3/line-offer',['open'=>1,'revision_token'=>$this->revision(3)])->assertRedirect();
+        DB::table('ppb_submissions')->insert(['assignment_id'=>3,'game_id'=>1,'submitted_analyst_id'=>7,'kind'=>'pick','status'=>'submitted']);
+        $this->postJson(self::BASE.'3/line-offer',['open'=>0,'revision_token'=>$this->revision(3)])->assertUnprocessable();Http::assertNothingSent();
     }
     public static function removableLineStates():array{return [['pending','slot'],['uncertain','slot'],['pending','game'],['uncertain','game']];}
     #[\PHPUnit\Framework\Attributes\DataProvider('removableLineStates')]
@@ -162,9 +165,34 @@ class LineOperationsTest extends TestCase
         $a=PpbAssignment::find(3)->getAttributes();
         $this->postJson(self::BASE.'3/line-offer',['open'=>1,'revision_token'=>$this->revision(3)])->assertRedirect();
         self::assertSame($a,PpbAssignment::find(3)->getAttributes());self::assertSame(0,DB::table('ppb_evaluation_attendance')->count());self::assertSame(0,DB::table('ppb_substitutions')->count());
-        // Once there is a submission, a late toggle is rejected just as before recommendation.
+        // #28: an own submission alone no longer blocks toggling.
         DB::table('ppb_submissions')->insert(['game_id'=>1,'assignment_id'=>3,'submitted_analyst_id'=>7,'kind'=>'pick','status'=>'submitted']);
-        $this->postJson(self::BASE.'3/line-offer',['open'=>0,'revision_token'=>$this->revision(3)])->assertUnprocessable();
+        $this->postJson(self::BASE.'3/line-offer',['open'=>0,'revision_token'=>$this->revision(3)])->assertRedirect();
         self::assertSame(0,DB::table('ppb_evaluation_attendance')->count());
     }
+    public function test_28_own_manuscript_wp_lock_and_changed_owner_without_substitute_upload_can_toggle():void
+    {
+        $this->businessDatabase();$this->staff();
+        DB::table('ppb_games')->where('id',1)->update(['wp_locked_at'=>now()]);
+        DB::table('ppb_publications')->insert(['game_id'=>1,'status'=>'published','verified_at'=>now()]);
+        DB::table('ppb_assignments')->where('id',3)->update(['original_analyst_id'=>8]);
+        DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>3,'wp_status'=>'published','content_sha256'=>str_repeat('a',64),'open_substitute'=>false]);
+        $before=DB::table('ppb_submissions')->get()->toJson();
+        foreach([1,0] as $open)$this->postJson(self::BASE.'3/line-offer',['open'=>$open,'revision_token'=>$this->revision(3)])->assertRedirect();
+        self::assertSame($before,DB::table('ppb_submissions')->get()->toJson());self::assertSame(0,DB::table('ppb_evaluation_attendance')->count());Http::assertNothingSent();
+    }
+
+    public function test_28_actual_substitute_upload_still_reassigns_records_absence_and_blocks_further_toggles():void
+    {
+        $this->businessDatabase();$this->staff();
+        DB::table('ppb_submissions')->where('assignment_id',3)->delete();
+        DB::table('ppb_assignments')->where('id',3)->update(['current_analyst_id'=>8,'original_analyst_id'=>8]);
+        $this->postJson(self::BASE.'3/line-offer',['open'=>1,'revision_token'=>$this->revision(3)])->assertRedirect();
+        $this->sendMessageManuscript(3)->assertOk();
+        self::assertSame(7,PpbAssignment::find(3)->current_analyst_id);
+        self::assertSame(7,DB::table('ppb_submissions')->where('assignment_id',3)->value('submitted_analyst_id'));
+        self::assertSame(2,DB::table('ppb_evaluation_attendance')->where('subject_id',8)->value('attendance_status'));
+        $this->postJson(self::BASE.'3/line-offer',['open'=>1,'revision_token'=>$this->revision(3)])->assertUnprocessable();Http::assertNothingSent();
+    }
+
 }

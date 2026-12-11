@@ -41,6 +41,11 @@ class AnalystWorkbenchTest extends TestCase
     {
         $this->prepare();DB::table('ppb_assignments')->where('id',3)->update(['original_analyst_id'=>8]);DB::table('ppb_submissions')->where('id',3)->update(['recommend_pick'=>'推薦原文','analysis_text'=>'短文原文']);
         $page=$this->get('https://v2.csdatw.xyz/liff/analyst')->assertOk();$page->assertSee('( 代Synthetic 8 )')->assertSee('value="推薦原文"',false)->assertDontSee('value="推薦原文( 代',false);
+        // D7 now rejects this already-started fixture even though the existing card is editable.
+        $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',['pick_id'=>3,'recommend_pick'=>'推薦原文!','short_analysis'=>'短文原文'])
+            ->assertUnprocessable()->assertJsonPath('errors.kickoff.0','此場比賽已開賽，無法上傳。');
+        self::assertSame('推薦原文',DB::table('ppb_submissions')->where('id',3)->value('recommend_pick'));
+        DB::table('ppb_games')->where('id',1)->update(['starts_at'=>now('UTC')->addHour()]);
         $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',['pick_id'=>3,'recommend_pick'=>'推薦原文!','short_analysis'=>'短文原文'])->assertOk();
         self::assertSame('推薦原文!',DB::table('ppb_submissions')->where('id',3)->value('recommend_pick'));Http::assertNothingSent();
         self::assertSame(0,DB::table('ppb_evaluation_attendance')->count());

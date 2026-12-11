@@ -7,7 +7,7 @@
 | 決定 | 舊碼證據 | V2 實作 | 回歸測試 |
 |---|---|---|---|
 | D18 工作台列表 | ULF:198-423、204、209-211、257-264、291-311；DSH:807-890 | `/analyst` 與 `/liff/analyst` 共用 `AnalystWorkbench`／`line/home.blade.php`；所有目前分析師被指派的賽事，不看有無稿。首頁推薦時間 ≥ 台北今天 00:00，依時間、類型、舊 game_id（V2 game_number）升冪取 10；其餘頁從剩下的班降冪分頁，再各頁依時間升冪顯示。每張卡列一般 1–5、BONUS、長文與其他保留長文槽 | `AnalystWorkbenchTest`：今天邊界／排序／10 筆／第 2、3 頁／無稿／其他人槽／舊班 |
-| D18 編輯與自動存 | DSH:807-875、1265-1303；ULF:716-753、739-741；長文 DSH:879-890、1189、1252 | 只有第 1 頁本人的一般／BONUS 為輸入框，每指派獨立 800ms。長文無自動存輸入框，開既有長文上傳視窗；其上傳規則不變。後端以 session 分析師 id 重驗本人及 V2 active 指派，只收 pick／bonus；不看頁數／開賽／發布／代班，不評分、不記缺勤、不發 Expert／GPT。兩欄 PHP trim 後直接覆寫正式稿，空字串也寫 | `WorkbenchAutosaveTest`；`AnalystWorkbenchTest`；兩支 Node 假時鐘腳本執行實際前端程式 |
+| D18 編輯與自動存 | DSH:807-875、1265-1303；ULF:716-753、739-741；長文 DSH:879-890、1189、1252 | 只有第 1 頁本人的一般／BONUS 為輸入框，每指派獨立 800ms。長文無自動存輸入框，開既有長文上傳視窗；其上傳規則不變。後端以 session 分析師 id 重驗本人及 V2 active 指派，只收 pick／bonus；不看頁數／發布／代班；D7 最新決定改為共用 GameStartTime 開賽後拒絕，不評分、不記缺勤、不發 Expert／GPT。兩欄 PHP trim 後直接覆寫正式稿，空字串也寫 | `WorkbenchAutosaveTest`；`AnalystWorkbenchTest`；兩支 Node 假時鐘腳本執行實際前端程式 |
 | D18 顯示與舊草稿 | ULF:363-367；DSH:1265-1303 | 代班後綴 `( 代某某 )` 只顯示，不附加進 input 值；工作台與上傳頁用正式稿，不用舊 draft 預填。舊 draft API 保留；正式存檔刪本人的舊草稿，並回傳 revision；匯入稿保留來源身分證據；未掛指派時只沿用同場／種類／目前分析師唯一相符的舊稿，不重複新增，歧義拒絕；新正式稿進即時報表，archive 不改 | 原文預填／舊草稿不得蓋回／長文 POST 拒絕且零寫入／代班字尾不寫回／匯入身分與分數不變 |
 | D19 後台整份表單 | `shift_edit_modal.tpl:8,539`；ADM:1521-1546、1366-1469、1373-1380、1377-1378、1391-1395、1422-1425、1462-1468、1482-1485 | `games-form` 帶回 `recommend_pick1..5/b`、`short_analysis1..5/b`，原文預填、HTML 轉義、後端保留原空白／換行，不 trim。換人保留稿與指派 id，寫回表單兩欄；不動代班標記／評分／出勤。一般／BONUS 清空刪稿與槽；長文清空先 best-effort 刪 WP，再刪本地，不受 WP 結果阻擋。既有 Expert 仍 PUT 同一 id＋ACF | `LegacyAdminUiTest` 原文預填；`OwnerScheduleRemovalTest` 換人／清空／raw text／marker／score／WP 失敗／FK 拒絕／同編號明確清空不可誤判無變更 |
 | D20 刪賽事 | ADM:1722-1792、1754-1757；補位 :1771-1776 | 先核對仍受保護的 FK，交易外 best-effort 刪長文（不刪 Expert），再由 ScheduleManager 在 scope／版本鎖內刪稿、指派、本地依賴與賽事，寫 game.deleted，沿用同月同類型 compactAfter | `OwnerScheduleRemovalTest`：成功／ok=false／HTTP 500／連線例外／旗標關；Expert／出勤同交易刪除、稿件 FK／取消守門；同月同類型補位 |
@@ -47,3 +47,10 @@ P9 是業主授權的 insert-only 資料 migration，走既有 gate；**migrate=
 5. D20 出勤紀錄隨賽事同交易刪除（業主決定，刻意不同於舊站留孤兒列）；真實 restrict FK 與失敗 rollback 測試確認原子性。
 
 對應測試：OwnerLateRecordTest、OwnerScheduleRemovalTest、LongPostDeletionTest。沒有新增 migration，release.json、config、workflow、ops、.env 均不修改；未操作任何正式服務。
+
+## D2／D7／#28 後續定案
+
+- D2：存稿後自動查 JBOT 補空號、管理員手動填號保留，詳見 OFFICIAL_SCHEDULE_SYNC.md。查詢與 WP 換號均不在稿件 DB transaction 內，失敗不影響上傳回覆。
+- D7：工作台自動存與其他上傳共用 GameStartTime::assertUploadOpen；包含實際時間優先、fixture 備援、now >= 開賽即拒絕，以及相同中文訊息。無開賽時間仍維持既有行為。
+- #28：LineOperations::offer 不再以 WP 發布／鎖定、自己的稿件、單獨代班歷史或換人阻擋；只有已有代班上傳（代班紀錄對應已存稿人，或匯入完成代班標記 >1）阻擋。其餘 active／scheduled、權限、版本、重複切換守門不變；代班上傳仍改稿作者並記原負責人曠職。
+- 本輪不改任何 migration、PPB_AUTO_DEPLOY 或外部旗標預設值。

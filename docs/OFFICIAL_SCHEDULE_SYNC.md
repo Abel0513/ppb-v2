@@ -45,9 +45,11 @@ planner 是純函式：依 id 排序、exact 優先、首次唯一5／6／8小�
 
 早上06:00前若本日無相符資料，才試前一日；兩次呼叫仍受全域5秒限制，因此首次可能回「請稍後再試」，再次查詢會使用本日快取並查前日。id 不跨日快取／配對，主客不可對調，NFKC＋標點空白正規化後精確比隊名，可設定別名；可解析時間需在15分鐘內。未提供／不可解析時間依規格只比隊名。只有唯一符合才給建議，8888與非數字不採用。
 
-`GET /admin/games/jbot-suggestion` 限 schedules.manage、30/min、private no-store，只讀。新增與編輯表單都有建議按鈕（僅功能及憑證具備、fixture 模式且編號可編輯時可用），結果用 textContent 顯示；必須按「套用」才填欄位，不自動提交；已有不同值必須 confirm。切換日期／fixture 清除建議，忽略過期非同步回應。既有 WP 編號唯讀與8888一次性補填的 ScheduleManager 驗證完全不動。
+D2 業主定案：新增／編輯表單不再顯示 JBOT 按鈕，也沒有套用建議的前端程式；手動 lottery_no 欄位保留。原唯讀建議 API 保留其既有權限與節流，表單不再呼叫。
 
-現況差異：原本新增表單未呈現 lottery_no，只有編輯表單有；本次依「新增／編輯均可帶建議」要求在新增表單也呈現此既有欄位，後端仍使用既有 notes.lottery_no 儲存流程。既有 MatchFixtureParityTest 只補上新協定要求的 server stamp，不刪測試或放寬斷言。
+LINE 私訊、LIFF 短文／長文、工作台自動存檔成功後，交易外經 UploadLotteryNumber 查詢。只在該場 lottery_no 空值且有綁定 fixture 時查一次 JbotSuggester；沿用上述快取、間隔、每日上限與 PPB_JBOT_SUGGEST_ENABLED（預設 false）。0／多筆不填，下次成功存稿再查（仍受快取與配額保護）；自動寫入額外要求可解析時間，並與 GameStartTime 實際開賽時間相差不超過 ±15 分鐘。缺少時間不自動填。
+
+寫入前重新讀取與核對版本，ScheduleManager 在 scope／game／assignment 鎖內只補空白編號，不同步槽位或稿件；管理員查詢期間已手動填號就保留。已發布長文仍須 canFillLotteryNumber 證明 8888 佔位，開啟安全換號旗標時經 LongNumberSwap（沒有 baseline 仍拒絕，不作 lazy baseline），否則沿用既有補號／重發路徑。任何 JBOT／補號例外均不回退已成功存稿或改成上傳失敗，不記例外內文／憑證／隊名。
 
 ## JBOT 每日額度修正（main b98190c 之後）
 

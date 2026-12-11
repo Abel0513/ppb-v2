@@ -331,4 +331,19 @@ class LineWebhookTest extends TestCase
         self::assertSame([120,120],$timeouts);self::assertCount(2,Http::recorded(fn($r)=>str_contains($r->url(),'api.openai.com')));Http::assertSentCount(4);
     }
 
+    public static function jbotUploadResults():array{return [['match'],['timeout']];}
+    #[DataProvider('jbotUploadResults')]
+    public function test_d2_signed_direct_message_upload_fills_number_or_keeps_success_on_timeout(string $result):void
+    {
+        $this->setupWebhook();DB::statement('ALTER TABLE ppb_games ADD COLUMN fixture_id INTEGER');
+        DB::statement('CREATE TABLE ppb_sport_fixtures (id INTEGER PRIMARY KEY,sport TEXT,league TEXT,away_team TEXT,home_team TEXT,starts_at DATETIME)');
+        DB::table('ppb_games')->where('id',1)->update(['fixture_id'=>1,'starts_at'=>now('UTC')->addHours(2)]);
+        DB::table('ppb_sport_fixtures')->insert(['id'=>1,'sport'=>'籃球','league'=>'美國職籃','away_team'=>'A','home_team'=>'H','starts_at'=>now('UTC')->addHours(2)]);
+        config(['ppb_schedule.jbot_enabled'=>true,'ppb_schedule.jbot_token'=>'synthetic-test-only']);
+        $attempts=0;Http::fake(function()use($result,&$attempts){$attempts++;self::assertSame(0,DB::transactionLevel());if($result==='timeout')throw new \Illuminate\Http\Client\ConnectionException('synthetic');return Http::response(['data'=>[['id'=>'335','away'=>'A','home'=>'H','time'=>now('Asia/Taipei')->addHours(2)->toDateTimeString()]]]);});
+        $this->send([$this->event()])->assertOk();$this->click($this->option());
+        self::assertSame('SAVED',$this->code());self::assertSame($result==='match'?'335':null,\App\Models\PpbGame::find(1)->lotteryNumber());
+        self::assertStringContainsString('上傳成功。✅',end($this->messaging->replies)['text']);self::assertSame(1,$attempts);
+    }
+
 }
