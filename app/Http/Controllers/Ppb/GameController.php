@@ -495,7 +495,7 @@ class GameController extends Controller
             $matchChanged = !$game || $game->matchup_mode !== 'fixture' || (int) $game->fixture_id !== (int) $fixtureId
                 || !$game->recommended_at?->equalTo($dt->utc())
                 || $game->sport !== $sport || $game->league !== ($league ?: null) || $game->home_team !== $home || $game->away_team !== $away
-                || $game->matchup_text !== trim(($league !== '' ? $league.' ' : '').$matchup);
+                || $game->matchup_text !== ScheduleManager::matchupText($league,$matchup);
             if ($matchChanged && (!$game || (int)$game->fixture_id !== (int)$fixtureId || $game->matchup_mode !== 'fixture')) {
                 $filter=app(\App\Services\Ppb\Schedule\VerifiedFixtureFilter::class);
                 if(!$filter->accepts($fixture,$filter->verifiedKeys()) || !hash_equals(\App\Services\Ppb\Schedule\FixtureIdentity::stamp($fixture),(is_string($v['fixture_stamp']??null)?$v['fixture_stamp']:'')))
@@ -515,7 +515,7 @@ class GameController extends Controller
             $home=$home!==''?$home:'—'; $away=$away!==''?$away:'—';
             $sport='other'; $fixtureId=null;
         }
-        if(mb_strlen(trim(($league!==''?$league.' ':'').$matchup))>255) {
+        if(mb_strlen(ScheduleManager::matchupText($league,$matchup))>255) {
             throw ValidationException::withMessages(['manual_matchup'=>'對戰組合內容過長。']);
         }
         $play = $this->playFields($v);
@@ -534,7 +534,7 @@ class GameController extends Controller
             'month_key'=>$dt->format('Y-m'),'game_type'=>(int)$v['game_type'],
             'recommended_at'=>$dt->utc()->format('Y-m-d H:i:s'),
             'starts_at'=>$start?->utc()->format('Y-m-d H:i:s'),
-            'matchup_mode'=>$mode,'matchup_text'=>trim(($league!==''?$league.' ':'').$matchup),
+            'matchup_mode'=>$mode,'matchup_text'=>ScheduleManager::matchupText($league,$matchup),
             'fixture_id'=>$fixtureId,'league'=>$league?:null,'sport'=>$sport,
             'home_team'=>$home,'away_team'=>$away,
             ...$play,
@@ -608,6 +608,27 @@ class GameController extends Controller
         return redirect()->route('ppb.games.show',$game)->with('status','賽事 '.$game->display_code.' 已建立。');
         });
     }
+    private function submittedMatchupText(Request $request,PpbGame $game):string
+    {
+        // Legacy :1290-1305 selects fixture text or composes manual league + matchup.
+        // Partial manual submissions retain the omitted component of the stored V2 composition.
+        $mode=$request->input('matchup_mode')??(array_key_exists('fixture_id',$request->all())?'fixture':'manual');
+        if($mode==='fixture'){
+            $id=$request->input('fixture_id',$game->fixture_id);
+            $fixture=is_scalar($id)&&Schema::hasTable('ppb_sport_fixtures')?DB::table('ppb_sport_fixtures')->where('id',$id)->first():null;
+            if(!$fixture)throw ValidationException::withMessages(['lottery_no'=>'長文已發布：請分開處理賽事／作者變更與編號同步']);
+            return ScheduleManager::matchupText($fixture->league,$fixture->matchup_text);
+        }
+        $storedLeague=(string)$game->league;$storedMatchup=(string)$game->matchup_text;
+        $prefix=ltrim($storedLeague).' ';
+        if($storedLeague!==''&&str_starts_with($storedMatchup,$prefix))$storedMatchup=substr($storedMatchup,strlen($prefix));
+        $league=$request->input('manual_league',$storedLeague);
+        $matchup=$request->input('manual_matchup',$storedMatchup);
+        if((!is_scalar($league)&&$league!==null)||(!is_scalar($matchup)&&$matchup!==null))
+            throw ValidationException::withMessages(['lottery_no'=>'長文已發布：請分開處理賽事／作者變更與編號同步']);
+        return ScheduleManager::matchupText(trim((string)$league),trim((string)$matchup));
+    }
+
     public function update(Request $request,PpbGame $game,ScheduleManager $manager): RedirectResponse {
         $version=$request->validate(['revision_token'=>['required','regex:/^[a-f0-9]{64}$/D']])['revision_token'];
         $oldLotteryNumber = $game->lotteryNumber();
@@ -615,11 +636,13 @@ class GameController extends Controller
             $publishedLong=Schema::hasTable('ppb_line_manuscript_states') ? DB::table('ppb_assignments as a')
                 ->join('ppb_line_manuscript_states as s','s.assignment_id','=','a.id')->where('a.game_id',$game->id)
                 ->where('a.kind','long')->where('a.status','active')->whereNotNull('s.wp_post_id')->first(['a.current_analyst_id']) : null;
-            if($publishedLong&&array_key_exists('lottery_no',$request->all())&&$request->input('lottery_no')!==$oldLotteryNumber){
+            $syncingNumber=$publishedLong&&array_key_exists('lottery_no',$request->all())&&$request->input('lottery_no')!==$oldLotteryNumber;
+            if($syncingNumber){
+                // Legacy AdminScheduleController.class.php:1449-1450 compares only the long analyst
+                // and assembled matchup (:1290-1305); use the same composition as V2 storage.
                 $combined=$request->has('long_id')&&(int)$request->input('long_id')!==(int)$publishedLong->current_analyst_id;
-                foreach(['fixture_id'=>'fixture_id','matchup_mode'=>'matchup_mode','matchup_text'=>'matchup_text','manual_matchup'=>'matchup_text','away_team'=>'away_team','home_team'=>'home_team','league'=>'league','manual_league'=>'league','sport'=>'sport']as$input=>$attribute){
-                    if(array_key_exists($input,$request->all())&&trim((string)$request->input($input))!==trim((string)$game->getAttribute($attribute)))$combined=true;
-                }
+                if(array_intersect(['fixture_id','manual_league','manual_matchup'],array_keys($request->all()))
+                    &&$this->submittedMatchupText($request,$game)!==$game->matchup_text)$combined=true;
                 if($combined)throw ValidationException::withMessages(['lottery_no'=>'長文已發布：請分開處理賽事／作者變更與編號同步']);
             }
             $analystRule = Rule::exists('ppb_analysts', 'id')->where('status', 'active')->whereIn('user_type', [0, 1]);
@@ -637,6 +660,8 @@ class GameController extends Controller
             ]);
             $slots = ['short' => array_map('intval', $fields['short'] ?? []), 'bonus' => (int) ($fields['bonus_id'] ?? 0),
                 'long' => (int) ($fields['long_id'] ?? 0)];
+            // Reposting the existing long analyst is not a request to fill/replace its locked slot.
+            if($syncingNumber&&$slots['long']===(int)$publishedLong->current_analyst_id)$slots['long']=0;
             if ($publishedLong && config('ppb_line.long_number_swap_enabled') && array_key_exists('lottery_no',$fields) && $fields['lottery_no']===$oldLotteryNumber) {
                 $samePlay=true;foreach($this->playFields($fields)as$key=>$value)if($game->getAttribute($key)!==$value)$samePlay=false;
                 if($samePlay&&!array_filter([...$slots['short'],$slots['bonus'],$slots['long']])){

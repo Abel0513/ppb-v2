@@ -15,6 +15,12 @@ use Illuminate\Validation\ValidationException;
  */
 class ScheduleManager
 {
+    /** Exact V2 storage composition, shared by saving and the published-long guard. */
+    public static function matchupText(?string $league,?string $matchup):string
+    {
+        return trim(($league!==''?$league.' ':'').$matchup);
+    }
+
     private function reject(string $message): never {
         throw ValidationException::withMessages(['schedule'=>$message]);
     }

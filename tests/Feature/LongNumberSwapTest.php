@@ -15,9 +15,11 @@ use App\Services\Ppb\Line\LongNumberWp;
 use App\Services\Ppb\ScheduleVersion;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Events\TransactionCommitted;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -71,7 +73,12 @@ class LongNumberSwapTest extends TestCase
             $this->change($n);
             self::fail('Expected guarded rejection '.$code);
         } catch (ValidationException $e) {
-            self::assertStringContainsString($code, $e->errors()['lottery_no'][0]);
+            if ($code === 'SWAP_NUMBER_INVALID') {
+                self::assertSame('編號格式錯誤：只能填 1–10 位數字，留空或填 0 代表清空（8888）', $e->errors()['lottery_no'][0]);
+                self::assertSame(['code' => $code], json_decode(DB::table('ppb_schedule_events')->where('event', 'line.number_swap_blocked')->orderByDesc('id')->value('detail_json'), true));
+            } else {
+                self::assertStringContainsString($code, $e->errors()['lottery_no'][0]);
+            }
         }
     }
 
@@ -792,7 +799,7 @@ class LongNumberSwapTest extends TestCase
 
     public static function combinedChanges(): array
     {
-        return [['long_id', 8], ['matchup_text', 'Different@Match'], ['fixture_id', 99]];
+        return [['long_id', 8], ['manual_matchup', 'Different@Match'], ['fixture_id', 99]];
     }
 
     #[DataProvider('combinedChanges')]
@@ -809,7 +816,7 @@ class LongNumberSwapTest extends TestCase
     public function test_l09_http_format_error_uses_owner_confirmed_chinese_message(): void
     {
         $this->prepare();
-        $this->form('12345678901')->assertSessionHasErrors(['lottery_no' => '編號格式錯誤：只能填 1–10 位數字，留空或填 0 代表清空（8888） [SWAP_NUMBER_INVALID]']);
+        $this->form('12345678901')->assertSessionHasErrors(['lottery_no' => '編號格式錯誤：只能填 1–10 位數字，留空或填 0 代表清空（8888）']);
         self::assertSame(0, $this->wp->pushes);
         Http::assertNothingSent();
     }
@@ -822,6 +829,83 @@ class LongNumberSwapTest extends TestCase
         $this->change('0123');
         self::assertSame('0123', PpbGame::find(1)->lotteryNumber());
         self::assertSame(1, $this->wp->pushes);
+    }
+
+    private function publishedMatchupFixture(string $mode = 'fixture'): void
+    {
+        $this->prepare(false);
+        Schema::table('ppb_games', function (Blueprint $t) {
+            $t->string('league')->nullable();
+            $t->string('matchup_mode')->nullable();
+            $t->unsignedBigInteger('fixture_id')->nullable();
+        });
+        Schema::table('ppb_analysts', fn (Blueprint $t) => $t->integer('user_type')->default(0));
+        DB::statement('CREATE TABLE ppb_sport_fixtures (id INTEGER PRIMARY KEY,league TEXT,matchup_text TEXT)');
+        DB::table('ppb_sport_fixtures')->insert([['id' => 1, 'league' => 'League', 'matchup_text' => 'A @ H'], ['id' => 2, 'league' => 'Other', 'matchup_text' => 'B @ C'], ['id' => 3, 'league' => 'League', 'matchup_text' => 'A @ H']]);
+        DB::table('ppb_games')->where('id', 1)->update(['league' => 'League', 'matchup_mode' => $mode, 'fixture_id' => $mode === 'fixture' ? 1 : null, 'matchup_text' => 'League A @ H', 'play_value' => '2.5']);
+        $this->remember();
+    }
+
+    public static function unchangedMatchupModes(): array
+    {
+        return [['fixture'], ['manual']];
+    }
+
+    #[DataProvider('unchangedMatchupModes')]
+    public function test_published_long_number_sync_accepts_unchanged_composed_matchup_and_long_analyst(string $mode): void
+    {
+        $this->publishedMatchupFixture($mode);
+        $game = DB::table('ppb_games')->where('id', 1)->first();
+        $assignments = DB::table('ppb_assignments')->get()->toJson();
+        $post = $this->wp->p;
+        $this->form('335', ['long_id' => 7, 'matchup_mode' => $mode, 'fixture_id' => $mode === 'fixture' ? 1 : null, 'manual_league' => 'League', 'manual_matchup' => 'A @ H'])->assertRedirect()->assertSessionHasNoErrors();
+        $after = DB::table('ppb_games')->where('id', 1)->first();
+        foreach ((array) $game as $key => $value) {
+            if (! in_array($key, ['notes', 'updated_at'], true)) {
+                self::assertSame($value, $after->$key);
+            }
+        }
+        self::assertSame($assignments, DB::table('ppb_assignments')->get()->toJson());
+        self::assertSame('335', PpbGame::find(1)->lotteryNumber());
+        self::assertSame(1, $this->wp->pushes);
+        self::assertSame(str_replace('8888', '335', json_encode($post)), json_encode($this->wp->p));
+        Http::assertNothingSent();
+    }
+
+    public static function changedComposedMatchups(): array
+    {
+        return [['manual_league', 'Other'], ['manual_matchup', 'B @ C'], ['fixture_id', 2]];
+    }
+
+    #[DataProvider('changedComposedMatchups')]
+    public function test_published_long_number_sync_rejects_each_changed_matchup_component_without_remote_writes(string $field, mixed $value): void
+    {
+        $this->publishedMatchupFixture();
+        $before = [DB::table('ppb_games')->get()->toJson(), DB::table('ppb_assignments')->get()->toJson()];
+        $this->form('335', [$field => $value, 'long_id' => 7])->assertSessionHasErrors(['lottery_no' => '長文已發布：請分開處理賽事／作者變更與編號同步']);
+        self::assertSame(0, $this->wp->pushes);
+        self::assertSame($before, [DB::table('ppb_games')->get()->toJson(), DB::table('ppb_assignments')->get()->toJson()]);
+        Http::assertNothingSent();
+    }
+
+    public function test_published_long_number_sync_compares_composed_text_not_fixture_id_identity(): void
+    {
+        $this->publishedMatchupFixture();
+        $this->form('335', ['fixture_id' => 3, 'long_id' => 7])->assertRedirect()->assertSessionHasNoErrors();
+        self::assertSame(1, PpbGame::find(1)->fixture_id);
+        self::assertSame(1, $this->wp->pushes);
+        Http::assertNothingSent();
+    }
+
+    public function test_published_long_number_sync_ignores_unrelated_raw_matchup_attributes(): void
+    {
+        $this->publishedMatchupFixture();
+        $this->form('335', ['long_id' => 7, 'sport' => 'ignored', 'matchup_mode' => 'manual', 'away_team' => 'ignored', 'home_team' => 'ignored', 'matchup_text' => 'ignored', 'league' => 'ignored'])->assertRedirect()->assertSessionHasNoErrors();
+        self::assertSame('League A @ H', PpbGame::find(1)->matchup_text);
+        self::assertSame('League', PpbGame::find(1)->league);
+        self::assertSame('fixture', PpbGame::find(1)->matchup_mode);
+        self::assertSame(1, $this->wp->pushes);
+        Http::assertNothingSent();
     }
 
     private function rememberOff(): void

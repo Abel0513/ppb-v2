@@ -107,7 +107,11 @@ class LongNumberSwap
         $messages = ['SWAP_BASELINE_MISSING' => '此文章為舊版發布，不支援自動補號。', 'SWAP_RAW_CONTENT' => 'WP 文章有非 Elementor 原始內容，禁止替換編號。',
             'SWAP_MANUAL_LAYOUT' => 'WP 版面或模板已變更，禁止替換編號。', 'SWAP_MANUAL_CONTENT' => 'WP 內容與上次發布雜湊不同，禁止替換編號。',
             'SWAP_NUMBER_INVALID' => '編號格式錯誤：只能填 1–10 位數字，留空或填 0 代表清空（8888）', 'SWAP_RESTORE_UNCERTAIN' => '更新結果待人工核對，已封鎖自動重送。'];
-        throw ValidationException::withMessages(['lottery_no' => ($messages[$code] ?? '編號更新已封鎖，請人工核對。').' ['.$code.']']);
+        $message = $messages[$code] ?? '編號更新已封鎖，請人工核對。';
+        if ($code !== 'SWAP_NUMBER_INVALID') {
+            $message .= ' ['.$code.']';
+        }
+        throw ValidationException::withMessages(['lottery_no' => $message]);
     }
 
     public function change(PpbGame $hint, ?string $number, array $fields, array $slots, string $version): array
