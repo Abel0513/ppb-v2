@@ -113,4 +113,20 @@ class UploadLotteryNumberTest extends TestCase
         $this->save('short')->assertOk();self::assertSame('335',PpbGame::find(1)->lotteryNumber());Http::assertSentCount(1);
     }
 
+    public static function importedNumbers():array{return [[null,true],['',true],['  ',true],['8888',true],['1234',false],['188889',false]];}
+    #[DataProvider('importedNumbers')]
+    public function test_imported_placeholder_is_fillable_but_real_numbers_are_preserved(?string $number,bool $fillable):void
+    {
+        $this->prepare();DB::table('ppb_games')->where('id',1)->update(['notes'=>json_encode(['lottery_no'=>$number])]);
+        Http::fake(fn()=>Http::response(['data'=>[$this->match()]]));
+        $this->save('short')->assertOk();self::assertSame($fillable?'335':$number,PpbGame::find(1)->lotteryNumber());
+        if($fillable)Http::assertSentCount(1);else Http::assertNothingSent();
+    }
+    public function test_manual_real_number_filled_while_querying_imported_8888_is_not_overwritten():void
+    {
+        $this->prepare();DB::table('ppb_games')->where('id',1)->update(['notes'=>json_encode(['lottery_no'=>'8888'])]);
+        Http::fake(function(){DB::table('ppb_games')->where('id',1)->update(['notes'=>json_encode(['lottery_no'=>'1234'])]);return Http::response(['data'=>[$this->match()]]);});
+        $this->save('short')->assertOk();self::assertSame('1234',PpbGame::find(1)->lotteryNumber());Http::assertSentCount(1);
+    }
+
 }

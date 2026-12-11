@@ -236,7 +236,7 @@ class ScheduleManager
             $locked=PpbGame::whereKey($game->id)->lockForUpdate()->firstOrFail();
             $children=$locked->assignments()->orderBy('id')->lockForUpdate()->get();
             ScheduleVersion::assert($version,ScheduleVersion::game($locked,$children));
-            if($locked->status!=='scheduled'||$locked->lotteryNumber()!==null||$this->verifiedWp($locked)||$this->unresolvedWp($locked))
+            if($locked->status!=='scheduled'||!in_array(trim((string)$locked->lotteryNumber()),['','8888'],true)||$this->verifiedWp($locked)||$this->unresolvedWp($locked))
                 $this->reject('賽事狀態或編號已變更，無法自動補號。');
             $notes=json_decode((string)$locked->notes,true);
             if(!is_array($notes))$notes=['notes'=>$locked->notes];

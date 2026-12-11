@@ -15,7 +15,7 @@ class UploadLotteryNumber
         try {
             if(!config('ppb_schedule.jbot_enabled')||DB::transactionLevel()!==0)return;
             $game=PpbGame::findOrFail($gameId);
-            if($game->lotteryNumber()!==null||!$game->fixture_id)return;
+            if(!in_array(trim((string)$game->lotteryNumber()),['','8888'],true)||!$game->fixture_id)return;
             $start=app(GameStartTime::class)->actual($game);
             if(!$start)return;
             $version=ScheduleVersion::game($game);
@@ -30,7 +30,7 @@ class UploadLotteryNumber
             if(!is_string($number)||!preg_match('/^[0-9]{1,10}$/D',$number)||in_array($number,['0','8888'],true))return;
             // Re-read after HTTP. The manager/swap checks this original version under its existing locks.
             $game=PpbGame::findOrFail($gameId);
-            if($game->lotteryNumber()!==null)return;
+            if(!in_array(trim((string)$game->lotteryNumber()),['','8888'],true))return;
             ScheduleVersion::assert($version,ScheduleVersion::game($game));
             if($game->hasVerifiedWp()){
                 if(!app(LineOperations::class)->canFillLotteryNumber($game))return;
