@@ -223,9 +223,8 @@ class LegacySnapshotRefreshTest extends TestCase
     public function test_direct_source_exports_are_private_and_unknown_video_fields_fail_without_manifest(): void
     {
         $pdo = $this->legacySource();
-        $pdo->exec("INSERT INTO pay_analyst_profiles VALUES(51,'Synthetic','Synthetic Display','DO_NOT_EXPORT')");
         $directory = $this->fixtureDirectory.'/export';
-        self::assertSame(1, \CutoverSnapshotExport::export($pdo, $directory)['analysts.json']);
+        self::assertSame(0, \CutoverSnapshotExport::export($pdo, $directory)['analysts.json']);
         self::assertSame(0600, fileperms($directory.'/analysts.json') & 0777);
         self::assertSame(0700, fileperms($directory) & 0777);
         self::assertStringNotContainsString('DO_NOT_EXPORT', file_get_contents($directory.'/analysts.json'));
@@ -401,6 +400,86 @@ class LegacySnapshotRefreshTest extends TestCase
         self::assertSame(0, DB::table('ppb_games')->count());
         $this->artisan('ppb:import-legacy-snapshot', ['dir' => $this->fixtureDirectory, '--apply' => true, '--confirm-v2-backup' => true, '--backup-receipt' => $this->backup()])->assertFailed();
         self::assertSame(0, DB::table('ppb_submissions')->count());
+    }
+
+    public function test_string_typed_source_export_import_and_reimport_have_zero_author_conflicts(): void
+    {
+        $pdo = $this->legacySource();
+        $pdo->setAttribute(\PDO::ATTR_STRINGIFY_FETCHES, true);
+        $projected = [];
+        // Synthetic already-projected fixture: this tests serialization, not unverified legacy projection rules.
+        foreach ($this->fixture as $name => $rows) {
+            foreach ($rows as $row) {
+                $columns = [];
+                foreach ($row as $field => $value) {
+                    if (is_bool($value)) $value = (int) $value;
+                    $columns[] = ($value === null ? 'NULL' : $pdo->quote((string) $value)).' AS "'.$field.'"';
+                }
+                $projected[$name][] = $pdo->query('SELECT '.implode(',', $columns))->fetch(\PDO::FETCH_ASSOC);
+            }
+        }
+        self::assertIsString($projected['picks'][0]['analyst_id']);
+        $projected['games'][0]['lottery_no'] = '0123';
+        $directory = $this->fixtureDirectory.'/string-export';
+        \CutoverSnapshotExport::writeSnapshot($projected, $directory);
+        $picks = json_decode(file_get_contents($directory.'/picks.json'), true);
+        $games = json_decode(file_get_contents($directory.'/games.json'), true);
+        foreach (['id','game_id','slot','analyst_id','is_substitute','is_win'] as $field) self::assertIsInt($picks[0][$field]);
+        foreach (['id','game_type','game_number','play_type','market_type','reviewer_id'] as $field) self::assertIsInt($games[0][$field]);
+        self::assertIsBool($games[0]['has_long']); self::assertIsBool($games[0]['cancelled']);
+        self::assertTrue($games[0]['has_long']); self::assertFalse($games[0]['cancelled']);
+        self::assertSame('0123', $games[0]['lottery_no']); self::assertNull($picks[1]['is_win']);
+        $refresh = app(\App\Services\Ppb\LegacySnapshot\SnapshotRefresh::class);
+        self::assertSame([], $refresh->run($directory, true, $this->backup(), true)['conflicts']);
+        $second = $refresh->run($directory, true, $this->backup(), true);
+        self::assertSame([], $second['conflicts']);
+        self::assertSame(0, $second['tables']['ppb_submissions']['inserted']);
+        self::assertSame(0, $second['tables']['ppb_legacy_pick_contents']['updated']);
+    }
+
+    public function test_video_datetime_is_exported_as_date_only_and_can_be_imported_twice(): void
+    {
+        $pdo = $this->legacySource();
+        $pdo->exec("INSERT INTO pay_video_schedule(id,schedule_date) VALUES(7,'2026-06-09 00:00:00')");
+        self::assertSame('2026-06-09', \CutoverSnapshotExport::read($pdo)['videos'][0]['date']);
+        $this->fixture['videos'][0]['date'] = '2026-06-09 00:00:00';
+        $this->fixture['videos'][0]['month'] = '2026-06';
+        $directory = $this->fixtureDirectory.'/date-export';
+        \CutoverSnapshotExport::writeSnapshot($this->fixture, $directory);
+        self::assertSame('2026-06-09', json_decode(file_get_contents($directory.'/videos.json'), true)[0]['date']);
+        $refresh = app(\App\Services\Ppb\LegacySnapshot\SnapshotRefresh::class);
+        self::assertSame([], $refresh->run($directory, true, $this->backup(), true)['conflicts']);
+        self::assertSame([], $refresh->run($directory, true, $this->backup(), true)['conflicts']);
+        self::assertSame('2026-06-08 16:00:00', DB::table('ppb_evaluation_videos')->value('scheduled_at'));
+        self::assertSame(1, DB::table('ppb_evaluation_videos')->count());
+    }
+
+    public function test_both_analyst_scopes_are_unverified_for_every_user_type_without_guessing_a_filter(): void
+    {
+        $pdo = $this->legacySource();
+        $pdo->exec('ALTER TABLE pay_analyst_profiles ADD COLUMN user_type INTEGER');
+        foreach ([0,1,2,3] as $type) {
+            $pdo->exec('DELETE FROM pay_analyst_profiles');
+            $pdo->exec("INSERT INTO pay_analyst_profiles(id,analyst_name,line_name,line_id,user_type) VALUES(31,'Synthetic','Synthetic Display','PRIVATE_SYNTHETIC',".$type.')');
+            $directory = $this->fixtureDirectory.'/scope-'.$type;
+            try { \CutoverSnapshotExport::export($pdo, $directory); self::fail('Unknown inclusion scope accepted'); }
+            catch (RuntimeException $e) {
+                self::assertSame('EXPORT_UNVERIFIED_FIELDS:analysts.inclusion_scope,analyst_line_names.inclusion_scope', $e->getMessage());
+                self::assertStringNotContainsString('Synthetic', $e->getMessage());
+            }
+            self::assertDirectoryDoesNotExist($directory);
+        }
+    }
+
+    public function test_export_normalization_rejects_invalid_types_and_dates_without_guessing_values(): void
+    {
+        $this->legacySource();
+        foreach ([['games',['play_type'=>'1.5']], ['picks',['analyst_id'=>'not-an-id']],
+            ['games',['has_long'=>'false']], ['games',['cancelled'=>null]], ['picks',['is_win'=>'9999999999999999999999999']],
+            ['videos',['date'=>'2026-02-30 00:00:00']], ['videos',['date'=>'2026-06-09 junk']]] as [$name,$row]) {
+            try { \CutoverSnapshotExport::normalizeRows($name, [$row]); self::fail('Malformed source accepted'); }
+            catch (RuntimeException $e) { self::assertStringStartsWith('EXPORT_', $e->getMessage()); }
+        }
     }
 
 }

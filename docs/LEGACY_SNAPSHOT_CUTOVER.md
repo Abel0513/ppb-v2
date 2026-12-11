@@ -56,7 +56,7 @@ php scripts/legacy/export-cutover-snapshot.php /private/new-cutover-snapshot
 
 ### 輸出欄位 ← 舊表.欄位
 
-以下涵蓋 `database/data/legacy-import-20261126` 五檔全部欄位及選用 LINE 名稱檔。來源只有已查證 schema 與舊快照；**有欄位不代表已證實轉換演算法**。標「未核對」者遇到相關非空資料即讓整次匯出失敗，無預設值、無半份 manifest；錯誤列出待確認欄位，不含資料值。
+以下涵蓋 `database/data/legacy-import-20261126` 五檔全部欄位及選用 LINE 名稱檔。來源只有已查證 schema、舊快照與業主本輪確認的型別／日期規格；**有欄位不代表已證實轉換演算法**。標「未核對」者遇到相關非空資料即讓整次匯出失敗，無預設值、無半份 manifest；錯誤列出待確認欄位，不含資料值。
 
 | 輸出欄位 | 舊表.欄位／狀態 |
 |---|---|
@@ -86,8 +86,8 @@ php scripts/legacy/export-cutover-snapshot.php /private/new-cutover-snapshot
 | `picks.recommend` | 未核對：recommend_pick 的種類分流／空值規則 |
 | `picks.analysis` | 未核對：short_analysis 的種類分流；長文可能是 WP ID，不可當原稿 |
 | `picks.long_url` | 未核對：recommend_pick 的長文網址分流規則 |
-| `analysts.id` | pay_analyst_profiles.id |
-| `analysts.name` | pay_analyst_profiles.analyst_name |
+| `analysts.id` | pay_analyst_profiles.id；**收錄範圍未核對** |
+| `analysts.name` | pay_analyst_profiles.analyst_name；**收錄範圍未核對** |
 | `fixtures.id` | pay_sport_schedule.id |
 | `fixtures.game_time` | pay_sport_schedule.game_time |
 | `fixtures.sport` | pay_sport_schedule.sport |
@@ -96,7 +96,7 @@ php scripts/legacy/export-cutover-snapshot.php /private/new-cutover-snapshot
 | `fixtures.home` | pay_sport_schedule.home |
 | `videos.id` | pay_video_schedule.id |
 | `videos.month` | 未核對：需推算或舊碼指定，不能自行取日期前7字 |
-| `videos.date` | pay_video_schedule.schedule_date（原值，不轉換） |
+| `videos.date` | pay_video_schedule.schedule_date → YYYY-MM-DD；本輪業主確認，去除 DATETIME 時分秒，先驗證日期有效性，不做 UTC 日期位移 |
 | `videos.week_label` | pay_video_schedule.schedule_week（原值，不將數字猜成第一周等標籤） |
 | `videos.sport_tag` | 未核對：不能僅憑欄位名把 matchup 當 sport_tag |
 | `videos.host` | pay_video_schedule.host_name |
@@ -104,10 +104,28 @@ php scripts/legacy/export-cutover-snapshot.php /private/new-cutover-snapshot
 | `videos.guest2` | pay_video_schedule.guest_2_name |
 | `videos.guest3` | pay_video_schedule.guest_3_name |
 | `videos.editor` | pay_video_schedule.editor_name |
-| `analyst_line_names.legacy_analyst_id` | pay_analyst_profiles.id |
-| `analyst_line_names.line_name` | pay_analyst_profiles.line_name |
+| `analyst_line_names.legacy_analyst_id` | pay_analyst_profiles.id；**收錄範圍未核對** |
+| `analyst_line_names.line_name` | pay_analyst_profiles.line_name；**收錄範圍未核對** |
 
-待核對共13欄：games 6欄、picks 5欄、videos 2欄（與程式 UNVERIFIED 清單一致）。這表示**含 games/picks/videos 的真實快照目前會明確拒絕匯出**，不是已可直接做正式完整匯出的承諾。下一步只需業主提供這些欄位的舊碼規則，再在同分支實作；不再需要操作者編寫 SQL 或額外契約。
+### 11/26 型別與影音日期（第二輪修正）
+
+序列化統一經 `normalizeRows()`：id、legacy_analyst_id、game_id、game_type、game_number、play_type、market_type、reviewer_id、slot、analyst_id、is_substitute、is_win（以及若投影有提供的 is_bonus/is_long）輸出 integer；原本為 null 者保留 null。cancelled／has_long 僅接受 0/1、字串 0/1 或 bool，輸出 boolean。拒絕小數、非整數字串與超過 PHP_INT_MAX 的值；不以猜測值代替錯誤。lottery_no、play_value 與稿件文字不轉數字、不修剪，前導0／換行保留。
+
+videos.date 接受有效 YYYY-MM-DD 或 YYYY-MM-DD HH:mm:ss，固定輸出 YYYY-MM-DD；不讓 importer 再接時間後形成雙重時間。月份規則仍未核對，**日期格式已確認並不代表可自行推導 month**。
+
+字串來源回歸使用 PDO 字串型別的**合成、已投影 fixture**，經同一序列化／manifest 路徑後匯入兩次，確認零作者改派衝突；沒有為測試加入正式 CLI 的跳過未核對閘門選項，也沒有聲稱已完成尚未知的來源欄位投影。
+
+### 分析師兩份清單的實際範圍：未核對
+
+| 清單／觀察時間 | 已證實的範圍 | 本輪行為 |
+|---|---|---|
+| 本次 pay_analyst_profiles 全表 | 業主唯讀觀察43筆 | 不當作歷史清單的正確收錄範圍 |
+| 11/26 analysts.json | 35位；已知未收錄的31～34為 user_type=3 | `analysts.inclusion_scope` 未核對；有資料即拒絕匯出 |
+| 11/26b analyst_line_names.json | 33位；相較35位清單再少35、36，為 user_type=2 | `analyst_line_names.inclusion_scope` 未核對；有資料即拒絕匯出 |
+
+43與35是不同時間／來源的觀察，不自行解釋其全部差集；不能僅憑上述例子就寫 user_type IN／NOT IN，也不猜新增、停用或日期條件。兩個 scope 標記是**收錄規則的錯誤代碼，不是 JSON 資料欄位**。SQL 保留唯讀觀察能力，但正式 export 在建立輸出目錄／manifest 前拒絕，等待業主舊碼核對。測試鎖住 user_type 0／1／2／3 一律受此閘門保護，沒有偷偷選一組名單。
+
+待核對共13個欄位＋2個分析師收錄規則：games 6欄、picks 5欄、videos 2欄，以及 analysts.inclusion_scope／analyst_line_names.inclusion_scope（與程式 UNVERIFIED 清單一致）。這表示**含 games/picks/videos 或任一分析師清單資料的真實快照目前會明確拒絕匯出**，不是已可直接做正式完整匯出的承諾。下一步只需業主提供這些欄位的舊碼規則，再在同分支實作；不再需要操作者編寫 SQL 或額外契約。
 
 業主提供的歷史唯讀筆數（供對帳，非程式寫死的驗收門檻）：2026-07 93/601、08 93/601、09 91/590、10 93/602、11 90/581、12至今39/252（schedule/pick）。未來班次與新上傳可令筆數變動，本 PR 未實際連線重數。其餘仍待現場驗證：正式 SELECT-only 權限、V2 pdo_sqlite／私有備份讀取權限、部署 runtime commit 注入、真實備份還原與影音差異清單。
 
@@ -115,4 +133,4 @@ php scripts/legacy/export-cutover-snapshot.php /private/new-cutover-snapshot
 
 記憶體小型 fixture：dry-run 的 V2 SQL 全程零寫入、apply 冪等、來源勝負更新、V2 原生稿保護、manifest 防竄改、備份閘門、explicit links／正式 LINE 綁定不變、已核實改派、July～December 公開月份、SELECT 匯出與匯入 round-trip、拒絕危險 SQL。測試不接正式端點或舊 DB。
 
-正式 cutover 尚需：核實13欄舊碼規則 → 停止業務寫入 → 真實 V2 備份／還原驗證 → 私人匯出 → dry-run 審查衝突 → 人工 apply → 比對筆數與公開頁 → 切換。衝突不強制覆寫。apply 已提交後不提供自動反向刪資料；回復使用該次 V2 專用備份與既有核准復原程序。本 PR 不執行其中的正式操作。
+正式 cutover 尚需：核實13欄與2份分析師收錄規則 → 停止業務寫入 → 真實 V2 備份／還原驗證 → 私人匯出 → dry-run 審查衝突 → 人工 apply → 比對筆數與公開頁 → 切換。衝突不強制覆寫。apply 已提交後不提供自動反向刪資料；回復使用該次 V2 專用備份與既有核准復原程序。本 PR 不執行其中的正式操作。
