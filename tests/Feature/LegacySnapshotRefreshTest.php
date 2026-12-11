@@ -1,0 +1,328 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Services\Ppb\Evaluation\LegacyReader;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Str;
+use Mockery;
+use RuntimeException;
+use Tests\TestCase;
+
+class LegacySnapshotRefreshTest extends TestCase
+{
+    private const MIGRATION = '2026_11_26_000015_import_legacy_snapshot_20261126.php';
+    private string $fixtureDirectory;
+    private array $fixture;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config([
+            'database.default' => 'sqlite',
+            'database.connections.sqlite.database' => ':memory:',
+            'database.connections.sqlite.url' => null,
+            'database.connections.sqlite.foreign_key_constraints' => true,
+        ]);
+        DB::purge('sqlite');
+        DB::setDefaultConnection('sqlite');
+        $this->app->instance(LegacyReader::class, Mockery::mock(LegacyReader::class));
+
+        // Exercise the actual V2 foreign keys and unique constraints. The
+        // MySQL-only username migration is unrelated to these tables' writes.
+        foreach ([
+            '2026_11_03_000001_create_ppb_security_tables.php',
+            '2026_11_03_000003_create_ppb_operations_tables.php',
+            '2026_11_04_000004_expand_ppb_schedule.php',
+            '2026_11_05_000006_create_ppb_legacy_pick_contents.php',
+            '2026_11_05_000007_create_ppb_legacy_wp_articles.php',
+            '2026_11_06_000008_add_ppb_publication_lineage.php',
+            '2026_11_06_000009_add_ppb_submission_source.php',
+            '2026_11_06_000010_add_ppb_submission_workflow.php',
+            '2026_11_14_000011_create_ppb_evaluation_tables.php',
+            '2026_11_26_000014_add_ppb_evaluation_video_staff_fields.php',
+        ] as $migration) {
+            (require database_path('migrations/'.$migration))->up();
+        }
+
+        $this->fixtureDirectory = sys_get_temp_dir().'/ppb-legacy-import-test-'.Str::uuid();
+        File::makeDirectory($this->fixtureDirectory);
+        $this->fixture = [
+            'games' => [[
+                'id' => 8100, 'game_type' => 2, 'game_number' => 17,
+                'recommended_time' => '2026-11-08 11:00:00', 'lottery_no' => '0008',
+                'matchup' => 'TestLeague Away@Home', 'league' => 'TestLeague', 'away' => 'Away', 'home' => 'Home',
+                'prediction' => '推 讓分 -1.5', 'play_type' => 1, 'play_value' => '-1.5', 'market_type' => 1,
+                'reviewer_id' => 51, 'cancelled' => false, 'has_long' => true,
+            ]],
+            'picks' => [
+                [
+                    'id' => 11001, 'game_id' => 8100, 'kind' => 'short', 'slot' => 1,
+                    'analyst_id' => 51, 'is_substitute' => 55, 'is_win' => 1,
+                    'recommend' => 'First pick', 'analysis' => 'First analysis', 'long_url' => null,
+                ],
+                [
+                    'id' => 11002, 'game_id' => 8100, 'kind' => 'long', 'slot' => 1,
+                    'analyst_id' => 55, 'is_substitute' => 0, 'is_win' => null,
+                    'recommend' => null, 'analysis' => null, 'long_url' => 'https://csdatw.com/synthetic-test/',
+                ],
+            ],
+            'analysts' => [['id' => 51, 'name' => 'Sample Analyst'], ['id' => 55, 'name' => 'Unmapped Analyst']],
+            'videos' => [[
+                'id' => 700, 'month' => '2026-11', 'date' => '2026-11-08', 'week_label' => '第一周',
+                'sport_tag' => 'TestSport', 'host' => 'Test Host', 'guest1' => 'Sample Analyst',
+                'guest2' => 'Unmapped Analyst', 'guest3' => null, 'editor' => 'Test Editor',
+            ]],
+            'fixtures' => [[
+                'id' => 2301, 'game_time' => '2026-11-08 19:00:00', 'sport' => 'TestSport',
+                'league' => 'TestLeague', 'away' => 'Away', 'home' => 'Home',
+            ]],
+        ];
+        DB::table('ppb_analysts')->insert(['id' => 7, 'name' => 'Internal Label', 'display_name' => 'Sample Analyst']);
+    }
+
+    protected function tearDown(): void
+    {
+        if (isset($this->fixtureDirectory)) {
+            File::deleteDirectory($this->fixtureDirectory);
+        }
+        parent::tearDown();
+    }
+
+    private function writeSnapshot(): void
+    {
+        $manifest = [];
+        foreach ($this->fixture as $name => $rows) {
+            $bytes = json_encode($rows, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+            file_put_contents($this->fixtureDirectory.'/'.$name.'.json', $bytes);
+            $manifest[$name.'.json'] = ['rows' => count($rows), 'sha256' => hash('sha256', $bytes)];
+        }
+        file_put_contents($this->fixtureDirectory.'/manifest.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+    }
+
+    private function backup(): string
+    {
+        // Synthetic private backup fixture, never production credentials or data.
+        $dump = $this->fixtureDirectory.'/v2-backup.sql';
+        file_put_contents($dump, 'SYNTHETIC TEST BACKUP'); chmod($dump, 0600);
+        $receipt = $this->fixtureDirectory.'/receipt.json';
+        file_put_contents($receipt, json_encode(['file' => basename($dump), 'database' => DB::connection()->getDatabaseName(),
+            'commit' => str_repeat('a', 40), 'created_at' => time(), 'sha256' => hash_file('sha256', $dump)]));
+        chmod($receipt, 0600);
+        return $receipt;
+    }
+
+    private function refresh(bool $apply = false): array
+    {
+        $this->writeSnapshot();
+        return app(\App\Services\Ppb\LegacySnapshot\SnapshotRefresh::class)->run($this->fixtureDirectory, $apply, $apply ? $this->backup() : null, $apply);
+    }
+
+    public function test_dry_run_reports_inserts_but_never_writes_to_v2_even_temporarily(): void
+    {
+        $writes = [];
+        DB::listen(function ($event) use (&$writes) {
+            if (preg_match('/^\s*(insert|update|delete|create|alter|drop|replace)\b/i', $event->sql)) $writes[] = $event->sql;
+        });
+        $result = $this->refresh();
+        self::assertSame(1, $result['tables']['ppb_games']['inserted']);
+        self::assertSame(2, $result['tables']['ppb_submissions']['inserted']);
+        self::assertSame([], $writes);
+        self::assertSame(0, DB::table('ppb_games')->count());
+        self::assertSame(0, DB::table('ppb_schedule_scopes')->count());
+    }
+
+    public function test_apply_is_idempotent_and_refreshes_source_results_without_changing_v2_edits(): void
+    {
+        $preview = $this->refresh();
+        $first = $this->refresh(true);
+        self::assertSame($preview, $first);
+        $before = DB::table('ppb_submissions')->get()->toJson();
+        $second = $this->refresh(true);
+        self::assertSame(0, $second['tables']['ppb_submissions']['inserted']);
+        self::assertSame($before, DB::table('ppb_submissions')->get()->toJson());
+        $this->fixture['picks'][0]['is_win'] = 2;
+        $this->refresh(true);
+        self::assertSame(2, DB::table('ppb_legacy_pick_contents')->where('source_pick_id', 11001)->value('legacy_is_win'));
+        DB::table('ppb_submissions')->where('legacy_source_pick_id', 11001)->update(['status' => 'submitted', 'analysis_text' => 'V2 NEW CONTENT']);
+        $this->fixture['picks'][0]['analysis'] = 'SOURCE CHANGE';
+        $conflicts = $this->refresh(true);
+        self::assertSame(1, $conflicts['conflicts']['picks_skipped_lineage']);
+        self::assertSame('V2 NEW CONTENT', DB::table('ppb_submissions')->where('legacy_source_pick_id', 11001)->value('analysis_text'));
+        self::assertSame('First analysis', DB::table('ppb_legacy_pick_contents')->where('source_pick_id', 11001)->value('short_analysis'));
+    }
+
+    public function test_apply_requires_a_confirmed_fresh_matching_private_backup_and_integrity(): void
+    {
+        $this->writeSnapshot();
+        $this->artisan('ppb:import-legacy-snapshot', ['dir' => $this->fixtureDirectory, '--apply' => true])
+            ->expectsOutputToContain('V2_BACKUP_CONFIRMATION_REQUIRED')->assertFailed();
+        $receipt = $this->backup(); file_put_contents($this->fixtureDirectory.'/v2-backup.sql', 'TAMPERED');
+        $this->artisan('ppb:import-legacy-snapshot', ['dir' => $this->fixtureDirectory, '--apply' => true, '--confirm-v2-backup' => true, '--backup-receipt' => $receipt])
+            ->expectsOutputToContain('V2_BACKUP_RECEIPT_INVALID')->assertFailed();
+        file_put_contents($this->fixtureDirectory.'/picks.json', '[]');
+        $this->artisan('ppb:import-legacy-snapshot', ['dir' => $this->fixtureDirectory])->assertFailed();
+        self::assertSame(0, DB::table('ppb_games')->count());
+    }
+
+    public function test_july_through_december_import_populates_the_public_performance_months(): void
+    {
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-12 12:00', 'Asia/Taipei'));
+        $game = $this->fixture['games'][0]; $pick = $this->fixture['picks'][0];
+        $this->fixture['games'] = $this->fixture['picks'] = $this->fixture['videos'] = $this->fixture['fixtures'] = [];
+        foreach (range(7, 12) as $month) {
+            $this->fixture['games'][] = array_replace($game, ['id' => 8100 + $month, 'recommended_time' => sprintf('2026-%02d-08 11:00:00', $month)]);
+            $this->fixture['picks'][] = array_replace($pick, ['id' => 11000 + $month, 'game_id' => 8100 + $month, 'is_substitute' => 0]);
+        }
+        $this->mock(\App\Services\Ppb\Evaluation\EvaluationSubjects::class, function ($mock) {
+            $mock->shouldReceive('mappings')->andReturn([51 => 7]);
+            $mock->shouldReceive('all')->andReturn([['user_type' => 0, 'native_id' => 7, 'label' => 'Synthetic Analyst', 'sort' => 1]]);
+        });
+        \Illuminate\Support\Facades\Schema::create('ppb_line_manuscript_states', fn ($t) => [$t->id(), $t->integer('assignment_id'), $t->boolean('open_substitute')]);
+        $this->refresh(true);
+        $this->get('/analysts/performance')->assertOk()->assertSee('2026/7月')->assertSee('2026/9月');
+        self::assertSame(['2026-12','2026-11','2026-10','2026-09','2026-08','2026-07'], $this->get('/analysts/performance')->viewData('months')->all());
+    }
+    public function test_source_export_is_select_only_private_and_round_trips_the_import_format(): void
+    {
+        require_once base_path('scripts/legacy/export-cutover-snapshot.php');
+        $pdo = new \PDO('sqlite::memory:');
+        $queries = [];
+        foreach ($this->fixture as $name => $rows) {
+            $selects = [];
+            foreach ($rows as $row) {
+                $values = [];
+                foreach ($row as $key => $value) {
+                    $sql = $value === null ? 'NULL' : (is_bool($value) ? (int) $value : (is_int($value) ? $value : $pdo->quote($value)));
+                    $values[] = $sql.' AS "'.$key.'"';
+                }
+                $selects[] = 'SELECT '.implode(',', $values);
+            }
+            $queries[$name] = implode(' UNION ALL ', $selects);
+        }
+        $contract = ['reviewed' => true, 'start' => '2026-07-01 00:00:00', 'evidence' => ['getAnalystList' => 'SYNTHETIC', 'shiftPublic' => 'SYNTHETIC', 'getAvailableMonths' => 'SYNTHETIC'], 'queries' => $queries];
+        $directory = $this->fixtureDirectory.'/export';
+        $counts = \CutoverSnapshotExport::export($pdo, $contract, $directory, '2026-12-12 12:00:00');
+        self::assertSame(2, $counts['picks.json']);
+        self::assertSame(0600, fileperms($directory.'/picks.json') & 0777);
+        self::assertSame(0700, fileperms($directory) & 0777);
+        $result = app(\App\Services\Ppb\LegacySnapshot\SnapshotRefresh::class)->run($directory);
+        self::assertSame(2, $result['tables']['ppb_submissions']['inserted']);
+        foreach (['DELETE FROM x', 'SELECT * FROM x INTO OUTFILE \'x\'', 'SELECT SLEEP(1)', 'SELECT 1; SELECT 2', 'SELECT GET_LOCK(\'x\', 1)', 'SELECT unknown_function()'] as $sql) {
+            try { \CutoverSnapshotExport::query($sql); self::fail('Unsafe SELECT accepted'); }
+            catch (RuntimeException $e) { self::assertStringStartsWith('EXPORT_', $e->getMessage()); }
+        }
+        $contract['reviewed'] = false;
+        try { \CutoverSnapshotExport::export($pdo, $contract, $this->fixtureDirectory.'/unverified', '2026-12-12 12:00:00'); self::fail('Unverified evidence accepted'); }
+        catch (RuntimeException $e) { self::assertSame('EXPORT_VERIFIED_SOURCE_CONTRACT_REQUIRED', $e->getMessage()); }
+        self::assertDirectoryDoesNotExist($this->fixtureDirectory.'/unverified');
+    }
+
+    public function test_explicit_000018_mapping_and_display_name_refresh_never_write_formal_line_binding(): void
+    {
+        \Illuminate\Support\Facades\Schema::table('ppb_analysts', function ($t) { $t->string('line_name')->nullable(); $t->string('line_id')->nullable(); });
+        \Illuminate\Support\Facades\Schema::create('ppb_legacy_analyst_profiles', function ($t) { $t->unsignedBigInteger('legacy_analyst_id')->primary(); $t->string('line_name')->nullable(); $t->timestamps(); });
+        \Illuminate\Support\Facades\Schema::create('ppb_legacy_analyst_links', function ($t) { $t->unsignedBigInteger('legacy_analyst_id')->primary(); $t->unsignedBigInteger('analyst_id')->unique(); });
+        DB::table('ppb_analysts')->insert(['id' => 8, 'name' => 'Explicit Target', 'line_id' => 'SYNTHETIC_PROTECTED']);
+        DB::table('ppb_legacy_analyst_links')->insert(['legacy_analyst_id' => 51, 'analyst_id' => 8]);
+        $this->fixture['analyst_line_names'] = [['legacy_analyst_id' => 51, 'line_name' => 'Synthetic LINE Name']];
+        // Sidecar uses legacy_analyst_id instead of id; count/hash still enforced.
+        $this->refresh(true);
+        self::assertSame(8, DB::table('ppb_submissions')->where('legacy_source_pick_id', 11001)->value('submitted_analyst_id'));
+        self::assertSame('Synthetic LINE Name', DB::table('ppb_analysts')->where('id', 8)->value('line_name'));
+        self::assertNull(DB::table('ppb_analysts')->where('id', 7)->value('line_name'));
+        DB::table('ppb_analysts')->where('id', 8)->update(['line_name' => 'V2 Edited Name']);
+        $this->fixture['analyst_line_names'][0]['line_name'] = 'Source Changed';
+        $this->refresh(true);
+        self::assertSame('V2 Edited Name', DB::table('ppb_analysts')->where('id', 8)->value('line_name'));
+        self::assertSame('SYNTHETIC_PROTECTED', DB::table('ppb_analysts')->where('id', 8)->value('line_id'));
+        self::assertSame(1, DB::table('ppb_legacy_analyst_links')->count());
+    }
+
+    public function test_000016_000017_verified_reassignment_is_idempotent_without_recreating_slots(): void
+    {
+        DB::table('ppb_analysts')->insert(['id' => 8, 'name' => 'Synthetic Replacement']);
+        $this->fixture['analysts'] = [['id' => 24, 'name' => 'Sample Analyst'], ['id' => 15, 'name' => 'Synthetic Replacement']];
+        $this->fixture['picks'] = [array_replace($this->fixture['picks'][0], ['id' => 3988, 'analyst_id' => 24, 'slot' => 4, 'is_substitute' => 0])];
+        $this->mock(\App\Services\Ppb\Evaluation\EvaluationSubjects::class)->shouldReceive('mappings')->andReturn([24 => 7, 15 => 8]);
+        $this->refresh(true);
+        $this->fixture['picks'][0]['analyst_id'] = 15;
+        $this->refresh(true); $this->refresh(true);
+        self::assertSame(15, DB::table('ppb_legacy_pick_contents')->where('source_pick_id', 3988)->value('legacy_analyst_id'));
+        self::assertSame(8, DB::table('ppb_submissions')->where('legacy_source_pick_id', 3988)->value('submitted_analyst_id'));
+        self::assertSame(8, DB::table('ppb_assignments')->where('slot_no', 4)->value('current_analyst_id'));
+        self::assertSame(1, DB::table('ppb_assignments')->count());
+    }
+
+    public function test_video_source_id_survives_a_date_change_and_preserves_later_v2_edits(): void
+    {
+        $this->refresh(true);
+        $id = DB::table('ppb_evaluation_videos')->value('id');
+        $this->fixture['videos'][0]['date'] = '2026-11-15';
+        $this->refresh(true); $this->refresh(true);
+        self::assertSame(1, DB::table('ppb_evaluation_videos')->count());
+        self::assertSame($id, DB::table('ppb_evaluation_videos')->value('id'));
+        self::assertSame('2026-11-14 16:00:00', DB::table('ppb_evaluation_videos')->value('scheduled_at'));
+        DB::table('ppb_evaluation_videos')->where('id', $id)->update(['host_name' => 'V2 edit']);
+        $this->fixture['videos'][0]['host'] = 'Source edit';
+        self::assertSame(1, $this->refresh(true)['conflicts']['videos']);
+        self::assertSame('V2 edit', DB::table('ppb_evaluation_videos')->value('host_name'));
+    }
+
+    public function test_a_native_primary_id_collision_is_preserved_and_legacy_lineage_is_stable(): void
+    {
+        DB::table('ppb_games')->insert(['id' => 8100, 'month_key' => '2026-12', 'game_type' => 1, 'game_number' => 1, 'active_number' => 1,
+            'recommended_at' => '2026-12-01 03:00:00', 'status' => 'scheduled', 'sport' => 'other', 'home_team' => 'H', 'away_team' => 'A', 'matchup_text' => 'NATIVE']);
+        $this->refresh(true); $this->refresh(true);
+        self::assertSame(2, DB::table('ppb_games')->count());
+        self::assertSame('NATIVE', DB::table('ppb_games')->where('id', 8100)->value('matchup_text'));
+        self::assertNotSame(8100, DB::table('ppb_submissions')->value('game_id'));
+        self::assertSame(2, DB::table('ppb_submissions')->count());
+    }
+
+    public function test_v2_removed_legacy_picks_are_not_resurrected_and_pre_july_is_rejected(): void
+    {
+        DB::table('ppb_schedule_events')->insert(['game_id' => 8100, 'event' => 'manuscript.legacy_removed',
+            'detail_json' => json_encode(['source_pick_ids' => [11001,11002]]), 'created_at' => now()]);
+        self::assertSame(1, $this->refresh(true)['conflicts']['games_removed_in_v2']);
+        self::assertSame(0, DB::table('ppb_games')->count());
+        self::assertSame(0, DB::table('ppb_submissions')->count());
+        $this->fixture['games'][0]['recommended_time'] = '2026-06-30 23:59:59';
+        $this->writeSnapshot();
+        $this->artisan('ppb:import-legacy-snapshot', ['dir' => $this->fixtureDirectory])
+            ->expectsOutputToContain('V2_SNAPSHOT_DATE_OUTSIDE_OWNER_SCOPE')->assertFailed();
+    }
+
+    public function test_stale_wrong_database_and_public_backup_receipts_are_rejected_without_writes(): void
+    {
+        $this->writeSnapshot();
+        foreach (['stale','wrong_database','public','missing_backup'] as $case) {
+            $receipt = $this->backup(); $body = json_decode(file_get_contents($receipt), true);
+            if ($case === 'stale') $body['created_at'] = time() - 3601;
+            if ($case === 'wrong_database') $body['database'] = 'NOT_THE_V2_DATABASE';
+            if ($case === 'public') chmod($receipt, 0644);
+            if ($case === 'missing_backup') $body['file'] = 'missing.sql';
+            file_put_contents($receipt, json_encode($body));
+            $this->artisan('ppb:import-legacy-snapshot', ['dir' => $this->fixtureDirectory, '--apply' => true, '--confirm-v2-backup' => true, '--backup-receipt' => $receipt])
+                ->expectsOutputToContain('V2_BACKUP_RECEIPT_INVALID')->assertFailed();
+            self::assertSame(0, DB::table('ppb_games')->count());
+        }
+    }
+
+    public function test_000017_preserves_unlinked_disposition_while_repairing_the_verified_slot(): void
+    {
+        DB::table('ppb_analysts')->insert(['id' => 8, 'name' => 'Synthetic Replacement']);
+        $this->fixture['analysts'] = [['id' => 24, 'name' => 'Sample Analyst'], ['id' => 15, 'name' => 'Synthetic Replacement']];
+        $this->fixture['picks'] = [array_replace($this->fixture['picks'][0], ['id' => 3988, 'analyst_id' => 24, 'slot' => 4, 'is_substitute' => 0])];
+        $this->mock(\App\Services\Ppb\Evaluation\EvaluationSubjects::class)->shouldReceive('mappings')->andReturn([24 => 7, 15 => 8]);
+        $this->refresh(true);
+        DB::table('ppb_submissions')->update(['assignment_id' => null]);
+        $this->fixture['picks'][0]['analyst_id'] = 15;
+        $this->refresh(true); $this->refresh(true);
+        self::assertNull(DB::table('ppb_submissions')->value('assignment_id'));
+        self::assertSame(8, DB::table('ppb_assignments')->where('slot_no', 4)->value('current_analyst_id'));
+        self::assertSame(8, DB::table('ppb_submissions')->value('submitted_analyst_id'));
+    }
+
+}
