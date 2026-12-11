@@ -23,7 +23,7 @@ class StandalonePostTest extends TestCase
     }
     public function test_picker_maps_legacy_ids_and_configuration_controls_permission():void
     {
-        $this->businessDatabase();DB::statement('CREATE TABLE ppb_legacy_analyst_links (legacy_analyst_id INT,analyst_id INT)');DB::table('ppb_legacy_analyst_links')->insert(['legacy_analyst_id'=>3,'analyst_id'=>7]);DB::table('ppb_analysts')->where('id',8)->update(['author_id'=>18]);
+        $this->businessDatabase();DB::statement('ALTER TABLE ppb_analysts ADD COLUMN user_type INTEGER DEFAULT 0');DB::statement('CREATE TABLE ppb_legacy_analyst_links (legacy_analyst_id INT,analyst_id INT)');DB::table('ppb_legacy_analyst_links')->insert(['legacy_analyst_id'=>3,'analyst_id'=>7]);DB::table('ppb_analysts')->where('id',8)->update(['author_id'=>18]);
         config(['ppb_line.standalone_author_picker_analyst_ids'=>[7]]);$this->submitPost(['author_analyst_id'=>8])->assertStatus(422);
         config(['ppb_line.standalone_author_picker_analyst_ids'=>[3]]);$this->get('https://v2.csdatw.xyz/liff/longtext?mode=standalone')->assertOk()->assertSee('指定作者')->assertDontSee('name="pick_id"',false);
         $this->submitPost(['author_analyst_id'=>8])->assertOk();self::assertSame(8,DB::table('ppb_standalone_posts')->sole()->author_analyst_id);
@@ -45,5 +45,48 @@ class StandalonePostTest extends TestCase
     public function test_master_switch_and_test_realm_block_every_standalone_request():void
     {
         $this->businessDatabase();$id=$this->submitPost()->assertOk()->json('id');config(['ppb_line.wp_publish_enabled'=>true]);app(StandalonePosts::class)->publish($id);$this->production();config(['ppb_line.wp_publish_enabled'=>false]);app(StandalonePosts::class)->publish($id);Http::assertNothingSent();
+    }
+
+    private function authorPickerDatabase():void
+    {
+        $this->businessDatabase();
+        DB::statement('ALTER TABLE ppb_analysts ADD COLUMN user_type INTEGER DEFAULT 0');
+        DB::statement('CREATE TABLE ppb_legacy_analyst_links (legacy_analyst_id INT,analyst_id INT)');
+        DB::table('ppb_legacy_analyst_links')->insert(['legacy_analyst_id'=>3,'analyst_id'=>7]);
+        config(['ppb_line.standalone_author_picker_analyst_ids'=>[3,5,35,49]]);
+        DB::table('ppb_analysts')->where('id',8)->update(['author_id'=>18,'user_type'=>1]);
+        // Insert out of order: display order must be by id, never name or insertion order.
+        DB::table('ppb_analysts')->insert([
+            ['id'=>30,'name'=>'Type other','status'=>'active','user_type'=>2,'author_id'=>30],
+            ['id'=>20,'name'=>'Type zero','status'=>'active','user_type'=>0,'author_id'=>20],
+            ['id'=>19,'name'=>'Inactive','status'=>'inactive','user_type'=>0,'author_id'=>19],
+            ['id'=>18,'name'=>'No WP author','status'=>'active','user_type'=>1,'author_id'=>0],
+        ]);
+    }
+    public function test_ulf_219_author_picker_only_lists_active_wp_authors_of_type_zero_or_one_in_id_order():void
+    {
+        $this->authorPickerDatabase();
+        $page=$this->get('https://v2.csdatw.xyz/liff/longtext?mode=standalone')->assertOk();
+        preg_match('~<select[^>]+id="standalone-author"[^>]*>(.*?)</select>~s',$page->getContent(),$matches);
+        self::assertArrayHasKey(1,$matches);preg_match_all('~<option value="([^"]*)">([^<]*)</option>~',$matches[1],$options);
+        self::assertSame(['','7','8','20'],$options[1]);self::assertSame('— 請選擇作者 —',$options[2][0]);
+        foreach([8,20] as $id)$this->submitPost(['author_analyst_id'=>$id])->assertOk();
+        self::assertSame([8,20],DB::table('ppb_standalone_posts')->orderBy('id')->pluck('author_analyst_id')->all());Http::assertNothingSent();
+    }
+    public static function unavailableAuthorTypes():array{return [[2],[3],[-1],[null]];}
+    #[\PHPUnit\Framework\Attributes\DataProvider('unavailableAuthorTypes')]
+    public function test_selected_author_outside_ulf_types_is_hidden_and_rejected_before_any_store_or_http(?int $type):void
+    {
+        $this->authorPickerDatabase();DB::table('ppb_analysts')->where('id',30)->update(['user_type'=>$type]);
+        $this->get('https://v2.csdatw.xyz/liff/longtext?mode=standalone')->assertOk()->assertDontSee('value="30"',false);
+        $this->submitPost(['author_analyst_id'=>30])->assertUnprocessable()->assertJsonPath('message','LINE_AUTHOR_UNAVAILABLE');
+        self::assertSame(0,DB::table('ppb_standalone_posts')->count());self::assertSame(0,DB::table('ppb_manuscript_versions')->count());Http::assertNothingSent();
+    }
+    public function test_non_picker_analyst_has_no_author_field_and_forged_selection_is_denied():void
+    {
+        $this->authorPickerDatabase();DB::table('ppb_legacy_analyst_links')->delete();
+        $this->get('https://v2.csdatw.xyz/liff/longtext?mode=standalone')->assertOk()->assertDontSee('name="author_analyst_id"',false);
+        $this->submitPost(['author_analyst_id'=>8])->assertUnprocessable()->assertJsonPath('message','LINE_AUTHOR_PICKER_DENIED');
+        self::assertSame(0,DB::table('ppb_standalone_posts')->count());Http::assertNothingSent();
     }
 }

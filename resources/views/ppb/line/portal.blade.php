@@ -28,7 +28,8 @@
 @if($standalone??false)
 <div class="card">{{-- ULF dashboard.tpl:1931-1941,2459; LLF:271-277 --}}
 <label class="field-label" for="standalone-category">文章分類</label><select id="standalone-category" name="category" required oninvalid="this.setCustomValidity('請選擇文章分類')" onchange="this.setCustomValidity('')"><option value="">— 請選擇分類 —</option><option value="117">長文分析推薦</option><option value="376">FWC世足專區</option></select>
-@if($canChooseAuthor)<label class="field-label" for="standalone-author">指定作者</label><select id="standalone-author" name="author_analyst_id"><option value="">本人</option>@foreach($authors as $author)<option value="{{ $author->id }}">{{ $author->display_name?:$author->name }}</option>@endforeach</select>@endif
+{{-- ULF dashboard.tpl:1943-1955: author picker placeholder. --}}
+@if($canChooseAuthor)<label class="field-label" for="standalone-author">指定作者</label><select id="standalone-author" name="author_analyst_id"><option value="">— 請選擇作者 —</option>@foreach($authors as $author)<option value="{{ $author->id }}">{{ $author->display_name?:$author->name }}</option>@endforeach</select>@endif
 <div class="divider"></div>
 @else
 <div class="card"><label class="field-label" for="game-select">選擇場次</label><select id="game-select" name="pick_id" required><option value="">— {{ count($picks)?'請選擇場次':($page==='longtext'?'目前沒有長文場次':'目前沒有可上傳場次') }} —</option>

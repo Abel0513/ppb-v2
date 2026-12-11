@@ -671,6 +671,9 @@ class GameController extends Controller
             }
             if ($publishedLong && config('ppb_line.long_number_swap_enabled') && array_key_exists('lottery_no', $fields) && $fields['lottery_no'] !== $oldLotteryNumber) {
                 app(\App\Services\Ppb\Line\LongNumberSwap::class)->change($game, $fields['lottery_no'], $this->playFields($fields), $slots, $version);
+                // ADM:1446-1453 then :1482-1485: number sync does not skip the existing Expert update.
+                // change() has finished its transactions; publish with the freshly persisted number.
+                app(\App\Services\Ppb\Line\ExpertPublisher::class)->republishExisting($game->fresh());
                 return redirect()->route('ppb.games.show', $game)->with('status', '賽事編號已更新並核對，原文章與發布日期保留。');
             }
         // ADM:1460-1467: clearing the long analyst deletes its published long post and assignment.
