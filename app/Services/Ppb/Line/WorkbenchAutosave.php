@@ -16,9 +16,9 @@ final class WorkbenchAutosave
             $a=PpbAssignment::whereKey($hint->id)->lockForUpdate()->firstOrFail();
             // ULF:739-741: analyst id only; no page/time/published/substitute test. Long is not savePick.
             abort_unless($a->status==='active'&&(int)$a->current_analyst_id===$analyst&&in_array($a->kind,['pick','bonus'],true),404);
-            $rows=DB::table('ppb_submissions')->where('assignment_id',$a->id)->orderBy('id')->lockForUpdate()->get();
-            abort_if($rows->count()>1,409,'LINE_SUBMISSION_CONFLICT');
-            if($row=$rows->first())abort_unless((int)$row->game_id===(int)$game->id&&$row->kind===$a->kind&&(int)$row->submitted_analyst_id===$analyst,409,'LINE_SUBMISSION_CONFLICT');
+            $row=app(AssignmentManuscripts::class)->row($a,true);
+            if($row)abort_unless((int)$row->game_id===(int)$game->id&&$row->kind===$a->kind&&(int)$row->submitted_analyst_id===$analyst,409,'LINE_SUBMISSION_CONFLICT');
+            if($row&&$row->assignment_id===null)DB::table('ppb_submissions')->where('id',$row->id)->whereNull('assignment_id')->update(['assignment_id'=>$a->id]);
             // Keep the existing V2 import-identity proof when the official row becomes native,
             // as on ordinary portal submission; never change the archived source or score it.
             if($row&&$row->status==='legacy_imported'&&$row->legacy_source_pick_id!==null){
@@ -31,8 +31,8 @@ final class WorkbenchAutosave
             }
             $values=['submitted_analyst_id'=>$analyst,'recommend_pick'=>trim((string)($data['recommend_pick']??'')),
                 'analysis_text'=>trim((string)($data['short_analysis']??'')),'status'=>'submitted','submitted_at'=>now(),'updated_at'=>now()];
-            if($rows->isEmpty())DB::table('ppb_submissions')->insert($values+['assignment_id'=>$a->id,'game_id'=>$game->id,'kind'=>$a->kind,'created_at'=>now()]);
-            else DB::table('ppb_submissions')->where('id',$rows->first()->id)->update($values);
+            if(!$row)DB::table('ppb_submissions')->insert($values+['assignment_id'=>$a->id,'game_id'=>$game->id,'kind'=>$a->kind,'created_at'=>now()]);
+            else DB::table('ppb_submissions')->where('id',$row->id)->update($values);
             DB::table('ppb_manuscript_drafts')->where('assignment_id',$a->id)->where('analyst_id',$analyst)->delete();
             // No kickoff/window check, GPT, scoring, attendance, Expert, or WP effect on this path.
             return app(AnalystPortal::class)->version($a,DB::table('ppb_submissions')->where('assignment_id',$a->id)->first(),$game);

@@ -39,10 +39,11 @@ class WorkbenchAutosaveTest extends TestCase
     public function test_d18_autosave_preserves_existing_import_identity_without_changing_archive_or_scores():void
     {
         $this->businessDatabase();DB::table('ppb_legacy_pick_contents')->insert(['source_pick_id'=>30,'game_id'=>1,'kind'=>'pick','legacy_analyst_id'=>40,'legacy_is_substitute'=>0,'short_analysis'=>'原匯入原文']);
-        DB::table('ppb_submissions')->where('id',3)->update(['status'=>'legacy_imported','legacy_source_pick_id'=>30]);
+        DB::table('ppb_submissions')->where('id',3)->update(['status'=>'legacy_imported','legacy_source_pick_id'=>30,'assignment_id'=>null]);
         $subjects=app(\App\Services\Ppb\Evaluation\EvaluationSubjects::class);$before=$subjects->forNative(7);$archive=DB::table('ppb_legacy_pick_contents')->get()->toJson();
         $this->save()->assertOk();self::assertSame(['type'=>'legacy','id'=>40],$before);self::assertSame($before,$subjects->forNative(7));
         self::assertSame($archive,DB::table('ppb_legacy_pick_contents')->get()->toJson());$state=DB::table('ppb_line_manuscript_states')->sole();self::assertNull($state->score_typos);self::assertNull($state->score_tone);Http::assertNothingSent();
+        self::assertSame(3,DB::table('ppb_submissions')->count());self::assertSame(3,DB::table('ppb_submissions')->where('id',3)->value('assignment_id'));
     }
     public function test_review_d18_long_assignment_is_never_an_autosave_target():void
     {
