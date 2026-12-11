@@ -1,0 +1,11 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const source=fs.readFileSync('resources/views/ppb/public/ranking.blade.php','utf8').split('<script>')[1].split('</script>')[0];
+const cell=value=>({dataset:{value}});const rows=[{cells:[cell('B'),cell('60')]},{cells:[cell('A'),cell('')]},{cells:[cell('C'),cell('40')]}];
+const buttons=[0,1].map(col=>({dataset:{sort:String(col)},addEventListener(type,callback){this.click=callback;}}));
+const tbody={rows,append(row){this.rows.splice(this.rows.indexOf(row),1);this.rows.push(row);}};
+const table={tBodies:[tbody],querySelectorAll(){return buttons;}};
+vm.runInNewContext(source,{document:{querySelector(){return table;}},Map,Number,Array});
+buttons[1].click();assert.deepStrictEqual(rows.map(r=>r.cells[1].dataset.value),['40','60','']);
+buttons[1].click();assert.deepStrictEqual(rows.map(r=>r.cells[1].dataset.value),['60','40','']);
+const before=rows.map(r=>r.cells[0].dataset.value);buttons[0].click();assert.deepStrictEqual(rows.map(r=>r.cells[0].dataset.value),before);
+console.log('Public ranking: real table script ascending/descending, initial month DESC, null always last, analyst column not sortable PASS');

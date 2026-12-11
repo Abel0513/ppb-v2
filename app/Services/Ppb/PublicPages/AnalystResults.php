@@ -1,0 +1,58 @@
+<?php
+namespace App\Services\Ppb\PublicPages;
+
+use App\Services\Ppb\Evaluation\EvaluationSubjects;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
+
+/** Owner-verified AnalystPerformanceController rules; local V2 manuscript/result sources only. */
+class AnalystResults
+{
+    public function rows():\Illuminate\Support\Collection
+    {
+        $substituted=DB::table('ppb_substitutions')->pluck('assignment_id')->flip();
+        $open=DB::table('ppb_line_manuscript_states')->where('open_substitute',true)->pluck('assignment_id')->flip();
+        return DB::table('ppb_submissions as s')->join('ppb_games as g','g.id','=','s.game_id')
+            ->leftJoin('ppb_assignments as a',fn($j)=>$j->on('a.id','=','s.assignment_id')->on('a.game_id','=','s.game_id')->on('a.kind','=','s.kind'))
+            ->leftJoin('ppb_legacy_pick_contents as l',fn($j)=>$j->on('l.source_pick_id','=','s.legacy_source_pick_id')->on('l.game_id','=','s.game_id')->on('l.kind','=','s.kind'))
+            ->leftJoin('ppb_evaluation_ratings as r',fn($j)=>$j->on('r.source_id','=','s.id')->where('r.source_type','v2'))
+            ->where(fn($q)=>$q->whereNotNull('g.recommended_at')->orWhere(fn($q)=>$q->where('s.status','legacy_imported')->whereNotNull('l.legacy_recommended_time')))->orderByDesc('g.recommended_at')->orderByDesc('s.id')
+            ->get(['s.id','s.submitted_analyst_id','s.kind','s.status','s.game_id','s.assignment_id','s.legacy_source_pick_id','g.recommended_at',
+                'a.original_analyst_id','a.current_analyst_id','l.legacy_is_substitute','l.legacy_is_win','l.legacy_recommended_time','r.result_state'])
+            ->map(function($row)use($substituted,$open){
+                $legacy=$row->status==='legacy_imported'&&$row->legacy_source_pick_id!==null;
+                $row->win=$legacy?$row->legacy_is_win:$row->result_state;
+                $row->nonSub=$legacy?$row->legacy_is_substitute!==null&&(int)$row->legacy_is_substitute===0:
+                    ($row->current_analyst_id!==null
+                    &&!isset($substituted[$row->assignment_id])
+                    &&!isset($open[$row->assignment_id]));
+                // Snapshot importer 000015:303 stores the then-current schedule time in Taipei.
+                $row->at=$legacy&&$row->legacy_recommended_time?CarbonImmutable::parse($row->legacy_recommended_time,'Asia/Taipei'):CarbonImmutable::parse($row->recommended_at,'UTC')->tz('Asia/Taipei');
+                $row->month=$row->at->format('Y-m');return $row;
+            })->sortByDesc(fn($row)=>$row->at->timestamp)->values();
+    }
+    private function summary($rows,bool $ten=false):array
+    {
+        if($rows->isEmpty()||($ten&&$rows->count()<10))return ['rate'=>null,'wins'=>null,'losses'=>null];
+        $wins=$rows->where('win',1)->count();$losses=$rows->where('win',2)->count();
+        return ['rate'=>(int)round($wins/($wins+$losses)*100),'wins'=>$wins,'losses'=>$losses];
+    }
+    public function page(?string $month):array
+    {
+        $rows=$this->rows();$now=CarbonImmutable::now('Asia/Taipei');
+        $months=$rows->pluck('month')->filter(fn($m)=>$m>=$now->subMonthsNoOverflow(6)->startOfMonth()->format('Y-m')&&$m<=$now->format('Y-m'))
+            ->unique()->sortDesc()->take(6)->values();
+        $selected=$month??$months->first();abort_if($month!==null&&!$months->contains($month),404);
+        // sort_id is not a V2 analyst column: reuse the existing read-only subject roster, never guess it.
+        $subjects=app(EvaluationSubjects::class)->all();$analysts=[];
+        foreach($subjects as $subject){
+            if(!in_array((int)$subject['user_type'],[0,1],true))continue;
+            $own=$subject['native_id']===null?collect():$rows->where('submitted_analyst_id',$subject['native_id'])->filter(fn($r)=>$r->nonSub&&in_array((int)$r->win,[1,2],true));
+            $regular=$own->where('kind','pick');$analysts[]=['name'=>$subject['label'],'sort'=>$subject['sort'],
+                'month'=>$this->summary($regular->where('month',$selected)),'recent'=>$this->summary($regular->take(10),true),
+                'bonus'=>$this->summary($own->where('kind','bonus')->where('month',$selected))];
+        }
+        usort($analysts,fn($a,$b)=>($b['month']['rate']??-1)<=>($a['month']['rate']??-1)?:$a['sort']<=>$b['sort']);
+        return compact('months','selected','analysts');
+    }
+}

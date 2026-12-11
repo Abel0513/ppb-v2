@@ -346,4 +346,40 @@ class LineWebhookTest extends TestCase
         self::assertStringContainsString('上傳成功。✅',end($this->messaging->replies)['text']);self::assertSame(1,$attempts);
     }
 
+    public function test_d4_help_has_exact_seven_flex_buttons_and_configured_liff_urls():void
+    {
+        $this->setupWebhook();config(['ppb_line.webhook_menu_keyword'=>'/help']);
+        foreach(['schedule','upload','longtext','stats','analyst'] as $page)config(['ppb_line.liff_ids.'.$page=>'test-'.$page]);
+        $this->send([$this->event(['message'=>['text'=>'/help']])])->assertOk();self::assertSame('MENU',$this->code());
+        $message=end($this->messaging->replies);self::assertSame('flex',$message['type']);self::assertSame('運彩分析師助手',$message['altText']);
+        $contents=$message['contents']['body']['contents'];self::assertSame(['type'=>'text','text'=>'📋 運彩分析師助手','weight'=>'bold','size'=>'xl'],$contents[0]);
+        $buttons=array_slice($contents,1,7);self::assertSame(['📅 查詢班表','✍️ 上傳短文','📝 上傳分析文','🏆 個人戰績','📊 分析師排行','⏰ 分析師輪值表','🖥️ 分析師工作台'],array_column(array_column($buttons,'action'),'label'));
+        self::assertSame('https://liff.line.me/test-schedule',$buttons[0]['action']['uri']);self::assertSame(route('ppb.public.ranking'),$buttons[4]['action']['uri']);self::assertSame(route('ppb.public.rotation'),$buttons[5]['action']['uri']);
+        foreach($buttons as $button){self::assertSame('link',$button['style']);self::assertSame('sm',$button['height']);}
+        self::assertSame(['type'=>'text','text'=>'如有問題，請聯繫管理員。','size'=>'xs','color'=>'#999999','margin'=>'lg'],$contents[8]);Http::assertNothingSent();
+    }
+    public function test_d1_legacy_error_wording_short_check_precedes_reader_and_nontext_gets_reply():void
+    {
+        $this->setupWebhook();$before=$this->businessSnapshot();
+        foreach(['image','sticker','audio'] as $type){$this->send([$this->event(['message'=>['type'=>$type]])])->assertOk();self::assertSame('不要和我聊天.. 我沒空😦',end($this->messaging->replies)['text']);}
+        $this->send([$this->event(['message'=>['text'=>"\0"]])])->assertOk();self::assertSame('TEXT_TOO_SHORT',$this->code());self::assertSame('不要和我聊天.. 我沒空😦',end($this->messaging->replies)['text']);
+        $this->send([$this->event(['message'=>['type'=>'file','id'=>'123','fileName'=>'a.txt','fileSize'=>6000000]])])->assertOk();self::assertSame('檔案下載失敗',end($this->messaging->replies)['text']);
+        $this->send([$this->event(['message'=>['type'=>'file','id'=>'123','fileName'=>'a.exe','fileSize'=>10]])])->assertOk();self::assertSame('只支援 docx / odt / txt / pdf',end($this->messaging->replies)['text']);
+        self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
+    }
+    public function test_d1_expired_changed_assignment_and_restricted_account_keep_checks_but_legacy_text():void
+    {
+        $this->setupWebhook();$this->send([$this->event()])->assertOk();$option=$this->option();
+        DB::table('ppb_assignments')->where('id',3)->update(['status'=>'cancelled']);$this->click($option);
+        self::assertSame('目前沒有安排您的班次，請聯繫排班人員確認。',end($this->messaging->replies)['text']);
+        $this->travel(601)->seconds();$this->click($option);self::assertSame('已取消上傳。',end($this->messaging->replies)['text']);
+        DB::table('ppb_analysts')->where('id',7)->update(['status'=>'inactive']);$this->send([$this->event()])->assertOk();self::assertSame('DENIED',$this->code());
+        self::assertSame('歡迎加入CSDA運彩協會，請通知管理者綁定分析師編號。',end($this->messaging->replies)['text']);self::assertSame(0,DB::table('ppb_line_pending_contacts')->count());
+    }
+    public function test_d4_missing_liff_config_never_replies_with_old_placeholder_or_invalid_flex():void
+    {
+        $this->setupWebhook();config(['ppb_line.webhook_menu_keyword'=>'/help','ppb_line.liff_ids.upload'=>'']);$this->send([$this->event(['message'=>['text'=>'/help']])])->assertOk();
+        self::assertSame('MENU',$this->code());self::assertSame([],$this->messaging->replies);Http::assertNothingSent();
+    }
+
 }

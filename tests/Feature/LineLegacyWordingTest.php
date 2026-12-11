@@ -79,7 +79,7 @@ class LineLegacyWordingTest extends TestCase
         }
         $this->send(['type'=>'postback','postback'=>['data'=>'cancel_upload']],'b');self::assertNotNull($this->state());
         $this->send(['type'=>'postback','postback'=>['data'=>'cancel_upload']]);self::assertSame('已取消上傳。',$this->replyText());self::assertNull($this->state());
-        $this->send(['type'=>'postback','postback'=>['data'=>$old]]);self::assertSame('選單已失效，請重新傳送稿件。',$this->replyText());self::assertSame(0,DB::table('ppb_submissions')->count());
+        $this->send(['type'=>'postback','postback'=>['data'=>$old]]);self::assertSame('已取消上傳。',$this->replyText());self::assertSame(0,DB::table('ppb_submissions')->count());
     }
     public function test_no_offer_and_no_schedule_share_exact_legacy_message(): void
     {
@@ -134,13 +134,13 @@ class LineLegacyWordingTest extends TestCase
         $this->setupBot();$this->travelTo(CarbonImmutable::parse($utc,'UTC')->subMinutes(30));DB::table('ppb_games')->where('id',1)->update(['recommended_at'=>$utc]);
         $this->send();$this->choose(3);self::assertSame($label." 推薦+短文\n【測試上傳A@測試上傳B】\n上傳成功。✅",$this->replyText());
     }
-    public function test_v2_only_errors_keep_original_text_and_long_save_failure_does_not_reuse_reply_token(): void
+    public function test_d1_errors_use_owner_confirmed_text_and_long_save_failure_does_not_reuse_reply_token(): void
     {
-        $this->setupBot();$this->send(['message'=>['type'=>'file','fileName'=>'draft.txt','fileSize'=>5242881,'id'=>'123']]);self::assertSame('檔案格式或大小不符。',$this->replyText());
-        $this->send(['message'=>['type'=>'file','fileName'=>'draft.php','fileSize'=>1,'id'=>'123']]);self::assertSame('檔案無法安全解析，請重新提供支援格式。',$this->replyText());
-        DB::table('ppb_analysts')->where('id',7)->update(['status'=>'inactive']);$this->send();self::assertSame('此帳號目前無法使用上傳功能，請聯絡管理員。',$this->replyText());DB::table('ppb_analysts')->where('id',7)->update(['status'=>'active']);
-        $this->send();DB::table('ppb_assignments')->where('id',3)->update(['status'=>'cancelled']);$this->choose(3);self::assertSame('場次或權限已變更，請重新傳送稿件選擇場次。',$this->replyText());
+        $this->setupBot();$this->send(['message'=>['type'=>'file','fileName'=>'draft.txt','fileSize'=>5242881,'id'=>'123']]);self::assertSame('檔案下載失敗',$this->replyText());
+        $this->send(['message'=>['type'=>'file','fileName'=>'draft.php','fileSize'=>1,'id'=>'123']]);self::assertSame('只支援 docx / odt / txt / pdf',$this->replyText());
+        DB::table('ppb_analysts')->where('id',7)->update(['status'=>'inactive']);$this->send();self::assertSame('歡迎加入CSDA運彩協會，請通知管理者綁定分析師編號。',$this->replyText());DB::table('ppb_analysts')->where('id',7)->update(['status'=>'active']);
+        $this->send();DB::table('ppb_assignments')->where('id',3)->update(['status'=>'cancelled']);$this->choose(3);self::assertSame('目前沒有安排您的班次，請聯繫排班人員確認。',$this->replyText());
         $this->send(['message'=>['text'=>str_repeat('長',200)]]);DB::table('ppb_assignments')->where('id',1)->update(['status'=>'cancelled']);$before=count($this->messages->replies);$this->choose(1);
-        self::assertCount($before+1,$this->messages->replies);self::assertSame('⏳ 分析文上傳中，請稍候...',$this->replyText());self::assertSame(['場次或權限已變更，請重新傳送稿件選擇場次。'],$this->messages->pushes);Http::assertNothingSent();
+        self::assertCount($before+1,$this->messages->replies);self::assertSame('⏳ 分析文上傳中，請稍候...',$this->replyText());self::assertSame(['目前沒有安排您的班次，請聯繫排班人員確認。'],$this->messages->pushes);Http::assertNothingSent();
     }
 }

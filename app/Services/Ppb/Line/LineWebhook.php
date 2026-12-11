@@ -32,7 +32,7 @@ class LineWebhook
             DB::table('ppb_line_pending_contacts')->where('id',$contact->id)->update(['status'=>'resolved','updated_at'=>now()]);
         }
         if(!$unbound && ($binding['state']!=='bound' || !$analyst || $analyst->status!=='active' || !$this->policy->allowed((int)$analyst->id))){
-            $this->reply($token,'此帳號目前無法使用上傳功能，請聯絡管理員。');return 'DENIED';
+            $this->reply($token,'歡迎加入CSDA運彩協會，請通知管理者綁定分析師編號。');return 'DENIED';
         }
         $text=($event['type']==='message' && ($event['message']['type']??null)==='text')?($event['message']['text']??null):null;
         if($event['type']==='follow'){$this->reply($token,'歡迎回到CSDA運彩協會。');return 'FOLLOW';}
@@ -47,8 +47,8 @@ class LineWebhook
         // PIP:162: known-record menu precedes temporary-name blocking.
         $menu=(string)config('ppb_line.webhook_menu_keyword');
         if(is_string($text) && $menu!=='' && $text===$menu){
-            $links=[];foreach(['analyst','schedule','upload','longtext','stats'] as $page){$id=$this->policy->liffId($page);if($id!=='')$links[]='https://liff.line.me/'.rawurlencode($id);}
-            $this->reply($token,$links?implode("\n",$links):'選單尚未設定。');return 'MENU';
+            $message=app(LineHelpMenu::class)->message();
+            if($message!==null&&$token!=='')$this->messaging->reply($token,$message);return 'MENU';
         }
         if($temporary){$this->reply($token,'未綁定!!請通知管理者綁定分析師編號。');return 'PENDING';}
         // Schedule is intentionally AFTER temporary/unbound blocking.
@@ -59,13 +59,13 @@ class LineWebhook
         if($event['type']==='postback')return $this->select($user,(int)$analyst->id,(string)($event['postback']['data']??''),$token,$eventHash);
         $message=$event['message']??[];$kind='short';$recommend='';$analysis='';$rawFile=null;
         if(($message['type']??null)==='file'){
-            if(!is_string($message['fileName']??null)||!is_string($message['id']??null)||!is_numeric($message['fileSize']??null)||$message['fileSize']<0||$message['fileSize']>LongTextReader::MAX_BYTES){$this->reply($token,'檔案格式或大小不符。');return 'FILE_REJECTED';}
-            try{$download=$this->messaging->fileWithSource($message['id'],$message['fileName']);$analysis=$this->reader->text($download['text']);$rawFile=$download['source'];}catch(\Throwable $e){if($e instanceof \Symfony\Component\HttpKernel\Exception\HttpException && $e->getStatusCode()===503)throw $e;$this->reply($token,'檔案無法安全解析，請重新提供支援格式。');return 'FILE_REJECTED';}
+            if(!is_string($message['fileName']??null)||!is_string($message['id']??null)||!is_numeric($message['fileSize']??null)||$message['fileSize']<0||$message['fileSize']>LongTextReader::MAX_BYTES){$this->reply($token,'檔案下載失敗');return 'FILE_REJECTED';}
+            try{$download=$this->messaging->fileWithSource($message['id'],$message['fileName']);$analysis=$this->reader->text($download['text']);$rawFile=$download['source'];}catch(\Throwable $e){if($e instanceof \Symfony\Component\HttpKernel\Exception\HttpException && $e->getStatusCode()===503)throw $e;$this->reply($token,'只支援 docx / odt / txt / pdf');return 'FILE_REJECTED';}
             $kind='long';$original=$download['raw_text'];
         }elseif(is_string($text)){
             $length=mb_strlen($text,'UTF-8');
-            try{$this->reader->text($text);}catch(\Throwable $e){$this->reply($token,'文字格式或長度不符。');return 'TEXT_REJECTED';}
             if($length<18){$this->reply($token,'不要和我聊天.. 我沒空😦');return 'TEXT_TOO_SHORT';}
+            try{$this->reader->text($text);}catch(\Throwable $e){$this->reply($token,'文字格式或長度不符。');return 'TEXT_REJECTED';}
             // PIP:633-658: preserve recommendation bytes and internal paragraph breaks.
             $lines=explode("\n",$text);
             while ($lines && trim($lines[0])==='') array_shift($lines);
@@ -76,7 +76,7 @@ class LineWebhook
             if($length>=120 && $length<200){$this->reply($token,'短文長度限制為120字。');return 'TEXT_GAP';}
             if($length>=200){$kind='long';$analysis=$this->reader->text($text);$recommend='';}
             $original=$text;
-        }else return 'IGNORED';
+        }else{$this->reply($token,'不要和我聊天.. 我沒空😦');return 'IGNORED';}
         // PIP:276,312: intake adjustment precedes the separate publication adjustment.
         if($kind==='long' && config('ppb_line.gpt_adjustment_enabled',false) && config('ppb_line.enabled') && config('ppb_line.mode')==='production' && $this->policy->ready())
             $analysis=app(LineManuscriptEffects::class)->adjust($analysis);
@@ -144,7 +144,7 @@ class LineWebhook
     {
         if($data==='cancel_upload'){Cache::forget($this->key($user));$this->reply($reply,'已取消上傳。');return 'CANCELLED';}
         try{$raw=Cache::get($this->key($user));$state=is_string($raw)?json_decode(Crypt::decryptString($raw),true,32,JSON_THROW_ON_ERROR):null;}catch(\Throwable $e){$state=null;}
-        if(!$state || $state['expires']<=now()->timestamp || $state['analyst']!==$id || !preg_match('/^dm:([A-Za-z0-9]{32}):(s|p):([A-Za-z0-9]{1,32})$/D',$data,$m)||!hash_equals($state['menu'],$m[1])){$this->reply($reply,'選單已失效，請重新傳送稿件。');return 'MENU_EXPIRED';}
+        if(!$state || $state['expires']<=now()->timestamp || $state['analyst']!==$id || !preg_match('/^dm:([A-Za-z0-9]{32}):(s|p):([A-Za-z0-9]{1,32})$/D',$data,$m)||!hash_equals($state['menu'],$m[1])){$this->reply($reply,'已取消上傳。');return 'MENU_EXPIRED';}
         if($m[2]==='p'){
             $size=count($state['choices'])<=12?12:10;
             if(!ctype_digit($m[3])||strlen($m[3])>6||(int)$m[3]*$size>=count($state['choices']))return 'INVALID_OPTION';
@@ -173,7 +173,7 @@ class LineWebhook
             if($e instanceof \Symfony\Component\HttpKernel\Exception\HttpException && $e->getStatusCode()===503){Cache::forget($cool);if($state['kind']==='long')Cache::forget($longCool);throw $e;}
             if($state['kind']==='long')Cache::forget($longCool);
             $error = $e instanceof \Illuminate\Validation\ValidationException && isset($e->errors()['kickoff'])
-                ? \App\Services\Ppb\GameStartTime::CLOSED_MESSAGE : '場次或權限已變更，請重新傳送稿件選擇場次。';
+                ? \App\Services\Ppb\GameStartTime::CLOSED_MESSAGE : '目前沒有安排您的班次，請聯繫排班人員確認。';
             if($state['kind']==='long')$this->messaging->push($user,$error);else $this->reply($reply,$error);return 'SUBMISSION_REJECTED';
         }
         $a=PpbAssignment::with('game')->findOrFail($choice['id']);

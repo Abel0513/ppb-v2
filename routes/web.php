@@ -18,3 +18,7 @@ Route::get('/v2/automation-check', \App\Http\Controllers\V2DeploymentCheckContro
         \Illuminate\Foundation\Http\Middleware\PreventRequestForgery::class,
     ])
     ->name('v2.automation-check');
+
+// Read-only public legacy-parity pages: no admin/LINE authentication or write routes.
+Route::get('/analysts/performance',[\App\Http\Controllers\Ppb\PublicAnalystController::class,'ranking'])->middleware('throttle:60,1')->name('ppb.public.ranking');
+Route::get('/analysts/rotation',[\App\Http\Controllers\Ppb\PublicAnalystController::class,'rotation'])->middleware('throttle:60,1')->name('ppb.public.rotation');
