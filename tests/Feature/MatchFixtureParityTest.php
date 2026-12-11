@@ -124,7 +124,9 @@ class MatchFixtureParityTest extends TestCase
         $before=DB::table('ppb_sport_fixtures')->orderBy('id')->get()->toJson();
         $html=$this->get(self::HOST.'/admin/games/create?match_date=2026-12-10')->assertOk()->getContent();
         $dom=new \DOMDocument();@$dom->loadHTML($html);$xpath=new \DOMXPath($dom);self::assertSame(6,$xpath->query('//select[@id="fixtureSelect"]/option[@data-sport]')->length);
+        foreach([1=>'12/10 12:00｜League Away@Home',3=>'12/10 13:00｜League Away@Home'] as $id=>$label) self::assertSame($label,trim($xpath->query('//select[@id="fixtureSelect"]/option[@value="'.$id.'"]')->item(0)->textContent));
         $items=$this->getJson(self::HOST.'/admin/games/form-options?date=2026-12-10')->assertOk()->json('fixtures');self::assertCount(6,$items);self::assertContains(1,array_column($items,'id'));self::assertNotContains(2,array_column($items,'id'));
+        self::assertSame('12/10 12:00｜League Away@Home',array_column($items,'label','id')[1]);self::assertSame('12/10 13:00｜League Away@Home',array_column($items,'label','id')[3]);
         $this->postJson(self::HOST.'/admin/games',$this->payload(['fixture_id'=>2]))->assertRedirect();$game=PpbGame::firstOrFail();
         $html=$this->get(self::HOST.'/admin/games/'.$game->id.'/edit')->assertOk()->getContent();@$dom->loadHTML($html);$xpath=new \DOMXPath($dom);self::assertSame('2',$xpath->query('//select[@id="fixtureSelect"]/option[@selected]')->item(0)->getAttribute('value'));self::assertSame(6,$xpath->query('//select[@id="fixtureSelect"]/option[@data-sport]')->length);
         $items=$this->getJson(self::HOST.'/admin/games/form-options?date=2026-12-11&fixture_id=2')->assertOk()->json('fixtures');self::assertContains(2,array_column($items,'id'));self::assertNotContains(1,array_column($items,'id'));
@@ -136,4 +138,32 @@ class MatchFixtureParityTest extends TestCase
         $items=$this->getJson(self::HOST.'/admin/games/form-options?date=2026-12-10&fixture_id=303')->assertOk()->json('fixtures');self::assertSame([1,302,303],array_column($items,'id'));
         self::assertSame(303,DB::table('ppb_sport_fixtures')->count());
     }
+    public function test_shared_fixture_label_handles_unknown_time_and_taipei_midnight(): void
+    {
+        $label=\App\Services\Ppb\Schedule\FixtureLabel::class;
+        self::assertSame('時間未定｜League Away@Home',$label::format((object)['starts_at'=>null,'league'=>'League','away_team'=>'Away','home_team'=>'Home']));
+        self::assertSame('12/11 00:05｜League Away@Home',$label::format((object)['starts_at'=>'2026-12-10 16:05:00','league'=>'League','away_team'=>'Away','home_team'=>'Home']));
+    }
+
+    public function test_s13_html_json_night_labels_keep_fixture_ids_stamps_and_recommendation_slots():void
+    {
+        $this->fixture(2,['starts_at'=>'2026-12-10 15:30:00']);$this->fixture(3,['starts_at'=>'2026-12-10 16:30:00']);
+        $expected=[1=>'12/10 12:00｜League Away@Home',2=>'12/10 23:30｜League Away@Home',3=>'12/11 00:30｜League Away@Home'];
+        $items=$this->getJson(self::HOST.'/admin/games/form-options?date=2026-12-10')->assertOk()->json('fixtures');self::assertSame($expected,array_column($items,'label','id'));
+        $this->postJson(self::HOST.'/admin/games',$this->payload())->assertRedirect();$game=PpbGame::firstOrFail();
+        foreach(['/admin/games/create?match_date=2026-12-10','/admin/games/'.$game->id.'/edit']as$url){
+            $html=$this->get(self::HOST.$url)->assertOk()->getContent();$dom=new \DOMDocument;@$dom->loadHTML($html);$x=new \DOMXPath($dom);
+            foreach($expected as$id=>$label){$option=$x->query('//select[@id="fixtureSelect"]/option[@value="'.$id.'"]')->item(0);self::assertSame($label,trim($option->textContent));self::assertSame(\App\Services\Ppb\Schedule\FixtureIdentity::stamp(DB::table('ppb_sport_fixtures')->where('id',$id)->first()),$option->getAttribute('data-stamp'));}
+            $times=[];foreach($x->query('//select[@name="match_time"]/option')as$o)$times[]=$o->getAttribute('value');self::assertSame(['','11:00','16:00'],$times);
+        }
+    }
+
+    public function test_unpublished_game_number_keeps_main_string_max255_validation_without_sync_format_rules():void
+    {
+        config(['ppb_line.long_number_swap_enabled'=>true]);
+        foreach(['12A','12345678901','1.5','-1','<b>123</b>',str_repeat('7',255)]as$number){$this->postJson(self::HOST.'/admin/games',$this->payload(['lottery_no'=>$number]))->assertRedirect();self::assertSame($number,PpbGame::orderByDesc('id')->first()->lotteryNumber());}
+        $game=PpbGame::orderByDesc('id')->first();$this->edit($game,['lottery_no'=>'12A'])->assertRedirect();self::assertSame('12A',$game->fresh()->lotteryNumber());
+        $this->postJson(self::HOST.'/admin/games',$this->payload(['lottery_no'=>str_repeat('7',256)]))->assertUnprocessable()->assertJsonValidationErrors('lottery_no');
+    }
+
 }

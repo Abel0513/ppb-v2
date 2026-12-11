@@ -15,7 +15,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->bind(\App\Services\Ppb\Line\LongNumberWp::class, \App\Services\Ppb\Line\HttpLongNumberWp::class);
     }
 
     /**

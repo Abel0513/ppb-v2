@@ -133,7 +133,8 @@ class LongPostFormatTest extends TestCase
     public function test_number_exception_does_not_unlock_matchup_dates_or_existing_number(): void
     {
         $this->businessDatabase();$this->sendManuscript(1,true)->assertOk();$this->production();$this->wp();app(LineManuscriptEffects::class)->run(1,'long');
-        $old=DB::table('ppb_games')->where('id',1)->first();$this->fillNumber('13579',['matchup_text'=>'UNAUTHORIZED','starts_at'=>'2027-01-10 00:00:00','notes'=>'erase','game_number'=>99])->assertRedirect();
+        $old=DB::table('ppb_games')->where('id',1)->first();$this->fillNumber('13579',['manual_matchup'=>'UNAUTHORIZED'])->assertUnprocessable()->assertJsonValidationErrors('lottery_no');
+        $this->fillNumber('13579',['starts_at'=>'2027-01-10 00:00:00','notes'=>'erase','game_number'=>99])->assertRedirect();
         $new=DB::table('ppb_games')->where('id',1)->first();foreach(['matchup_text','starts_at','recommended_at','game_number','wp_locked_at']as$key)self::assertSame($old->$key,$new->$key);
         self::assertSame('published',$this->state()->wp_status);$this->fillNumber('24680')->assertUnprocessable();self::assertSame('13579',PpbGame::find(1)->lotteryNumber());self::assertCount(2,$this->payloads);
     }

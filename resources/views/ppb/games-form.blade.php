@@ -56,7 +56,7 @@
 @if($errors->any())<div class="error" style="margin-bottom:16px"><strong>請修正以下資料：</strong><ul style="margin:5px 0">@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>@endif
 @php
   $wpHeld = $game && ($game->hasVerifiedWp() || $game->hasUnresolvedWp());
-  $canFillLottery = $game && app(\App\Services\Ppb\Line\LineOperations::class)->canFillLotteryNumber($game);
+  $canFillLottery = $game && (app(\App\Services\Ppb\Line\LineOperations::class)->canFillLotteryNumber($game) || (config('ppb_line.long_number_swap_enabled') && app(\App\Services\Ppb\Line\LongNumberSwap::class)->canClear($game)));
   $holdSlots = $wpHeld && ($game->hasUnresolvedWp() || $game->hasRenumberBlockingHistory());
 @endphp
 @if($wpHeld)<p class="notice">此賽事的 WP 發布已鎖定或待核對。賽事編號、對戰組合、推薦時段和既有名額為唯讀。送出時會重新檢查發布與歷史關聯。</p>@endif
@@ -120,7 +120,7 @@
     <select class="field" name="fixture_id" id="fixtureSelect">
       <option value="">請選擇對戰組合</option>
       @foreach($fixtures as $fixture)
-        <option value="{{ $fixture->id }}" data-sport="{{ $fixture->sport }}" data-stamp="{{ \App\Services\Ppb\Schedule\FixtureIdentity::stamp($fixture) }}" @selected((string)old('fixture_id',$game?->fixture_id)===(string)$fixture->id)>{{ $fixture->starts_at ? \Carbon\Carbon::parse($fixture->starts_at, 'UTC')->timezone('Asia/Taipei')->format('m/d') : '' }}｜{{ $fixture->league }} {{ $fixture->away_team . '@' . $fixture->home_team }}</option>
+        <option value="{{ $fixture->id }}" data-sport="{{ $fixture->sport }}" data-stamp="{{ \App\Services\Ppb\Schedule\FixtureIdentity::stamp($fixture) }}" @selected((string)old('fixture_id',$game?->fixture_id)===(string)$fixture->id)>{{ \App\Services\Ppb\Schedule\FixtureLabel::format($fixture) }}</option>
       @endforeach
     </select>
   </label>

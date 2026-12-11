@@ -58,3 +58,18 @@ planner 是純函式：依 id 排序、exact 優先、首次唯一5／6／8小�
 原子 quota lock 覆蓋預扣、最長8秒HTTP及回應用量更新（鎖15秒），不等待／sleep。這可使慢請求期間回 busy，仍維持既有至少5秒條件。若回應 user.day_used 與 user.day_limit 都是有限、非負數字，將 day_used 向上取整後與本地計數取較大值，永不降低；day_limit 僅作有效性確認，不放寬本地 cap。缺漏／非法值忽略，不影響賽事比對。跨午夜完成的回應仍歸入該次 HTTP 預扣時的日期 key，避免把前一天用量寫進新一天。
 
 這是 V2 與上游回應用量的合併觀測；業主決定不再預留舊站額度，V2 完成後將停用舊站（本 PR 不執行停用）。過渡期其他用戶端的用量仍以下次 user.day_used 校正，取較大值的邏輯不變。每日計數只存數字，不新增金鑰、回應本文或隊名日誌；既有建議回應仍保留隊名供管理員核對。
+
+
+## 舊站 12/8 回歸對照
+
+完整 S01–S15 見 [LEGACY_PARITY_TEST_MATRIX.md](LEGACY_PARITY_TEST_MATRIX.md)。
+`LegacyScheduleParityTest` 以假官方 feed、記憶體 SQLite 驗證三批 +5/+6/+8 小時錯誤列
+405→135 且保留原 ID、三連跑 unchanged、舊快照拒絕後可恢復、HTTP／DB 錯誤不誤吞、
+跨日跨月台北時間、鎖釋放與未驗證場次拒絕。既有 planner／feed／核准閘測試保持原樣。
+
+update／insert／delete callback 內失敗時，交易回滾後需再確認 fixtures 與 state
+逐值符合交易前快照，才刪除該失敗嘗試的備份；commit 結果不明則保留恢復材料，不盲目清除或重試。
+執行摘要僅記固定代碼／數字，不記原始 feed、隊名或例外內文。
+
+離線驗證：`php artisan test`。長文真站草稿指令只在管理員同意後手動執行，
+流程與安全限制見 [LONG_NUMBER_SWAP.md](LONG_NUMBER_SWAP.md)；本批未實際執行。
