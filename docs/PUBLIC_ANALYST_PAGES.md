@@ -41,12 +41,22 @@
 
 D1 八項與 D4 七按鈕已驗收，本回合不修改其程式或測試。
 
-1. 整點輪值時間改 `m/d(週)  H點`，保留兩個空格（只在時間標籤使用 white-space:pre）。11點、16點以業主實際頁面為準。**非整點舊版樣板未提供，保留 V2 原有 H:i，不宣稱已與舊頁一致，待確認。**
+1. 整點輪值時間改 `m/d(週)  H點`，原始 HTML 保留兩空格；第二輪已依舊頁移除 white-space:pre，瀏覽器折疊成一個空格。11點、16點以業主實際頁面為準。**非整點舊版樣板未提供，保留 V2 原有 H:i，不宣稱已與舊頁一致，待確認。**
 2. 一般席標籤底色 `#6f4dbd`，不改未結算勝負藍色。
 3. 玩法橫條底色 `#4f76ad`、白字、粗體；玩法文字組法不變。
-4. 頁碼、首／前／後／末 `« ‹ › »` 與省略號；保留 r 與搜尋參數。數字視窗採目前頁前後2頁加首末頁，舊頁視窗截斷細節尚無樣板可確認，不宣稱逐像素一致。
-5. 排行表頭「本月戰績」「本月勝敗」；移除可見 h1，分析師欄不可排序。勝率色標為 `#dcfce7/#166534`、`#fef3c7/#92400e`、`#fee2e2/#991b1b`。Banner 本機入口為 `public/Public/ui/images/analyst_performance.jpg`（URL `/Public/ui/images/analyst_performance.jpg`），**repo/workspace 無原圖，唯讀 GET 舊站與 V2 同一路徑均回403，尚無法完成實圖**；未放替代圖片、未熱連結未驗證網址。只有原圖存在才顯示 img，缺檔時不顯示以避免破圖。需業主提供可 GET 的原圖來源／原檔後補齊；測試在隔離 public path 驗證指定路徑，測試圖不是交付素材。
+4. 頁碼、首／前／後／末 `« ‹ › »` 與省略號；保留 r 與搜尋參數。第一輪曾採目前頁前後2頁加首末頁；第二輪已取得實際 Think\Page 公式並改為下節的十頁規則，不再保留此推定視窗。
+5. 排行表頭「本月戰績」「本月勝敗」；移除可見 h1，分析師欄不可排序。勝率色標為 `#dcfce7/#166534`、`#fef3c7/#92400e`、`#fee2e2/#991b1b`。Banner 本機入口為 `public/Public/ui/images/analyst_performance.jpg`（URL `/Public/ui/images/analyst_performance.jpg`）。第二輪已由業主提供的 repo 素材分支取得原始檔，移除先前缺檔隱藏 guard，外層 div.banner／alt="Banner"；實圖來源與 hash 見下節，先前缺圖阻塞已解除。
 6. 一般席固定按 slot_no 1–5 顯示，空缺維持其槽位，不按 assignment id 壓縮／重排。
 7. 勝負查詢改經 AssignmentManuscripts::row，與文字來源使用同一個稿件解析規則；涵蓋 assignment_id=null 的 legacy_imported，舊勝負同時驗 game_id/kind。沒有把解除連結的稿件重新寫回。
 
 測試涵蓋：11／16整點與現有非整點保留、紫標與玩法橫條、排序與缺槽、未連結匯入稿本文及結果色一致、分頁符號及參數、表頭與三色、banner 路徑與分析師不可排序；Node 實際執行表格排序程式，null 維持置底。以上資料範圍與唯讀來源的原限制不變。
+
+## #183 第二次審查修正
+
+- 本輪移除缺檔隱藏 guard 與測試假檔，必須交付原始圖片；排行 banner 的實際標記改為 `<div class="banner"><img ... alt="Banner"></div>`，其他已驗收表頭／淡色標籤／分析師不可排序不改。原圖必須原封不動存到 `public/Public/ui/images/analyst_performance.jpg`，SHA256 必須為 `a6e148455d408f79c29b594ffc9c8cbbee92f7b950f331f33db9f212418f685e`、JPEG 1700×307。新增獨立測試直接檢查 repo 的實際檔案，不能由測試假圖代替。
+- 先前 403 已確認是 Cloud 出站白名單限制，授權確認未完成、設定未變更。業主後續將原圖放入同 repo 的 `asset/analyst-performance-banner`，commit `c19d24ec1df58dca78a4ee38e3937c8643f34748`；僅 checkout 指定 JPG，不合併素材分支。實測 SHA256 與業主提供值完全相同，201971 bytes、image/jpeg、1700×307；沒有重新編碼或使用替代圖。此來源已解除圖片存取阻塞，無須變更 Cloud 網域設定。
+- 分頁不再猜視窗：已唯讀取得官方 ThinkPHP 3.2 `Think\Page::show`，固定 upstream commit `260256dd469e37b186b09d1ce3c7c698b9ac6790`。原檔放在測試 fixtures，SHA 與 Apache-2.0 來源／授權見該目錄 README；測試執行未修改的原類別作 oracle（只 stub URL/config），並依業主指定設 rollPage=10、五段 theme 及導航符號。V2 沒有安裝 ThinkPHP 或新增 production dependency。
+- 每次最多十個頁碼：前段 1–10，中段按原式移動，尾段靠右；FIRST 只在總頁數>10 且 current−5>=1 顯示；END 只在總頁數>10 且 current+5<totalPages 顯示；前／後頁只在可用時顯示。無灰色佔位、無自行加上的首末數字／省略號。第1頁、共30頁時精確為 `1 2 3 4 5 6 7 8 9 10 › »`。
+- 沒有讀取／修改舊主機的 Page.class.php，這是官方類別的原始規則對照，不宣稱已比對舊主機該檔的 byte hash。
+- 移除時間專屬 white-space:pre，HTML 仍保留原本兩空格但由瀏覽器正常折疊成一個；時間 H點、非整點尚待原樣板確認的既有處理不改。
+- D1、D4、玩法／席位標籤／slot_no／匯入稿勝負均維持第一次審查核對過的程式，只有本輪 banner／分頁／空白變更。

@@ -120,7 +120,7 @@ class PublicAnalystPagesTest extends TestCase
     public function test_review_time_uses_confirmed_hour_format_and_preserves_existing_nonzero_minutes_pending_source(string $utc,string $expected):void
     {
         $this->prepare();DB::table('ppb_games')->where('id',1)->update(['recommended_at'=>'2026-12-12 '.$utc]);
-        $this->get('/analysts/rotation')->assertOk()->assertSee($expected)->assertSee('.recommended-time{white-space:pre}',false)
+        $this->get('/analysts/rotation')->assertOk()->assertSee($expected)->assertDontSee('white-space:pre}',false)
             ->assertSee('.label{background:#6f4dbd;',false)->assertSee('background:#4f76ad;color:#fff;font-weight:bold',false);
     }
     public function test_review_regular_slots_keep_positions_one_to_five_independent_of_assignment_ids_and_gaps():void
@@ -148,7 +148,7 @@ class PublicAnalystPagesTest extends TestCase
     public function test_review_pagination_has_numbered_pages_and_first_previous_next_last_preserving_r():void
     {
         $this->prepare();foreach(range(10,34) as $id)$this->pick($id,now('Asia/Taipei')->subDays($id)->format('Y-m-d H:i:s'),1);
-        $page=$this->get('/analysts/rotation?r=2&p=2')->assertOk()->assertSee('«')->assertSee('‹')->assertSee('›')->assertSee('»')->assertSee('…');
+        $page=$this->get('/analysts/rotation?r=2&p=2')->assertOk()->assertDontSee('aria-label="第一頁"',false)->assertSee('‹')->assertSee('›')->assertSee('»')->assertDontSee('aria-disabled',false);
         $dom=new \DOMDocument;@$dom->loadHTML($page->getContent());$x=new \DOMXPath($dom);
         self::assertSame('2',$x->query('//nav[@aria-label="分頁"]/*[@aria-current="page"]')->item(0)->textContent);
         $last=$x->query('//a[@aria-label="最後一頁"]')->item(0);parse_str(parse_url(html_entity_decode($last->getAttribute('href')),PHP_URL_QUERY),$query);
@@ -157,13 +157,23 @@ class PublicAnalystPagesTest extends TestCase
     }
     public function test_review_ranking_labels_pale_colors_banner_path_and_analyst_heading_is_not_sortable():void
     {
-        $this->prepare();$public=\Illuminate\Support\Facades\Storage::disk('public');$public->put('review-banner/Public/ui/images/analyst_performance.jpg','synthetic banner fixture');app()->usePublicPath($public->path('review-banner'));
+        $this->prepare();
         $page=$this->get('/analysts/performance')->assertOk()->assertSee('/Public/ui/images/analyst_performance.jpg',false)->assertDontSee('<h1>',false)
             ->assertSee('.green{background:#dcfce7;color:#166534}',false)->assertSee('.yellow{background:#fef3c7;color:#92400e}',false)->assertSee('.red{background:#fee2e2;color:#991b1b}',false);
         $dom=new \DOMDocument;@$dom->loadHTML($page->getContent());$x=new \DOMXPath($dom);
         self::assertSame('分析師',$x->query('//th')->item(0)->textContent);self::assertSame(0,$x->query('//th[1]//button')->length);
         self::assertSame('本月戰績',$x->query('//th')->item(1)->textContent);self::assertSame('本月勝敗',$x->query('//th')->item(2)->textContent);
         self::assertSame(0,$x->query('//button[@data-sort="0"]')->length);
+        self::assertSame('Banner',$x->query('//div[@class="banner"]/img')->item(0)->getAttribute('alt'));
+    }
+
+    public function test_review2_rotation_first_page_matches_ten_number_thinkphp_output_without_grey_controls():void
+    {
+        $this->prepare();foreach(range(10,34) as $id)$this->pick($id,now('Asia/Taipei')->subDays($id)->format('Y-m-d H:i:s'),1);
+        $page=$this->get('/analysts/rotation?r=2')->assertOk();$doc=new \DOMDocument;@$doc->loadHTML($page->getContent());$x=new \DOMXPath($doc);
+        $tokens=[];foreach($x->query('//nav[@aria-label="分頁"]/*') as $node)$tokens[]=trim($node->textContent);
+        self::assertSame([...array_map('strval',range(1,10)),'›','»'],$tokens);
+        self::assertSame(0,$x->query('//nav[@aria-label="分頁"]//*[@aria-disabled]')->length);
     }
 
 }
