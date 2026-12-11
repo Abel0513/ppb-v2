@@ -62,13 +62,15 @@ class OwnerScheduleRemovalTest extends TestCase
         self::assertSame(1,DB::table('ppb_schedule_events')->where('event','game.deleted')->count());self::assertSame($result==='flag_off'?0:1,$attempts);
         if($result==='flag_off')Http::assertNothingSent();elseif($result!=='exception')Http::assertSentCount(1);
     }
-    public static function protectedRefs():array{return [['expert'],['attendance'],['cancelled'],['score'],['orphan_score'],['waiver']];}
+    public static function protectedRefs():array{return [['cancelled'],['score'],['orphan_score'],['foreign_waiver']];}
     #[DataProvider('protectedRefs')]
     public function test_d20_undecided_relations_and_cancelled_games_fail_before_wp_with_clear_reason(string $case):void
     {
         $this->prepare();$this->published();$this->staff();
-        if($case==='expert')DB::table('ppb_game_expert_publications')->insert(['game_id'=>1,'wp_site'=>'https://csdatw.com']);
-        if(in_array($case,['attendance','waiver']))DB::table('ppb_evaluation_attendance')->insert(['game_id'=>1,'subject_type'=>'v2','subject_id'=>7,'attendance_status'=>null,'waived_submission_id'=>$case==='waiver'?1:null]);
+        if($case==='foreign_waiver'){
+            DB::table('ppb_games')->insert(['id'=>2,'month_key'=>'2026-12','game_type'=>1,'status'=>'scheduled']);
+            DB::table('ppb_evaluation_attendance')->insert(['game_id'=>2,'subject_type'=>'v2','subject_id'=>7,'attendance_status'=>null,'waived_submission_id'=>1]);
+        }
         if($case==='cancelled')DB::table('ppb_games')->where('id',1)->update(['status'=>'cancelled']);
         if(in_array($case,['score','orphan_score'])){
             if($case==='orphan_score')DB::table('ppb_submissions')->insert(['id'=>9,'game_id'=>1,'assignment_id'=>null,'kind'=>'pick']);
@@ -131,6 +133,50 @@ class OwnerScheduleRemovalTest extends TestCase
         $this->putJson('https://v2.csdatw.xyz/admin/games/1',['revision_token'=>ScheduleVersion::game(PpbGame::find(1)),'play_type'=>1,'play_value'=>'2.5','market_type'=>1,'short'=>[3=>8],'recommend_pick3'=>$rec,'short_analysis3'=>$body])->assertRedirect();
         $after=DB::table('ppb_submissions')->where('id',3)->sole();self::assertSame(8,$after->submitted_analyst_id);self::assertSame($rec,$after->recommend_pick);self::assertSame($body,$after->analysis_text);
         self::assertSame((array)$state,(array)DB::table('ppb_line_manuscript_states')->where('assignment_id',3)->sole());Http::assertNothingSent();
+    }
+
+    private function finalDecisionRelations():void
+    {
+        // Real restrict FKs prove attendance is removed before its waived manuscript.
+        Schema::drop('ppb_evaluation_attendance');
+        Schema::create('ppb_evaluation_attendance',function($t){
+            $t->id();$t->foreignId('game_id')->constrained('ppb_games')->restrictOnDelete();
+            $t->string('subject_type');$t->unsignedBigInteger('subject_id');$t->integer('attendance_status')->nullable();
+            $t->foreignId('waived_submission_id')->nullable()->constrained('ppb_submissions')->restrictOnDelete();
+        });
+        foreach([[2,'2026-12',1,2],[3,'2026-12',2,2],[4,'2027-01',1,2]] as [$id,$month,$type,$num])
+            DB::table('ppb_games')->insert(['id'=>$id,'month_key'=>$month,'game_type'=>$type,'game_number'=>$num,'active_number'=>$num,'status'=>'scheduled']);
+        foreach([1,2] as $id)DB::table('ppb_game_expert_publications')->insert(['game_id'=>$id,'wp_site'=>'https://csdatw.com','wp_expert_id'=>320+$id,'status'=>'published']);
+        foreach([[1,7,1,null],[1,8,2,null],[1,9,null,1],[2,7,2,null]] as [$game,$subject,$status,$waiver])
+            DB::table('ppb_evaluation_attendance')->insert(['game_id'=>$game,'subject_type'=>'v2','subject_id'=>$subject,'attendance_status'=>$status,'waived_submission_id'=>$waiver]);
+    }
+    public function test_final_d20_deletes_expert_attendance_and_waiver_without_wp_and_compacts_same_month_type_only():void
+    {
+        $this->prepare();$this->staff();$this->finalDecisionRelations();
+        config(['ppb_line.wp_publish_enabled'=>true,'ppb_line.wp_expert_publish_enabled'=>true]);
+        $foreignExpert=(array)DB::table('ppb_game_expert_publications')->where('game_id',2)->sole();
+        $foreignAttendance=(array)DB::table('ppb_evaluation_attendance')->where('game_id',2)->sole();
+        $this->deleteJson('https://v2.csdatw.xyz/admin/games/1',['revision_token'=>ScheduleVersion::game(PpbGame::find(1))])->assertRedirect();
+        foreach(['ppb_games','ppb_assignments','ppb_submissions','ppb_game_expert_publications','ppb_evaluation_attendance'] as $table)
+            self::assertSame(0,DB::table($table)->where($table==='ppb_games'?'id':'game_id',1)->count(),$table);
+        self::assertSame($foreignExpert,(array)DB::table('ppb_game_expert_publications')->where('game_id',2)->sole());
+        self::assertSame($foreignAttendance,(array)DB::table('ppb_evaluation_attendance')->where('game_id',2)->sole());
+        self::assertSame(1,PpbGame::find(2)->game_number);
+        self::assertSame(2,PpbGame::find(3)->game_number);self::assertSame(2,PpbGame::find(4)->game_number);
+        self::assertSame(2,PpbGame::find(4)->active_number);Http::assertNothingSent();
+    }
+    public function test_final_d20_expert_attendance_and_manuscripts_all_roll_back_on_game_delete_failure():void
+    {
+        $this->prepare();$this->finalDecisionRelations();
+        $tables=['ppb_games','ppb_assignments','ppb_submissions','ppb_game_expert_publications','ppb_evaluation_attendance','ppb_schedule_events'];
+        $before=[];foreach($tables as $table)$before[$table]=DB::table($table)->orderBy('id')->get()->toJson();
+        // A real restrict FK fails after dependent cleanup, proving the existing transaction restores all rows.
+        Schema::create('ppb_fixture_game_refs',function($t){$t->id();$t->foreignId('game_id')->constrained('ppb_games')->restrictOnDelete();});
+        DB::table('ppb_fixture_game_refs')->insert(['game_id'=>1]);
+        try{app(ScheduleManager::class)->delete(PpbGame::find(1));self::fail('Restrict FK ignored');}
+        catch(\Illuminate\Database\QueryException $expected){self::assertStringContainsString('FOREIGN KEY',$expected->getMessage());}
+        foreach($tables as $table)self::assertSame($before[$table],DB::table($table)->orderBy('id')->get()->toJson(),$table);
+        Http::assertNothingSent();
     }
 
 }

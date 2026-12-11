@@ -20,7 +20,7 @@ class PpbRecordLate extends Command
         foreach(PpbGame::whereBetween('recommended_at',[$time->subSeconds(5400)->utc(),$time->addSeconds(5400)->utc()])->orderBy('recommended_at')->cursor() as $hint){
             DB::transaction(function()use($hint){
                 $game=PpbGame::whereKey($hint->id)->lockForUpdate()->firstOrFail();
-                if($game->status==='cancelled'){LineAudit::event($game->id,'late.skipped',['code'=>'CANCELLED_UNVERIFIED']);return;}
+                // D22 final owner decision: TSK:67-115 does not exclude cancelled games.
                 foreach(PpbAssignment::where('game_id',$game->id)->where('status','active')->orderBy('id')->lockForUpdate()->get() as $a){
                     // TSK:67-115: only is_substitute=0; preserve V2 explicit and imported markers.
                     $imported=DB::table('ppb_submissions as s')->join('ppb_legacy_pick_contents as l','l.source_pick_id','=','s.legacy_source_pick_id')

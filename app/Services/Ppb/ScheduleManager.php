@@ -313,6 +313,10 @@ class ScheduleManager
             $num=$locked->active_number;
             $this->event($locked->id,'game.deleted',['original_number'=>$locked->display_code]);
             // D20 / ADM:1722-1792: local dependent rows first, never delete an Expert article.
+            // Final D20 owner decision: remove V2 records only, in this same transaction.
+            // Attendance must precede manuscripts because waivers can reference them.
+            foreach(['ppb_game_expert_publications','ppb_evaluation_attendance'] as $table)
+                if(Schema::hasTable($table))DB::table($table)->where('game_id',$locked->id)->delete();
             $this->removeAssignments($children->pluck('id')->all());
             DB::table('ppb_submissions')->where('game_id',$locked->id)->delete();
             DB::table('ppb_publications')->where('game_id',$locked->id)->delete();
@@ -326,17 +330,19 @@ class ScheduleManager
         $subIds=DB::table('ppb_submissions')->whereIn('assignment_id',$ids)->pluck('id')->all();
         $this->assertSubmissionRefs($subIds);
     }
-    private function assertSubmissionRefs(array $subIds):void
+    private function assertSubmissionRefs(array $subIds,?int $deletingGameId=null):void
     {
         if(!$subIds)return;
-        if(Schema::hasTable('ppb_evaluation_attendance')&&DB::table('ppb_evaluation_attendance')->whereIn('waived_submission_id',$subIds)->exists())
+        if(Schema::hasTable('ppb_evaluation_attendance')&&DB::table('ppb_evaluation_attendance')->whereIn('waived_submission_id',$subIds)
+            ->when($deletingGameId!==null,fn($q)=>$q->where('game_id','!=',$deletingGameId))->exists())
             $this->reject('稿件有評鑑豁免參照，刪除規則未確認，請先核對。');
         // Inspect actual FK metadata rather than invent names for possible scoring tables.
         foreach(Schema::getTables() as $table){
             $name=$table['name'];if(!str_starts_with($name,'ppb_'))continue;
             foreach(Schema::getForeignKeys($name) as $fk){
                 if($fk['foreign_table']!=='ppb_submissions'||$fk['foreign_columns']!==['id'])continue;
-                if(count($fk['columns'])===1&&DB::table($name)->whereIn($fk['columns'][0],$subIds)->exists())
+                if(count($fk['columns'])===1&&DB::table($name)->whereIn($fk['columns'][0],$subIds)
+                    ->when($name==='ppb_evaluation_attendance'&&$deletingGameId!==null,fn($q)=>$q->where('game_id','!=',$deletingGameId))->exists())
                     $this->reject('稿件有評鑑或評分 FK 參照，刪除規則未確認，請先核對。');
             }
         }
@@ -369,12 +375,9 @@ class ScheduleManager
     }
     private function assertGameRemoval(PpbGame $game):void
     {
-        // D20: these V2-only relations remain explicitly undecided; preserve every row.
-        if(Schema::hasTable('ppb_game_expert_publications')&&DB::table('ppb_game_expert_publications')->where('game_id',$game->id)->exists())
-            $this->reject('此賽事有場次 Expert 發布紀錄，刪除規則未確認，暫不刪除。');
-        if(Schema::hasTable('ppb_evaluation_attendance')&&DB::table('ppb_evaluation_attendance')->where('game_id',$game->id)->exists())
-            $this->reject('此賽事有出勤紀錄，刪除規則未確認，暫不刪除。');
-        $this->assertSubmissionRefs(DB::table('ppb_submissions')->where('game_id',$game->id)->pluck('id')->all());
+        // Final D20 decision: this game's attendance/Expert rows are removed atomically.
+        // Other games' waiver references and scoring references remain protected.
+        $this->assertSubmissionRefs(DB::table('ppb_submissions')->where('game_id',$game->id)->pluck('id')->all(),(int)$game->id);
     }
     /** Validate before the controller attempts external deletion; delete() repeats under its scope lock. */
     public function preflightDelete(PpbGame $game,string $version):void
