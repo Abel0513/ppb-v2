@@ -1,0 +1,116 @@
+<?php
+namespace Tests\Feature;
+
+use App\Models\PpbGame;
+use App\Services\Ppb\Line\{LineOperations,LongNumberSwap};
+use App\Services\Ppb\Schedule\UploadLotteryNumber;
+use Illuminate\Support\Facades\{DB,Http,Cache,Schema};
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\LineBusinessFixture;
+use Tests\TestCase;
+
+class UploadLotteryNumberTest extends TestCase
+{
+    use LineBusinessFixture;
+    private function prepare():void
+    {
+        $this->businessDatabase();Cache::flush();
+        Schema::table('ppb_games',fn($t)=>$t->unsignedBigInteger('fixture_id')->nullable());
+        Schema::create('ppb_sport_fixtures',function($t){$t->id();$t->string('sport');$t->string('league');$t->string('away_team');$t->string('home_team');$t->dateTime('starts_at')->nullable();});
+        DB::table('ppb_sport_fixtures')->insert(['id'=>1,'sport'=>'籃球','league'=>'美國職籃','away_team'=>'A','home_team'=>'H','starts_at'=>now('UTC')->addHours(2)]);
+        DB::table('ppb_games')->where('id',1)->update(['fixture_id'=>1,'starts_at'=>now('UTC')->addHours(2),'notes'=>json_encode(['keep'=>'preserved'])]);
+        config(['ppb_schedule.jbot_enabled'=>true,'ppb_schedule.jbot_token'=>'synthetic-test-only']);
+    }
+    private function match(array $more=[]):array{return $more+['id'=>'335','away'=>'A','home'=>'H','time'=>now('Asia/Taipei')->addHours(2)->toDateTimeString()];}
+    private function save(string $path){return $path==='autosave'?$this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',['pick_id'=>3,'recommend_pick'=>'推薦','short_analysis'=>'正式稿']):$this->sendManuscript($path==='long'?1:3,$path==='long');}
+    public static function paths():array{return [['short'],['long'],['autosave']];}
+    #[DataProvider('paths')]
+    public function test_d2_each_liff_and_workbench_path_fills_once_after_commit_without_changing_manuscript_or_slots(string $path):void
+    {
+        $this->prepare();$assignments=DB::table('ppb_assignments')->orderBy('id')->get()->toJson();
+        Http::fake(function($r){self::assertSame(0,DB::transactionLevel());self::assertSame('submitted',DB::table('ppb_submissions')->where('id',$this->uploadId)->value('status'));return Http::response(['data'=>[$this->match()]]);});
+        $this->uploadId=$path==='long'?1:3;
+        $response=$this->save($path)->assertOk();
+        self::assertSame('335',PpbGame::find(1)->lotteryNumber());self::assertSame('preserved',json_decode(PpbGame::find(1)->notes,true)['keep']);
+        self::assertSame($assignments,DB::table('ppb_assignments')->orderBy('id')->get()->toJson());
+        if($path==='autosave')self::assertSame($this->token(3),$response->json('revision_token'));
+        $this->save($path)->assertOk();Http::assertSentCount(1);
+    }
+    private int $uploadId=3;
+    public static function noFill():array{return [['none'],['many'],['other_team'],['outside'],['missing_time'],['invalid_time'],['timeout'],['http_error'],['quota'],['disabled'],['manual_number'],['missing_fixture'],['actual_time_differs']];}
+    #[DataProvider('noFill')]
+    public function test_d2_failures_ambiguity_and_missing_time_never_change_number_or_fail_upload(string $case):void
+    {
+        $this->prepare();
+        if($case==='disabled')config(['ppb_schedule.jbot_enabled'=>false]);
+        if($case==='quota')config(['ppb_schedule.jbot_daily_call_cap'=>0]);
+        if($case==='manual_number')DB::table('ppb_games')->where('id',1)->update(['notes'=>json_encode(['lottery_no'=>'123'])]);
+        if($case==='missing_fixture')DB::table('ppb_games')->where('id',1)->update(['fixture_id'=>null]);
+        if($case==='actual_time_differs')DB::table('ppb_games')->where('id',1)->update(['starts_at'=>now('UTC')->addHours(3)]);
+        $attempts=0;Http::fake(function($r)use($case,&$attempts){$attempts++;
+            if($case==='timeout')throw new \Illuminate\Http\Client\ConnectionException('synthetic timeout');
+            $rows=match($case){'none'=>[], 'many'=>[$this->match(),$this->match(['id'=>'336'])], 'other_team'=>[$this->match(['home'=>'Other'])],
+                'outside'=>[$this->match(['time'=>now('Asia/Taipei')->addHours(2)->addSeconds(901)->toDateTimeString()])],
+                'missing_time'=>[$this->match(['time'=>null])], 'invalid_time'=>[$this->match(['time'=>'invalid'])],default=>[$this->match()]};
+            return Http::response(['data'=>$rows],$case==='http_error'?500:200);
+        });
+        $this->save('short')->assertOk();self::assertSame('submitted',DB::table('ppb_submissions')->where('id',3)->value('status'));
+        self::assertSame($case==='manual_number'?'123':null,PpbGame::find(1)->lotteryNumber());
+        if(in_array($case,['quota','disabled','manual_number','missing_fixture']))Http::assertNothingSent();else self::assertSame(1,$attempts);
+    }
+    public function test_d2_no_match_is_retried_on_later_upload_after_existing_empty_cache_expires():void
+    {
+        $this->prepare();Http::fakeSequence()->push(['data'=>[]])->push(['data'=>[$this->match()]]);
+        $this->save('short')->assertOk();self::assertNull(PpbGame::find(1)->lotteryNumber());
+        $this->save('short')->assertOk();Http::assertSentCount(1);
+        $this->travel(61)->seconds();$this->save('short')->assertOk();self::assertSame('335',PpbGame::find(1)->lotteryNumber());Http::assertSentCount(2);
+    }
+    public function test_d2_does_not_overwrite_a_manual_number_entered_during_http():void
+    {
+        $this->prepare();Http::fake(function(){DB::table('ppb_games')->where('id',1)->update(['notes'=>json_encode(['lottery_no'=>'999'])]);return Http::response(['data'=>[$this->match()]]);});
+        $this->save('short')->assertOk();self::assertSame('999',PpbGame::find(1)->lotteryNumber());Http::assertSentCount(1);
+    }
+    public static function edges():array{return [[-900],[900]];}
+    #[DataProvider('edges')]
+    public function test_d2_fifteen_minute_edges_are_inclusive(int $seconds):void
+    {
+        $this->prepare();Http::fake(fn()=>Http::response(['data'=>[$this->match(['time'=>now('Asia/Taipei')->addHours(2)->addSeconds($seconds)->toDateTimeString()])]]));
+        $this->save('short')->assertOk();self::assertSame('335',PpbGame::find(1)->lotteryNumber());
+    }
+    public function test_d2_published_long_uses_existing_placeholder_gate_and_swap_without_bypassing_it():void
+    {
+        $this->prepare();DB::table('ppb_publications')->insert(['game_id'=>1,'status'=>'published','verified_at'=>now(),'wp_site'=>'https://csdatw.com','wp_post_id'=>'123']);
+        config(['ppb_line.long_number_swap_enabled'=>true]);
+        Http::fake(fn()=>Http::response(['data'=>[$this->match()]]));
+        $this->mock(LineOperations::class)->shouldReceive('canFillLotteryNumber')->once()->andReturn(true);
+        $this->mock(LongNumberSwap::class)->shouldReceive('change')->once()->withArgs(fn($g,$n,$fields,$slots,$v)=>$g->id===1&&$n==='335'&&$g->lotteryNumber()===null&&strlen($v)===64)->andReturn(['status'=>'updated']);
+        app(UploadLotteryNumber::class)->fill(1);Http::assertSentCount(1);
+    }
+    public function test_d2_unproven_published_long_remains_blocked_without_affecting_saved_manuscript():void
+    {
+        $this->prepare();DB::table('ppb_publications')->insert(['game_id'=>1,'status'=>'published','verified_at'=>now(),'wp_site'=>'https://csdatw.com','wp_post_id'=>'123']);
+        config(['ppb_line.long_number_swap_enabled'=>true]);Http::fake(fn()=>Http::response(['data'=>[$this->match()]]));
+        $this->mock(LongNumberSwap::class)->shouldNotReceive('change');
+        $this->save('short')->assertOk();self::assertNull(PpbGame::find(1)->lotteryNumber());
+    }
+    public function test_d7_workbench_uses_fixture_kickoff_fallback_and_writes_nothing_when_closed():void
+    {
+        $this->prepare();DB::table('ppb_games')->where('id',1)->update(['starts_at'=>null]);
+        DB::table('ppb_sport_fixtures')->where('id',1)->update(['starts_at'=>now('UTC')]);$before=$this->businessSnapshot();
+        $this->save('autosave')->assertUnprocessable()->assertJsonPath('errors.kickoff.0','此場比賽已開賽，無法上傳。');
+        self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
+    }
+    public function test_d2_only_timestamp_qualified_matches_count_towards_uniqueness():void
+    {
+        $this->prepare();Http::fake(fn()=>Http::response(['data'=>[$this->match(),$this->match(['id'=>'336','time'=>null])]]));
+        $this->save('short')->assertOk();self::assertSame('335',PpbGame::find(1)->lotteryNumber());Http::assertSentCount(1);
+    }
+
+    public function test_d2_matching_uses_the_actual_game_start_when_it_overrides_bound_fixture():void
+    {
+        $this->prepare();DB::table('ppb_games')->where('id',1)->update(['starts_at'=>now('UTC')->addHours(3)]);
+        Http::fake(fn()=>Http::response(['data'=>[$this->match(['time'=>now('Asia/Taipei')->addHours(3)->toDateTimeString()])]]));
+        $this->save('short')->assertOk();self::assertSame('335',PpbGame::find(1)->lotteryNumber());Http::assertSentCount(1);
+    }
+
+}

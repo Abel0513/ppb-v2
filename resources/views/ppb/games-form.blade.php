@@ -71,9 +71,7 @@
       $lotteryValue = $wpHeld ? $lotteryNumber : old('lottery_no', $lotteryNumber);
     @endphp
     <label class="field-label" style="grid-column:1/-1">台彩賽事編號<input class="field" name="lottery_no" placeholder="請輸入台彩賽事編號" maxlength="255" value="{{ $lotteryValue }}" @readonly($wpHeld && !$canFillLottery)></label>
-    @if(config('ppb_schedule.jbot_enabled') && config('ppb_schedule.jbot_token')!=='' && !($wpHeld && !$canFillLottery))
-    <div><button type="button" id="jbotSuggest" disabled>從 JBOT 帶入建議編號</button><p id="jbotResult" aria-live="polite"></p><button type="button" id="jbotApply" hidden>套用</button></div>
-    @endif
+
     @if($wpHeld)<label class="field-label">賽事編號<input class="field" value="{{ $game->display_code }}" readonly></label>@endif
 <label class="field-label">賽事類型
 @if($isEdit || $isInsert)<input type="hidden" name="game_type" value="{{ $isEdit ? $game->game_type : $insertType }}">@endif
@@ -189,7 +187,7 @@ if(fixture?.selectedOptions[0]?.dataset.sport && sport?.value!=='manual')sport.v
 fixtureFilter();matchupMode();playMode();longMode();
 let optionsRequest;
 if (fixture) q('#matchDate').addEventListener('change', async (event) => {
-  clearJbot();
+  refreshFixtureStamp();
   optionsRequest?.abort();
   if (!event.target.value) return;
   const controller = new AbortController();
@@ -223,26 +221,15 @@ if (fixture) q('#matchDate').addEventListener('change', async (event) => {
     }
     fixtureFilter();
     matchupMode();
-    refreshSuggestionState();
+    refreshFixtureStamp();
   } catch {
     if (!controller.signal.aborted) q('#fixtureError').hidden = false;
   }
 });
-let suggestion=null, suggestionEpoch=0;
-const lottery=q('input[name="lottery_no"]'), jbot=q('#jbotSuggest');
-const boundFixtureId=@json($wpHeld ? (string)$game?->fixture_id : ''), boundMode=@json($wpHeld ? (string)$game?->matchup_mode : '');
-const selectedFixture=()=>fixture?fixture.value:boundFixtureId;
-const manualFixture=()=>sport?sport.value==='manual':boundMode==='manual';
-function refreshSuggestionState(){if(q('#fixtureStamp'))q('#fixtureStamp').value=fixture?.selectedOptions[0]?.dataset.stamp||'';if(jbot)jbot.disabled=!selectedFixture()||manualFixture()||lottery.readOnly;}
-function clearJbot(){suggestion=null;suggestionEpoch++;if(q('#jbotResult'))q('#jbotResult').textContent='';if(q('#jbotApply'))q('#jbotApply').hidden=true;refreshSuggestionState();}
-fixture?.addEventListener('change',clearJbot);sport?.addEventListener('change',clearJbot);refreshSuggestionState();
-jbot?.addEventListener('click',async()=>{clearJbot();const epoch=suggestionEpoch, selected=selectedFixture();const url=new URL(@json(route('ppb.games.jbot-suggestion',[],false)),location.origin);url.searchParams.set('fixture_id',selected);url.searchParams.set('current',lottery.value);jbot.disabled=true;
-try{const response=await fetch(url,{headers:{Accept:'application/json'},cache:'no-store'});if(!response.ok)throw new Error();const data=await response.json();if(epoch!==suggestionEpoch||selectedFixture()!==selected)return;
-q('#jbotResult').textContent=data.message;if(data.status==='ok'&&data.suggestion){suggestion=data.suggestion;q('#jbotResult').textContent+=`：${suggestion.id}｜${suggestion.away}@${suggestion.home}｜${suggestion.time||'未提供時間'}`;q('#jbotApply').hidden=false;}}
-catch{if(epoch===suggestionEpoch)q('#jbotResult').textContent='暫時無法取得建議編號';}finally{refreshSuggestionState();}});
-q('#jbotApply')?.addEventListener('click',()=>{if(!suggestion||lottery.readOnly||manualFixture())return;if(lottery.value&&lottery.value!==suggestion.id&&!confirm('目前已有不同的編號，確定以 JBOT 建議取代？'))return;lottery.value=suggestion.id;clearJbot();});
+function refreshFixtureStamp(){if(q('#fixtureStamp'))q('#fixtureStamp').value=fixture?.selectedOptions[0]?.dataset.stamp||'';}
+fixture?.addEventListener('change',refreshFixtureStamp);refreshFixtureStamp();
 q('#ppbScheduleForm')?.addEventListener('submit',function(e){
- refreshSuggestionState();
+ refreshFixtureStamp();
  const vals=Array.from(document.querySelectorAll('[data-short-slot]')).map(s=>s.value).filter(Boolean);
  if(new Set(vals).size!==vals.length){e.preventDefault();alert('短文五個位置不可指派同一位分析師。');return;}
  const insertMonth=@json($isInsert ? $insertMonth : '');

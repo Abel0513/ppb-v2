@@ -228,6 +228,23 @@ class ScheduleManager
             return $locked;
         },3);
     }
+    /** D2: fill an unpublished game's missing number without synchronizing/removing any slots. */
+    public function fillUnpublishedLotteryNumber(PpbGame $game,string $number,string $version):void
+    {
+        DB::transaction(function()use($game,$number,$version){
+            $this->scope((string)$game->month_key,(int)$game->game_type);
+            $locked=PpbGame::whereKey($game->id)->lockForUpdate()->firstOrFail();
+            $children=$locked->assignments()->orderBy('id')->lockForUpdate()->get();
+            ScheduleVersion::assert($version,ScheduleVersion::game($locked,$children));
+            if($locked->status!=='scheduled'||$locked->lotteryNumber()!==null||$this->verifiedWp($locked)||$this->unresolvedWp($locked))
+                $this->reject('賽事狀態或編號已變更，無法自動補號。');
+            $notes=json_decode((string)$locked->notes,true);
+            if(!is_array($notes))$notes=['notes'=>$locked->notes];
+            $notes['lottery_no']=$number;
+            $locked->update(['notes'=>json_encode($notes,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)]);
+            $this->event($locked->id,'game.updated',['number'=>$locked->display_code,'jbot_number_filled'=>true]);
+        },3);
+    }
     /** Published attribution stays intact. An empty, unarchived slot can still be filled. */
     private function fillPublishedSlots(PpbGame $game, $existing, array $slots): void
     {

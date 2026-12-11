@@ -49,7 +49,9 @@ class ScheduleSyncFormTest extends TestCase
     {
         $this->setupForm();$secret=bin2hex(random_bytes(24));config(['ppb_schedule.jbot_enabled'=>true,'ppb_schedule.jbot_token'=>$secret]);$this->approved();DB::table('ppb_schedule_sync_states')->update(['review_digest'=>str_repeat('c',64),'review_reason'=>'row_count_drop']);
         $this->get('https://v2.csdatw.xyz/admin/schedule-sync')->assertOk()->assertSee('官方賽程同步')->assertSee('--approve='.str_repeat('c',64),false)->assertDontSee($secret,false);
-        $html=$this->get('https://v2.csdatw.xyz/admin/games/create?match_date=2026-12-10')->assertOk()->assertSee('從 JBOT 帶入建議編號')->assertDontSee($secret,false)->getContent();self::assertStringContainsString('confirm(',$html);self::assertStringContainsString('lottery.value=suggestion.id;clearJbot();',$html);self::assertStringNotContainsString('innerHTML',$html);self::assertStringContainsString('suggestionEpoch',$html);
+        $html=$this->get('https://v2.csdatw.xyz/admin/games/create?match_date=2026-12-10')->assertOk()->assertDontSee('從 JBOT 帶入建議編號')->assertDontSee($secret,false)->getContent();
+        foreach(['jbotSuggest','jbotApply','suggestionEpoch','jbot-suggestion','clearJbot'] as $removed)self::assertStringNotContainsString($removed,$html);
+        self::assertStringContainsString('name="lottery_no"',$html);self::assertStringContainsString('refreshFixtureStamp',$html);
         config(['ppb_schedule.jbot_enabled'=>false]);$this->get('https://v2.csdatw.xyz/admin/games/create')->assertOk()->assertDontSee('id="jbotSuggest"',false);Http::assertNothingSent();
     }
     public function test_permission_is_required_for_both_readonly_admin_endpoints():void
@@ -71,7 +73,7 @@ class ScheduleSyncFormTest extends TestCase
     {
         $this->setupForm();config(['ppb_schedule.jbot_enabled'=>true,'ppb_schedule.jbot_token'=>bin2hex(random_bytes(24))]);$this->postJson('https://v2.csdatw.xyz/admin/games',$this->payload())->assertRedirect();$game=PpbGame::firstOrFail();DB::table('ppb_games')->where('id',$game->id)->update(['wp_locked_at'=>now()]);
         $this->mock(\App\Services\Ppb\Line\LineOperations::class)->shouldReceive('canFillLotteryNumber')->andReturn(true);
-        $html=$this->get('https://v2.csdatw.xyz/admin/games/'.$game->id.'/edit')->assertOk()->assertSee('id="jbotSuggest"',false)->assertSee('id="fixtureSelect"',false)->getContent();self::assertStringContainsString('const boundFixtureId="1"',$html);self::assertStringContainsString('selected=selectedFixture()',$html);$dom=new \DOMDocument;@$dom->loadHTML($html);$x=new \DOMXPath($dom);self::assertFalse($x->query('//input[@name="lottery_no"]')->item(0)->hasAttribute('readonly'));
+        $html=$this->get('https://v2.csdatw.xyz/admin/games/'.$game->id.'/edit')->assertOk()->assertDontSee('id="jbotSuggest"',false)->assertSee('id="fixtureSelect"',false)->getContent();self::assertStringContainsString('refreshFixtureStamp',$html);$dom=new \DOMDocument;@$dom->loadHTML($html);$x=new \DOMXPath($dom);self::assertFalse($x->query('//input[@name="lottery_no"]')->item(0)->hasAttribute('readonly'));
         // ADM:1365-1485: the number-only guard does not freeze the rest of the form.
         self::assertFalse($x->query('//input[@name="match_date"]')->item(0)->hasAttribute('readonly'));self::assertFalse($x->query('//select[@id="fixtureSelect"]')->item(0)->hasAttribute('disabled'));Http::assertNothingSent();
     }

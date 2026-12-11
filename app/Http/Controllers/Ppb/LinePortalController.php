@@ -77,6 +77,7 @@ class LinePortalController extends Controller
                 \Illuminate\Support\Facades\Log::warning('LINE_EFFECT_AUDIT_UNAVAILABLE');
             }
         }
+        app(\App\Services\Ppb\Schedule\UploadLotteryNumber::class)->fill((int)$assignment->game_id);
         $status = \Illuminate\Support\Facades\DB::table('ppb_line_manuscript_states')->where('assignment_id', $data['pick_id'])->value('wp_status');
         $message = '上傳成功，已存 V2；'.(['published' => '已發布', 'uncertain' => '發布待核對', 'processing' => '發布處理中'][$status] ?? '待發布').'。';
         if ($request->expectsJson()) return response()->json(['code' => 200, 'msg' => $message, 'publication_status' => $status]);

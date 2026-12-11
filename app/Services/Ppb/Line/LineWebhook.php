@@ -182,15 +182,17 @@ class LineWebhook
         if($state['kind']!=='long')$this->reply($reply,$this->successText($a));
         $link=null;
         try{$link=app(LineManuscriptEffects::class)->run($a->id,$state['kind'],true);}catch(\Throwable $e){try{LineAudit::event($a->game_id,'line.effects_unavailable',['assignment_id'=>$a->id]);}catch(\Throwable $ignored){/* No raw error logging. */}}
+        app(\App\Services\Ppb\Schedule\UploadLotteryNumber::class)->fill((int)$a->game_id);
+        // Filling a number changes game revision; WP can also change long recommend_pick.
+        // Refresh only this still-current menu, for both short and long uploads.
+        try{
+            $cached=Cache::get($this->key($user));$latest=is_string($cached)?json_decode(Crypt::decryptString($cached),true):null;
+            if(($latest['menu']??null)===$state['menu']){
+                $fresh=$a->fresh('game');$row=DB::table('ppb_submissions')->where('assignment_id',$a->id)->sole();
+                $state['choices'][$index]['revision']=$this->portal->version($fresh,$row,$fresh->game);$this->save($user,$state);
+            }
+        }catch(\Throwable $ignored){/* Menu refresh is best effort, without logging private data. */}
         if($state['kind']==='long'){
-            // A verified WP permalink updates long recommend_pick; refresh only this still-current menu.
-            try{
-                $cached=Cache::get($this->key($user));$latest=is_string($cached)?json_decode(Crypt::decryptString($cached),true):null;
-                if(($latest['menu']??null)===$state['menu']){
-                    $fresh=$a->fresh('game');$row=DB::table('ppb_submissions')->where('assignment_id',$a->id)->sole();
-                    $state['choices'][$index]['revision']=$this->portal->version($fresh,$row,$fresh->game);$this->save($user,$state);
-                }
-            }catch(\Throwable $ignored){/* Menu refresh is best effort, without logging private data. */}
             if(config('ppb_line.mode')!=='production' || !config('ppb_line.wp_publish_enabled'))$link=null;
             $this->messaging->push($user,$this->successText($a,$link));
         }
