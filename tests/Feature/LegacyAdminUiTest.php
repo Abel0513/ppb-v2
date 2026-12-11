@@ -1354,4 +1354,14 @@ class LegacyAdminUiTest extends TestCase
         }
         self::assertCount(13, Schema::getColumnListing('ppb_attendance_deletions'));
     }
+    public function test_d19_edit_modal_prefills_raw_recommendation_and_analysis_without_substitute_suffix():void
+    {
+        $this->actor(['schedules.view','schedules.manage']);$assignment=$this->seedArchive();
+        DB::table('ppb_legacy_pick_contents')->where('source_pick_id',9001)->update(['recommend_pick'=>' 推薦 <&> ','short_analysis'=>" \r\n第一段\n\n第二段 "]);
+        $page=$this->get(self::HOST.'/admin/games/15/edit?modal=1')->assertOk();
+        $page->assertSee('name="recommend_pick1"',false)->assertSee('value=" 推薦 &lt;&amp;&gt; "',false);
+        $page->assertSee('name="short_analysis1"',false)->assertSee(" \r\n第一段\n\n第二段 ",false);
+        $page->assertDontSee('name="short_analysis_long"',false);
+    }
+
 }

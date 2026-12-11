@@ -12,7 +12,7 @@ class LineDraftTest extends TestCase
     public function test_only_draft_changes_out_of_order_is_ignored_and_revision_is_stable():void
     {
         $this->businessDatabase();$before=$this->businessSnapshot();$token=$this->token(3);$this->saveDraft(['draft_seq'=>5])->assertOk()->assertJsonPath('saved',true);$this->saveDraft(['draft_seq'=>4,'short_analysis'=>'較舊'])->assertOk()->assertJsonPath('saved',false);$this->saveDraft(['draft_seq'=>5,'short_analysis'=>'重送'])->assertOk()->assertJsonPath('saved',false);self::assertSame(" 草稿\r\n內容 ",DB::table('ppb_manuscript_drafts')->sole()->body);self::assertSame($before,$this->businessSnapshot());self::assertSame(0,DB::table('ppb_line_manuscript_states')->count());self::assertSame(0,DB::table('ppb_manuscript_versions')->count());self::assertSame($token,$this->token(3));Http::assertNothingSent();
-        $this->get('https://v2.csdatw.xyz/liff/upload')->assertOk()->assertSee('DRAFT_DEBOUNCE_MS=800',false)->assertSee('已自動儲存草稿');
+        $this->get('https://v2.csdatw.xyz/liff/upload')->assertOk()->assertSee('AUTOSAVE_DEBOUNCE_MS=800',false)->assertSee('✓ 已儲存');
     }
     public function test_stale_draft_is_returned_and_successful_submit_deletes_atomically():void
     {

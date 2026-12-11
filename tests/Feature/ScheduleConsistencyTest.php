@@ -112,10 +112,13 @@ class ScheduleConsistencyTest extends TestCase
                 $this->postJson($statusUrl,['status'=>'completed','revision_token'=>ScheduleVersion::assignment(PpbAssignment::findOrFail(1))]);self::fail('Status audit failure must roll back.');
             }catch(\RuntimeException $e){self::assertSame('INJECTED_ASSIGNMENT_AUDIT_FAILURE',$e->getMessage());}finally{$fail=false;$this->withExceptionHandling();}
             self::assertSame($snapshot,(array)DB::table('ppb_assignments')->where('id',1)->first());self::assertSame($auditCount,DB::table('ppb_auth_audits')->count());
-            $oldGame=(array)DB::table('ppb_games')->where('id',1)->first();$currentGame=PpbGame::findOrFail(1);
-            try{$manager->update($currentGame,['month_key'=>'2026-11','game_type'=>1,'notes'=>'Invalid reassignment'],['short'=>[1=>9,2=>11]],ScheduleVersion::game($currentGame));self::fail('Submitted/substituted assignment must not be replaced.');}
-            catch(\Illuminate\Validation\ValidationException $e){self::assertArrayHasKey('schedule',$e->errors());}
-            self::assertSame($oldGame,(array)DB::table('ppb_games')->where('id',1)->first());self::assertSame($row,(array)DB::table('ppb_submissions')->first());
+            $currentGame=PpbGame::findOrFail(1);
+            // D19 / ADM:1366-1469: ordinary backend reassignment preserves manuscript identity/text.
+            $manager->update($currentGame,['month_key'=>'2026-11','game_type'=>1,'notes'=>'D19 reassignment'],['short'=>[1=>9,2=>11]],ScheduleVersion::game($currentGame));
+            $after=(array)DB::table('ppb_submissions')->first();
+            foreach(['id','assignment_id','game_id','analysis_text','recommend_pick','status'] as $key)if(array_key_exists($key,$row))self::assertSame($row[$key],$after[$key]);
+            self::assertSame(9,(int)$after['submitted_analyst_id']);self::assertSame($count,DB::table('ppb_substitutions')->count());
+            $row=$after; // Subsequent cancellation must preserve the newly reassigned manuscript.
 
             self::assertSame($unrelated,ScheduleVersion::game(PpbGame::findOrFail(2)));
             // A verified published cancellation keeps the irrevocable G/E slot.

@@ -19,8 +19,13 @@ class LinePortalController extends Controller
 
     public function page(Request $request, PpbAnalyst $analyst, string $page)
     {
-        if ($page === 'analyst') return response()->view('ppb.line.home', ['label' => $analyst->display_name ?: $analyst->name]);
+        if ($page === 'analyst') {
+            $v=$request->validate(['page'=>['nullable','integer','min:1']]);
+            return response()->view('ppb.line.home',app(\App\Services\Ppb\Line\AnalystWorkbench::class)->page($analyst->id,(int)($v['page']??1))
+                +['label'=>$analyst->display_name?:$analyst->name]);
+        }
         $month = $this->month($request);
+        if($page==='longtext')$request->validate(['pick_id'=>['nullable','integer','min:1']]);
         $label = $analyst->display_name ?: $analyst->name;
         $standalone=$page==='longtext' && $request->query('mode')==='standalone';
         $canChooseAuthor=$standalone && app(\App\Services\Ppb\Line\StandalonePosts::class)->mayChooseAuthor($analyst->id);
@@ -97,6 +102,16 @@ class LinePortalController extends Controller
         if($request->expectsJson())return response()->json(['id'=>$post->id,'status'=>$status]);
         return redirect()->route('ppb.line.liff.longtext',['mode'=>'standalone'])->with('line_status','上傳成功，已保存獨立長文。');
     }
+    public function autosave(Request $request)
+    {
+        // D18 / ULF:716-753: both fields overwrite the official manuscript, never a draft.
+        $data=$request->validate(['pick_id'=>['required','integer','min:1'],
+            'recommend_pick'=>['present','nullable','string','max:3000'],'short_analysis'=>['present','nullable','string','max:60000'],
+            'line_id'=>['prohibited'],'analyst_id'=>['prohibited'],'author_id'=>['prohibited']]);
+        $revision=app(\App\Services\Ppb\Line\WorkbenchAutosave::class)->save($request->attributes->get('ppb_line_analyst')->id,$data);
+        return response()->json(['saved'=>true,'revision_token'=>$revision]);
+    }
+
     public function draft(Request $request)
     {
         $data=$request->validate(['pick_id'=>['required','integer','min:1'],'revision_token'=>['required','regex:/^[a-f0-9]{64}$/D'],

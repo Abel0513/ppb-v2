@@ -81,7 +81,7 @@ class EvaluationService
             $snapshot=$this->history($snapshot,$older,$prior);
             $snapshot=(new AttendanceDeletions)->filterSnapshot($snapshot,(int)$subject['id']);
         }
-        $rows=$this->selector->legacyRows($snapshot);$schedules=[];
+        $rows=RemovedManuscripts::filter($this->selector->legacyRows($snapshot));$schedules=[];
         foreach($snapshot['schedules'] as $s){$s['_display_code']=((int)$s['game_type']===1?'G':'E').($s['game_id']??'?');$schedules['legacy:'.$s['id']]=$s;}
         [$native,$nativeSchedules]=$this->nativeRows($date,$subject);
         $rows=array_merge($rows,$native);$schedules+=$nativeSchedules;

@@ -1,0 +1,64 @@
+<?php
+namespace Tests\Feature;
+use Illuminate\Support\Facades\{DB,Http};
+use Tests\Support\LineBusinessFixture;
+use Tests\TestCase;
+
+class WorkbenchAutosaveTest extends TestCase
+{
+    use LineBusinessFixture;
+    private function save(array $extra=[]){return $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',$extra+['pick_id'=>3,'recommend_pick'=>' 推薦 ','short_analysis'=>" \n第一段\n\n第二段 \n"]);}
+    public function test_d18_writes_both_official_fields_after_kickoff_including_blank_overwrite_without_effects():void
+    {
+        $this->businessDatabase();DB::table('ppb_games')->where('id',1)->update(['starts_at'=>now('UTC')->subHours(2),'recommended_at'=>now('UTC')->subDays(2),'wp_locked_at'=>now()]);
+        DB::table('ppb_manuscript_drafts')->insert(['assignment_id'=>3,'analyst_id'=>7,'draft_seq'=>1,'base_revision'=>$this->token(3),'body'=>'舊草稿不可蓋回正式稿']);
+        config(['ppb_line.gpt_scoring_enabled'=>true,'ppb_line.gpt_adjustment_enabled'=>true,'ppb_line.wp_publish_enabled'=>true,'ppb_line.wp_expert_publish_enabled'=>true]);
+        $this->mock(\App\Services\Ppb\Line\LineManuscriptEffects::class,function($mock){$mock->shouldNotReceive('run');$mock->shouldNotReceive('renderInput');});
+        $this->mock(\App\Services\Ppb\Line\ExpertPublisher::class,function($mock){$mock->shouldNotReceive('publish');$mock->shouldNotReceive('republishExisting');});
+        $beforeEvents=DB::table('ppb_schedule_events')->get()->toJson();$response=$this->save()->assertOk()->assertJsonPath('saved',true);
+        $row=DB::table('ppb_submissions')->where('id',3)->sole();self::assertSame('推薦',$row->recommend_pick);self::assertSame("第一段\n\n第二段",$row->analysis_text);self::assertSame('submitted',$row->status);
+        self::assertSame($this->token(3),$response->json('revision_token'));
+        $this->save(['recommend_pick'=>'  ','short_analysis'=>null])->assertOk();$row=DB::table('ppb_submissions')->where('id',3)->sole();self::assertSame('',$row->recommend_pick);self::assertSame('',$row->analysis_text);
+        foreach(['ppb_manuscript_drafts','ppb_evaluation_attendance','ppb_game_expert_publications','ppb_line_manuscript_states','ppb_manuscript_versions'] as $table)self::assertSame(0,DB::table($table)->count(),$table);
+        self::assertSame($beforeEvents,DB::table('ppb_schedule_events')->get()->toJson());Http::assertNothingSent();
+        $this->sendManuscript(3)->assertUnprocessable()->assertJsonPath('errors.kickoff.0','此場比賽已開賽，無法上傳。');
+    }
+    public function test_d18_rejects_non_owner_inactive_forged_identity_and_missing_session():void
+    {
+        $this->businessDatabase();$before=$this->businessSnapshot();
+        $this->save(['pick_id'=>2])->assertNotFound();$this->save(['analyst_id'=>8])->assertUnprocessable();
+        DB::table('ppb_assignments')->where('id',3)->update(['status'=>'cancelled']);$this->save()->assertNotFound();
+        $this->withSession(['ppb_line_identity'=>null]);$this->save()->assertForbidden();self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
+    }
+    public function test_d18_page_uses_per_assignment_800ms_timers_and_exact_save_statuses():void
+    {
+        $this->businessDatabase();$page=$this->get('https://v2.csdatw.xyz/liff/upload')->assertOk();
+        foreach(['AUTOSAVE_DEBOUNCE_MS=800','autosaveTimers=new Map()','autosaveTimers.get(selected)','autosaveTimers.set(selected','儲存中...','✓ 已儲存','✗ '] as $text)$page->assertSee($text,false);
+        self::assertStringContainsString('/liff/upload/autosave',str_replace('\\/','/',$page->getContent()));$page->assertDontSee('已自動儲存草稿',false);$page->assertSee('recommend_pick:rec.value,short_analysis:text.value',false);
+    }
+    public function test_d18_autosave_preserves_existing_import_identity_without_changing_archive_or_scores():void
+    {
+        $this->businessDatabase();DB::table('ppb_legacy_pick_contents')->insert(['source_pick_id'=>30,'game_id'=>1,'kind'=>'pick','legacy_analyst_id'=>40,'legacy_is_substitute'=>0,'short_analysis'=>'原匯入原文']);
+        DB::table('ppb_submissions')->where('id',3)->update(['status'=>'legacy_imported','legacy_source_pick_id'=>30,'assignment_id'=>null]);
+        $subjects=app(\App\Services\Ppb\Evaluation\EvaluationSubjects::class);$before=$subjects->forNative(7);$archive=DB::table('ppb_legacy_pick_contents')->get()->toJson();
+        $this->save()->assertOk();self::assertSame(['type'=>'legacy','id'=>40],$before);self::assertSame($before,$subjects->forNative(7));
+        self::assertSame($archive,DB::table('ppb_legacy_pick_contents')->get()->toJson());$state=DB::table('ppb_line_manuscript_states')->sole();self::assertNull($state->score_typos);self::assertNull($state->score_tone);Http::assertNothingSent();
+        self::assertSame(3,DB::table('ppb_submissions')->count());self::assertSame(3,DB::table('ppb_submissions')->where('id',3)->value('assignment_id'));
+    }
+    public function test_review_d18_long_assignment_is_never_an_autosave_target():void
+    {
+        $this->businessDatabase();$before=$this->businessSnapshot();
+        $this->save(['pick_id'=>1,'recommend_pick'=>'不得改長文','short_analysis'=>'不得覆寫'])->assertNotFound();
+        self::assertSame($before,$this->businessSnapshot());self::assertSame(0,DB::table('ppb_line_manuscript_states')->count());Http::assertNothingSent();
+    }
+    public function test_review_upload_page_uses_official_values_even_when_an_old_draft_exists():void
+    {
+        $this->businessDatabase();DB::table('ppb_submissions')->where('id',3)->update(['recommend_pick'=>'正式推薦','analysis_text'=>'正式短文']);
+        DB::table('ppb_manuscript_drafts')->insert(['assignment_id'=>3,'analyst_id'=>7,'draft_seq'=>1,'base_revision'=>$this->token(3),'recommend_pick'=>'舊草稿推薦','body'=>'舊草稿不得蓋回']);
+        $page=$this->get('https://v2.csdatw.xyz/liff/upload')->assertOk();
+        $page->assertSee("text.value=pick?.short_analysis??''",false)->assertSee("rec.value=pick?.recommend_pick??''",false)->assertDontSee('pick?.draft?.short_analysis',false)->assertDontSee('pick?.draft?.recommend_pick',false);
+        $this->save(['recommend_pick'=>'正式推薦','short_analysis'=>'正式短文!'])->assertOk();
+        self::assertSame('正式短文!',DB::table('ppb_submissions')->where('id',3)->value('analysis_text'));Http::assertNothingSent();
+    }
+
+}
