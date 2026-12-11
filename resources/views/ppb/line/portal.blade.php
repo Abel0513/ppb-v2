@@ -59,15 +59,23 @@ text.addEventListener('input',count);
 let seq=0, draftTimer=null, draftEpoch=0;
 select?.addEventListener('change',()=>{clearTimeout(draftTimer);draftEpoch++;const pick=picks.find(p=>String(p.pick_id)===select.value);text.value=pick?.draft?.short_analysis??pick?.short_analysis??'';if(rec)rec.value=pick?.draft?.recommend_pick??pick?.recommend_pick??'';seq=Math.max(seq,pick?.draft?.seq??0);document.getElementById('revision-token').value=pick?.revision_token||'';document.getElementById('play-type-text').textContent=pick?.play_type?'推薦玩法：'+pick.play_type+' '+(pick.play_value||''):'';const status=document.getElementById('draft-status');if(status)status.textContent=pick?.draft?.stale?'草稿來自舊版本':'';count();});
 @if($page==='upload')
-const DRAFT_DEBOUNCE_MS=800;
-const saveDraft=()=>{clearTimeout(draftTimer);if(!select?.value)return;const epoch=draftEpoch;const selected=select.value;const draft={pick_id:selected,revision_token:document.getElementById('revision-token').value,draft_seq:++seq,recommend_pick:rec.value,short_analysis:text.value};
-draftTimer=setTimeout(async()=>{try{const response=await fetch({{ Illuminate\Support\Js::from(route('ppb.line.upload.draft')) }},{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-TOKEN':form.querySelector('input[name="_token"]').value},body:JSON.stringify(draft)});if(response.ok&&epoch===draftEpoch&&select.value===selected){const result=await response.json();if(result.saved){const pick=picks.find(p=>String(p.pick_id)===selected);if(pick&&draft.draft_seq>=(pick.draft?.seq??0))pick.draft={recommend_pick:draft.recommend_pick,short_analysis:draft.short_analysis,seq:draft.draft_seq,stale:false};if(draft.draft_seq===seq)document.getElementById('draft-status').textContent='已自動儲存草稿';}}}catch(e){}},DRAFT_DEBOUNCE_MS);};
+// D18 / DSH:1265-1303: each assignment has its own 800ms timer; both fields are official saves.
+const AUTOSAVE_DEBOUNCE_MS=800, autosaveTimers=new Map(), autosaveQueues=new Map();
+const saveDraft=()=>{if(!select?.value)return;const selected=select.value;clearTimeout(autosaveTimers.get(selected));
+const payload={pick_id:selected,recommend_pick:rec.value,short_analysis:text.value};
+const show=message=>{if(select.value===selected)document.getElementById('draft-status').textContent=message;};
+autosaveTimers.set(selected,setTimeout(()=>{show('儲存中...');const previous=autosaveQueues.get(selected)||Promise.resolve();
+const job=previous.catch(()=>{}).then(async()=>{try{const response=await fetch({{ Illuminate\Support\Js::from(route('ppb.line.upload.autosave')) }},{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-TOKEN':form.querySelector('input[name="_token"]').value},body:JSON.stringify(payload)});
+const result=await response.json();if(!response.ok)throw new Error(result.message||'儲存失敗');
+const pick=picks.find(p=>String(p.pick_id)===selected);if(pick){pick.recommend_pick=payload.recommend_pick.trim();pick.short_analysis=payload.short_analysis.trim();pick.draft=null;pick.revision_token=result.revision_token;}
+if(select.value===selected)document.getElementById('revision-token').value=result.revision_token;show('✓ 已儲存');
+}catch(e){show('✗ '+(e.message||'儲存失敗'));}});autosaveQueues.set(selected,job);},AUTOSAVE_DEBOUNCE_MS));};
 text.addEventListener('input',saveDraft);rec.addEventListener('input',saveDraft);
 @endif
 const mode=()=>{const fileMode=form.querySelector('input[name="mode"]:checked')?.value==='file';if(!document.getElementById('panel-file'))return;document.getElementById('panel-file').hidden=!fileMode;document.getElementById('panel-text').hidden=fileMode;text.disabled=fileMode;text.required=!fileMode;const input=document.getElementById('file-input');input.disabled=!fileMode;input.required=fileMode;};
 form.querySelectorAll('input[name="mode"]').forEach(e=>e.addEventListener('change',mode));
-form.addEventListener('reset',()=>{clearTimeout(draftTimer);draftEpoch++;setTimeout(()=>{mode();count();document.getElementById('revision-token').value='';const play=document.getElementById('play-type-text');if(play)play.textContent='';},0);});
-form.addEventListener('submit',()=>{clearTimeout(draftTimer);draftEpoch++;const button=document.getElementById('submit-button');button.disabled=true;button.textContent='上傳中...';});
+form.addEventListener('reset',()=>{clearTimeout(draftTimer);@if($page==='upload') clearTimeout(autosaveTimers.get(select.value)); @endif draftEpoch++;setTimeout(()=>{mode();count();document.getElementById('revision-token').value='';const play=document.getElementById('play-type-text');if(play)play.textContent='';},0);});
+form.addEventListener('submit',()=>{clearTimeout(draftTimer);@if($page==='upload') clearTimeout(autosaveTimers.get(select.value)); @endif draftEpoch++;const button=document.getElementById('submit-button');button.disabled=true;button.textContent='上傳中...';});
 })();
 </script>
 @endif

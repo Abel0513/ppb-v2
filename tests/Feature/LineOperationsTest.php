@@ -50,21 +50,15 @@ class LineOperationsTest extends TestCase
         DB::table('ppb_submissions')->delete();DB::table('ppb_substitutions')->insert(['assignment_id'=>3,'from_analyst_id'=>8,'to_analyst_id'=>7]);
         $this->postJson(self::BASE.'3/line-offer',['open'=>1,'revision_token'=>$this->revision(3)])->assertUnprocessable();Http::assertNothingSent();
     }
-    public function test_empty_open_or_uncertain_states_reject_slot_removal_and_game_deletion_friendly(): void
+    public static function removableLineStates():array{return [['pending','slot'],['uncertain','slot'],['pending','game'],['uncertain','game']];}
+    #[\PHPUnit\Framework\Attributes\DataProvider('removableLineStates')]
+    public function test_d19_d20_empty_line_states_are_removed_without_fk_errors(string $status,string $operation):void
     {
         $this->businessDatabase();DB::table('ppb_submissions')->delete();$game=PpbGame::findOrFail(1);
-        DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>3,'open_substitute'=>1]);
-        foreach(['pending','uncertain'] as $status){
-            DB::table('ppb_line_manuscript_states')->where('assignment_id',3)->update(['wp_status'=>$status,'open_substitute'=>$status==='pending']);
-            foreach(['slot','game'] as $op){
-                try {
-                    if($op==='game')app(ScheduleManager::class)->delete($game);
-                    else app(ScheduleManager::class)->update($game,['month_key'=>'2026-12','game_type'=>1],[]);
-                    self::fail('Historical line state must be rejected before any FK delete');
-                } catch(ValidationException $e){self::assertArrayHasKey('schedule',$e->errors());}
-                self::assertNotNull(PpbAssignment::find(3));
-            }
-        }
+        DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>3,'wp_status'=>$status,'open_substitute'=>$status==='pending']);
+        if($operation==='game'){app(ScheduleManager::class)->delete($game);self::assertNull(PpbGame::find(1));}
+        else {app(ScheduleManager::class)->update($game,['month_key'=>'2026-12','game_type'=>1],[]);self::assertNotNull(PpbGame::find(1));}
+        self::assertNull(PpbAssignment::find(3));self::assertSame(0,DB::table('ppb_line_manuscript_states')->count());Http::assertNothingSent();
     }
     public function test_expiry_command_only_marks_older_than_fifteen_minutes_and_is_scheduled_but_off_by_default(): void
     {

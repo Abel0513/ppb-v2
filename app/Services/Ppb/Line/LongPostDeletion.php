@@ -9,6 +9,22 @@ use Illuminate\Validation\ValidationException;
 /** ADM:1460-1467,1754-1757 / WPF:1084-1092. Never deletes an Expert post. */
 class LongPostDeletion
 {
+    /** D19/D20 / ADM:1462-1468,1754-1757: best effort; response cannot veto local removal. */
+    public function attempt(PpbGame $game,string $version):void
+    {
+        if(!$this->enabled())return;
+        ScheduleVersion::assert($version,ScheduleVersion::game($game->fresh()));
+        foreach(DB::table('ppb_line_manuscript_states as m')->join('ppb_assignments as a','a.id','=','m.assignment_id')
+            ->where('a.game_id',$game->id)->where('a.kind','long')->whereNotNull('m.wp_post_id')->get(['m.wp_post_id','m.wp_site']) as $row){
+            try{
+                if($row->wp_site!=='https://csdatw.com')throw new \RuntimeException();
+                $res=Http::withBasicAuth(config('ppb_line.wp_user'),config('ppb_line.wp_app_password'))->withoutRedirecting()->timeout(30)
+                    ->post('https://csdatw.com/wp-json/yl/v1/delete-post',['post_id'=>(int)$row->wp_post_id,'force'=>true]);
+                $ok=$res->successful()&&$res->json('ok')===true;
+            }catch(\Throwable $e){$ok=false;}
+            LineAudit::event($game->id,'line.long_delete_attempt',['code'=>$ok?'DELETE_OK':'DELETE_FAILED_IGNORED']);
+        }
+    }
     private function reject(string $message): never {throw ValidationException::withMessages(['schedule'=>$message]);}
     private function enabled(): bool
     {

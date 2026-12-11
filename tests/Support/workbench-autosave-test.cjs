@@ -1,0 +1,19 @@
+// D18 / DSH:1265-1303: execute the real Blade autosave block with a controlled clock, no HTTP.
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const view=fs.readFileSync('resources/views/ppb/line/portal.blade.php','utf8');
+let source=view.slice(view.indexOf('const AUTOSAVE_DEBOUNCE_MS='));source=source.slice(0,source.indexOf('\n@endif'));
+source=source.replace(/\{\{ Illuminate\\Support\\Js::from\(route\('ppb.line.upload.autosave'\)\) \}\}/,"'/synthetic-autosave'");
+let clock=0,next=0,fail=false;const timers=new Map(),requests=[],status={textContent:''},revision={value:''};
+const select={value:'3'},rec={value:' 第一推 ',listeners:{},addEventListener(k,f){this.listeners[k]=f;}},text={value:' 第一段\n\n第二段 ',listeners:{},addEventListener(k,f){this.listeners[k]=f;}};
+const context={Map,Promise,Error,select,rec,text,picks:[{pick_id:3},{pick_id:4}],form:{querySelector(){return {value:'synthetic-csrf'};}},document:{getElementById(id){return id==='draft-status'?status:revision;}},
+setTimeout(f,ms){assert.equal(ms,800);const id=++next;timers.set(id,{at:clock+ms,f});return id;},clearTimeout(id){timers.delete(id);},
+async fetch(url,o){assert.equal(url,'/synthetic-autosave');requests.push(JSON.parse(o.body));return {ok:!fail,async json(){return fail?{message:'測試失敗'}:{saved:true,revision_token:'synthetic-revision'};}};}};
+vm.runInNewContext(source,context);
+async function tick(now){clock=now;for(const [id,t] of timers)if(t.at<=clock){timers.delete(id);t.f();}for(let i=0;i<15;i++)await Promise.resolve();}
+(async()=>{
+rec.listeners.input();await tick(400);select.value='4';rec.value='第二推';text.value='第二稿';text.listeners.input();
+await tick(799);assert.equal(requests.length,0);await tick(800);assert.equal(requests.length,1);assert.equal(requests[0].pick_id,'3');assert.equal(requests[0].short_analysis,' 第一段\n\n第二段 ');
+await tick(1199);assert.equal(requests.length,1);await tick(1200);assert.equal(requests.length,2);assert.equal(requests[1].pick_id,'4');assert.equal(requests[1].recommend_pick,'第二推');assert.equal(status.textContent,'✓ 已儲存');
+fail=true;rec.value='';text.value='';text.listeners.input();await tick(2000);assert.equal(requests[2].recommend_pick,'');assert.equal(requests[2].short_analysis,'');assert.equal(status.textContent,'✗ 測試失敗');
+console.log('D18 autosave: 800ms boundary, independent assignment timers, both fields, blank save, success/error statuses PASS');
+})().catch(e=>{console.error(e);process.exitCode=1;});

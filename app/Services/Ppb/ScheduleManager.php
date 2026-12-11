@@ -188,6 +188,10 @@ class ScheduleManager
                 $locked->update($metadata);
                 // ADM:1365-1426: submitted short/BONUS attribution is editable; long content is not.
                 foreach($children as $child){
+                    // D19 / ADM:1391-1395,1422-1425,1462-1468: explicit empty slots remove manuscripts.
+                    if(in_array($child->kind.':'.$child->slot_no,$slots['_clear']??[],true)||($child->kind==='long'&&in_array('long:1',$slots['_clear']??[],true))){
+                        $this->removeAssignments([$child->id]);continue;
+                    }
                     $next=$child->kind==='pick'?($slots['short'][$child->slot_no]??null):($child->kind==='bonus'?($slots['bonus']??null):($child->kind==='long'?($slots['long']??null):null));
                     if($next && (int)$next!==(int)$child->current_analyst_id){
                         $identity=['current_analyst_id'=>(int)$next];
@@ -269,18 +273,15 @@ class ScheduleManager
                 $keep[$key]=true; continue;
             }
             // ADM:1365-1426: backend may reassign a normal/BONUS pick after publication.
-            if($new && in_array($assignment->kind,['pick','bonus','long'],true) && app(\App\Services\Ppb\Line\ExpertPublisher::class)->existing($game)!==null){
+            // D19 / ADM:1366-1469: keep the same manuscript on reassignment, with or without Expert.
+            if($new && in_array($assignment->kind,['pick','bonus','long'],true)){
                 $identity=['current_analyst_id'=>$new['analyst']];
                 if((int)$assignment->original_analyst_id===(int)$assignment->current_analyst_id)$identity['original_analyst_id']=$new['analyst'];
                 $assignment->update($identity);
                 DB::table('ppb_submissions')->where('assignment_id',$assignment->id)->update(['submitted_analyst_id'=>$new['analyst'],'updated_at'=>now()]);
                 $keep[$key]=true;continue;
             }
-            if ($this->assignmentHistory($assignment)) {
-                $this->reject('此排班已有投稿或代班歷史，不可移除或更換原分析師。');
-            }
-            $this->removeEmptyLineState([$assignment->id]);
-            $assignment->delete();
+            $this->removeAssignments([$assignment->id]);
         }
         foreach ($wanted as $key=>$row) {
             if (isset($keep[$key])) continue;
@@ -298,20 +299,66 @@ class ScheduleManager
             $locked=PpbGame::whereKey($game->id)->lockForUpdate()->firstOrFail();
             $children=$locked->assignments()->orderBy('id')->lockForUpdate()->get();
             ScheduleVersion::assert($expectedVersion,ScheduleVersion::game($locked,$children));
-            if ($this->verifiedWp($locked) || $locked->publications()->orderBy('id')->lockForUpdate()->first(['id'])!==null || $locked->submissions()->orderBy('id')->lockForUpdate()->first(['id'])!==null) {
-                $this->reject('已有 WP 紀錄或投稿的賽事不能刪除，請使用「取消賽事」。');
-            }
-            if ($this->attachedHistory($locked)) {
-                $this->reject('已有代班或歷史例外關聯的賽事不得直接刪除。');
-            }
+            $this->assertGameRemoval($locked);
             if ($locked->status==='cancelled') $this->reject('已取消賽事保留歷史，不再刪除。');
             $num=$locked->active_number;
             $this->event($locked->id,'game.deleted',['original_number'=>$locked->display_code]);
-            $this->removeEmptyLineState($children->pluck('id')->all());
-            $locked->assignments()->delete();
+            // D20 / ADM:1722-1792: local dependent rows first, never delete an Expert article.
+            $this->removeAssignments($children->pluck('id')->all());
+            DB::table('ppb_submissions')->where('game_id',$locked->id)->delete();
+            DB::table('ppb_publications')->where('game_id',$locked->id)->delete();
             $locked->delete();
             if ($num) $this->compactAfter($locked->month_key,(int)$locked->game_type,(int)$num);
         },3);
+    }
+    /** D19/D20: referenced submissions are owner-review blockers, not data to cascade away. */
+    public function assertAssignmentsRemovable(array $ids):void
+    {
+        $subIds=DB::table('ppb_submissions')->whereIn('assignment_id',$ids)->pluck('id')->all();
+        $this->assertSubmissionRefs($subIds);
+    }
+    private function assertSubmissionRefs(array $subIds):void
+    {
+        if(!$subIds)return;
+        if(Schema::hasTable('ppb_evaluation_attendance')&&DB::table('ppb_evaluation_attendance')->whereIn('waived_submission_id',$subIds)->exists())
+            $this->reject('稿件有評鑑豁免參照，刪除規則未確認，請先核對。');
+        // Inspect actual FK metadata rather than invent names for possible scoring tables.
+        foreach(Schema::getTables() as $table){
+            $name=$table['name'];if(!str_starts_with($name,'ppb_'))continue;
+            foreach(Schema::getForeignKeys($name) as $fk){
+                if($fk['foreign_table']!=='ppb_submissions'||$fk['foreign_columns']!==['id'])continue;
+                if(count($fk['columns'])===1&&DB::table($name)->whereIn($fk['columns'][0],$subIds)->exists())
+                    $this->reject('稿件有評鑑或評分 FK 參照，刪除規則未確認，請先核對。');
+            }
+        }
+    }
+    private function removeAssignments(array $ids):void
+    {
+        $this->assertAssignmentsRemovable($ids);
+        foreach(['ppb_manuscript_drafts','ppb_line_manuscript_states','ppb_substitutions','ppb_expert_publications'] as $table)
+            if(Schema::hasTable($table))DB::table($table)->whereIn('assignment_id',$ids)->delete();
+        DB::table('ppb_submissions')->whereIn('assignment_id',$ids)->delete();
+        DB::table('ppb_assignments')->whereIn('id',$ids)->delete();
+    }
+    private function assertGameRemoval(PpbGame $game):void
+    {
+        // D20: these V2-only relations remain explicitly undecided; preserve every row.
+        if(Schema::hasTable('ppb_game_expert_publications')&&DB::table('ppb_game_expert_publications')->where('game_id',$game->id)->exists())
+            $this->reject('此賽事有場次 Expert 發布紀錄，刪除規則未確認，暫不刪除。');
+        if(Schema::hasTable('ppb_evaluation_attendance')&&DB::table('ppb_evaluation_attendance')->where('game_id',$game->id)->exists())
+            $this->reject('此賽事有出勤紀錄，刪除規則未確認，暫不刪除。');
+        $this->assertSubmissionRefs(DB::table('ppb_submissions')->where('game_id',$game->id)->pluck('id')->all());
+    }
+    /** Validate before the controller attempts external deletion; delete() repeats under its scope lock. */
+    public function preflightDelete(PpbGame $game,string $version):void
+    {
+        DB::transaction(function()use($game,$version){
+            $this->scope((string)$game->month_key,(int)$game->game_type);
+            $g=PpbGame::whereKey($game->id)->lockForUpdate()->firstOrFail();
+            ScheduleVersion::assert($version,ScheduleVersion::game($g));
+            if($g->status==='cancelled')$this->reject('已取消賽事保留歷史，不再刪除。');
+            $this->assertGameRemoval($g);
+        });
     }
     public function cancel(PpbGame $game,string $reason,?string $expectedVersion=null): void {
         $expectedVersion ??= ScheduleVersion::game($game);

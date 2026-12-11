@@ -1,0 +1,125 @@
+<?php
+namespace Tests\Feature;
+use App\Models\{PpbGame,PpbAccount};
+use App\Services\Ppb\{ScheduleManager,ScheduleVersion};
+use Illuminate\Support\Facades\{DB,Http,Schema};
+use Illuminate\Http\Client\Factory;
+use Illuminate\Validation\ValidationException;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\LineBusinessFixture;
+use Tests\TestCase;
+class OwnerScheduleRemovalTest extends TestCase
+{
+    use LineBusinessFixture;
+    private function prepare():void
+    {
+        $this->businessDatabase();DB::statement('ALTER TABLE ppb_games ADD COLUMN has_long_article INTEGER DEFAULT 1');
+        config(['ppb_line.mode'=>'production','ppb_line.provider_id'=>'200','ppb_line.channel_id'=>'201','ppb_line.wp_site'=>'https://csdatw.com','ppb_line.wp_user'=>'synthetic','ppb_line.wp_app_password'=>'synthetic','ppb_line.wp_delete_enabled'=>true]);
+    }
+    private function staff():void
+    {
+        $a=\Mockery::mock(PpbAccount::class)->makePartial();$a->forceFill(['id'=>71,'name'=>'Synthetic','is_active'=>true]);$a->shouldReceive('hasPpbPermission')->andReturn(true);
+        $roles=\Mockery::mock(\Illuminate\Database\Eloquent\Relations\BelongsToMany::class);$roles->shouldReceive('where')->andReturnSelf();$roles->shouldReceive('exists')->andReturn(false);$a->shouldReceive('roles')->andReturn($roles);$this->actingAs($a,'ppb');
+    }
+    private function published():void
+    {
+        DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>1,'wp_status'=>'published','wp_site'=>'https://csdatw.com','wp_post_id'=>123]);
+        DB::table('ppb_publications')->insert(['game_id'=>1,'status'=>'published','verified_at'=>now(),'wp_site'=>'https://csdatw.com','wp_post_id'=>'123']);
+    }
+    public static function experts():array{return [[false],[true]];}
+    #[DataProvider('experts')]
+    public function test_d19_reassignment_keeps_same_manuscript_and_text_with_or_without_expert(bool $expert):void
+    {
+        $this->prepare();if($expert)DB::table('ppb_game_expert_publications')->insert(['game_id'=>1,'wp_site'=>'https://csdatw.com','wp_expert_id'=>321,'status'=>'published']);
+        $before=DB::table('ppb_submissions')->where('id',3)->sole();
+        app(ScheduleManager::class)->update(PpbGame::find(1),['month_key'=>'2026-12','game_type'=>1],['short'=>[3=>8],'long'=>7],ScheduleVersion::game(PpbGame::find(1)));
+        $after=DB::table('ppb_submissions')->where('id',3)->sole();self::assertSame($before->id,$after->id);self::assertSame($before->analysis_text,$after->analysis_text);self::assertSame($before->recommend_pick,$after->recommend_pick);self::assertSame(8,$after->submitted_analyst_id);
+        self::assertSame(0,DB::table('ppb_evaluation_attendance')->count());Http::assertNothingSent();
+    }
+    public function test_d19_clear_pick_and_bonus_deletes_their_submissions_and_never_attendance():void
+    {
+        $this->prepare();DB::table('ppb_assignments')->insert(['id'=>4,'game_id'=>1,'kind'=>'bonus','slot_no'=>1,'status'=>'active','original_analyst_id'=>8,'current_analyst_id'=>8]);
+        DB::table('ppb_submissions')->insert(['id'=>4,'assignment_id'=>4,'game_id'=>1,'kind'=>'bonus','analysis_text'=>'BONUS']);
+        DB::table('ppb_evaluation_attendance')->insert(['game_id'=>1,'subject_type'=>'v2','subject_id'=>7,'attendance_status'=>2]);$attendance=DB::table('ppb_evaluation_attendance')->get()->toJson();
+        app(ScheduleManager::class)->update(PpbGame::find(1),['month_key'=>'2026-12','game_type'=>1],['short'=>[],'bonus'=>null,'long'=>7]);
+        self::assertSame(0,DB::table('ppb_submissions')->whereIn('id',[3,4])->count());self::assertSame(0,DB::table('ppb_assignments')->whereIn('id',[3,4])->count());self::assertSame($attendance,DB::table('ppb_evaluation_attendance')->get()->toJson());
+    }
+    public static function deleteResults():array{return [['ok'],['false'],['http'],['exception'],['flag_off']];}
+    #[DataProvider('deleteResults')]
+    public function test_d20_deletes_all_manuscripts_assignments_and_game_compacts_only_same_scope_ignoring_wp_result(string $result):void
+    {
+        $this->prepare();$this->published();$this->staff();
+        if($result==='flag_off')config(['ppb_line.wp_delete_enabled'=>false]);
+        $attempts=0;Http::swap((new Factory)->preventStrayRequests()->fake(function($r)use($result,&$attempts){
+            $attempts++;self::assertSame(0,DB::transactionLevel());self::assertSame(['post_id'=>123,'force'=>true],$r->data());self::assertNotNull(PpbGame::find(1));
+            if($result==='exception')throw new \Illuminate\Http\Client\ConnectionException('synthetic');
+            return Http::response(['ok'=>$result==='ok'],$result==='http'?500:200);
+        }));
+        foreach([[2,'2026-12',1,2],[3,'2026-12',2,2],[4,'2027-01',1,2]] as [$id,$month,$type,$num])DB::table('ppb_games')->insert(['id'=>$id,'month_key'=>$month,'game_type'=>$type,'game_number'=>$num,'active_number'=>$num,'status'=>'scheduled']);
+        $this->deleteJson('https://v2.csdatw.xyz/admin/games/1',['revision_token'=>ScheduleVersion::game(PpbGame::find(1))])->assertRedirect();
+        self::assertNull(PpbGame::find(1));foreach(['ppb_assignments','ppb_submissions','ppb_publications','ppb_line_manuscript_states'] as $table)self::assertSame(0,DB::table($table)->count(),$table);
+        self::assertSame(1,PpbGame::find(2)->game_number);self::assertSame(2,PpbGame::find(3)->game_number);self::assertSame(2,PpbGame::find(4)->game_number);
+        self::assertSame(1,DB::table('ppb_schedule_events')->where('event','game.deleted')->count());self::assertSame($result==='flag_off'?0:1,$attempts);
+        if($result==='flag_off')Http::assertNothingSent();elseif($result!=='exception')Http::assertSentCount(1);
+    }
+    public static function protectedRefs():array{return [['expert'],['attendance'],['cancelled'],['score'],['orphan_score'],['waiver']];}
+    #[DataProvider('protectedRefs')]
+    public function test_d20_undecided_relations_and_cancelled_games_fail_before_wp_with_clear_reason(string $case):void
+    {
+        $this->prepare();$this->published();$this->staff();
+        if($case==='expert')DB::table('ppb_game_expert_publications')->insert(['game_id'=>1,'wp_site'=>'https://csdatw.com']);
+        if(in_array($case,['attendance','waiver']))DB::table('ppb_evaluation_attendance')->insert(['game_id'=>1,'subject_type'=>'v2','subject_id'=>7,'attendance_status'=>null,'waived_submission_id'=>$case==='waiver'?1:null]);
+        if($case==='cancelled')DB::table('ppb_games')->where('id',1)->update(['status'=>'cancelled']);
+        if(in_array($case,['score','orphan_score'])){
+            if($case==='orphan_score')DB::table('ppb_submissions')->insert(['id'=>9,'game_id'=>1,'assignment_id'=>null,'kind'=>'pick']);
+            Schema::create('ppb_fixture_score_refs',function($t){$t->id();$t->foreignId('submission_id')->constrained('ppb_submissions')->restrictOnDelete();});DB::table('ppb_fixture_score_refs')->insert(['submission_id'=>$case==='orphan_score'?9:1]);
+        }
+        $before=$this->businessSnapshot();$this->deleteJson('https://v2.csdatw.xyz/admin/games/1',['revision_token'=>ScheduleVersion::game(PpbGame::find(1))])->assertUnprocessable()->assertJsonValidationErrors('schedule');
+        self::assertSame($before,$this->businessSnapshot());self::assertNotNull(PpbGame::find(1));Http::assertNothingSent();
+    }
+    #[DataProvider('deleteResults')]
+    public function test_d19_admin_clear_long_deletes_locally_even_when_wp_fails_or_flag_is_off(string $result):void
+    {
+        $this->prepare();$this->published();$this->staff();DB::table('ppb_games')->where('id',1)->update(['play_value'=>'2.5']);config(['ppb_line.long_number_swap_enabled'=>true]);if($result==='flag_off')config(['ppb_line.wp_delete_enabled'=>false]);
+        Http::swap((new Factory)->preventStrayRequests()->fake(function($r)use($result){if($result==='exception')throw new \Illuminate\Http\Client\ConnectionException('synthetic');return Http::response(['ok'=>$result==='ok'],$result==='http'?500:200);}));
+        $this->putJson('https://v2.csdatw.xyz/admin/games/1',['revision_token'=>ScheduleVersion::game(PpbGame::find(1)),'play_type'=>1,'play_value'=>'2.5','market_type'=>1,'lottery_no'=>null,'long_id'=>''])->assertRedirect();
+        self::assertSame(0,DB::table('ppb_assignments')->where('kind','long')->count());self::assertSame(0,DB::table('ppb_submissions')->where('kind','long')->count());self::assertSame(0,DB::table('ppb_evaluation_attendance')->count());
+        if($result==='flag_off')Http::assertNothingSent();elseif($result!=='exception')Http::assertSentCount(1);
+    }
+    public static function slotReferences():array{return [['waiver'],['score']];}
+    #[DataProvider('slotReferences')]
+    public function test_d19_clearing_referenced_manuscripts_is_rejected_without_touching_wp_or_attendance(string $case):void
+    {
+        $this->prepare();$this->published();$this->staff();
+        if($case==='waiver')DB::table('ppb_evaluation_attendance')->insert(['game_id'=>1,'subject_type'=>'v2','subject_id'=>7,'waived_submission_id'=>1]);
+        else {Schema::create('ppb_fixture_score_refs',function($t){$t->id();$t->foreignId('submission_id')->constrained('ppb_submissions')->restrictOnDelete();});DB::table('ppb_fixture_score_refs')->insert(['submission_id'=>1]);}
+        $before=$this->businessSnapshot();$attendance=DB::table('ppb_evaluation_attendance')->get()->toJson();
+        $this->putJson('https://v2.csdatw.xyz/admin/games/1',['revision_token'=>ScheduleVersion::game(PpbGame::find(1)),'play_type'=>1,'play_value'=>'2.5','market_type'=>1,'lottery_no'=>null,'long_id'=>''])->assertUnprocessable()->assertJsonValidationErrors('schedule');
+        self::assertSame($before,$this->businessSnapshot());self::assertSame($attendance,DB::table('ppb_evaluation_attendance')->get()->toJson());Http::assertNothingSent();
+    }
+    private function expert():void
+    {
+        config(['ppb_line.wp_publish_enabled'=>true,'ppb_line.wp_expert_publish_enabled'=>true,'ppb_line.wp_expert_rest_base'=>'expert']);
+        DB::table('ppb_game_expert_publications')->insert(['game_id'=>1,'wp_site'=>'https://csdatw.com','wp_expert_id'=>321,'status'=>'published']);
+        Http::swap((new Factory)->preventStrayRequests()->fake(fn($r)=>Http::response(['ok'=>false],200)));
+    }
+    public function test_d19_clear_long_keeps_existing_expert_id_and_republishes_even_if_wp_deletion_fails():void
+    {
+        $this->prepare();$this->published();$this->staff();$this->expert();
+        $this->putJson('https://v2.csdatw.xyz/admin/games/1',['revision_token'=>ScheduleVersion::game(PpbGame::find(1)),'play_type'=>1,'play_value'=>'2.5','market_type'=>1,'long_id'=>''])->assertRedirect();
+        Http::assertSent(fn($r)=>str_ends_with($r->url(),'/yl/v1/delete-post')&&$r['post_id']===123);
+        Http::assertSent(fn($r)=>$r->method()==='PUT'&&str_ends_with($r->url(),'/wp/v2/expert/321'));
+        Http::assertSent(fn($r)=>str_ends_with($r->url(),'/acf/v3/expert/321')&&$r['fields']['有長文']===0);Http::assertSentCount(3);
+        self::assertSame(321,DB::table('ppb_game_expert_publications')->sole()->wp_expert_id);
+    }
+    public function test_d19_admin_reassignment_keeps_text_and_republishes_the_existing_expert():void
+    {
+        $this->prepare();$this->published();$this->staff();$this->expert();DB::statement('ALTER TABLE ppb_analysts ADD COLUMN user_type INTEGER DEFAULT 0');
+        $before=DB::table('ppb_submissions')->where('id',3)->sole();
+        $this->putJson('https://v2.csdatw.xyz/admin/games/1',['revision_token'=>ScheduleVersion::game(PpbGame::find(1)),'play_type'=>1,'play_value'=>'2.5','market_type'=>1,'short'=>[3=>8]])->assertRedirect();
+        $after=DB::table('ppb_submissions')->where('id',3)->sole();self::assertSame(8,$after->submitted_analyst_id);self::assertSame($before->analysis_text,$after->analysis_text);self::assertSame($before->recommend_pick,$after->recommend_pick);
+        Http::assertSent(fn($r)=>$r->method()==='PUT'&&str_ends_with($r->url(),'/expert/321'));
+        Http::assertSent(fn($r)=>str_ends_with($r->url(),'/acf/v3/expert/321'));Http::assertSentCount(2);
+        self::assertSame(0,DB::table('ppb_evaluation_attendance')->count());
+    }
+}

@@ -1,0 +1,39 @@
+<?php
+namespace Tests\Feature;
+use Illuminate\Support\Facades\{DB,Http};
+use Tests\Support\LineBusinessFixture;
+use Tests\TestCase;
+
+class WorkbenchAutosaveTest extends TestCase
+{
+    use LineBusinessFixture;
+    private function save(array $extra=[]){return $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',$extra+['pick_id'=>3,'recommend_pick'=>' 推薦 ','short_analysis'=>" \n第一段\n\n第二段 \n"]);}
+    public function test_d18_writes_both_official_fields_after_kickoff_including_blank_overwrite_without_effects():void
+    {
+        $this->businessDatabase();DB::table('ppb_games')->where('id',1)->update(['starts_at'=>now('UTC')->subHours(2),'recommended_at'=>now('UTC')->subDays(2)]);
+        DB::table('ppb_manuscript_drafts')->insert(['assignment_id'=>3,'analyst_id'=>7,'draft_seq'=>1,'base_revision'=>$this->token(3),'body'=>'舊草稿不可蓋回正式稿']);
+        config(['ppb_line.gpt_scoring_enabled'=>true,'ppb_line.gpt_adjustment_enabled'=>true,'ppb_line.wp_publish_enabled'=>true,'ppb_line.wp_expert_publish_enabled'=>true]);
+        $this->mock(\App\Services\Ppb\Line\LineManuscriptEffects::class,function($mock){$mock->shouldNotReceive('run');$mock->shouldNotReceive('renderInput');});
+        $this->mock(\App\Services\Ppb\Line\ExpertPublisher::class,function($mock){$mock->shouldNotReceive('publish');$mock->shouldNotReceive('republishExisting');});
+        $beforeEvents=DB::table('ppb_schedule_events')->get()->toJson();$response=$this->save()->assertOk()->assertJsonPath('saved',true);
+        $row=DB::table('ppb_submissions')->where('id',3)->sole();self::assertSame('推薦',$row->recommend_pick);self::assertSame("第一段\n\n第二段",$row->analysis_text);self::assertSame('submitted',$row->status);
+        self::assertSame($this->token(3),$response->json('revision_token'));
+        $this->save(['recommend_pick'=>'  ','short_analysis'=>null])->assertOk();$row=DB::table('ppb_submissions')->where('id',3)->sole();self::assertSame('',$row->recommend_pick);self::assertSame('',$row->analysis_text);
+        foreach(['ppb_manuscript_drafts','ppb_evaluation_attendance','ppb_game_expert_publications','ppb_line_manuscript_states','ppb_manuscript_versions'] as $table)self::assertSame(0,DB::table($table)->count(),$table);
+        self::assertSame($beforeEvents,DB::table('ppb_schedule_events')->get()->toJson());Http::assertNothingSent();
+        $this->sendManuscript(3)->assertUnprocessable()->assertJsonPath('errors.kickoff.0','此場比賽已開賽，無法上傳。');
+    }
+    public function test_d18_rejects_non_owner_inactive_forged_identity_and_missing_session():void
+    {
+        $this->businessDatabase();$before=$this->businessSnapshot();
+        $this->save(['pick_id'=>2])->assertNotFound();$this->save(['analyst_id'=>8])->assertUnprocessable();
+        DB::table('ppb_assignments')->where('id',3)->update(['status'=>'cancelled']);$this->save()->assertNotFound();
+        $this->withSession(['ppb_line_identity'=>null]);$this->save()->assertForbidden();self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
+    }
+    public function test_d18_page_uses_per_assignment_800ms_timers_and_exact_save_statuses():void
+    {
+        $this->businessDatabase();$page=$this->get('https://v2.csdatw.xyz/liff/upload')->assertOk();
+        foreach(['AUTOSAVE_DEBOUNCE_MS=800','autosaveTimers=new Map()','autosaveTimers.get(selected)','autosaveTimers.set(selected','儲存中...','✓ 已儲存','✗ '] as $text)$page->assertSee($text,false);
+        self::assertStringContainsString('/liff/upload/autosave',str_replace('\\/','/',$page->getContent()));$page->assertDontSee('已自動儲存草稿',false);$page->assertSee('recommend_pick:rec.value,short_analysis:text.value',false);
+    }
+}

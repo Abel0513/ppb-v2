@@ -97,6 +97,16 @@ class LinePortalController extends Controller
         if($request->expectsJson())return response()->json(['id'=>$post->id,'status'=>$status]);
         return redirect()->route('ppb.line.liff.longtext',['mode'=>'standalone'])->with('line_status','上傳成功，已保存獨立長文。');
     }
+    public function autosave(Request $request)
+    {
+        // D18 / ULF:716-753: both fields overwrite the official manuscript, never a draft.
+        $data=$request->validate(['pick_id'=>['required','integer','min:1'],
+            'recommend_pick'=>['present','nullable','string','max:3000'],'short_analysis'=>['present','nullable','string','max:60000'],
+            'line_id'=>['prohibited'],'analyst_id'=>['prohibited'],'author_id'=>['prohibited']]);
+        $revision=app(\App\Services\Ppb\Line\WorkbenchAutosave::class)->save($request->attributes->get('ppb_line_analyst')->id,$data);
+        return response()->json(['saved'=>true,'revision_token'=>$revision]);
+    }
+
     public function draft(Request $request)
     {
         $data=$request->validate(['pick_id'=>['required','integer','min:1'],'revision_token'=>['required','regex:/^[a-f0-9]{64}$/D'],

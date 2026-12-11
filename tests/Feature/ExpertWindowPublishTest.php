@@ -102,10 +102,16 @@ class ExpertWindowPublishTest extends TestCase
         $this->artisan('ppb:expert-window-publish')->assertSuccessful();
         self::assertCount(1,Http::recorded(fn($r)=>$r->method()==='POST'&&($r['title']??null)==='20261212_1'));Http::assertSentCount(5);
     }
-    public function test_window_command_is_not_registered_in_application_schedule():void
+    public function test_d21_expert_schedule_has_exact_two_taipei_times_with_overlap_lock_and_late_is_unscheduled():void
     {
         $this->businessDatabase();
-        $events=app(\Illuminate\Console\Scheduling\Schedule::class)->events();
-        foreach($events as $event)self::assertStringNotContainsString('ppb:expert-window-publish',(string)$event->command);
+        $events=app(\Illuminate\Console\Scheduling\Schedule::class)->events();$expert=[];
+        foreach($events as $event){
+            self::assertStringNotContainsString('ppb:record-late',(string)$event->command);
+            if(str_contains((string)$event->command,'ppb:expert-window-publish')){
+                self::assertSame('Asia/Taipei',$event->timezone);self::assertTrue($event->withoutOverlapping);$expert[]=$event->expression;
+            }
+        }
+        self::assertSame(['0 11 * * *','0 16 * * *'],$expert);
     }
 }

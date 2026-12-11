@@ -34,7 +34,7 @@ TODO(owner)：提供的舊 LIFF 控制器唯讀副本不含 publishExpert 實作
 
 ## 短文草稿
 
-`POST /liff/upload/draft` 每位分析師每分鐘 90 次，前端 800ms debounce，序號較舊或相同回 saved=false。不寫 submissions／line states／events，不呼叫效果層、GPT、WP，不改 revision token。重驗 session／場次可存取權／kind pick|bonus／開賽時間。草稿不同 revision 顯示「草稿來自舊版本」，正式 submit 同一交易刪草稿；失敗回滾仍保留草稿。管理端移除無歷史指派時一併刪除純草稿，避免新 FK 阻擋原有操作。
+**D18 更新：** 目前 LIFF 前端停 800ms 改呼叫 `/liff/upload/autosave`，每個指派各自計時，直接寫正式稿，詳見 [OWNER_UPLOAD_DECISIONS.md](OWNER_UPLOAD_DECISIONS.md)。舊 `POST /liff/upload/draft` API 保留，每位分析師每分鐘 90 次，序號較舊或相同回 saved=false。不寫 submissions／line states／events，不呼叫效果層、GPT、WP，不改 revision token。重驗 session／場次可存取權／kind pick|bonus／開賽時間。草稿不同 revision 顯示「草稿來自舊版本」，正式 submit 同一交易刪草稿；失敗回滾仍保留草稿。管理端移除無歷史指派時一併刪除純草稿，避免新 FK 阻擋原有操作。
 
 ## 格式規則與測試來源
 
