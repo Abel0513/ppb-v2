@@ -51,7 +51,7 @@ class OwnerLateRecordTest extends TestCase
         }
         $this->artisan('ppb:record-late')->assertSuccessful();self::assertSame(0,DB::table('ppb_evaluation_attendance')->count());
     }
-    public function test_d22_overwrites_absence_but_preserves_waiver_and_audits_cancelled_games():void
+    public function test_d22_overwrites_absence_including_cancelled_games_but_preserves_manual_waiver():void
     {
         $this->prepare();
         DB::table('ppb_evaluation_attendance')->insert([
@@ -62,9 +62,12 @@ class OwnerLateRecordTest extends TestCase
         self::assertSame(1,DB::table('ppb_evaluation_attendance')->where('subject_id',7)->value('attendance_status'));
         $waiver=DB::table('ppb_evaluation_attendance')->where('subject_id',8)->sole();self::assertNull($waiver->attendance_status);self::assertSame(4,$waiver->revision);
         self::assertSame('WAIVER_UNVERIFIED',json_decode(DB::table('ppb_schedule_events')->where('event','late.skipped')->value('detail_json'),true)['code']);
-        DB::table('ppb_games')->where('id',1)->update(['status'=>'cancelled']);$before=DB::table('ppb_evaluation_attendance')->get()->toJson();
-        $this->artisan('ppb:record-late')->assertSuccessful();self::assertSame($before,DB::table('ppb_evaluation_attendance')->get()->toJson());
-        self::assertSame('CANCELLED_UNVERIFIED',json_decode(DB::table('ppb_schedule_events')->where('event','late.skipped')->orderByDesc('id')->value('detail_json'),true)['code']);Http::assertNothingSent();
+        DB::table('ppb_games')->where('id',1)->update(['status'=>'cancelled']);$before=(array)$waiver;
+        $this->artisan('ppb:record-late')->assertSuccessful();self::assertSame($before,(array)DB::table('ppb_evaluation_attendance')->where('subject_id',8)->sole());
+        self::assertSame(1,DB::table('ppb_evaluation_attendance')->where('subject_id',7)->value('attendance_status'));
+        self::assertSame(7,DB::table('ppb_evaluation_attendance')->where('subject_id',7)->value('revision'));
+        self::assertSame(4,DB::table('ppb_schedule_events')->where('event','late.recorded')->count());
+        self::assertSame(0,DB::table('ppb_schedule_events')->where('detail_json','like','%CANCELLED_UNVERIFIED%')->count());Http::assertNothingSent();
     }
     public function test_d22_missing_submission_counts_empty_but_imported_nonempty_content_does_not():void
     {

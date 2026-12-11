@@ -27,7 +27,7 @@ class LongPostDeletionTest extends TestCase
         self::assertSame(0,DB::table('ppb_assignments')->where('kind','long')->count());self::assertSame(1,DB::table('ppb_game_expert_publications')->count());self::assertSame(321,DB::table('ppb_game_expert_publications')->value('wp_expert_id'));
         self::assertSame(1,(int)PpbGame::find(1)->has_long_article);self::assertSame(1,DB::table('ppb_schedule_events')->where('event','line.long_deleted')->count());
     }
-    public function test_d20_game_with_undecided_expert_and_attendance_relations_is_rejected_before_wp(): void
+    public function test_d20_game_deletes_local_expert_and_attendance_but_never_the_wp_expert_article(): void
     {
         $this->published();$this->staff();
         DB::table('ppb_assignments')->insert(['id'=>4,'game_id'=>1,'kind'=>'bonus','slot_no'=>1,'current_analyst_id'=>7,'original_analyst_id'=>7,'status'=>'active']);
@@ -35,15 +35,15 @@ class LongPostDeletionTest extends TestCase
         DB::table('ppb_substitutions')->insert(['assignment_id'=>3,'from_analyst_id'=>8,'to_analyst_id'=>7,'reason'=>'Synthetic history','changed_at'=>now()]);
         DB::table('ppb_evaluation_attendance')->insert(['subject_type'=>'v2','subject_id'=>8,'game_id'=>1,'attendance_status'=>2]);
         $tables=['ppb_games','ppb_assignments','ppb_submissions','ppb_substitutions','ppb_evaluation_attendance','ppb_publications','ppb_game_expert_publications'];
-        $before=[];foreach($tables as $table)$before[$table]=DB::table($table)->orderBy('id')->get()->toJson();
         $scopeTouched=false;DB::listen(function($query)use(&$scopeTouched){if(str_contains($query->sql,'ppb_schedule_scopes'))$scopeTouched=true;});
         Http::swap((new Factory)->preventStrayRequests()->fake(fn($r)=>Http::response(['ok'=>true])));$game=PpbGame::find(1);
         $this->deleteJson('https://v2.csdatw.xyz/admin/games/1',['revision_token'=>ScheduleVersion::game($game)])
-            ->assertUnprocessable()->assertJsonPath('errors.schedule.0','此賽事有場次 Expert 發布紀錄，刪除規則未確認，暫不刪除。');
-        foreach($tables as $table)self::assertSame($before[$table],DB::table($table)->orderBy('id')->get()->toJson(),$table);
-        self::assertTrue($scopeTouched);self::assertSame(0,DB::table('ppb_schedule_events')->where('event','game.deleted')->count());
-        self::assertSame('published',DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_status'));
-        Http::assertNothingSent();
+            ->assertRedirect();
+        foreach($tables as $table)self::assertSame(0,DB::table($table)->count(),$table);
+        self::assertTrue($scopeTouched);self::assertSame(1,DB::table('ppb_schedule_events')->where('event','game.deleted')->count());
+        self::assertSame(0,DB::table('ppb_line_manuscript_states')->count());
+        Http::assertSentCount(1);
+        Http::assertSent(fn($r)=>$r['post_id']===123);
         Http::assertNotSent(fn($r)=>($r['post_id']??null)===321);
     }
     public function test_whole_game_wp_deletion_does_not_release_the_original_cancel_number_gate(): void
