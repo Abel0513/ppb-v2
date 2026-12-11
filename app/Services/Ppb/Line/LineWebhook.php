@@ -36,7 +36,15 @@ class LineWebhook
         }
         $text=($event['type']==='message' && ($event['message']['type']??null)==='text')?($event['message']['text']??null):null;
         if($event['type']==='follow'){$this->reply($token,'歡迎回到CSDA運彩協會。');return 'FOLLOW';}
-        // Known-record menu (and any future source-verified management commands) precedes temporary-name blocking.
+        // PIP:160,326-328,347-357,376-378,569-570,832: commands precede /help;
+        // the legacy implementations are stubs, not permission to perform external updates.
+        if (is_string($text) && in_array($text,['更新官網','更新長文','代班'],true)) {
+            if ((int)$analyst->user_type !== 1) $this->reply($token,'你沒有權限!!');
+            elseif ($text === '更新官網') $this->reply($token,'沒有可以更新的賽事');
+            elseif ($text === '更新長文') $this->reply($token,'分析文已更新完成。\\n');
+            return 'ADMIN_COMMAND';
+        }
+        // PIP:162: known-record menu precedes temporary-name blocking.
         $menu=(string)config('ppb_line.webhook_menu_keyword');
         if(is_string($text) && $menu!=='' && $text===$menu){
             $links=[];foreach(['analyst','schedule','upload','longtext','stats'] as $page){$id=$this->policy->liffId($page);if($id!=='')$links[]='https://liff.line.me/'.rawurlencode($id);}
@@ -58,13 +66,20 @@ class LineWebhook
             $length=mb_strlen($text,'UTF-8');
             try{$this->reader->text($text);}catch(\Throwable $e){$this->reply($token,'文字格式或長度不符。');return 'TEXT_REJECTED';}
             if($length<18){$this->reply($token,'不要和我聊天.. 我沒空😦');return 'TEXT_TOO_SHORT';}
-            $lines=array_values(array_filter(preg_split('/\R/u',$text),fn($s)=>preg_match('/\S/u',$s)));
-            $recommend=preg_replace('/^\s+|\s+$/u','',array_shift($lines)??'');$analysis=implode("\n",$lines);
+            // PIP:633-658: preserve recommendation bytes and internal paragraph breaks.
+            $lines=explode("\n",$text);
+            while ($lines && trim($lines[0])==='') array_shift($lines);
+            $recommend=array_shift($lines)??'';
+            while ($lines && trim($lines[0])==='') array_shift($lines);
+            $analysis=implode("\n",$lines);
             if($length<100 && trim($analysis)===''){$this->reply($token,"🚫上傳推薦+短文，請【換行】將推薦與短文區隔。\n\n範例:\n我的推薦\n響尾蛇Nelson近期回穩，近2場都繳出優質先發，在主場防禦率僅2字頭，對手打擊率才2，本場要單隊打大不容易");return 'BODY_REQUIRED';}
             if($length>=120 && $length<200){$this->reply($token,'短文長度限制為120字。');return 'TEXT_GAP';}
             if($length>=200){$kind='long';$analysis=$this->reader->text($text);$recommend='';}
             $original=$text;
         }else return 'IGNORED';
+        // PIP:276,312: intake adjustment precedes the separate publication adjustment.
+        if($kind==='long' && config('ppb_line.gpt_adjustment_enabled',false) && config('ppb_line.enabled') && config('ppb_line.mode')==='production' && $this->policy->ready())
+            $analysis=app(LineManuscriptEffects::class)->adjust($analysis);
         $choices=$this->portal->messagePicks((int)$analyst->id,$kind);
         foreach($choices as &$choice)$choice['token']=Str::random(32);unset($choice);
         $state=['menu'=>Str::random(32),'analyst'=>(int)$analyst->id,'kind'=>$kind,'original'=>$original,'raw_file'=>$rawFile,'text'=>$analysis,'recommend'=>$recommend,'choices'=>$choices,'expires'=>now()->timestamp+600];
@@ -117,8 +132,10 @@ class LineWebhook
     private function menu(string $token,array $state,int $page): void
     {
         if($token==='')return;$items=[];
-        foreach(array_slice($state['choices'],$page*10,10) as $choice)$items[]=['type'=>'action','action'=>['type'=>'postback','label'=>mb_substr($choice['label'],0,20),'data'=>'dm:'.$state['menu'].':s:'.$choice['token']]];
-        foreach([$page-1=>'上一頁',$page+1=>'下一頁'] as $p=>$label)if($p>=0 && $p*10<count($state['choices']))$items[]=['type'=>'action','action'=>['type'=>'postback','label'=>$label,'data'=>'dm:'.$state['menu'].':p:'.$p]];
+        // PIP:742-759: up to twelve choices plus cancellation fit on one page.
+        $size=count($state['choices'])<=12?12:10;
+        foreach(array_slice($state['choices'],$page*$size,$size) as $choice)$items[]=['type'=>'action','action'=>['type'=>'postback','label'=>mb_substr($choice['label'],0,20),'data'=>'dm:'.$state['menu'].':s:'.$choice['token']]];
+        foreach([$page-1=>'上一頁',$page+1=>'下一頁'] as $p=>$label)if($p>=0 && $p*$size<count($state['choices']))$items[]=['type'=>'action','action'=>['type'=>'postback','label'=>$label,'data'=>'dm:'.$state['menu'].':p:'.$p]];
         $message=['type'=>'text','text'=>$items?'請選擇要上傳的場次：':'目前沒有安排您的班次，請聯繫排班人員確認。'];
         if($items)$items[]=['type'=>'action','action'=>['type'=>'postback','label'=>'取消上傳','data'=>'cancel_upload']];
         if($items)$message['quickReply']=['items'=>$items];$this->messaging->reply($token,$message);
@@ -129,18 +146,19 @@ class LineWebhook
         try{$raw=Cache::get($this->key($user));$state=is_string($raw)?json_decode(Crypt::decryptString($raw),true,32,JSON_THROW_ON_ERROR):null;}catch(\Throwable $e){$state=null;}
         if(!$state || $state['expires']<=now()->timestamp || $state['analyst']!==$id || !preg_match('/^dm:([A-Za-z0-9]{32}):(s|p):([A-Za-z0-9]{1,32})$/D',$data,$m)||!hash_equals($state['menu'],$m[1])){$this->reply($reply,'選單已失效，請重新傳送稿件。');return 'MENU_EXPIRED';}
         if($m[2]==='p'){
-            if(!ctype_digit($m[3])||strlen($m[3])>6||(int)$m[3]*10>=count($state['choices']))return 'INVALID_OPTION';
+            $size=count($state['choices'])<=12?12:10;
+            if(!ctype_digit($m[3])||strlen($m[3])>6||(int)$m[3]*$size>=count($state['choices']))return 'INVALID_OPTION';
             // Re-render only still-available choices; keep original tokens/expiry for clear stale-click errors.
             $ids = array_column($this->portal->messagePicks($id,$state['kind']), 'id');
             $display = $state;
             $display['choices'] = array_values(array_filter($state['choices'],fn($choice)=>in_array($choice['id'],$ids,true)));
-            $page = min((int)$m[3],max(0,(int)ceil(count($display['choices'])/10)-1));
+            $page = min((int)$m[3],max(0,(int)ceil(count($display['choices'])/(count($display['choices'])<=12?12:10))-1));
             $this->menu($reply,$display,$page);return 'MENU_PAGE';
         }
         $index=null;foreach($state['choices'] as $i=>$choice)if(hash_equals($choice['token'],$m[3])){$index=$i;break;}
         if($index===null)return 'INVALID_OPTION';$choice=$state['choices'][$index];
         $current = PpbAssignment::with('game')->find($choice['id']);
-        if ($current && $this->portal->accessible($current,$id,$state['kind'])
+        if ($current && ((int)$current->current_analyst_id===$id || $this->portal->open($current))
             && app(\App\Services\Ppb\GameStartTime::class)->hasStarted($current->game)) {
             $this->reply($reply,\App\Services\Ppb\GameStartTime::CLOSED_MESSAGE);return 'SUBMISSION_REJECTED';
         }
@@ -163,11 +181,21 @@ class LineWebhook
         $state['choices'][$index]['revision']=$this->portal->version($a,$row,$a->game);$this->save($user,$state);
         if($state['kind']!=='long')$this->reply($reply,$this->successText($a));
         $link=null;
-        try{$link=app(LineManuscriptEffects::class)->run($a->id,$state['kind']);}catch(\Throwable $e){try{LineAudit::event($a->game_id,'line.effects_unavailable',['assignment_id'=>$a->id]);}catch(\Throwable $ignored){/* No raw error logging. */}}
+        try{$link=app(LineManuscriptEffects::class)->run($a->id,$state['kind'],true);}catch(\Throwable $e){try{LineAudit::event($a->game_id,'line.effects_unavailable',['assignment_id'=>$a->id]);}catch(\Throwable $ignored){/* No raw error logging. */}}
         if($state['kind']==='long'){
+            // A verified WP permalink updates long recommend_pick; refresh only this still-current menu.
+            try{
+                $cached=Cache::get($this->key($user));$latest=is_string($cached)?json_decode(Crypt::decryptString($cached),true):null;
+                if(($latest['menu']??null)===$state['menu']){
+                    $fresh=$a->fresh('game');$row=DB::table('ppb_submissions')->where('assignment_id',$a->id)->sole();
+                    $state['choices'][$index]['revision']=$this->portal->version($fresh,$row,$fresh->game);$this->save($user,$state);
+                }
+            }catch(\Throwable $ignored){/* Menu refresh is best effort, without logging private data. */}
             if(config('ppb_line.mode')!=='production' || !config('ppb_line.wp_publish_enabled'))$link=null;
             $this->messaging->push($user,$this->successText($a,$link));
         }
+        // PIP:109-123: the 120-second lock covers processing only, including notifications.
+        if($state['kind']==='long')Cache::forget($longCool);
         return 'SAVED';
     }
 }

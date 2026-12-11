@@ -26,7 +26,8 @@
 @csrf<input type="hidden" name="request_id" value="{{ (string) Illuminate\Support\Str::uuid() }}"><input type="hidden" name="revision_token" id="revision-token">
 @if($page==='longtext')<nav><a href="{{ route('ppb.line.liff.longtext') }}">賽事長文</a> · <a href="{{ route('ppb.line.liff.longtext',['mode'=>'standalone']) }}">不綁賽事</a></nav>@endif
 @if($standalone??false)
-<div class="card"><label class="field-label" for="standalone-category">分類</label><input id="standalone-category" type="number" name="category" min="1" max="9999999" required>
+<div class="card">{{-- ULF dashboard.tpl:1931-1941,2459; LLF:271-277 --}}
+<label class="field-label" for="standalone-category">文章分類</label><select id="standalone-category" name="category" required oninvalid="this.setCustomValidity('請選擇文章分類')" onchange="this.setCustomValidity('')"><option value="">— 請選擇分類 —</option><option value="117">長文分析推薦</option><option value="376">FWC世足專區</option></select>
 @if($canChooseAuthor)<label class="field-label" for="standalone-author">指定作者</label><select id="standalone-author" name="author_analyst_id"><option value="">本人</option>@foreach($authors as $author)<option value="{{ $author->id }}">{{ $author->display_name?:$author->name }}</option>@endforeach</select>@endif
 <div class="divider"></div>
 @else

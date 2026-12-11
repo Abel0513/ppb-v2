@@ -1,5 +1,7 @@
 # 分析師 LINE Login／LIFF（PR #163，預設關閉）
 
+> 2026-12-11：舊站唯讀稽核 v8 與業主 D8／D13／D15／D16 已取代下方歷史交接中矛盾的規則。完整來源、18 項對照、Expert 新表與回復方式見 [VERIFIED_LEGACY_PARITY.md](VERIFIED_LEGACY_PARITY.md)。000024 僅 create-only、不回填，release migrate 仍為 false。
+
 ## 正式綁定與測試隔離
 
 正式來源欄位為 V2 `ppb_analysts.line_id`（000012）。`line_name` 是名稱，`account_id`
@@ -86,13 +88,13 @@ LIFF 取 getAccessToken()，伺服器先 GET LINE `/oauth2/v2.1/verify` 核對 c
 
 | 原碼方法／規則 | V2 實作 |
 | --- | --- |
-| getAnalystData | 本人非長文 + 他人開放的 pick/bonus，推薦時間在伺服器 now−1h 至 now+24h，兩端含；不以月份截斷。原碼第52行未排除開放長文是 BUG，本輪刻意修正，短文端點亦拒絕 long。 |
+| getAnalystData | LLF:173–179：本人 pick/bonus、is_substitute=0、推薦時間 ≥ server now−1h，沒有 24h 上限；開放及已完成代班均不列入 LIFF 短文清單。短文端點只接 pick/bonus；開賽後仍禁止。 |
 | uploadPick | 在上列時間窗內可覆寫 submitted／approved／退回稿；POST 在 game→assignment 鎖內重新驗時間／身分／版本。WP 的編號鎖不再充當禁止改稿的條件，原編號鎖不解除。 |
-| 開放代班／recordAbsence | 獨立 V2 metadata 的 open_substitute，或既有 V2 archive 精確的 legacy_is_substitute=1；不是 original!=current。領取後改 current_analyst_id／submitted_analyst_id，保留 original，寫 substitutions、原分析師 attendance_status=2，關閉開放狀態；同交易且重播不重複缺勤。原負責人不可領自己的開放場次（清單隱藏、POST 404）；人工出勤 actor_id 非空時保留原值並記 manual_preserved。 |
+| 開放代班／recordAbsence | 開放只看 open_substitute 或 legacy_is_substitute=1，不查出勤。私訊短文可列入本人已開放場次；LIFF 短文不列代班。代班投稿後改歸投稿人，短文／BONUS 原負責人的出勤一律覆寫為 2，包含原有人工紀錄；同交易保留事件與原始版本。 |
 | getScheduleList | 本人、非開放，推薦時間 ≥ now−1h，未來無月份／24h 上限；已接的代班場次保留在代班者班表並標【代班】，修正舊站消失 BUG。 |
 | getVideoSchedule | **原碼實際是今天至本月底、只比對 guest1/2/3**；使用者摘要「當月」較寬，依本輪原碼優先指示採實際條件，不顯示本月已過日期或只任主持／剪輯的場次。 |
-| getLongTextSchedule／uploadLongText | 本人 long 或他人開放 long、推薦時間 ≥ now−1h，未來無上限；POST 只接 long 並驗下限，排除自己開放的場次；文字或 docx/odt/txt/pdf，期限內重送更新同一 V2 稿件。 |
-| checkShortTextWithGPT | 獨立預設關閉的 scoring flag；驗 typo ∈ {0,10,20}、tone ∈ {0,5,10}，只存這兩個分數，綁正文 SHA，不能套用至較新覆寫。保存在新 V2 metadata，local evaluation 作為預設分數讀取，人工評分仍優先。 |
+| getLongTextSchedule／uploadLongText | 本人 long、推薦時間 ≥ now−1h，無未來上限、不列別人開放的 long；只接 long，送出重驗下限與開賽時間，更新同一已驗證的 WP post ID。 |
+| checkShortTextWithGPT | 五項原 prompt；只存 typo／tone，缺鍵各 20／10，低分不擋稿。LIFF gpt-4o、私訊 gpt-5.4，timeout20；以正文 SHA 防止分數寫入較新的稿件。旗標預設關。 |
 | publishPost | 獨立預設關閉的 WP flag；沿原 clone-from-template 契約（20855、category117、tags145/151/119），伺服器作者欄位，原段落／標題／推薦樣式經轉義。只在 production realm 運行；首次建 V2 文章，重送帶同一已驗證的 target_post_id。 |
 | getAnalystStats | 這支方法**只回 analyst_id/name**，計算仍在未提供的 AdminSchedule::analyststatsLiff；V2 續用既有 EvaluationPerformance 本人摘要，不冒稱已完整還原另一支頁面。 |
 | User::linelogin | 原成功導向 /User_Liff_dashboard.html；V2 導 /analyst，顯示「分析師工作台」佔位與四個入口，無廣播／世足寫入。 |
@@ -134,8 +136,7 @@ uncertain 重送稿會回 pending，但未核對的 uploading 占位收據仍會
 晚到的舊 worker 不得覆蓋逾時／已核對的新狀態；不把外部 HTTP 放進可重試 DB transaction。
 
 原碼 `gptAdjustment` 的長文校正／標題／連續英文後附翻譯／末尾推薦格式也已接成第三個
-獨立開關 `PPB_LINE_GPT_ADJUSTMENT_ENABLED`（預設關）；只在 production 且 WP 開關開啟時
-用於發布副本，V2 原稿不被改寫。使用獨立 model 設定，失敗按舊碼回原文，輸出字數只接受原文0.6–1.6倍（含端點），結果再經文字限制與內容轉義；WP 標題以移除標籤／合併換行的純文字傳送，保留 A&B，不做第二次 HTML 跳脫。
+獨立開關 `PPB_LINE_GPT_ADJUSTMENT_ENABLED`（預設關）；只在 production 且 policy ready 時依路徑啟用；私訊收稿與發布各一次、LIFF 一次，V2 原稿不被改寫。使用獨立 model 設定、預設 gpt-5.4，timeout120；非200／缺content回原文，不做0.6–1.6或10%行數防護，仍保留文字上限與轉義；WP 標題以移除標籤／合併換行的純文字傳送，保留 A&B，不做第二次 HTML 跳脫。
 此旗標和短文評分互不代替；test 模式這三個效果旗標全開仍不呼叫 WP／GPT；LINE 傳訊另受第5步的獨立閘門控制。
 
 覆寫已核准稿維持既有合法 `submitted` 待核稿流程，保留 reviewed_at／reviewed_by／原意見；
@@ -187,7 +188,10 @@ stdout 240 KiB／stderr 64 KiB；不接受 URL、不經 shell。無文字、加�
 - `PPB_LINE_PRLIMIT_BINARY`
 - `PPB_LINE_GPT_SCORING_ENABLED`
 - `PPB_LINE_GPT_API_KEY`
-- `PPB_LINE_GPT_MODEL`
+- `PPB_LINE_GPT_MODEL`（舊設定保留；本輪評分改以下兩個分流設定）
+- `PPB_LINE_GPT_SCORING_LIFF_MODEL`
+- `PPB_LINE_GPT_SCORING_MESSAGE_MODEL`
+- `PPB_LINE_WP_DELETE_ENABLED`
 - `PPB_LINE_GPT_ADJUSTMENT_ENABLED`
 - `PPB_LINE_GPT_ADJUSTMENT_MODEL`
 - `PPB_LINE_WP_PUBLISH_ENABLED`
@@ -369,15 +373,15 @@ realm 依 mode／Provider／Login channel／Messaging channel／destination 隔�
 | 已知規則 | V2 私訊實作 |
 |---|---|
 | 暫用／待綁定 | 以目前綁定與目前名稱判定，不以舊 pending 阻擋正常綁定。真正未綁定才留待綁定；停用／名單限制／異常綁定回 DENIED，不建立待綁定。 |
-| 指令順序 | 首次完全無紀錄者只留待綁定、回覆、停止。已有紀錄時選單在暫用名稱阻擋前，班表在阻擋後；待綁定／暫用名稱不能查班表。關鍵字仍預設空；管理指令原文及權限／行為未提供，不實作猜測命令。 |
+| 指令順序 | 首次未綁定只留紀錄／回覆。已綁定者先判三個舊管理指令，再 /help，再暫用名稱「暫存」阻擋，最後「查詢班表」。管理員 user_type=1；指令只依舊空殼回覆。 |
 | 字元門檻 | mb_strlen UTF-8：<18 停；<100 且首個非空白行後無分析停；<120 短文；120–199 停；≥200 長文。短文首個非空白行為推薦，其餘為分析，保留原文。 |
 | 檔案 | 一律長文；固定 LINE content API、無重新導向／任意網址；串流下載限制 5 MiB，私有暫存隨即清除；docx／odt／txt／文字 PDF 走既有安全解析與 60,000 字上限。 |
-| 短文場次 | own pick／bonus：recommended_at **> server now−1h** 且 ≤now+24h；他人的開放 pick／bonus：只有同一嚴格下限、無上限。原負責人不可領自己的開放場次。長文不混入短文。 |
+| 短文場次 | 私訊本人 pick/bonus：recommended_at > now−1h 且 ≤ now+24h；開放 pick/bonus：只驗嚴格下限，無上限，不排除自己。長文不混入。 |
 | 長文場次 | 只含本人未開放的 long，recommended_at **> now−1h**，無上限；不列他人的開放長文。保留已審過的禁止自己接自己開放場次規則。 |
 | 選單／稿件 | 加密快取 600 秒，綁定本人／realm／policy，最多每頁 10 場及前後頁，不截掉其餘場次；分頁不延長原期限。選項是不透明隨機碼，不帶分析師／指派 ID。 |
-| 選單送出 | 每次重驗目前綁定／allowlist／啟用／暫用名稱、選單本人及期限、原版本與私訊時間窗（交易內再次驗）。同一選項 10 秒忽略；同場長文 120 秒阻擋。 |
+| 選單送出 | 重驗身分、版本、時間窗與開賽；選單600秒。同選項10秒去重；同場長文處理鎖120秒，成功或失敗即解除。 |
 | 寫稿／代班 | 沿用 V2 game→assignment→submission 鎖定、版本及事件流程；接代班改作者並記原人缺席，人工出勤不覆蓋；更新已核准稿仍標需重審。LIFF 的既有查詢／時間窗與戰績範圍不改。 |
-| 發布／通知 | 沿用既有獨立 WP／GPT flags、固定站點、已驗證 ID 更新與 uncertain 核對；已存稿的效果例外不回 500。長文先回覆已保存，完成結果另走 push；未發布明示待發布／核對。 |
+| 發布／通知 | 保留 PR #167 原文：長文先回「⏳ 分析文上傳中，請稍候...」，完成另推成功文字；只有 WP 回傳的安全網址才附加。test 模式不呼叫 WP／GPT。 |
 | test 模式 | 即使誤開效果 flags，仍不呼叫 WP／GPT。第5步允許三個傳訊旗標與 policy ready 皆成立時，只向與正式不同的數字測試 Messaging channel reply／push。檔案只從簽章所屬測試 OA 的固定 LINE content API 讀取；CI 全用 fake。 |
 
 只列新增環境變數名稱，不列值：
@@ -393,10 +397,7 @@ HTTPS 指定 host、000022 閘門，以及既有 FPM 上傳／工具能力。新
 Laravel route cache，須在核准部署程序重建；本輪不部署、不改 LINE Developers／OA。
 
 **被遮住或未提供，未自行補字／猜規則：** 工作區沒有 PipibaoController::webhood 原文；
-管理指令、選單關鍵字與班表關鍵字的實際文字都未確認，故不提供任何預設觸發文字；
-管理指令也未發明動作或權限。班表／LIFF 選單映射可在有證據後以環境值啟用。
-舊暫用名稱的實際字樣／模式亦未確認，不硬編猜測前綴；以目前未綁定狀態阻擋新接觸者，
-已存在的暫用名稱必須確認後填精確名單，正式切換前仍是驗收阻擋項。
+2026-12-11 已由舊碼確認 /help、查詢班表與暫存，內建預設已更新；三個管理指令依 PIP 空殼實作回覆，不執行對外更新。舊 Flex 連結仍不在本批。
 舊長文整理 helper 的細節未提供，採現有本地安全文字正規化與已審過的發布 formatter，
 不呼叫 GPT 猜補。此節的時間窗／字數等規則以本輪使用者明列規則為依據。
 

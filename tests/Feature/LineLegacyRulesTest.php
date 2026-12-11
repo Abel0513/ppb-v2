@@ -14,7 +14,7 @@ class LineLegacyRulesTest extends TestCase
     {
         return ['short expired'=>[false,-3601,false], 'short lower inclusive'=>[false,-3600,true],
             'short after recommendation'=>[false,-1800,true], 'short upper inclusive'=>[false,86400,true],
-            'short future too far'=>[false,86401,false], 'long expired'=>[true,-3601,false],
+            'short no upper bound'=>[false,86401,true], 'long expired'=>[true,-3601,false],
             'long lower inclusive'=>[true,-3600,true], 'long no upper bound'=>[true,86400*60,true]];
     }
     #[DataProvider('windows')]
@@ -49,12 +49,13 @@ class LineLegacyRulesTest extends TestCase
         $this->businessDatabase();
         DB::table('ppb_assignments')->insert(['id'=>4,'game_id'=>1,'current_analyst_id'=>8,'original_analyst_id'=>8,'kind'=>'bonus','slot_no'=>4,'status'=>'active']);
         DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>4,'open_substitute'=>1,'created_at'=>now(),'updated_at'=>now()]);
-        $portal=app(AnalystPortal::class);self::assertTrue(collect($portal->picks(7,'2026-12','upload'))->contains('pick_id',4));
+        $portal=app(AnalystPortal::class);self::assertFalse(collect($portal->picks(7,'2026-12','upload'))->contains('pick_id',4));
+        self::assertContains(4,array_column($portal->messagePicks(7,'short'),'id'));
         self::assertFalse(collect($portal->picks(7,'2026-12','schedule'))->contains('pick_id',4));
         $this->sendManuscript(4,false,['author_id'=>8])->assertUnprocessable()->assertJsonValidationErrors('author_id');
         $request=['request_id'=>(string)\Illuminate\Support\Str::uuid(),'revision_token'=>$this->token(4)];
-        $this->sendManuscript(4,false,$request)->assertOk();
-        $this->sendManuscript(4,false,$request)->assertOk();
+        $this->sendMessageManuscript(4,false,$request)->assertOk();
+        $this->sendMessageManuscript(4,false,$request)->assertOk();
         self::assertSame(7,DB::table('ppb_assignments')->where('id',4)->value('current_analyst_id'));
         self::assertSame(8,DB::table('ppb_assignments')->where('id',4)->value('original_analyst_id'));
         self::assertSame(7,DB::table('ppb_submissions')->where('assignment_id',4)->value('submitted_analyst_id'));
@@ -75,13 +76,13 @@ class LineLegacyRulesTest extends TestCase
         DB::table('ppb_submissions')->where('id',3)->update(['submitted_analyst_id'=>8,'legacy_source_pick_id'=>80,'status'=>'legacy_imported']);
         DB::table('ppb_evaluation_attendance')->insert(['subject_type'=>'legacy','subject_id'=>1,'game_id'=>1,'attendance_status'=>1]);
         $archive=DB::table('ppb_legacy_pick_contents')->get()->toJson();
-        $pick=collect(app(AnalystPortal::class)->picks(7,'2026-12','upload'))->firstWhere('pick_id',3);
-        self::assertSame('原推薦',$pick['recommend_pick']);self::assertSame('原短文<script>bad</script>',$pick['short_analysis']);
-        $this->sendManuscript(3)->assertOk();
+        self::assertContains(3,array_column(app(AnalystPortal::class)->messagePicks(7,'short'),'id'));
+        self::assertFalse(collect(app(AnalystPortal::class)->picks(7,'2026-12','upload'))->contains('pick_id',3));
+        $this->sendMessageManuscript(3)->assertOk();
         self::assertSame($archive,DB::table('ppb_legacy_pick_contents')->get()->toJson());
         self::assertSame(80,DB::table('ppb_submissions')->where('id',3)->value('legacy_source_pick_id'));
         self::assertFalse(app(AnalystPortal::class)->open(\App\Models\PpbAssignment::find(3)));
-        $this->sendManuscript(3)->assertOk();self::assertSame(1,DB::table('ppb_substitutions')->count());
+        $this->sendMessageManuscript(3)->assertOk();self::assertSame(1,DB::table('ppb_substitutions')->count());
         $maps=app(\App\Services\Ppb\Evaluation\EvaluationSubjects::class)->mappings();self::assertSame(8,$maps[88]);
         $records=app(\App\Services\Ppb\Evaluation\LocalEvaluationData::class)->records();
         self::assertCount(1,$records);self::assertSame('v2',$records->first()['_source_type']);self::assertSame('v2:7',$records->first()['_author_key']);
@@ -92,7 +93,7 @@ class LineLegacyRulesTest extends TestCase
         $this->businessDatabase();DB::table('ppb_games')->where('id',1)->update(['recommended_at'=>now('UTC')->addMonths(3)]);
         self::assertCount(2,app(AnalystPortal::class)->picks(7,'2000-01','schedule'));
         self::assertCount(1,app(AnalystPortal::class)->picks(7,'2000-01','longtext'));
-        self::assertCount(0,app(AnalystPortal::class)->picks(7,'2000-01','upload'));
+        self::assertCount(1,app(AnalystPortal::class)->picks(7,'2000-01','upload'));
         DB::table('ppb_assignments')->where('id',3)->update(['original_analyst_id'=>8]);
         self::assertCount(2,app(AnalystPortal::class)->picks(7,'2026-12','schedule'));
         self::assertSame(1,collect(app(AnalystPortal::class)->picks(7,'2026-12','schedule'))->firstWhere('pick_id',3)['is_substitute']);
@@ -105,7 +106,7 @@ class LineLegacyRulesTest extends TestCase
         DB::table('ppb_submissions')->where('id',3)->update(['submitted_analyst_id'=>8]);
         $before=$this->businessSnapshot();
         $throw=true;DB::listen(function($q)use(&$throw){if($throw&&str_starts_with($q->sql,'insert into "ppb_schedule_events"'))throw new \RuntimeException('SYNTHETIC_AUDIT_FAILURE');});
-        $this->sendManuscript(3)->assertStatus(500);$throw=false;
+        $this->sendMessageManuscript(3)->assertStatus(500);$throw=false;
         self::assertSame($before,$this->businessSnapshot());
         self::assertSame(8,DB::table('ppb_assignments')->where('id',3)->value('current_analyst_id'));
         self::assertSame(0,DB::table('ppb_substitutions')->count());self::assertSame(0,DB::table('ppb_evaluation_attendance')->count());
@@ -115,9 +116,12 @@ class LineLegacyRulesTest extends TestCase
     {
         $this->businessDatabase();DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>2,'open_substitute'=>1]);
         self::assertFalse(collect(app(AnalystPortal::class)->picks(7,'2026-12','upload'))->contains('pick_id',2));
-        self::assertTrue(collect(app(AnalystPortal::class)->picks(7,'2026-12','longtext'))->contains('pick_id',2));
+        self::assertFalse(collect(app(AnalystPortal::class)->picks(7,'2026-12','longtext'))->contains('pick_id',2));
         $this->sendManuscript(2)->assertNotFound();
         DB::table('ppb_games')->where('id',1)->update(['recommended_at'=>now('UTC')->addDays(30)]);
+        $this->sendManuscript(2,true)->assertNotFound();
+        DB::table('ppb_assignments')->where('id',2)->update(['current_analyst_id'=>7]);
+        DB::table('ppb_submissions')->where('assignment_id',2)->update(['submitted_analyst_id'=>7]);
         $this->sendManuscript(2,true)->assertOk();
         self::assertSame(7,DB::table('ppb_submissions')->where('assignment_id',2)->value('submitted_analyst_id'));
         self::assertSame('long',DB::table('ppb_submissions')->where('assignment_id',2)->value('kind'));

@@ -1,5 +1,7 @@
 # PR163 稽核修正對照（基準823cbeb）
 
+> 2026-12-11 更新：下方為歷史批次記錄；有衝突時以 [VERIFIED_LEGACY_PARITY.md](VERIFIED_LEGACY_PARITY.md) 的來源 v8、D8／D13／D15／D16 與本批 18 項對照為準。
+
 使用者明確決議優先於附檔建議。附件是稽核證據，不授權操作舊系統／WP。
 本輪維持 Draft／所有旗標預設關／migrate=false，000020、000021 仍 gated，無新增或修改 migration。
 沒有部署、合併、正式服務呼叫或正式綁定異動。測試只用 SQLite 記憶體、可拋棄 MySQL TEMPORARY tables。

@@ -12,28 +12,27 @@ use Tests\TestCase;
 class LineParityCorrectionsTest extends TestCase
 {
     use LineBusinessFixture;
-    public function test_owner_cannot_claim_own_open_short_or_long_and_no_absence_is_written(): void
+    public function test_liff_excludes_own_open_short_but_message_menu_keeps_it_and_long_is_own_only(): void
     {
-        $this->businessDatabase();
-        $this->sendManuscript(3,true)->assertNotFound();
-        foreach ([1,3] as $id) {
-            DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>$id,'open_substitute'=>1]);
-            self::assertFalse(collect(app(AnalystPortal::class)->picks(7,'2026-12',$id===1?'longtext':'upload'))->contains('pick_id',$id));
-            $before=$this->businessSnapshot();$this->sendManuscript($id,$id===1)->assertNotFound();self::assertSame($before,$this->businessSnapshot());
-        }
-        self::assertSame(0,DB::table('ppb_evaluation_attendance')->count());self::assertSame(0,DB::table('ppb_substitutions')->count());
+        $this->businessDatabase();$portal=app(AnalystPortal::class);
+        foreach([1,3] as $id)DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>$id,'open_substitute'=>1]);
+        self::assertFalse(collect($portal->picks(7,'2026-12','upload'))->contains('pick_id',3));
+        self::assertContains(3,array_column($portal->messagePicks(7,'short'),'id'));
+        self::assertContains(1,array_column($portal->messagePicks(7,'long'),'id'));
+        $this->sendManuscript(3)->assertNotFound();$this->sendManuscript(1,true)->assertOk();
+        self::assertSame(0,DB::table('ppb_evaluation_attendance')->count());
     }
-    public function test_claim_preserves_manual_attendance_and_records_that_decision(): void
+    public function test_claim_overwrites_existing_late_or_manual_attendance_with_absence(): void
     {
         $this->businessDatabase();
         DB::table('ppb_assignments')->where('id',3)->update(['original_analyst_id'=>8,'current_analyst_id'=>8]);
         DB::table('ppb_submissions')->where('id',3)->update(['submitted_analyst_id'=>8]);
         DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>3,'open_substitute'=>1]);
         DB::table('ppb_evaluation_attendance')->insert(['subject_type'=>'v2','subject_id'=>8,'game_id'=>1,'attendance_status'=>1,'actor_id'=>71,'revision'=>9,'waived_submission_id'=>2]);
-        $before=DB::table('ppb_evaluation_attendance')->get()->toJson();$this->sendManuscript(3)->assertOk();
-        self::assertSame($before,DB::table('ppb_evaluation_attendance')->get()->toJson());
+        $this->sendMessageManuscript(3)->assertOk();$row=DB::table('ppb_evaluation_attendance')->sole();
+        self::assertSame(2,$row->attendance_status);self::assertSame(10,$row->revision);self::assertNull($row->waived_submission_id);
         $event=json_decode(DB::table('ppb_schedule_events')->where('event','line.manuscript_submitted')->value('detail_json'),true);
-        self::assertTrue($event['absence']['manual_preserved']);self::assertSame(1,$event['absence']['attendance_status']);
+        self::assertSame(1,$event['absence']['before']['attendance_status']);self::assertSame(2,$event['absence']['attendance_status']);
     }
     public function test_approved_overwrite_is_labelled_for_reapproval_preserving_review_history(): void
     {
@@ -53,15 +52,13 @@ class LineParityCorrectionsTest extends TestCase
         $event=DB::table('ppb_schedule_events')->where('event','line.effects_unavailable')->sole();
         self::assertStringNotContainsString('PRIVATE',$event->detail_json);self::assertSame(['assignment_id'=>3],json_decode($event->detail_json,true));
     }
-    public function test_ambiguous_sentinel_requires_attendance_evidence_and_lower_window(): void
+    public function test_legacy_sentinel_opens_without_querying_attendance(): void
     {
-        $this->businessDatabase();DB::table('ppb_legacy_pick_contents')->insert(['source_pick_id'=>80,'game_id'=>1,'kind'=>'pick','legacy_analyst_id'=>88,'legacy_is_substitute'=>1]);
+        $this->businessDatabase();DB::table('ppb_legacy_pick_contents')->insert(['source_pick_id'=>80,'game_id'=>1,'kind'=>'pick','legacy_analyst_id'=>1,'legacy_is_substitute'=>1]);
         DB::table('ppb_submissions')->where('id',3)->update(['legacy_source_pick_id'=>80,'status'=>'legacy_imported']);
-        $a=\App\Models\PpbAssignment::find(3);$p=app(AnalystPortal::class);self::assertFalse($p->open($a));
-        DB::table('ppb_evaluation_attendance')->insert(['subject_type'=>'legacy','subject_id'=>1,'game_id'=>1,'attendance_status'=>2]);self::assertFalse($p->open($a->fresh()));
-        DB::table('ppb_evaluation_attendance')->update(['attendance_status'=>1]);self::assertTrue($p->open($a->fresh()));
-        DB::table('ppb_games')->where('id',1)->update(['recommended_at'=>now('UTC')->subHour()->subSecond()]);self::assertFalse($p->open($a->fresh()));
-        DB::table('ppb_games')->where('id',1)->update(['recommended_at'=>now('UTC')]);DB::table('ppb_legacy_pick_contents')->update(['legacy_analyst_id'=>1]);self::assertFalse($p->open($a->fresh()));
+        $queries=[];DB::listen(function($q)use(&$queries){$queries[]=$q->sql;});
+        self::assertTrue(app(AnalystPortal::class)->open(\App\Models\PpbAssignment::find(3)));
+        self::assertFalse(collect($queries)->contains(fn($sql)=>str_contains($sql,'ppb_evaluation_attendance')));
     }
     public function test_effects_require_matching_saved_kind_and_submitted_type_before_wp(): void
     {

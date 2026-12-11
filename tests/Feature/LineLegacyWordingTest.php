@@ -103,7 +103,7 @@ class LineLegacyWordingTest extends TestCase
         $this->messages->onReply=function($message){if($message['text']==='⏳ 分析文上傳中，請稍候...')self::assertSame('PRIVATE_7',DB::table('ppb_submissions')->where('id',1)->value('analysis_text'));};
         $this->choose(1);self::assertSame('⏳ 分析文上傳中，請稍候...',$this->replyText());self::assertSame(['reply','reply','push'],$this->messages->order);
         self::assertSame(["12/10(四) 分析文\n【測試上傳A@測試上傳B】\n上傳成功。✅"],$this->messages->pushes);
-        $this->messages->onReply=null;$this->travel(11)->seconds();$this->choose(1);self::assertSame('⏳ 分析文上傳中，請稍候...',$this->replyText());self::assertCount(1,$this->messages->pushes);Http::assertNothingSent();
+        $this->messages->onReply=null;$this->travel(11)->seconds();$this->choose(1);self::assertSame('⏳ 分析文上傳中，請稍候...',$this->replyText());self::assertCount(2,$this->messages->pushes);Http::assertNothingSent();
     }
     public function test_schedule_format_marks_only_missing_submissions_and_separates_items_by_blank_line(): void
     {
@@ -120,7 +120,7 @@ class LineLegacyWordingTest extends TestCase
     {
         $this->setupBot();config(['ppb_line.mode'=>'production','ppb_line.provider_id'=>'200','ppb_line.channel_id'=>'201','ppb_line.messaging_channel_id'=>'202','ppb_line.wp_publish_enabled'=>$enabled]);
         $bindings=Mockery::mock(LineBindings::class);$bindings->shouldReceive('lookup')->andReturnUsing(fn()=>['state'=>'bound','analyst'=>PpbAnalyst::findOrFail(7)]);$this->app->instance(LineBindings::class,$bindings);
-        $effects=Mockery::mock(LineManuscriptEffects::class);$effects->shouldReceive('run')->once()->with(1,'long')->andReturn('https://csdatw.com/?p=123');$this->app->instance(LineManuscriptEffects::class,$effects);
+        $effects=Mockery::mock(LineManuscriptEffects::class);$effects->shouldReceive('run')->once()->with(1,'long',true)->andReturn('https://csdatw.com/?p=123');$this->app->instance(LineManuscriptEffects::class,$effects);
         $this->send(['message'=>['text'=>str_repeat('長',200)]]);$this->choose(1);
         self::assertSame("12/10(四) 分析文\n【測試上傳A@測試上傳B】\n上傳成功。✅".($enabled?"\nhttps://csdatw.com/?p=123":''),$this->messages->pushes[0]);Http::assertNothingSent();
     }

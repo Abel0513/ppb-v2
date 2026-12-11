@@ -17,7 +17,7 @@ class StandalonePostTest extends TestCase
         $first=$this->submitPost(['request_id'=>$request])->assertOk()->json('id');$this->submitPost(['request_id'=>$request])->assertOk()->assertJsonPath('id',$first);
         self::assertSame($snapshot,$this->businessSnapshot());self::assertSame($assignments,DB::table('ppb_assignments')->count());self::assertSame(1,DB::table('ppb_standalone_posts')->count());
         $row=DB::table('ppb_standalone_posts')->sole();self::assertSame(27624,$row->template_id);self::assertSame('submitted',$row->status);
-        $v=app(ManuscriptArchive::class)->latest('standalone',$first);self::assertStringStartsWith("\r\n",$v->raw_text);self::assertStringContainsString('賽事時間：12/31 23:00',$v->render_html);self::assertStringNotContainsString('ppb-long-start',$v->render_html);self::assertNull($v->adjusted_text);Http::assertNothingSent();
+        $v=app(ManuscriptArchive::class)->latest('standalone',$first);self::assertStringStartsWith("\r\n",$v->raw_text);self::assertStringNotContainsString('賽事時間：12/31 23:00',$v->render_html);self::assertStringNotContainsString('ppb-long-start',$v->render_html);self::assertNull($v->adjusted_text);Http::assertNothingSent();
         $this->submitPost(['request_id'=>$request,'text'=>'不同的稿件'])->assertStatus(409);self::assertSame(1,DB::table('ppb_manuscript_versions')->count());
         $this->submitPost(['category'=>117])->assertOk();self::assertSame(20855,DB::table('ppb_standalone_posts')->orderByDesc('id')->value('template_id'));
     }
@@ -33,7 +33,7 @@ class StandalonePostTest extends TestCase
     {
         $this->businessDatabase();$id=$this->submitPost()->assertOk()->json('id');$this->production();$payloads=[];
         Http::swap((new Factory)->preventStrayRequests()->fake(function($r)use(&$payloads){if($r->method()==='POST'){$payloads[]=$r->data();return Http::response(['post_id'=>123]);}return Http::response(['id'=>123,'status'=>'publish','author'=>17,'content'=>['raw'=>'','rendered'=>'<p>Verified</p>'],'link'=>'https://csdatw.com/123']);}));
-        $s=app(StandalonePosts::class);$s->publish($id);$s->publish($id);self::assertCount(1,$payloads);$p=$payloads[0];self::assertSame(27624,$p['template_id']);self::assertSame([376],$p['categories']);self::assertSame([145,151,119],$p['tags']);self::assertSame(17,$p['post_author']);self::assertSame('v2-standalone-'.$id,$p['slug']);self::assertStringContainsString('賽事時間',$p['replacements']['{{content}}']);self::assertSame('published',DB::table('ppb_standalone_posts')->sole()->status);
+        $s=app(StandalonePosts::class);$s->publish($id);$s->publish($id);self::assertCount(1,$payloads);$p=$payloads[0];self::assertSame(27624,$p['template_id']);self::assertSame([376],$p['categories']);self::assertSame([145,151,119],$p['tags']);self::assertSame(17,$p['post_author']);self::assertSame('1231_L230000',$p['slug']);self::assertStringNotContainsString('賽事時間',$p['replacements']['{{content}}']);self::assertSame('published',DB::table('ppb_standalone_posts')->sole()->status);
         $v=app(ManuscriptArchive::class)->latest('standalone',$id);self::assertSame(123,$v->published_wp_id);
         DB::table('ppb_standalone_posts')->where('id',$id)->update(['status'=>'submitted']);$s->publish($id);self::assertSame(123,$payloads[1]['target_post_id']);self::assertArrayNotHasKey('slug',$payloads[1]);Http::assertSentCount(4);
     }

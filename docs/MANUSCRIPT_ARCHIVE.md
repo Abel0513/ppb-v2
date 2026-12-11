@@ -1,5 +1,7 @@
 # 稿件原稿與投稿入口
 
+> 2026-12-11 更新：下方為歷史批次記錄；有衝突時以 [VERIFIED_LEGACY_PARITY.md](VERIFIED_LEGACY_PARITY.md) 的來源 v8、D8／D13／D15／D16 與本批 18 項對照為準。
+
 本批次以 main 041aba5（含 #169）為基準。所有對外發布預設關閉，release.json 的 migrate=false 不變；000023 僅 create 四張 V2 新表，正式執行仍須既有部署閘門。未調整任何 GitHub variables（含 PPB_AUTO_DEPLOY）、既有 OA 綁定或舊站。
 
 ## 私有原稿與版本
@@ -14,7 +16,7 @@
 
 ## 不綁賽事長文
 
-`GET /liff/longtext?mode=standalone`／`POST /liff/longtext/standalone` 使用已驗證分析師 session，不需要 pick_id，也不建立賽事、指派或 ppb_submissions。分類 376 使用模板 27624，其他使用 20855；tags=145/151/119。獨立模式不產生賽事三行標頭、不刪 meta。作者預設本人；有指定作者權限者才可指定其他 active 且 WP author_id>0 的分析師。
+`GET /liff/longtext?mode=standalone`／`POST /liff/longtext/standalone` 使用已驗證分析師 session，不需要 pick_id，也不建立賽事、指派或 ppb_submissions。分類 376 使用模板 27624，其他使用 20855；tags=145/151/119。獨立模式不產生賽事三行標頭，內文同樣走舊 longTextAnalysis（包含前五行過濾及 D16）；分類頁為空值、117、376 三個選項，後端仍接受既有正整數範圍。作者預設本人；有指定作者權限者才可指定其他 active 且 WP author_id>0 的分析師。
 
 TODO(owner)，依本次規格明示假設，尚需確認：
 

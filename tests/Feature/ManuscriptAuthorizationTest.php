@@ -114,15 +114,17 @@ class ManuscriptAuthorizationTest extends TestCase
             $publicationLockedReads=0;DB::listen(function($q)use(&$publicationLockedReads){
                 if(str_contains($q->sql,'`ppb_publications`')&&str_contains(strtolower($q->sql),'for update'))$publicationLockedReads++;
             });
-            // A pending/verified WP game cannot be changed, even by staff.
+            // ADM:1365-1426: published short edits are allowed; pending WP still blocks under a current lock.
             foreach([['status'=>'uploading','verified_at'=>null],['status'=>'published','verified_at'=>'2026-11-15 00:00:00']] as $publication){
                 DB::table('ppb_submissions')->where('id',$id)->update(['status'=>'draft']);$token=$this->token();
                 DB::table('ppb_publications')->insert($publication+['game_id'=>1]);
                 $before=(array)DB::table('ppb_submissions')->first();$writes=0;
-                $this->postSave($token)->assertUnprocessable();self::assertSame(0,$writes);self::assertSame($before,(array)DB::table('ppb_submissions')->first());
+                if($publication['status']==='published'){$this->postSave($token)->assertRedirect();self::assertGreaterThan(0,$writes);}
+                else{$this->postSave($token)->assertUnprocessable();self::assertSame(0,$writes);self::assertSame($before,(array)DB::table('ppb_submissions')->first());}
                 DB::table('ppb_submissions')->where('id',$id)->update(['status'=>'submitted']);
                 $read=$this->get('https://v2.csdatw.xyz/admin/games/1/manuscripts')->assertOk();$reviewToken=$read->viewData('tokens')[1];$writes=0;
-                $this->postReview($id,$reviewToken)->assertUnprocessable();self::assertSame(0,$writes);
+                if($publication['status']==='published'){$this->postReview($id,$reviewToken)->assertRedirect();self::assertGreaterThan(0,$writes);}
+                else{$this->postReview($id,$reviewToken)->assertUnprocessable();self::assertSame(0,$writes);}
                 DB::table('ppb_publications')->delete();
             }
             self::assertGreaterThan(0,$publicationLockedReads,'WP write protection must read current rows under lock.');

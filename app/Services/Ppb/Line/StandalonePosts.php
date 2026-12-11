@@ -20,7 +20,13 @@ class StandalonePosts
         abort_unless(PpbAnalyst::whereKey($author)->where('status','active')->where('author_id','>',0)->exists(),422,'LINE_AUTHOR_UNAVAILABLE');
         $category=(int)$data['category'];$template=(int)(config('ppb_line.standalone_category_templates', [376=>27624])[$category]??config('ppb_line.standalone_default_template',20855));
         $hash=hash('sha256',json_encode([$category,$template,$author,$text,$raw,$file['raw_file_sha256']??null],JSON_THROW_ON_ERROR));
-        try { return DB::transaction(function()use($submitter,$data,$author,$category,$template,$hash,$text,$raw,$file){
+        $existing=DB::table('ppb_standalone_posts')->where('submitted_analyst_id',$submitter)->where('request_id',$data['request_id'])->first();
+        if($existing){abort_unless(hash_equals($existing->content_sha256,$hash),409,'LINE_REQUEST_CONFLICT');return $existing;}
+        // LLF:330: standalone LIFF corrects once at intake; raw text/hash remain the original input.
+        $adjust=config('ppb_line.enabled') && config('ppb_line.mode')==='production' && app(LinePolicy::class)->ready()
+            && app(LinePolicy::class)->allowed($submitter) && config('ppb_line.gpt_adjustment_enabled',false);
+        if($adjust)$text=app(LineManuscriptEffects::class)->renderInput($text);
+        try { return DB::transaction(function()use($submitter,$data,$author,$category,$template,$hash,$text,$raw,$file,$adjust){
             PpbAnalyst::whereKey($submitter)->lockForUpdate()->firstOrFail();
             $old=DB::table('ppb_standalone_posts')->where('submitted_analyst_id',$submitter)->where('request_id',$data['request_id'])->lockForUpdate()->first();
             if($old){abort_unless(hash_equals($old->content_sha256,$hash),409,'LINE_REQUEST_CONFLICT');return $old;}
@@ -28,6 +34,7 @@ class StandalonePosts
             $title=$this->title($formatted['title']);
             $id=DB::table('ppb_standalone_posts')->insertGetId(['submitted_analyst_id'=>$submitter,'author_analyst_id'=>$author,'category_id'=>$category,'template_id'=>$template,'title'=>$title,'status'=>'submitted','request_id'=>$data['request_id'],'content_sha256'=>$hash,'created_at'=>now(),'updated_at'=>now()]);
             $version=app(ManuscriptArchive::class)->record('standalone',$id,$submitter,'standalone','liff',$raw,$data['request_id'],$file);
+            if($adjust)app(ManuscriptArchive::class)->attachAdjusted($version->id,$text);
             app(ManuscriptArchive::class)->attachRender($version->id,$formatted['content']);
             return DB::table('ppb_standalone_posts')->where('id',$id)->sole();
         }); } catch (\Illuminate\Database\QueryException $e) { app(ManuscriptArchive::class)->unavailable(); }
@@ -48,7 +55,7 @@ class StandalonePosts
         try{
             $p=$job['post'];$payload=['template_id'=>$p->template_id,'post_type'=>'post','post_status'=>'publish','post_author'=>(int)$job['author']->author_id,
                 'post_title'=>$p->title,'categories'=>[(int)$p->category_id],'tags'=>config('ppb_line.standalone_tags',[145,151,119]),'replacements'=>['{{content}}'=>$job['version']->render_html]];
-            if($p->wp_post_id)$payload['target_post_id']=(int)$p->wp_post_id;else$payload['slug']='v2-standalone-'.$p->id;
+            if($p->wp_post_id)$payload['target_post_id']=(int)$p->wp_post_id;else$payload['slug']=now('Asia/Taipei')->format('md').'_L'.now('Asia/Taipei')->format('His'); // LLF:348
             $client=Http::withBasicAuth(config('ppb_line.wp_user'),config('ppb_line.wp_app_password'))->withoutRedirecting()->timeout(30);
             $res=$client->post('https://csdatw.com/wp-json/yl/v1/clone-from-template',$payload);$wp=$res->json('post_id');
             if(!$res->successful()||!is_int($wp)||$wp<=0||($p->wp_post_id&&(int)$p->wp_post_id!==$wp))throw new \RuntimeException();

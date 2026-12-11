@@ -57,9 +57,11 @@
 @php
   $wpHeld = $game && ($game->hasVerifiedWp() || $game->hasUnresolvedWp());
   $canFillLottery = $game && (app(\App\Services\Ppb\Line\LineOperations::class)->canFillLotteryNumber($game) || (config('ppb_line.long_number_swap_enabled') && app(\App\Services\Ppb\Line\LongNumberSwap::class)->canClear($game)));
-  $holdSlots = $wpHeld && ($game->hasUnresolvedWp() || $game->hasRenumberBlockingHistory());
+  // ADM:1365-1485: only unresolved WP blocks metadata; #177 still guards lottery_no.
+  $metadataHeld = $game && $game->hasUnresolvedWp();
+  $holdSlots = $metadataHeld;
 @endphp
-@if($wpHeld)<p class="notice">此賽事的 WP 發布已鎖定或待核對。賽事編號、對戰組合、推薦時段和既有名額為唯讀。送出時會重新檢查發布與歷史關聯。</p>@endif
+@if($wpHeld)<p class="notice">賽事編號仍依發布狀態與補號規則檢查；其他欄位可編輯，WP 狀態待查時暫停變更。</p>@endif
 <form method="post" action="{{ $isEdit ? route('ppb.games.update',[$game,'modal'=>request()->query('modal')==='1' ? '1' : null]) : route('ppb.games.store') }}" id="ppbScheduleForm">@csrf @if($isEdit)@method('PUT')@endif
 @if($isEdit)<input type="hidden" name="revision_token" value="{{ old('revision_token', \App\Services\Ppb\ScheduleVersion::game($game)) }}">@endif
 <h2 class="card-title" style="margin:0 0 16px">1. 排班資料</h2>
@@ -76,10 +78,10 @@
 <label class="field-label">賽事類型
 @if($isEdit || $isInsert)<input type="hidden" name="game_type" value="{{ $isEdit ? $game->game_type : $insertType }}">@endif
 <select class="field" name="game_type" id="gameType" @disabled($isEdit || $isInsert)><option value="1" @selected((string)old('game_type',$game?->game_type ?? ($isInsert ? $insertType : '1'))==='1')>G 日常賽事</option><option value="2" @selected((string)old('game_type',$game?->game_type ?? ($isInsert ? $insertType : '1'))==='2')>E 額外加場</option></select></label>
-<label class="field-label">推薦日期 <input class="field" type="date" name="match_date" id="matchDate" value="{{ $dateValue }}" @readonly($wpHeld) required></label>
-<label class="field-label">推薦時段 @if($wpHeld)<input type="hidden" name="match_time" value="{{ $timeValue }}">@endif<select class="field" name="match_time" @disabled($wpHeld) required><option value="">請選擇</option><option value="11:00" @selected($timeValue==='11:00')>11:00</option><option value="16:00" @selected($timeValue==='16:00')>16:00</option></select></label>
-<label class="field-label">核稿人員（建立時可後補）<select class="field" name="reviewer_analyst_id" @disabled($wpHeld)><option value="">尚未指派</option>@foreach($reviewers as $reviewer)<option data-analyst-label="{{ $reviewer->display_name ?: $reviewer->name }}" value="{{ $reviewer->id }}" @selected((string)old('reviewer_analyst_id',$game?->reviewer_analyst_id)===(string)$reviewer->id)>{{ $reviewer->display_name ?: $reviewer->name }}{{ isset($absences[$reviewer->id]) ? ' ( 當月曠職'.$absences[$reviewer->id].'場 )' : '' }}</option>@endforeach</select></label>
-@unless($wpHeld)
+<label class="field-label">推薦日期 <input class="field" type="date" name="match_date" id="matchDate" value="{{ $dateValue }}" @readonly($metadataHeld) required></label>
+<label class="field-label">推薦時段 @if($metadataHeld)<input type="hidden" name="match_time" value="{{ $timeValue }}">@endif<select class="field" name="match_time" @disabled($metadataHeld) required><option value="">請選擇</option><option value="11:00" @selected($timeValue==='11:00')>11:00</option><option value="16:00" @selected($timeValue==='16:00')>16:00</option></select></label>
+<label class="field-label">核稿人員（建立時可後補）<select class="field" name="reviewer_analyst_id" @disabled($metadataHeld)><option value="">尚未指派</option>@foreach($reviewers as $reviewer)<option data-analyst-label="{{ $reviewer->display_name ?: $reviewer->name }}" value="{{ $reviewer->id }}" @selected((string)old('reviewer_analyst_id',$game?->reviewer_analyst_id)===(string)$reviewer->id)>{{ $reviewer->display_name ?: $reviewer->name }}{{ isset($absences[$reviewer->id]) ? ' ( 當月曠職'.$absences[$reviewer->id].'場 )' : '' }}</option>@endforeach</select></label>
+@unless($metadataHeld)
 <label class="field-label">實際開賽時間（選填；既有賽程留空時沿用賽程時間）<input class="field" type="datetime-local" name="starts_local" value="{{ old('starts_local',$game?->starts_at?->timezone('Asia/Taipei')->format('Y-m-d\TH:i')) }}"></label>
 @endunless
 </div>
@@ -99,7 +101,7 @@
   $fixtureSportValue = $isManual ? 'manual' : (string)($fixtures->firstWhere('id',old('fixture_id',$game?->fixture_id))?->sport ?? '');
   $sportChoice = old('sport_choice', $game ? $fixtureSportValue : '');
 @endphp
-@if($wpHeld)
+@if($metadataHeld)
 <label class="field-label">對戰組合<input class="field" value="{{ $game->matchup_text }}" readonly></label>
 @else
 <div class="ppb-sched-grid">
@@ -143,13 +145,13 @@
 <p class="small-note">可留空稍後補齊；短文 5 位互不重複。BONUS、長文可以與短文兼任。</p>
 <div class="ppb-sched-grid">
 @for($n=1;$n<=5;$n++)
-<label class="field-label">短文分析師 {{ $n }}<select class="field" name="short[{{ $n }}]" data-short-slot @disabled($holdSlots || ($wpHeld && isset($selected['short'][$n])))><option value="">尚未指派</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)old('short.'.$n,$selected['short'][$n]??'')===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
+<label class="field-label">短文分析師 {{ $n }}<select class="field" name="short[{{ $n }}]" data-short-slot @disabled($holdSlots)><option value="">尚未指派</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)old('short.'.$n,$selected['short'][$n]??'')===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
 @endfor
-<label class="field-label">BONUS 分析師<select class="field" name="bonus_id" @disabled($holdSlots || ($wpHeld && isset($selected['bonus'])))><option value="">尚未指派</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)old('bonus_id',$selected['bonus']??'')===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
+<label class="field-label">BONUS 分析師<select class="field" name="bonus_id" @disabled($holdSlots)><option value="">尚未指派</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)old('bonus_id',$selected['bonus']??'')===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
 </div>
-<label class="field-label" style="display:flex;gap:8px;align-items:center;margin-top:18px"><input type="checkbox" name="has_long_article" id="hasLong" @disabled($wpHeld) value="1" @checked((bool)old('has_long_article',$game?->has_long_article ?? false))> 本場有長文</label>
-<label class="field-label" id="longField">長文分析師<select class="field" name="long_id" @disabled($holdSlots || ($wpHeld && isset($selected['long'])))><option value="">尚未指派</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)old('long_id',$selected['long']??'')===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
-@unless($wpHeld)
+<label class="field-label" style="display:flex;gap:8px;align-items:center;margin-top:18px"><input type="checkbox" name="has_long_article" id="hasLong" @disabled($metadataHeld) value="1" @checked((bool)old('has_long_article',$game?->has_long_article ?? false))> 本場有長文</label>
+<label class="field-label" id="longField">長文分析師<select class="field" name="long_id" @disabled($holdSlots || ($wpHeld && isset($selected['long']) && !config('ppb_line.wp_delete_enabled')))><option value="">尚未指派</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)old('long_id',$selected['long']??'')===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
+@unless($metadataHeld)
 @php
   $storedNotes = json_decode((string) $game?->notes, true);
   $notesText = is_array($storedNotes) ? ($storedNotes['notes'] ?? null) : $game?->notes;
@@ -218,8 +220,8 @@ if (fixture) q('#matchDate').addEventListener('change', async (event) => {
 let suggestion=null, suggestionEpoch=0;
 const lottery=q('input[name="lottery_no"]'), jbot=q('#jbotSuggest');
 const boundFixtureId=@json($wpHeld ? (string)$game?->fixture_id : ''), boundMode=@json($wpHeld ? (string)$game?->matchup_mode : '');
-const selectedFixture=()=>fixture?.value||boundFixtureId;
-const manualFixture=()=>sport?.value==='manual'||boundMode==='manual';
+const selectedFixture=()=>fixture?fixture.value:boundFixtureId;
+const manualFixture=()=>sport?sport.value==='manual':boundMode==='manual';
 function refreshSuggestionState(){if(q('#fixtureStamp'))q('#fixtureStamp').value=fixture?.selectedOptions[0]?.dataset.stamp||'';if(jbot)jbot.disabled=!selectedFixture()||manualFixture()||lottery.readOnly;}
 function clearJbot(){suggestion=null;suggestionEpoch++;if(q('#jbotResult'))q('#jbotResult').textContent='';if(q('#jbotApply'))q('#jbotApply').hidden=true;refreshSuggestionState();}
 fixture?.addEventListener('change',clearJbot);sport?.addEventListener('change',clearJbot);refreshSuggestionState();

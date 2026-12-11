@@ -92,7 +92,7 @@ class LineWebhookTest extends TestCase
     public function test_short_split_ignores_blank_first_lines_and_preserves_original_in_encrypted_ttl_cache(): void
     {
         $this->setupWebhook();$text=" \n　\n推薦大分\n".str_repeat('分析',20);$this->send([$this->event(['message'=>['text'=>$text]])])->assertOk();$this->click($this->option());self::assertSame('SAVED',$this->code());
-        $row=DB::table('ppb_submissions')->where('assignment_id',3)->first();self::assertSame('推薦大分',$row->recommend_pick);self::assertSame(str_repeat('分析',20),$row->analysis_text);self::assertSame(7,(int)$row->submitted_analyst_id);Http::assertNothingSent();
+        $row=DB::table('ppb_submissions')->where('assignment_id',3)->first();self::assertSame('　',$row->recommend_pick);self::assertSame("推薦大分\n".str_repeat('分析',20),$row->analysis_text);self::assertSame(7,(int)$row->submitted_analyst_id);Http::assertNothingSent();
     }
     public function test_selection_is_bound_to_sender_revalidated_binding_and_expires_at_six_hundred_seconds(): void
     {
@@ -111,8 +111,8 @@ class LineWebhookTest extends TestCase
     {
         $this->setupWebhook();$e=$this->event(['message'=>['text'=>str_repeat('長',200)]]);$this->send([$e])->assertOk();$this->click($this->option());self::assertSame('SAVED',$this->code());self::assertCount(1,$this->messaging->pushes);
         DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->update(['wp_post_id'=>123,'wp_site'=>'https://csdatw.com']);
-        $this->travel(11)->seconds();$this->send([$this->event(['message'=>['text'=>str_repeat('新',200)]])])->assertOk();$option=$this->option();$this->click($option);self::assertSame('LONG_COOLDOWN',$this->code());
-        $this->travel(109)->seconds();$this->click($option);self::assertSame('SAVED',$this->code());self::assertSame(123,DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_post_id'));self::assertCount(2,$this->messaging->pushes);Http::assertNothingSent();
+        $this->travel(11)->seconds();$this->send([$this->event(['message'=>['text'=>str_repeat('新',200)]])])->assertOk();$option=$this->option();$this->click($option);self::assertSame('SAVED',$this->code());
+        $this->travel(109)->seconds();$this->click($option);self::assertSame('SAVED',$this->code());self::assertSame(123,DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_post_id'));self::assertCount(3,$this->messaging->pushes);Http::assertNothingSent();
     }
     public function test_direct_message_offer_windows_kinds_and_send_time_recheck(): void
     {
@@ -122,7 +122,7 @@ class LineWebhookTest extends TestCase
             DB::table('ppb_assignments')->insert(['id'=>$id,'game_id'=>$id,'kind'=>$kind,'current_analyst_id'=>$owner,'original_analyst_id'=>$owner,'status'=>'active','slot_no'=>1]);
             if($open)DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>$id,'open_substitute'=>true]);
         }
-        $portal=app(AnalystPortal::class);self::assertSame([11,12,14],array_column($portal->messagePicks(7,'short'),'id'));self::assertSame([16],array_column($portal->messagePicks(7,'long'),'id'));
+        $portal=app(AnalystPortal::class);self::assertSame([11,12,14,17],array_column($portal->messagePicks(7,'short'),'id'));self::assertSame([16],array_column($portal->messagePicks(7,'long'),'id'));
         $this->send([$this->event()])->assertOk();$option=$this->option();$this->travel(1)->seconds();$this->click($option);self::assertSame('SUBMISSION_REJECTED',$this->code());self::assertSame(0,DB::table('ppb_submissions')->count());
         $this->send([$this->event()])->assertOk();$items=end($this->messaging->replies)['quickReply']['items'];$this->click($items[2]['action']['data']);self::assertSame('SAVED',$this->code());
         self::assertSame(7,(int)DB::table('ppb_assignments')->where('id',14)->value('current_analyst_id'));self::assertSame(2,(int)DB::table('ppb_evaluation_attendance')->where('game_id',14)->value('attendance_status'));
@@ -262,6 +262,73 @@ class LineWebhookTest extends TestCase
         $archive->shouldReceive('record')->once()->ordered()->passthru();$this->app->instance(\App\Services\Ppb\Line\ManuscriptArchive::class,$archive);
         $this->send([$event])->assertStatus(503)->assertJsonPath('message','LINE_ARCHIVE_UNAVAILABLE');self::assertSame($before,$this->businessSnapshot());self::assertSame(0,DB::table('ppb_manuscript_versions')->count());
         $this->send([$event])->assertOk();self::assertSame('SAVED',$this->code());self::assertSame(1,DB::table('ppb_manuscript_versions')->count());Http::assertNothingSent();
+    }
+
+    public function test_pip_633_split_preserves_recommendation_and_inner_blank_lines(): void
+    {
+        $this->setupWebhook();$text="  推薦  \n\n第一段".str_repeat('文',20)."\n\n第二段";
+        $this->send([$this->event(['message'=>['text'=>$text]])])->assertOk();$this->click($this->option());
+        self::assertSame('SAVED',$this->code());$row=DB::table('ppb_submissions')->where('assignment_id',3)->sole();
+        self::assertSame('  推薦  ',$row->recommend_pick);self::assertSame("第一段".str_repeat('文',20)."\n\n第二段",$row->analysis_text);
+        Http::assertNothingSent();
+    }
+    public function test_pip_742_eleven_choices_fit_one_page_with_cancel_last(): void
+    {
+        $this->setupWebhook();DB::table('ppb_submissions')->delete();DB::table('ppb_assignments')->delete();
+        foreach(range(1,11) as $id)DB::table('ppb_assignments')->insert(['id'=>$id,'game_id'=>1,'current_analyst_id'=>7,'original_analyst_id'=>7,'kind'=>'pick','slot_no'=>$id,'status'=>'active']);
+        $this->send([$this->event()])->assertOk();$items=end($this->messaging->replies)['quickReply']['items'];
+        self::assertCount(12,$items);self::assertSame('取消上傳',end($items)['action']['label']);
+        self::assertNotContains('下一頁',array_column(array_column($items,'action'),'label'));
+        self::assertSame('推薦+短文: A@H(一)',$items[0]['action']['label']);
+        self::assertSame('推薦+短文: A@H(二)',$items[1]['action']['label']);
+        self::assertSame('推薦+短文: A@H(三)',$items[2]['action']['label']);
+    }
+    public function test_pip_admin_stubs_precede_menu_and_never_perform_external_actions(): void
+    {
+        $this->setupWebhook();DB::statement('ALTER TABLE ppb_analysts ADD COLUMN user_type INTEGER DEFAULT 0');
+        DB::table('ppb_analysts')->where('id',7)->update(['user_type'=>1]);
+        config(['ppb_line.webhook_menu_keyword'=>'更新官網']);
+        $this->send([$this->event(['message'=>['text'=>'更新官網']])])->assertOk();self::assertSame('沒有可以更新的賽事',end($this->messaging->replies)['text']);
+        $this->send([$this->event(['message'=>['text'=>'更新長文']])])->assertOk();self::assertSame('分析文已更新完成。\\n',end($this->messaging->replies)['text']);
+        $count=count($this->messaging->replies);$this->send([$this->event(['message'=>['text'=>'代班']])])->assertOk();self::assertCount($count,$this->messaging->replies);
+        DB::table('ppb_analysts')->where('id',7)->update(['user_type'=>0]);
+        foreach(['更新官網','更新長文','代班'] as $word){$this->send([$this->event(['message'=>['text'=>$word]])])->assertOk();self::assertSame('你沒有權限!!',end($this->messaging->replies)['text']);}
+        Http::assertNothingSent();
+    }
+
+    public function test_pip_verified_default_keywords_and_temporary_name_order(): void
+    {
+        $this->setupWebhook();$defaults=require config_path('ppb_line.php');
+        self::assertSame('/help',$defaults['webhook_menu_keyword']);self::assertSame('查詢班表',$defaults['webhook_schedule_keyword']);self::assertSame(['暫存'],$defaults['temporary_names']);
+        config(['ppb_line.webhook_menu_keyword'=>$defaults['webhook_menu_keyword'],'ppb_line.webhook_schedule_keyword'=>$defaults['webhook_schedule_keyword'],'ppb_line.temporary_names'=>$defaults['temporary_names']]);
+        DB::table('ppb_analysts')->where('id',7)->update(['name'=>'暫存']);
+        $this->send([$this->event(['message'=>['text'=>'/help']])])->assertOk();self::assertSame('MENU',$this->code());
+        $this->send([$this->event(['message'=>['text'=>'查詢班表']])])->assertOk();self::assertSame('未綁定!!請通知管理者綁定分析師編號。',end($this->messaging->replies)['text']);
+        DB::table('ppb_analysts')->where('id',7)->update(['name'=>'正式名稱']);
+        $this->send([$this->event(['message'=>['text'=>'查詢班表']])])->assertOk();self::assertSame('SCHEDULE',$this->code());Http::assertNothingSent();
+    }
+    public function test_pip_processing_long_lock_replies_without_mutation_and_success_releases_lock(): void
+    {
+        $this->setupWebhook();$this->send([$this->event(['message'=>['text'=>str_repeat('長',200)]])])->assertOk();$option=$this->option();
+        $key='ppb-line-dm-long:'.app(\App\Services\Ppb\Line\LineWebhook::class)->realm().':1';Cache::put($key,true,120);$before=$this->businessSnapshot();
+        $this->click($option);self::assertSame('LONG_COOLDOWN',$this->code());self::assertSame('⏳ 分析文上傳中，請稍候...',end($this->messaging->replies)['text']);self::assertSame($before,$this->businessSnapshot());
+        Cache::forget($key);$this->travel(11)->seconds();$this->click($option);self::assertSame('SAVED',$this->code());self::assertFalse(Cache::has($key));
+        $this->send([$this->event(['message'=>['text'=>str_repeat('新',200)]])])->assertOk();$this->click($this->option());self::assertSame('SAVED',$this->code());Http::assertNothingSent();
+    }
+    public function test_pip_276_and_wpf_908_adjust_message_long_twice_only_in_production(): void
+    {
+        $this->setupWebhook();config(['ppb_line.mode'=>'production','ppb_line.provider_id'=>'200','ppb_line.channel_id'=>'201','ppb_line.messaging_channel_id'=>'202',
+            'ppb_line.gpt_adjustment_enabled'=>true,'ppb_line.gpt_adjustment_model'=>'gpt-5.4','ppb_line.gpt_api_key'=>'synthetic',
+            'ppb_line.wp_publish_enabled'=>true,'ppb_line.wp_site'=>'https://csdatw.com','ppb_line.wp_user'=>'synthetic','ppb_line.wp_app_password'=>'synthetic']);
+        $binding=\Mockery::mock(\App\Services\Ppb\Line\LineBindings::class);$binding->shouldReceive('lookup')->andReturnUsing(fn()=>['state'=>'bound','analyst'=>\App\Models\PpbAnalyst::find(7)]);$this->app->instance(\App\Services\Ppb\Line\LineBindings::class,$binding);
+        $render='';$timeouts=[];Http::swap((new Factory)->preventStrayRequests()->fake(function($r,$options)use(&$render,&$timeouts){
+            if(str_contains($r->url(),'api.openai.com')){$timeouts[]=$options['timeout'];$article=json_decode($r['messages'][1]['content'],true)['article'];return Http::response(['choices'=>[['message'=>['content'=>$article]]]]);}
+            if($r->method()==='POST'){$render=$r['replacements']['{{content}}'];return Http::response(['post_id'=>123]);}
+            return Http::response(['id'=>123,'status'=>'publish','author'=>17,'content'=>['raw'=>$render],'link'=>'https://csdatw.com/123']);
+        }));
+        $text="運彩分析解盤》12/31 A @ H By作者\n".str_repeat('長文分析。',50);
+        $this->send([$this->event(['message'=>['text'=>$text]])])->assertOk();$this->click($this->option());self::assertSame('SAVED',$this->code());
+        self::assertSame([120,120],$timeouts);self::assertCount(2,Http::recorded(fn($r)=>str_contains($r->url(),'api.openai.com')));Http::assertSentCount(4);
     }
 
 }
