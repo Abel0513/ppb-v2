@@ -11,7 +11,7 @@ use RuntimeException;
 /** Extracted from frozen migration 000015; no schema or external-service operations. */
 final class SnapshotImporter
 {
-    public function __construct(private ConnectionInterface $db) {}
+    public function __construct(private ConnectionInterface $db, private bool $updateChangedVideos = false) {}
     private const TABLES = [
         'ppb_games', 'ppb_assignments', 'ppb_submissions', 'ppb_legacy_pick_contents',
         'ppb_evaluation_videos', 'ppb_sport_fixtures', 'ppb_legacy_analyst_profiles', 'ppb_analysts', 'ppb_schedule_events',
@@ -22,6 +22,7 @@ final class SnapshotImporter
     private array $conflicts = [];
     private array $removed = [];
     private int $eventInserts = 0;
+    private array $videoDifferences = [];
 
     public function importSnapshot(string $directory): array
     {
@@ -63,6 +64,7 @@ final class SnapshotImporter
         }
         $counts = $this->db->transaction(function () use ($snapshot) {
             $this->conflicts = [];
+            $this->videoDifferences = [];
             $this->eventInserts = 0;
             $this->removed = [];
             foreach ($this->db->table('ppb_schedule_events')->where('event', 'manuscript.legacy_removed')->get(['detail_json']) as $event) {
@@ -123,7 +125,7 @@ final class SnapshotImporter
             return $counts;
         }, 3);
 
-        return ['tables' => $counts, 'conflicts' => array_map('count', $this->conflicts)];
+        return ['tables' => $counts, 'conflicts' => array_map('count', $this->conflicts), 'video_differences' => $this->videoDifferences];
     }
 
     /** Conflicts that cannot corrupt data are reported and the source row is skipped. */
@@ -526,8 +528,15 @@ final class SnapshotImporter
         $tracked = ['scheduled_at','week_no','host_name','editor_name','sport_label','guest_1','guest_2','guest_3','cancelled','revision'];
         $fingerprint = fn ($row) => hash('sha256', $this->json(array_map(fn ($column) =>
             in_array($column, ['week_no','cancelled','revision'], true) ? (int) $row->$column : $row->$column, $tracked)));
-        if ($link && !hash_equals($link['sha256'], $fingerprint($old))) throw $this->skip('Video changed in V2');
-        if (!$link && $old && $this->changes($old, $values)) throw $this->skip('Unverified pre-existing weekly video changes');
+        $differences = $old ? array_keys($this->changes($old, $key + $values)) : [];
+        $changedLocally = $link && !hash_equals($link['sha256'], $fingerprint($old));
+        if ($old && ($differences || $changedLocally)) {
+            $this->videoDifferences[] = ['source_id' => $source['id'], 'week_no' => $week,
+                'fields' => $differences, 'local_revision_changed' => (bool) $changedLocally];
+        }
+        if ($old && ($changedLocally || $differences) && !$this->updateChangedVideos) {
+            throw $this->skip('Video changes require explicit option');
+        }
         if ($link) {
             $occupied = $this->db->table('ppb_evaluation_videos')->where($key)->where('id', '!=', $old->id)->exists();
             if ($occupied) throw $this->skip('Video destination occupied in V2');

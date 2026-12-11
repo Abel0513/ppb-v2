@@ -15,10 +15,13 @@ class LegacySnapshotRefreshTest extends TestCase
     private const MIGRATION = '2026_11_26_000015_import_legacy_snapshot_20261126.php';
     private string $fixtureDirectory;
     private array $fixture;
+    private mixed $oldRelease;
 
     protected function setUp(): void
     {
         parent::setUp();
+        $this->oldRelease = $_SERVER['PPB_V2_RELEASE_COMMIT'] ?? null;
+        $_SERVER['PPB_V2_RELEASE_COMMIT'] = str_repeat('a', 40);
         config([
             'database.default' => 'sqlite',
             'database.connections.sqlite.database' => ':memory:',
@@ -87,6 +90,7 @@ class LegacySnapshotRefreshTest extends TestCase
         if (isset($this->fixtureDirectory)) {
             File::deleteDirectory($this->fixtureDirectory);
         }
+        if ($this->oldRelease === null) unset($_SERVER['PPB_V2_RELEASE_COMMIT']); else $_SERVER['PPB_V2_RELEASE_COMMIT'] = $this->oldRelease;
         parent::tearDown();
     }
 
@@ -113,10 +117,10 @@ class LegacySnapshotRefreshTest extends TestCase
         return $receipt;
     }
 
-    private function refresh(bool $apply = false): array
+    private function refresh(bool $apply = false, bool $updateVideos = false): array
     {
         $this->writeSnapshot();
-        return app(\App\Services\Ppb\LegacySnapshot\SnapshotRefresh::class)->run($this->fixtureDirectory, $apply, $apply ? $this->backup() : null, $apply);
+        return app(\App\Services\Ppb\LegacySnapshot\SnapshotRefresh::class)->run($this->fixtureDirectory, $apply, $apply ? $this->backup() : null, $apply, $updateVideos);
     }
 
     public function test_dry_run_reports_inserts_but_never_writes_to_v2_even_temporarily(): void
@@ -184,39 +188,59 @@ class LegacySnapshotRefreshTest extends TestCase
         $this->get('/analysts/performance')->assertOk()->assertSee('2026/7月')->assertSee('2026/9月');
         self::assertSame(['2026-12','2026-11','2026-10','2026-09','2026-08','2026-07'], $this->get('/analysts/performance')->viewData('months')->all());
     }
-    public function test_source_export_is_select_only_private_and_round_trips_the_import_format(): void
+    private function legacySource(): \PDO
     {
         require_once base_path('scripts/legacy/export-cutover-snapshot.php');
         $pdo = new \PDO('sqlite::memory:');
-        $queries = [];
-        foreach ($this->fixture as $name => $rows) {
-            $selects = [];
-            foreach ($rows as $row) {
-                $values = [];
-                foreach ($row as $key => $value) {
-                    $sql = $value === null ? 'NULL' : (is_bool($value) ? (int) $value : (is_int($value) ? $value : $pdo->quote($value)));
-                    $values[] = $sql.' AS "'.$key.'"';
-                }
-                $selects[] = 'SELECT '.implode(',', $values);
-            }
-            $queries[$name] = implode(' UNION ALL ', $selects);
+        foreach ([
+            'pay_schedule' => 'id INTEGER,game_type INTEGER,game_id INTEGER,recommended_time TEXT,lottery_no TEXT,matchup TEXT,play_type INTEGER,play_value TEXT,market_type INTEGER,reviewer INTEGER',
+            'pay_analyst_pick' => 'id INTEGER,gid INTEGER,analyst_name INTEGER,is_substitute INTEGER,is_win INTEGER',
+            'pay_analyst_profiles' => 'id INTEGER,analyst_name TEXT,line_name TEXT,line_id TEXT',
+            'pay_sport_schedule' => 'id INTEGER,game_time TEXT,sport TEXT,league TEXT,away TEXT,home TEXT',
+            'pay_video_schedule' => 'id INTEGER,schedule_date TEXT,schedule_week TEXT,host_name TEXT,guest_1_name TEXT,guest_2_name TEXT,guest_3_name TEXT,editor_name TEXT',
+        ] as $table => $columns) $pdo->exec('CREATE TABLE '.$table.' ('.$columns.')');
+        return $pdo;
+    }
+
+    public function test_builtin_source_selects_include_future_games_and_their_picks_without_a_contract(): void
+    {
+        $pdo = $this->legacySource();
+        $pdo->exec("INSERT INTO pay_schedule(id,recommended_time) VALUES(1,'2026-06-30 23:59:59'),(2,'2026-07-01 00:00:00'),(3,'2027-01-01 11:00:00')");
+        $pdo->exec('INSERT INTO pay_analyst_pick(id,gid) VALUES(11,1),(12,2),(13,3)');
+        $rows = \CutoverSnapshotExport::read($pdo);
+        self::assertSame([2,3], array_column($rows['games'], 'id'));
+        self::assertSame([12,13], array_column($rows['picks'], 'id'));
+        foreach (\CutoverSnapshotExport::queries() as $sql) {
+            self::assertStringStartsWith('SELECT ', $sql);
+            self::assertStringNotContainsString('line_id', $sql);
+            \CutoverSnapshotExport::query($sql);
         }
-        $contract = ['reviewed' => true, 'start' => '2026-07-01 00:00:00', 'evidence' => ['getAnalystList' => 'SYNTHETIC', 'shiftPublic' => 'SYNTHETIC', 'getAvailableMonths' => 'SYNTHETIC'], 'queries' => $queries];
-        $directory = $this->fixtureDirectory.'/export';
-        $counts = \CutoverSnapshotExport::export($pdo, $contract, $directory, '2026-12-12 12:00:00');
-        self::assertSame(2, $counts['picks.json']);
-        self::assertSame(0600, fileperms($directory.'/picks.json') & 0777);
-        self::assertSame(0700, fileperms($directory) & 0777);
-        $result = app(\App\Services\Ppb\LegacySnapshot\SnapshotRefresh::class)->run($directory);
-        self::assertSame(2, $result['tables']['ppb_submissions']['inserted']);
-        foreach (['DELETE FROM x', 'SELECT * FROM x INTO OUTFILE \'x\'', 'SELECT SLEEP(1)', 'SELECT 1; SELECT 2', 'SELECT GET_LOCK(\'x\', 1)', 'SELECT unknown_function()'] as $sql) {
-            try { \CutoverSnapshotExport::query($sql); self::fail('Unsafe SELECT accepted'); }
-            catch (RuntimeException $e) { self::assertStringStartsWith('EXPORT_', $e->getMessage()); }
-        }
-        $contract['reviewed'] = false;
-        try { \CutoverSnapshotExport::export($pdo, $contract, $this->fixtureDirectory.'/unverified', '2026-12-12 12:00:00'); self::fail('Unverified evidence accepted'); }
-        catch (RuntimeException $e) { self::assertSame('EXPORT_VERIFIED_SOURCE_CONTRACT_REQUIRED', $e->getMessage()); }
+        try { \CutoverSnapshotExport::export($pdo, $this->fixtureDirectory.'/unverified'); self::fail('Unverified fields accepted'); }
+        catch (RuntimeException $e) { self::assertStringContainsString('games.league', $e->getMessage()); self::assertStringContainsString('picks.slot', $e->getMessage()); }
         self::assertDirectoryDoesNotExist($this->fixtureDirectory.'/unverified');
+    }
+
+    public function test_direct_source_exports_are_private_and_unknown_video_fields_fail_without_manifest(): void
+    {
+        $pdo = $this->legacySource();
+        $pdo->exec("INSERT INTO pay_analyst_profiles VALUES(51,'Synthetic','Synthetic Display','DO_NOT_EXPORT')");
+        $directory = $this->fixtureDirectory.'/export';
+        self::assertSame(1, \CutoverSnapshotExport::export($pdo, $directory)['analysts.json']);
+        self::assertSame(0600, fileperms($directory.'/analysts.json') & 0777);
+        self::assertSame(0700, fileperms($directory) & 0777);
+        self::assertStringNotContainsString('DO_NOT_EXPORT', file_get_contents($directory.'/analysts.json'));
+        $manifest = json_decode(file_get_contents($directory.'/manifest.json'), true);
+        self::assertSame(hash_file('sha256', $directory.'/analysts.json'), $manifest['analysts.json']['sha256']);
+        \Illuminate\Support\Facades\Schema::create('ppb_legacy_analyst_profiles', function ($t) { $t->unsignedBigInteger('legacy_analyst_id')->primary(); $t->string('line_name')->nullable(); $t->timestamps(); });
+        self::assertSame(0, app(\App\Services\Ppb\LegacySnapshot\SnapshotRefresh::class)->run($directory)['tables']['ppb_games']['inserted']);
+        $pdo->exec("INSERT INTO pay_video_schedule(id,schedule_date) VALUES(7,'2026-07-01')");
+        try { \CutoverSnapshotExport::export($pdo, $this->fixtureDirectory.'/bad-video'); self::fail('Unknown video projection accepted'); }
+        catch (RuntimeException $e) { self::assertSame('EXPORT_UNVERIFIED_FIELDS:videos.month,videos.sport_tag', $e->getMessage()); }
+        self::assertFileDoesNotExist($this->fixtureDirectory.'/bad-video/manifest.json');
+        foreach (['DELETE FROM x','SELECT SLEEP(1)','SELECT 1; SELECT 2','SELECT * FROM pay_analyst_profiles'] as $sql) {
+            try { \CutoverSnapshotExport::query($sql); self::fail('Caller SQL accepted'); }
+            catch (RuntimeException $e) { self::assertSame('EXPORT_SELECT_NOT_BUILT_IN', $e->getMessage()); }
+        }
     }
 
     public function test_explicit_000018_mapping_and_display_name_refresh_never_write_formal_line_binding(): void
@@ -260,7 +284,8 @@ class LegacySnapshotRefreshTest extends TestCase
         $this->refresh(true);
         $id = DB::table('ppb_evaluation_videos')->value('id');
         $this->fixture['videos'][0]['date'] = '2026-11-15';
-        $this->refresh(true); $this->refresh(true);
+        self::assertSame(1, $this->refresh(true)['conflicts']['videos']);
+        $this->refresh(true, true); $this->refresh(true);
         self::assertSame(1, DB::table('ppb_evaluation_videos')->count());
         self::assertSame($id, DB::table('ppb_evaluation_videos')->value('id'));
         self::assertSame('2026-11-14 16:00:00', DB::table('ppb_evaluation_videos')->value('scheduled_at'));
@@ -334,6 +359,48 @@ class LegacySnapshotRefreshTest extends TestCase
         $this->fixture['analyst_line_names'] = [['legacy_analyst_id' => 55, 'line_name' => 'Must Not Steal']];
         $this->refresh(true);
         self::assertNull(DB::table('ppb_analysts')->where('id', 7)->value('line_name'));
+    }
+
+    public function test_backup_commit_must_match_the_deployed_runtime_commit_and_missing_runtime_is_rejected(): void
+    {
+        $this->writeSnapshot(); $receipt = $this->backup();
+        $_SERVER['PPB_V2_RELEASE_COMMIT'] = str_repeat('b', 40);
+        $args = ['dir' => $this->fixtureDirectory, '--apply' => true, '--confirm-v2-backup' => true, '--backup-receipt' => $receipt];
+        $this->artisan('ppb:import-legacy-snapshot', $args)->expectsOutputToContain('V2_BACKUP_RECEIPT_INVALID')->assertFailed();
+        $_SERVER['PPB_V2_RELEASE_COMMIT'] = '';
+        $this->artisan('ppb:import-legacy-snapshot', $args)->expectsOutputToContain('V2_DEPLOYED_COMMIT_REQUIRED')->assertFailed();
+        self::assertSame(0, DB::table('ppb_games')->count());
+        $_SERVER['PPB_V2_RELEASE_COMMIT'] = str_repeat('a', 40);
+        $this->artisan('ppb:import-legacy-snapshot', $args)->assertSuccessful();
+    }
+
+    public function test_changed_videos_report_ids_week_and_field_names_and_require_explicit_update_option(): void
+    {
+        $this->refresh(true);
+        DB::table('ppb_schedule_events')->where('event', 'snapshot.video_link')->delete();
+        DB::table('ppb_evaluation_videos')->update(['host_name' => 'V2 PRIVATE HOST']);
+        $preview = $this->refresh();
+        self::assertSame([['source_id' => 700, 'week_no' => 1, 'fields' => ['host_name'], 'local_revision_changed' => false]], $preview['video_differences']);
+        self::assertStringNotContainsString('V2 PRIVATE HOST', json_encode($preview));
+        $this->refresh(true);
+        self::assertSame('V2 PRIVATE HOST', DB::table('ppb_evaluation_videos')->value('host_name'));
+        $this->artisan('ppb:import-legacy-snapshot', ['dir' => $this->fixtureDirectory, '--update-changed-videos' => true])->assertSuccessful();
+        self::assertSame('V2 PRIVATE HOST', DB::table('ppb_evaluation_videos')->value('host_name'));
+        $receipt = $this->backup();
+        $this->artisan('ppb:import-legacy-snapshot', ['dir' => $this->fixtureDirectory, '--apply' => true, '--confirm-v2-backup' => true, '--backup-receipt' => $receipt, '--update-changed-videos' => true])->assertSuccessful();
+        self::assertSame('Test Host', DB::table('ppb_evaluation_videos')->value('host_name'));
+        self::assertSame(1, DB::table('ppb_evaluation_videos')->count());
+    }
+
+    public function test_dry_run_copies_non_id_primary_keys_and_unique_indexes_before_import(): void
+    {
+        \Illuminate\Support\Facades\Schema::table('ppb_submissions', fn ($t) => $t->unique('kind', 'synthetic_unique_kind'));
+        $this->fixture['picks'][] = array_replace($this->fixture['picks'][0], ['id' => 11003, 'slot' => 2]);
+        $this->writeSnapshot();
+        $this->artisan('ppb:import-legacy-snapshot', ['dir' => $this->fixtureDirectory])->assertFailed();
+        self::assertSame(0, DB::table('ppb_games')->count());
+        $this->artisan('ppb:import-legacy-snapshot', ['dir' => $this->fixtureDirectory, '--apply' => true, '--confirm-v2-backup' => true, '--backup-receipt' => $this->backup()])->assertFailed();
+        self::assertSame(0, DB::table('ppb_submissions')->count());
     }
 
 }

@@ -1,89 +1,80 @@
 <?php
-/** Standalone operator tool; no Laravel boot, no credentials in argv/output, no SQL writes. */
+/** 2026-12-12 05:10 owner-verified pay schema. Standalone SELECT-only exporter. */
 declare(strict_types=1);
 
 final class CutoverSnapshotExport
 {
-    public const FIELDS = [
-        'games' => ['id','game_type','game_number','recommended_time','lottery_no','matchup','league','away','home','prediction','play_type','play_value','market_type','reviewer_id','cancelled','has_long'],
-        'picks' => ['id','game_id','kind','slot','analyst_id','is_substitute','is_win','recommend','analysis','long_url'],
-        'analysts' => ['id','name'],
-        'fixtures' => ['id','game_time','sport','league','away','home'],
-        'videos' => ['id','month','date','week_label','sport_tag','host','guest1','guest2','guest3','editor'],
-        'analyst_line_names' => ['legacy_analyst_id','line_name'],
+    public const START = '2026-07-01 00:00:00';
+    /** Schema evidence is not evidence for deriving these normalized fields. Never invent defaults. */
+    public const UNVERIFIED = [
+        'games' => ['league','away','home','prediction','cancelled','has_long'],
+        'picks' => ['kind','slot','recommend','analysis','long_url'],
+        'videos' => ['month','sport_tag'],
     ];
-    private const INTS = ['id','game_id','game_type','game_number','play_type','market_type','reviewer_id','slot','analyst_id','is_substitute','is_win','legacy_analyst_id'];
+
+    public static function queries(): array
+    {
+        // No upper bound: owner decision includes all already-scheduled future games.
+        return [
+            'games' => 'SELECT id, game_type, game_id AS game_number, recommended_time, lottery_no, matchup, play_type, play_value, market_type, reviewer AS reviewer_id FROM pay_schedule WHERE recommended_time >= :start ORDER BY id',
+            'picks' => 'SELECT p.id, p.gid AS game_id, p.analyst_name AS analyst_id, p.is_substitute, p.is_win FROM pay_analyst_pick p INNER JOIN pay_schedule s ON s.id = p.gid WHERE s.recommended_time >= :start ORDER BY p.id',
+            'analysts' => 'SELECT id, analyst_name AS name FROM pay_analyst_profiles ORDER BY id',
+            'fixtures' => 'SELECT id, game_time, sport, league, away, home FROM pay_sport_schedule ORDER BY id',
+            'videos' => 'SELECT id, schedule_date AS date, schedule_week AS week_label, host_name AS host, guest_1_name AS guest1, guest_2_name AS guest2, guest_3_name AS guest3, editor_name AS editor FROM pay_video_schedule ORDER BY id',
+            'analyst_line_names' => 'SELECT id AS legacy_analyst_id, line_name FROM pay_analyst_profiles ORDER BY id',
+        ];
+    }
 
     public static function query(string $sql): void
     {
-        // A reviewed SELECT contract, not arbitrary SQL. Disallow statement separators/comments, output files,
-        // locking, subcommands and functions with server/file side effects. Only this function's SQL reaches PDO.
-        if (!preg_match('/^SELECT\s/i', $sql) || preg_match('/;|--|\/\*|#|\\x00|\b(?:INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|TRUNCATE|SET|CALL|EXECUTE|GRANT|REVOKE|INTO|OUTFILE|DUMPFILE|LOCK|FOR|SLEEP|BENCHMARK|LOAD_FILE|GET_LOCK|RELEASE_LOCK|SYS_EXEC)\b/i', $sql)) {
-            throw new RuntimeException('EXPORT_SELECT_ONLY');
-        }
-        preg_match_all('/\b([A-Za-z_][A-Za-z0-9_]*)\s*\(/', $sql, $functions);
-        foreach ($functions[1] as $function) {
-            if (!in_array(strtoupper($function), ['TRIM','COALESCE','IFNULL','DATE','DATE_FORMAT','CONCAT','CAST','COUNT','MIN','MAX','IN'], true)) throw new RuntimeException('EXPORT_FUNCTION_NOT_REVIEWED');
-        }
+        // Only the built-in, source-reviewed SELECTs are executable; no caller SQL or contract file.
+        if (!in_array($sql, self::queries(), true)) throw new RuntimeException('EXPORT_SELECT_NOT_BUILT_IN');
     }
 
-    public static function export(PDO $pdo, array $contract, string $directory, string $end): array
+    public static function read(PDO $pdo): array
     {
-        // Owner authorizes July floor. Exact legacy table/field/slot projections must be supplied with source evidence,
-        // because 000015 contains normalized JSON, not the original ThinkPHP exporter or schema contract.
-        if (($contract['reviewed'] ?? false) !== true || ($contract['start'] ?? null) !== '2026-07-01 00:00:00'
-            || empty($contract['evidence']['getAnalystList']) || empty($contract['evidence']['shiftPublic'])
-            || empty($contract['evidence']['getAvailableMonths'])) throw new RuntimeException('EXPORT_VERIFIED_SOURCE_CONTRACT_REQUIRED');
-        foreach (['games','picks','analysts','fixtures','videos'] as $name) {
-            if (!isset($contract['queries'][$name])) throw new RuntimeException('EXPORT_QUERY_MISSING');
-        }
-        foreach ($contract['queries'] as $name => $sql) {
-            if (!isset(self::FIELDS[$name]) || !is_string($sql)) throw new RuntimeException('EXPORT_QUERY_NOT_ALLOWED');
+        $data = [];
+        foreach (self::queries() as $name => $sql) {
             self::query($sql);
+            $statement = $pdo->prepare($sql);
+            $statement->execute(str_contains($sql, ':start') ? ['start' => self::START] : []);
+            $data[$name] = $statement->fetchAll(PDO::FETCH_ASSOC);
         }
+        return $data;
+    }
+
+    public static function export(PDO $pdo, string $directory): array
+    {
+        $data = self::read($pdo);
+        $missing = [];
+        foreach (self::UNVERIFIED as $name => $fields) {
+            if ($data[$name]) foreach ($fields as $field) $missing[] = $name.'.'.$field;
+        }
+        // Field identifiers only, never values, names, LINE IDs, query text or PDO exception details.
+        if ($missing) throw new RuntimeException('EXPORT_UNVERIFIED_FIELDS:'.implode(',', $missing));
         if (file_exists($directory) || !mkdir($directory, 0700, true)) throw new RuntimeException('EXPORT_REQUIRES_NEW_PRIVATE_DIRECTORY');
         $manifest = [];
         try {
-            foreach ($contract['queries'] as $name => $sql) {
-                $statement = $pdo->prepare($sql);
-                $params = [];
-                foreach (['start' => $contract['start'], 'end' => $end] as $key => $value) {
-                    if (preg_match('/:'.$key.'\b/', $sql)) $params[$key] = $value;
-                }
-                // Every source DB statement is a SELECT; no SET, BEGIN, session changes, DDL or temporary tables.
-                $statement->execute($params);
-                $rows = $statement->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($data as $name => &$rows) {
                 $ids = [];
                 foreach ($rows as &$row) {
-                    if (array_diff(array_keys($row), self::FIELDS[$name]) || array_diff(self::FIELDS[$name], array_keys($row))) throw new RuntimeException('EXPORT_COLUMN_CONTRACT_MISMATCH');
-                    foreach ($row as $key => &$value) {
-                        if (in_array($key, self::INTS, true) && $value !== null) {
-                            if (!preg_match('/^[0-9]+$/D', (string) $value)) throw new RuntimeException('EXPORT_INTEGER_INVALID');
-                            $value = (int) $value;
-                        }
-                        if (in_array($key, ['cancelled','has_long'], true)) {
-                            if (!in_array($value, [0,1,'0','1',false,true], true)) throw new RuntimeException('EXPORT_BOOLEAN_INVALID');
-                            $value = (bool) $value;
-                        }
+                    foreach (['id','legacy_analyst_id'] as $key) if (isset($row[$key])) {
+                        if (!preg_match('/^[0-9]+$/D', (string) $row[$key])) throw new RuntimeException('EXPORT_INTEGER_INVALID');
+                        $row[$key] = (int) $row[$key];
                     }
-                    unset($value);
-                    $id = $row[$name === 'analyst_line_names' ? 'legacy_analyst_id' : 'id'];
+                    $id = $row['id'] ?? $row['legacy_analyst_id'];
                     if (isset($ids[$id])) throw new RuntimeException('EXPORT_DUPLICATE_SOURCE_ID');
                     $ids[$id] = true;
-                    if ($name === 'games' && ($row['recommended_time'] < $contract['start'] || $row['recommended_time'] > $end)) throw new RuntimeException('EXPORT_DATE_OUTSIDE_SCOPE');
                 }
                 unset($row);
                 $bytes = json_encode($rows, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR)."\n";
                 self::write($directory.'/'.$name.'.json', $bytes);
                 $manifest[$name.'.json'] = ['rows' => count($rows), 'sha256' => hash('sha256', $bytes)];
             }
+            unset($rows);
             self::write($directory.'/manifest.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR)."\n");
-            self::write($directory.'/source-evidence.json', json_encode(['start' => $contract['start'], 'end' => $end, 'timezone' => 'Asia/Taipei',
-                'contract_sha256' => hash('sha256', json_encode($contract, JSON_THROW_ON_ERROR)), 'evidence' => $contract['evidence'],
-                'consistency' => 'SELECT-only; operator must freeze source writes during export'], JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
             return array_map(fn ($entry) => $entry['rows'], $manifest);
         } catch (Throwable $error) {
-            // Never leave a usable manifest for a partial export. Directory remains private for operator cleanup.
             if (is_file($directory.'/manifest.json')) unlink($directory.'/manifest.json');
             throw $error;
         }
@@ -102,17 +93,15 @@ final class CutoverSnapshotExport
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
     umask(0077);
     try {
-        if ($argc !== 3) throw new RuntimeException('EXPORT_USAGE_CONTRACT_JSON_OUTPUT_DIRECTORY');
-        $contract = json_decode(file_get_contents($argv[1]), true, 512, JSON_THROW_ON_ERROR);
-        // Read-only, SELECT-only DB user must be provisioned separately; this tool never changes grants.
+        if ($argc !== 2) throw new RuntimeException('EXPORT_USAGE_OUTPUT_DIRECTORY');
         $dsn = getenv('PPB_LEGACY_EXPORT_DSN') ?: '';
-        if (!str_starts_with($dsn, 'mysql:')) throw new RuntimeException('EXPORT_MYSQL_DSN_REQUIRED');
+        // The owner confirmed database pay. DSN stays in environment, never stdout/argv/log.
+        if (!str_starts_with($dsn, 'mysql:') || !preg_match('/(?:^|;)dbname=pay(?:;|$)/', substr($dsn, 6))) throw new RuntimeException('EXPORT_DATABASE_NOT_VERIFIED');
         $pdo = new PDO($dsn, getenv('PPB_LEGACY_EXPORT_USER') ?: '', getenv('PPB_LEGACY_EXPORT_PASSWORD') ?: '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]);
-        $end = (new DateTimeImmutable('now', new DateTimeZone('Asia/Taipei')))->format('Y-m-d H:i:s');
-        echo json_encode(['rows' => CutoverSnapshotExport::export($pdo, $contract, $argv[2], $end)], JSON_THROW_ON_ERROR).PHP_EOL;
+        echo json_encode(['rows' => CutoverSnapshotExport::export($pdo, $argv[1])], JSON_THROW_ON_ERROR).PHP_EOL;
     } catch (Throwable $error) {
-        // SQL exceptions may include connection credentials, private SQL or manuscript text.
-        fwrite(STDERR, "EXPORT_FAILED_VERIFY_PRIVATE_CONTRACT_AND_READONLY_ACCESS\n");
+        $message = $error->getMessage();
+        fwrite(STDERR, str_starts_with($message, 'EXPORT_UNVERIFIED_FIELDS:') ? $message."\n" : "EXPORT_FAILED_VERIFY_READONLY_ACCESS\n");
         exit(1);
     }
 }
