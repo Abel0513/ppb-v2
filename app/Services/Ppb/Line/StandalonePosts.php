@@ -17,7 +17,9 @@ class StandalonePosts
     {
         abort_if(isset($data['author_analyst_id'])&&!$this->mayChooseAuthor($submitter),422,'LINE_AUTHOR_PICKER_DENIED');
         $author=(int)($data['author_analyst_id']??$submitter);
-        abort_unless(PpbAnalyst::whereKey($author)->where('status','active')->where('author_id','>',0)->exists(),422,'LINE_AUTHOR_UNAVAILABLE');
+        // ULF:219-224; V2 guard beyond LLF:307-322: a selected author must also be type 0/1.
+        abort_unless(PpbAnalyst::whereKey($author)->where('status','active')->where('author_id','>',0)
+            ->when(isset($data['author_analyst_id']),fn($q)=>$q->whereIn('user_type',[0,1]))->exists(),422,'LINE_AUTHOR_UNAVAILABLE');
         $category=(int)$data['category'];$template=(int)(config('ppb_line.standalone_category_templates', [376=>27624])[$category]??config('ppb_line.standalone_default_template',20855));
         $hash=hash('sha256',json_encode([$category,$template,$author,$text,$raw,$file['raw_file_sha256']??null],JSON_THROW_ON_ERROR));
         $existing=DB::table('ppb_standalone_posts')->where('submitted_analyst_id',$submitter)->where('request_id',$data['request_id'])->first();

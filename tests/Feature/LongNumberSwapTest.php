@@ -908,6 +908,71 @@ class LongNumberSwapTest extends TestCase
         Http::assertNothingSent();
     }
 
+    private function expertAfterSwap(): void
+    {
+        Schema::table('ppb_sport_fixtures',function(Blueprint $t){$t->dateTime('starts_at')->nullable();$t->string('away_team')->nullable();$t->string('home_team')->nullable();});
+        config(['ppb_line.wp_expert_publish_enabled'=>true,'ppb_line.wp_expert_rest_base'=>'expert',
+            'ppb_line.wp_site'=>'https://csdatw.com','ppb_line.wp_user'=>'synthetic','ppb_line.wp_app_password'=>'synthetic']);
+        DB::table('ppb_game_expert_publications')->insert(['game_id'=>1,'wp_site'=>'https://csdatw.com','wp_expert_id'=>321,'status'=>'published']);
+        Http::fake(function($r){
+            self::assertSame(0,DB::transactionLevel(),'Expert requests must follow committed number sync');
+            self::assertSame('335',PpbGame::find(1)->lotteryNumber());
+            self::assertSame('published',DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_status'));
+            return Http::response([],200);
+        });
+    }
+
+    public function test_adm_1446_then_1482_successful_swap_updates_existing_expert_with_fresh_number(): void
+    {
+        $this->publishedMatchupFixture();$this->expertAfterSwap();
+        $this->form('335')->assertRedirect()->assertSessionHasNoErrors()
+            ->assertSessionHas('status','賽事編號已更新並核對，原文章與發布日期保留。');
+        self::assertSame(1,$this->wp->pushes);
+        Http::assertSent(fn($r)=>$r->method()==='PUT'&&str_ends_with($r->url(),'/wp/v2/expert/321')&&$r['title']==='20261231_335');
+        Http::assertSent(fn($r)=>$r->method()==='POST'&&str_ends_with($r->url(),'/acf/v3/expert/321')&&$r['fields']['賽事編號']==='335');
+        Http::assertSentCount(2);self::assertSame(321,DB::table('ppb_game_expert_publications')->sole()->wp_expert_id);
+    }
+
+    public function test_successful_swap_without_existing_expert_does_not_create_one(): void
+    {
+        $this->publishedMatchupFixture();$this->expertAfterSwap();DB::table('ppb_game_expert_publications')->delete();
+        $this->form('335')->assertRedirect()->assertSessionHasNoErrors();
+        self::assertSame(1,$this->wp->pushes);self::assertSame('335',PpbGame::find(1)->lotteryNumber());
+        self::assertSame(0,DB::table('ppb_game_expert_publications')->count());Http::assertNothingSent();
+    }
+
+    public static function expertSwapBlocks(): array
+    {
+        return [['format'],['baseline'],['uncertain']];
+    }
+    #[DataProvider('expertSwapBlocks')]
+    public function test_blocked_swap_never_republishes_existing_expert(string $case): void
+    {
+        $this->publishedMatchupFixture();$this->expertAfterSwap();
+        if($case==='baseline')Storage::disk('local')->delete('long-number-baselines/301.json');
+        if($case==='uncertain')DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->update(['wp_status'=>'uncertain']);
+        $this->form($case==='format'?'12A':'335')->assertSessionHasErrors('lottery_no');
+        self::assertSame(0,$this->wp->pushes);Http::assertNothingSent();
+        self::assertSame('published',DB::table('ppb_game_expert_publications')->sole()->status);
+    }
+
+    public function test_unchanged_number_and_game_branch_still_skips_existing_expert(): void
+    {
+        $this->publishedMatchupFixture();$this->form('335')->assertSessionHasNoErrors();
+        $this->expertAfterSwap();
+        $this->form('335')->assertRedirect()->assertSessionHasNoErrors()
+            ->assertSessionHas('status','編號與賽事資料未變更，未重新發布。');
+        self::assertSame(1,$this->wp->pushes);Http::assertNothingSent();
+    }
+
+    public function test_swap_success_with_expert_flag_off_has_zero_expert_http(): void
+    {
+        $this->publishedMatchupFixture();$this->expertAfterSwap();config(['ppb_line.wp_expert_publish_enabled'=>false]);
+        $this->form('335')->assertRedirect()->assertSessionHasNoErrors();
+        self::assertSame(1,$this->wp->pushes);Http::assertNothingSent();
+        self::assertSame('published',DB::table('ppb_game_expert_publications')->sole()->status);
+    }
+
     private function rememberOff(): void
     {
         app(LongNumberSwap::class)->remember(PpbGame::find(1), 1, $this->wp->p, FakeLongNumberWp::CONTENT, $this->wp->p['title']['raw']);

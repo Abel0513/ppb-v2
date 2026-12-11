@@ -16,7 +16,7 @@ class ExpertPublisher
         $id=DB::table('ppb_game_expert_publications')->where('game_id',$game->id)->value('wp_expert_id');
         return $id===null?null:(int)$id;
     }
-    private function enabled(): bool
+    public function enabled(): bool
     {
         return config('ppb_line.enabled') && config('ppb_line.mode')==='production' && app(LinePolicy::class)->ready()
             && config('ppb_line.wp_publish_enabled') && config('ppb_line.wp_expert_publish_enabled')
