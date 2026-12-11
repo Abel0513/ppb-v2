@@ -249,7 +249,7 @@ class ScheduleManager
         }
     }
 
-    /** Replace only unsubmitted/unsubstituted slots, preserving immutable posted history. */
+    /** D19 / ADM:1366-1469: reassign in place; empty slots remove their manuscripts. */
     private function syncSlots(PpbGame $game,array $slots): void {
         $shortIds=[];
         foreach (range(1,5) as $n) if (!empty($slots['short'][$n])) $shortIds[]=(int)$slots['short'][$n];
