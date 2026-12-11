@@ -66,7 +66,7 @@ class PublicAnalystPagesTest extends TestCase
         foreach(range(10,21) as $id)$this->pick($id,'2026-12-12 11:00',1);
         $this->pick(22,'2026-12-10 11:00',1);$this->pick(23,'2026-12-09 11:00',1);$this->pick(24,'2026-12-08 11:00',1);
         $this->pick(25,'2026-12-11 00:00',1);$this->pick(26,'2026-12-07 11:00',1);DB::table('ppb_games')->where('id',26)->update(['game_type'=>2]);
-        $before=$this->businessSnapshot();$page=$this->get('/analysts/rotation?r=2')->assertOk()->assertSee('分析師輪值表')->assertSee('G1')->assertSee('12/11(五) 11:00')->assertSee('8888');
+        $before=$this->businessSnapshot();$page=$this->get('/analysts/rotation?r=2')->assertOk()->assertSee('分析師輪值表')->assertSee('G1')->assertSee('12/11(五)  11點')->assertSee('8888');
         self::assertCount(14,$page->viewData('cards'));self::assertSame(3,$page->viewData('pages'));
         $past=$this->get('/analysts/rotation?p=2&r=2')->assertOk();self::assertSame([23,22],$past->viewData('cards')->pluck('game.id')->all());
         $this->get('/analysts/rotation?match_no=G22')->assertOk()->assertSee('G22')->assertDontSee('data-game-id="1"',false);
@@ -113,6 +113,57 @@ class PublicAnalystPagesTest extends TestCase
         DB::table('ppb_legacy_pick_contents')->insert(['source_pick_id'=>101,'game_id'=>10,'kind'=>'pick','legacy_analyst_id'=>40,'legacy_is_substitute'=>0,'legacy_is_win'=>1,'legacy_recommended_time'=>'2026-11-30 23:30:00']);
         $page=$this->get('/analysts/performance')->assertOk();self::assertSame('2026-11',$page->viewData('selected'));
         self::assertSame(100,$page->viewData('analysts')[0]['month']['rate']);
+    }
+
+    public static function reviewedTimes():array{return [['03:00:00','12/12(六)  11點'],['08:00:00','12/12(六)  16點'],['03:15:00','12/12(六) 11:15']];}
+    #[\PHPUnit\Framework\Attributes\DataProvider('reviewedTimes')]
+    public function test_review_time_uses_confirmed_hour_format_and_preserves_existing_nonzero_minutes_pending_source(string $utc,string $expected):void
+    {
+        $this->prepare();DB::table('ppb_games')->where('id',1)->update(['recommended_at'=>'2026-12-12 '.$utc]);
+        $this->get('/analysts/rotation')->assertOk()->assertSee($expected)->assertSee('.recommended-time{white-space:pre}',false)
+            ->assertSee('.label{background:#6f4dbd;',false)->assertSee('background:#4f76ad;color:#fff;font-weight:bold',false);
+    }
+    public function test_review_regular_slots_keep_positions_one_to_five_independent_of_assignment_ids_and_gaps():void
+    {
+        $this->prepare();
+        foreach([[40,1,8],[10,5,7]] as [$id,$slot,$analyst]){
+            DB::table('ppb_assignments')->insert(['id'=>$id,'game_id'=>1,'kind'=>'pick','slot_no'=>$slot,'current_analyst_id'=>$analyst,'original_analyst_id'=>$analyst,'status'=>'active']);
+            DB::table('ppb_submissions')->insert(['id'=>$id,'game_id'=>1,'assignment_id'=>$id,'kind'=>'pick','submitted_analyst_id'=>$analyst,'analysis_text'=>'slot-'.$slot]);
+        }
+        $page=$this->get('/analysts/rotation')->assertOk();$slots=$page->viewData('cards')[0]['ordered'];
+        self::assertSame([40,null,3,null,10],array_map(fn($s)=>$s['assignment_id']??null,array_slice($slots,0,5)));
+    }
+    public function test_review_unlinked_import_uses_same_assignment_manuscript_for_text_and_win_color():void
+    {
+        $this->prepare();DB::table('ppb_submissions')->where('id',3)->update(['assignment_id'=>null,'status'=>'legacy_imported','legacy_source_pick_id'=>101]);
+        DB::table('ppb_legacy_pick_contents')->insert(['source_pick_id'=>101,'game_id'=>1,'kind'=>'pick','legacy_analyst_id'=>40,'legacy_is_substitute'=>0,'legacy_is_win'=>2,'recommend_pick'=>'imported recommendation','short_analysis'=>'imported manuscript']);
+        DB::table('ppb_evaluation_ratings')->insert(['source_type'=>'v2','source_id'=>3,'result_state'=>1]);
+        $page=$this->get('/analysts/rotation')->assertOk()->assertSee('imported recommendation')->assertSee('imported manuscript');
+        self::assertSame(2,$page->viewData('cards')[0]['ordered'][2]['win']);
+        $dom=new \DOMDocument;@$dom->loadHTML($page->getContent());$x=new \DOMXPath($dom);
+        $rec=$x->query('//div[contains(@class,"recommend") and contains(.,"imported recommendation")]')->item(0);
+        self::assertStringContainsString('#ef4444',$rec->getAttribute('style'));self::assertNull(DB::table('ppb_submissions')->where('id',3)->value('assignment_id'));
+        Http::assertNothingSent();
+    }
+    public function test_review_pagination_has_numbered_pages_and_first_previous_next_last_preserving_r():void
+    {
+        $this->prepare();foreach(range(10,34) as $id)$this->pick($id,now('Asia/Taipei')->subDays($id)->format('Y-m-d H:i:s'),1);
+        $page=$this->get('/analysts/rotation?r=2&p=2')->assertOk()->assertSee('«')->assertSee('‹')->assertSee('›')->assertSee('»')->assertSee('…');
+        $dom=new \DOMDocument;@$dom->loadHTML($page->getContent());$x=new \DOMXPath($dom);
+        self::assertSame('2',$x->query('//nav[@aria-label="分頁"]/*[@aria-current="page"]')->item(0)->textContent);
+        $last=$x->query('//a[@aria-label="最後一頁"]')->item(0);parse_str(parse_url(html_entity_decode($last->getAttribute('href')),PHP_URL_QUERY),$query);
+        self::assertSame('2',$query['r']);self::assertSame((string)$page->viewData('pages'),$query['p']);
+        $this->get('/analysts/rotation?r=2&p=1000000')->assertOk();
+    }
+    public function test_review_ranking_labels_pale_colors_banner_path_and_analyst_heading_is_not_sortable():void
+    {
+        $this->prepare();$public=\Illuminate\Support\Facades\Storage::disk('public');$public->put('review-banner/Public/ui/images/analyst_performance.jpg','synthetic banner fixture');app()->usePublicPath($public->path('review-banner'));
+        $page=$this->get('/analysts/performance')->assertOk()->assertSee('/Public/ui/images/analyst_performance.jpg',false)->assertDontSee('<h1>',false)
+            ->assertSee('.green{background:#dcfce7;color:#166534}',false)->assertSee('.yellow{background:#fef3c7;color:#92400e}',false)->assertSee('.red{background:#fee2e2;color:#991b1b}',false);
+        $dom=new \DOMDocument;@$dom->loadHTML($page->getContent());$x=new \DOMXPath($dom);
+        self::assertSame('分析師',$x->query('//th')->item(0)->textContent);self::assertSame(0,$x->query('//th[1]//button')->length);
+        self::assertSame('本月戰績',$x->query('//th')->item(1)->textContent);self::assertSame('本月勝敗',$x->query('//th')->item(2)->textContent);
+        self::assertSame(0,$x->query('//button[@data-sort="0"]')->length);
     }
 
 }

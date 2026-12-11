@@ -36,3 +36,17 @@
 - CSS 與欄位依本輪提供的公開版規格實作；未提供額外舊 shift.tpl 原文，不聲稱與未提供的邊距／斷點像素逐字相等。
 
 測試：PublicAnalystPagesTest、LineWebhookTest，以及既有完整回歸。沒有 migration、workflow／ops／config／.env／release.json 變更；migrate=false，不開旗標、不改 PPB_AUTO_DEPLOY、不合併或部署。
+
+## #183 審查七項修正
+
+D1 八項與 D4 七按鈕已驗收，本回合不修改其程式或測試。
+
+1. 整點輪值時間改 `m/d(週)  H點`，保留兩個空格（只在時間標籤使用 white-space:pre）。11點、16點以業主實際頁面為準。**非整點舊版樣板未提供，保留 V2 原有 H:i，不宣稱已與舊頁一致，待確認。**
+2. 一般席標籤底色 `#6f4dbd`，不改未結算勝負藍色。
+3. 玩法橫條底色 `#4f76ad`、白字、粗體；玩法文字組法不變。
+4. 頁碼、首／前／後／末 `« ‹ › »` 與省略號；保留 r 與搜尋參數。數字視窗採目前頁前後2頁加首末頁，舊頁視窗截斷細節尚無樣板可確認，不宣稱逐像素一致。
+5. 排行表頭「本月戰績」「本月勝敗」；移除可見 h1，分析師欄不可排序。勝率色標為 `#dcfce7/#166534`、`#fef3c7/#92400e`、`#fee2e2/#991b1b`。Banner 本機入口為 `public/Public/ui/images/analyst_performance.jpg`（URL `/Public/ui/images/analyst_performance.jpg`），**repo/workspace 無原圖，唯讀 GET 舊站與 V2 同一路徑均回403，尚無法完成實圖**；未放替代圖片、未熱連結未驗證網址。只有原圖存在才顯示 img，缺檔時不顯示以避免破圖。需業主提供可 GET 的原圖來源／原檔後補齊；測試在隔離 public path 驗證指定路徑，測試圖不是交付素材。
+6. 一般席固定按 slot_no 1–5 顯示，空缺維持其槽位，不按 assignment id 壓縮／重排。
+7. 勝負查詢改經 AssignmentManuscripts::row，與文字來源使用同一個稿件解析規則；涵蓋 assignment_id=null 的 legacy_imported，舊勝負同時驗 game_id/kind。沒有把解除連結的稿件重新寫回。
+
+測試涵蓋：11／16整點與現有非整點保留、紫標與玩法橫條、排序與缺槽、未連結匯入稿本文及結果色一致、分頁符號及參數、表頭與三色、banner 路徑與分析師不可排序；Node 實際執行表格排序程式，null 維持置底。以上資料範圍與唯讀來源的原限制不變。

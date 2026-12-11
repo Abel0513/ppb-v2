@@ -19,14 +19,13 @@ class AnalystRotation
         $games=$page===1?$first:(clone $rest)->orderByDesc('recommended_at')->offset(($page-2)*$size)->limit($size)->get()->sortBy('recommended_at')->values();
         $cards=$games->map(function($game){
             $slots=app(AssignmentManuscripts::class)->forGame($game->id);$ordered=[];
-            foreach(PpbAssignment::where('game_id',$game->id)->where('kind','pick')->orderBy('id')->get() as $a){if(count($ordered)>=5)break;$ordered[]=$slots['pick:'.$a->slot_no];}
-            for($i=count($ordered);$i<5;$i++)$ordered[]=null;
+            foreach(range(1,5) as $slotNo)$ordered[]=$slots['pick:'.$slotNo]??null;
             $ordered[]=$slots['bonus:1']??null;
             if(!empty($slots['long:1']['analyst_id']))$ordered[]=$slots['long:1'];
             foreach($ordered as &$slot){if(!$slot)continue;
-                $a=PpbAnalyst::find($slot['analyst_id']);$slot['colors']=$a?->scheduleColors();$s=DB::table('ppb_submissions')->where('assignment_id',$slot['assignment_id'])->first();
+                $a=PpbAnalyst::find($slot['analyst_id']);$slot['colors']=$a?->scheduleColors();$assignment=PpbAssignment::findOrFail($slot['assignment_id']);$s=app(AssignmentManuscripts::class)->row($assignment);
                 $legacy=$s&&$s->status==='legacy_imported'?$s->legacy_source_pick_id:null;
-                $win=$legacy?DB::table('ppb_legacy_pick_contents')->where('source_pick_id',$legacy)->value('legacy_is_win'):($s?DB::table('ppb_evaluation_ratings')->where('source_type','v2')->where('source_id',$s->id)->value('result_state'):null);
+                $win=$legacy?DB::table('ppb_legacy_pick_contents')->where('source_pick_id',$legacy)->where('game_id',$game->id)->where('kind',$assignment->kind)->value('legacy_is_win'):($s?DB::table('ppb_evaluation_ratings')->where('source_type','v2')->where('source_id',$s->id)->value('result_state'):null);
                 $slot['win']=in_array((int)$win,[1,2],true)?(int)$win:0;
             }unset($slot);
             $reviewer=$game->reviewer_analyst_id?PpbAnalyst::find($game->reviewer_analyst_id):null;

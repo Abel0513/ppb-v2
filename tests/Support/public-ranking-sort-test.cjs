@@ -7,6 +7,5 @@ const table={tBodies:[tbody],querySelectorAll(){return buttons;}};
 vm.runInNewContext(source,{document:{querySelector(){return table;}},Map,Number,Array});
 buttons[1].click();assert.deepStrictEqual(rows.map(r=>r.cells[1].dataset.value),['40','60','']);
 buttons[1].click();assert.deepStrictEqual(rows.map(r=>r.cells[1].dataset.value),['60','40','']);
-buttons[0].click();assert.deepStrictEqual(rows.map(r=>r.cells[0].dataset.value),['C','B','A']);
-buttons[0].click();assert.deepStrictEqual(rows.map(r=>r.cells[0].dataset.value),['A','B','C']);
-console.log('Public ranking: real table script ascending/descending, initial month DESC, null always last PASS');
+const before=rows.map(r=>r.cells[0].dataset.value);buttons[0].click();assert.deepStrictEqual(rows.map(r=>r.cells[0].dataset.value),before);
+console.log('Public ranking: real table script ascending/descending, initial month DESC, null always last, analyst column not sortable PASS');
