@@ -39,3 +39,11 @@ RankingJson只映射 month/recent10/bonus 的 rate/wins/losses 至要求的11欄
 因此兩個可見表格是同一份公開頁與同一GET JSON，不可能走不同計算。原 `/admin/performance/data` 及 `/admin/performance/summary/{type}/{id}` 的EvaluationPerformance數字來源保留不改；前者不再作為wrapper內表格的資料端點。沒有修改AnalystResults、EvaluationSubjects、RankingJson、任一排序或計算公式；0勝怪點亦原封保留。
 
 測試鎖定後台有側欄、兩入口同窗active、iframe精確src、訪客不能進後台／無權限403；登入iframe與免登入公開頁HTML逐位元組相同、JSON逐欄相同，公開無側欄。既有Node排序與summary回歸均保留。此修正不重新讀取舊站、不部署。
+
+## 單一內容捲動修正
+
+依業主提供Index/index.tpl的main-content／iframe-shell CSS：外層不捲、只有iframe捲動，內容區無額外標題。本次只在performance view加入頁面限定style，移除h1及140px／600px手算高度。V2頂欄基礎76px／手機68px，但最終compact覆寫 ppb-admin-csda-source.css:1104-1110 將桌面、手機與flow spacer均改為54px；主區採100dvh/flex/min-height:0，沿用實際頂欄與spacer佔位，不再另寫一組頂欄高度。側欄寬／收合／手機行為沿用共享CSS，不修改側欄。
+
+內容padding16px（業主來源值），shell沿用原已移植admin-card的白底／圓角／邊框／陰影，overflow:hidden；iframe width/height100%、border0、display:block。公開頁、排序／表格／數字、路由與權限均不變。
+
+驗證：內容區 `//main//h1` 為0；共享topbar自己的既有h1保持不變。另提供 `node tests/Support/ranking-frame-viewport-test.cjs`（需Playwright與Chromium，可用PPB_TEST_CHROMIUM指定本機執行檔），以真實共享CSS與本view的shell/style、合成3000px長內容測量，不連網站或DB且攔截所有網路請求。已在1440×900、1280×720收合、900×700、768×600、390×540、390×320六種模式通過：root scrollHeight/Width不超過clientHeight/Width，shell top=實際topbar bottom+16，bottom=viewport-16，僅child內容可捲；白底／圓角／邊框／陰影存在。此瀏覽器檢查獨立於一般PHPUnit，無新增套件或workflow變更。
