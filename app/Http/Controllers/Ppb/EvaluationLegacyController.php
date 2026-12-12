@@ -1,7 +1,7 @@
 <?php
 namespace App\Http\Controllers\Ppb;
 
-use App\Services\Ppb\Evaluation\{EvaluationSubjects,EvaluationService,EvaluationWriter,LegacyReader,LegacyScheduleCalculator};
+use App\Services\Ppb\Evaluation\{EvaluationSubjects,EvaluationService,EvaluationWriter,LegacyReader,LegacyScheduleCalculator,EvaluationRatingLookup};
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -10,12 +10,17 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 /** ADM:2158–2261,2847–2998. JSON compatibility only; all writes use the existing V2 writer. */
 final class EvaluationLegacyController
 {
-    public function __construct(private EvaluationSubjects $subjects,private EvaluationService $service,private EvaluationWriter $writer){}
+    public function __construct(private EvaluationSubjects $subjects,private EvaluationService $service,private EvaluationWriter $writer,private EvaluationRatingLookup $lookup){}
     private function json(array $data,int $status=200){return response()->json($data,$status,['Cache-Control'=>'private, no-store']);}
-    private function report(Request $request,string $type,int $id):array
+    private function month(Request $request):string
     {
         $month=$request->input('month',$request->input('eval_month',now('Asia/Taipei')->format('Y-m')));
         validator(['month'=>$month],['month'=>'required|date_format:Y-m|after_or_equal:1000-01|before_or_equal:2999-12'])->validate();
+        return $month;
+    }
+    private function report(Request $request,string $type,int $id):array
+    {
+        $month=$this->month($request);
         return $this->service->load($this->subjects->get($type,$id),$month);
     }
     public function months(Request $request,string $type,int $id)
@@ -26,11 +31,8 @@ final class EvaluationLegacyController
     {
         $subject=$this->subjects->get($type,$id);$months=$type==='legacy'?app(LegacyReader::class)->availableMonths($id):[];
         $clock=CarbonImmutable::now('Asia/Taipei');$now=$clock->startOfMonth();$start=$clock->subMonthsWithOverflow(6)->startOfMonth();
-        // Native additions use the report's exact authored selector, not absence/result filters or a fixed tab list.
-        for($i=0;$now->subMonths($i)>=$start;$i++){
-            $month=$now->subMonths($i)->format('Y-m');$report=$this->service->loadLocal($subject,$month);
-            if(collect($report['current']['selected']['records'])->contains(fn($p)=>$p['_source_type']==='v2'))$months[]=$month;
-        }
+        // Preserve the same overflow-derived window; only read authored timestamps.
+        $months=array_merge($months,$this->lookup->nativeMonths($subject,$start,$now->addMonth()));
         $months=array_unique($months);rsort($months);$months=array_slice($months,0,6);
         return $this->json(['code'=>$months?1:0,'msg'=>$months?'成功':'無可用月份','data'=>array_map(fn($m)=>['value'=>$m,'label'=>CarbonImmutable::parse($m.'-01')->format('Y/n').'月'],$months)]);
     }
@@ -46,7 +48,8 @@ final class EvaluationLegacyController
     private function ratingData(Request $request,string $type,int $id)
     {
         if(!$request->query('pick_id'))return $this->json(['code'=>0,'msg'=>'缺少 pick_id']);
-        $pick=$this->pick($this->report($request,$type,$id),$request->query('pick_id'));
+        $month=$this->month($request);$subject=$this->subjects->get($type,$id);
+        $pick=$this->lookup->find($subject,$month,$request->query('pick_id'));
         if(!$pick)return $this->json(['code'=>0,'msg'=>'找不到該資料']);
         $data=array_intersect_key($pick,array_flip(LegacyScheduleCalculator::RATING_FIELDS));
         return $this->json(array_filter($data,fn($v)=>(float)$v!==0.0)?['code'=>1,'msg'=>'取得成功','data'=>$data]:['code'=>0,'msg'=>'尚無評鑑資料']);
