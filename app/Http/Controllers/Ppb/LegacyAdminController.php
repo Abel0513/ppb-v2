@@ -151,7 +151,7 @@ class LegacyAdminController extends Controller
     public function report(Request $request, EvaluationSubjects $subjects, LocalEvaluationData $data, EvaluationService $service)
     {
         $kind = $request->route()->defaults['kind'];
-        if($kind==='performance')return response()->view('ppb.public.ranking',['analystsUrl'=>route('ppb.performance.rows')])->header('Cache-Control','private, no-store');
+        if($kind==='performance')return response()->view('ppb.legacy-admin.performance')->header('Cache-Control','private, no-store');
         $title = self::REPORT_TITLES[$kind];
         $isPay = in_array($kind, ['rating-salary', 'salary', 'rating'], true);
         $month = $this->month($request, $isPay);

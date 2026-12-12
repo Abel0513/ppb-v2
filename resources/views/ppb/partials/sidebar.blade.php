@@ -33,6 +33,7 @@
         <a class="admin-submenu-item {{ request()->routeIs('ppb.schedule.videos') ? 'active' : '' }}" href="{{ route('ppb.schedule.videos') }}">影音排班</a>
         <a class="admin-submenu-item {{ request()->routeIs('ppb.schedule.attendance') ? 'active' : '' }}" href="{{ route('ppb.schedule.attendance') }}">出缺勤紀錄表</a>
         <a class="admin-submenu-item {{ request()->routeIs('ppb.analyst-list', 'ppb.analysts.*') ? 'active' : '' }}" href="{{ route('ppb.analyst-list') }}">分析師列表</a>
+        <a class="admin-submenu-item {{ request()->routeIs('ppb.performance') ? 'active' : '' }}" href="{{ route('ppb.performance') }}">戰績排行榜</a>
       </div>
     </div>
     <div class="admin-menu-group" data-admin-menu-group="reports">

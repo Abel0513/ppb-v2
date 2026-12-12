@@ -311,7 +311,6 @@ class LegacyAdminUiTest extends TestCase
 
         $this->actor(['schedules.view']);
         foreach (self::PAGES as $path => $label) {
-            if($path==='/admin/performance'){ $this->get(self::HOST.$path)->assertOk()->assertSee('<title>分析師戰績表</title>',false)->assertDontSee('admin-sidebar');continue;}
             $this->get(self::HOST.$path)->assertOk()
                 ->assertSee('<h1 class="admin-page-title">'.$label.'</h1>', false)
                 ->assertSee('active" href="'.self::HOST.$path.'"', false);
@@ -324,7 +323,7 @@ class LegacyAdminUiTest extends TestCase
             ->assertSee('<span>管理後台</span><span>作業管理</span>', false);
         // 作業管理 now owns the single 分析師列表 entry (the old 報表 duplicate is gone).
         self::assertSame(1, substr_count($list->getContent(), '>分析師列表</a>'));
-        $this->get(self::HOST.'/admin/performance')->assertOk()->assertSee('本月戰績')
+        $this->get(self::HOST.'/admin/performance')->assertOk()->assertSee('ppbRankingFrame')
             ->assertDontSee('>薪資與評級<', false)->assertDontSee('>系統設定<', false);
         $this->get(self::HOST.'/admin/rating/index')->assertForbidden();
         $this->get(self::HOST.'/admin/rating/summary/legacy/4')->assertForbidden();
@@ -670,7 +669,7 @@ class LegacyAdminUiTest extends TestCase
         $this->get(self::HOST.'/admin/analyst-list')->assertOk()
             ->assertSeeInOrder(['資深分析師', '50%', '>69<', '>S<'], false)->assertDontSee('載入中...');
         $this->get(self::HOST.'/admin/performance')->assertOk()
-            ->assertSee('analyst-performance.js')->assertDontSee('admin-sidebar');
+            ->assertSee('ppbRankingFrame')->assertSee('admin-sidebar');
         $this->getJson(self::HOST.'/admin/performance/data')->assertOk()->assertJsonPath('data.0.month_rate',50)->assertJsonPath('data.0.month_win',1)->assertJsonPath('data.0.recent10_rate',60)->assertJsonPath('data.0.bonus_rate',100);
 
         $this->getJson(self::HOST.'/admin/rating/summary/legacy/4')->assertOk()
@@ -728,7 +727,7 @@ class LegacyAdminUiTest extends TestCase
         // The stale row is refreshed by the browser but is not shown as loading.
         self::assertStringContainsString('/admin/performance/summary/legacy/4?month=2026-11', $html);
         self::assertStringNotContainsString('aria-busy', $html);
-        $this->get(self::HOST.'/admin/performance')->assertOk()->assertSee('analyst-performance.js')->assertDontSee('admin-sidebar');
+        $this->get(self::HOST.'/admin/performance')->assertOk()->assertSee('ppbRankingFrame')->assertSee('admin-sidebar');
     }
 
     public function test_pay_month_tabs_start_at_previous_taipei_month(): void
@@ -875,7 +874,7 @@ class LegacyAdminUiTest extends TestCase
         $this->get(self::HOST.'/admin/rating/index')->assertOk()
             ->assertSee('11月評級')->assertSee('10月評級')->assertDontSee('載入中...')
             ->assertDontSee('12月評級');
-        $this->get(self::HOST.'/admin/performance')->assertOk()->assertSee('analyst-performance.js')->assertDontSee('admin-sidebar');
+        $this->get(self::HOST.'/admin/performance')->assertOk()->assertSee('ppbRankingFrame')->assertSee('admin-sidebar');
         $this->get(self::HOST.'/admin/schedule/videos')->assertOk()
             ->assertSee('影音排班')->assertSee('新增影音排班')->assertSee('週次');
         $this->get(self::HOST.'/admin/csda/users')->assertOk()->assertSee('CSDA 用戶資料目前未匯入 V2');
@@ -1430,6 +1429,33 @@ class LegacyAdminUiTest extends TestCase
         self::assertSame($before,DB::table('ppb_schedule_events')->count());self::assertSame(0,DB::table('ppb_schedule_scopes')->count());
         $this->deleteJson(self::HOST.'/admin/games/700',['revision_token'=>\App\Services\Ppb\ScheduleVersion::game(PpbGame::findOrFail(700))])->assertUnprocessable();
         self::assertTrue(DB::table('ppb_submissions')->where('id',700)->exists());
+    }
+
+    public function test_ranking_admin_retains_sidebar_two_active_same_window_links_and_exact_public_iframe():void
+    {
+        $this->actor(['schedules.view']);$before=DB::table('ppb_schedule_events')->count();
+        $page=$this->get(self::HOST.'/admin/performance')->assertOk()->assertSee('admin-sidebar')->assertSee('favicon.ico')->assertDontSee('analyst-performance.js');
+        $dom=new \DOMDocument;@$dom->loadHTML($page->getContent());$x=new \DOMXPath($dom);
+        $links=$x->query('//aside//a[@href="'.self::HOST.'/admin/performance"]');self::assertSame(2,$links->length);
+        foreach($links as $link){self::assertSame('戰績排行榜',$link->textContent);self::assertStringContainsString('active',$link->getAttribute('class'));self::assertNotSame('_blank',$link->getAttribute('target'));}
+        $frame=$x->query('//iframe[@id="ppbRankingFrame"]');self::assertSame(1,$frame->length);self::assertSame(self::HOST.'/analysts/performance',$frame->item(0)->getAttribute('src'));
+        self::assertSame($before,DB::table('ppb_schedule_events')->count());
+        $this->actor([]);$this->get(self::HOST.'/admin/performance')->assertForbidden();
+    }
+
+    public function test_admin_iframe_and_guest_public_page_use_identical_table_html_and_json_data():void
+    {
+        $stats=['rate'=>50,'wins'=>1,'losses'=>1];$empty=['rate'=>null,'wins'=>null,'losses'=>null];
+        $payload=['months'=>collect(['2026-11']),'selected'=>'2026-11','analysts'=>[['id'=>'5','name'=>'Synthetic','sort'=>1,'month'=>$stats,'recent'=>$empty,'bonus'=>$empty]]];
+        $service=\Mockery::mock(\App\Services\Ppb\PublicPages\AnalystResults::class);$service->shouldReceive('page')->with(null)->andReturn($payload);$service->shouldReceive('page')->with('2026-11')->andReturn($payload);$this->app->instance(\App\Services\Ppb\PublicPages\AnalystResults::class,$service);
+        $this->actor(['schedules.view']);$wrapper=$this->get(self::HOST.'/admin/performance')->assertOk();
+        $dom=new \DOMDocument;@$dom->loadHTML($wrapper->getContent());$x=new \DOMXPath($dom);$src=$x->query('//iframe')->item(0)->getAttribute('src');
+        $inside=$this->get($src)->assertOk()->assertDontSee('admin-sidebar')->assertSee('data-analysts-url="'.self::HOST.'/analysts/performance/data"',false);
+        $insideData=$this->getJson(self::HOST.'/analysts/performance/data?month=2026-11')->assertOk()->json();
+        $this->app['auth']->forgetGuards();$this->assertGuest('ppb');
+        $public=$this->get(self::HOST.'/analysts/performance')->assertOk()->assertDontSee('admin-sidebar');self::assertSame($inside->getContent(),$public->getContent());
+        $publicData=$this->getJson(self::HOST.'/analysts/performance/data?month=2026-11')->assertOk()->json();self::assertSame($insideData,$publicData);
+        self::assertSame(50,$publicData['data'][0]['month_rate']);self::assertNull($publicData['data'][0]['recent10_rate']);
     }
 
 }
