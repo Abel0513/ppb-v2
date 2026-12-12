@@ -14,7 +14,7 @@ trait CutoverSourceFixture
             return (new \DateTimeImmutable($date))->format('Y-m');
         }, 2);
         foreach ([
-            'pay_schedule' => 'id INTEGER,game_type INTEGER,game_id INTEGER,recommended_time TEXT,lottery_no TEXT,matchup TEXT,play_type INTEGER,play_value TEXT,market_type INTEGER,reviewer INTEGER,fixture_snapshot TEXT',
+            'pay_schedule' => 'id INTEGER,expert_id INTEGER,game_type INTEGER,game_id INTEGER,recommended_time TEXT,lottery_no TEXT,matchup TEXT,play_type INTEGER,play_value TEXT,market_type INTEGER,reviewer INTEGER,fixture_snapshot TEXT',
             'pay_analyst_pick' => 'id INTEGER,gid INTEGER,game_id INTEGER,analyst_name INTEGER,is_substitute INTEGER,is_win INTEGER,is_bonus INTEGER,is_long INTEGER,recommend_pick TEXT,short_analysis TEXT',
             'pay_analyst_profiles' => 'id INTEGER,analyst_name TEXT,line_name TEXT,line_id TEXT,user_type INTEGER',
             'pay_sport_schedule' => 'id INTEGER,game_time TEXT,sport TEXT,league TEXT,away TEXT,home TEXT',

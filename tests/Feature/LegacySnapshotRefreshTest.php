@@ -46,6 +46,7 @@ class LegacySnapshotRefreshTest extends TestCase
             '2026_11_06_000010_add_ppb_submission_workflow.php',
             '2026_11_14_000011_create_ppb_evaluation_tables.php',
             '2026_11_26_000014_add_ppb_evaluation_video_staff_fields.php',
+            '2026_12_11_000024_create_ppb_game_expert_publications.php',
         ] as $migration) {
             (require database_path('migrations/'.$migration))->up();
         }
@@ -441,6 +442,109 @@ class LegacySnapshotRefreshTest extends TestCase
         DB::table('ppb_games')->where('id',$game->id)->update(['status'=>'cancelled']);
         $this->refresh(true);
         self::assertSame('cancelled',DB::table('ppb_games')->where('id',$game->id)->value('status'));
+    }
+
+    private function expertRefresh(bool $apply=false,bool $confirmed=false):array
+    {
+        $this->writeSnapshot();
+        return app(\App\Services\Ppb\LegacySnapshot\SnapshotRefresh::class)->run($this->fixtureDirectory,$apply,$apply?$this->backup():null,$apply,false,true,$confirmed);
+    }
+    public function test_expert_ids_export_uses_verified_schedule_field_and_normalizes_pdo_strings():void
+    {
+        $pdo=$this->sourcePDO();$this->sourceInsert($pdo,'pay_schedule',$this->sourceGame(['expert_id'=>'30847']));
+        $rows=\CutoverSnapshotExport::read($pdo)['games'];self::assertSame(30847,$rows[0]['expert_id']);
+        self::assertStringContainsString('s.expert_id',\CutoverSnapshotExport::queries()['games']);
+        foreach([null,'',0,'0'] as $empty){$row=\CutoverSnapshotExport::normalizeRows('games',[['expert_id'=>$empty]])[0];self::assertTrue(in_array($row['expert_id'],[null,0],true));}
+    }
+    public function test_expert_identity_dry_run_is_zero_v2_writes_and_reports_planned_insert():void
+    {
+        $this->fixture['games'][0]['expert_id']=30847;$writes=[];
+        DB::listen(function($event)use(&$writes){if(preg_match('/^\s*(insert|update|delete|create|alter|drop|replace)\b/i',$event->sql))$writes[]=$event->sql;});
+        $result=$this->expertRefresh();self::assertSame(['inserted'=>1,'updated'=>0,'skipped'=>0],$result['expert_ids']['counts']);
+        self::assertSame([],$writes);self::assertSame(0,DB::table('ppb_game_expert_publications')->count());self::assertSame(0,DB::table('ppb_games')->count());
+    }
+    public function test_expert_identity_apply_requires_explicit_option_confirmation_and_existing_backup_gate():void
+    {
+        $this->fixture['games'][0]['expert_id']=30847;$this->writeSnapshot();
+        $base=['dir'=>$this->fixtureDirectory,'--apply'=>true,'--import-expert-ids'=>true];
+        $this->artisan('ppb:import-legacy-snapshot',$base)->expectsOutputToContain('V2_EXPERT_ID_CONFIRMATION_REQUIRED')->assertFailed();
+        $this->artisan('ppb:import-legacy-snapshot',$base+['--confirm-expert-ids'=>true])->expectsOutputToContain('V2_BACKUP_CONFIRMATION_REQUIRED')->assertFailed();
+        $this->artisan('ppb:import-legacy-snapshot',['dir'=>$this->fixtureDirectory,'--confirm-expert-ids'=>true])->expectsOutputToContain('V2_EXPERT_ID_OPTION_REQUIRED')->assertFailed();
+        self::assertSame(0,DB::table('ppb_game_expert_publications')->count());self::assertSame(0,DB::table('ppb_games')->count());
+        $this->artisan('ppb:import-legacy-snapshot',$base+['--confirm-expert-ids'=>true,'--confirm-v2-backup'=>true,'--backup-receipt'=>$this->backup()])->assertSuccessful();
+        $row=DB::table('ppb_game_expert_publications')->sole();self::assertSame('published',$row->status);self::assertSame(30847,$row->wp_expert_id);self::assertSame('https://csdatw.com',$row->wp_site);
+    }
+    public function test_expert_import_flag_off_is_unchanged_and_repeat_is_idempotent_without_wp_or_gpt():void
+    {
+        \Illuminate\Support\Facades\Http::preventStrayRequests();$this->fixture['games'][0]['expert_id']=30847;
+        $this->refresh(true);self::assertSame(0,DB::table('ppb_game_expert_publications')->count());
+        $first=$this->expertRefresh(true,true);self::assertSame(1,$first['expert_ids']['counts']['inserted']);$row=(array)DB::table('ppb_game_expert_publications')->sole();
+        $dry=$this->expertRefresh();$again=$this->expertRefresh(true,true);
+        self::assertSame($dry['expert_ids'],$again['expert_ids']);self::assertSame(['existing_row'=>1],$again['expert_ids']['skipped_reasons']);self::assertSame($row,(array)DB::table('ppb_game_expert_publications')->sole());
+        self::assertSame(0,DB::table('ppb_publications')->count());self::assertNull(DB::table('ppb_games')->sole()->wp_locked_at);\Illuminate\Support\Facades\Http::assertNothingSent();
+    }
+    public function test_expert_identity_resolves_same_cutover_game_mapping_not_equal_primary_keys():void
+    {
+        // A native game occupies the legacy id. The existing importer must allocate a different V2 id.
+        DB::table('ppb_games')->insert(['id'=>8100,'month_key'=>'2026-12','game_type'=>1,'game_number'=>99,'active_number'=>99,'recommended_at'=>'2026-12-20 03:00:00','sport'=>'TestSport','league'=>'NativeLeague','away_team'=>'NativeAway','home_team'=>'NativeHome']);
+        $this->fixture['games'][0]['expert_id']=30847;$this->expertRefresh(true,true);
+        $row=DB::table('ppb_game_expert_publications')->sole();self::assertNotSame(8100,$row->game_id);
+        self::assertSame(8100,json_decode(DB::table('ppb_games')->where('id',$row->game_id)->value('notes'),true)['legacy_source_schedule_id']);
+    }
+    public static function existingExpertRows():array{return [['pending',null],['processing',30840],['uncertain',null],['published',30840]];}
+    #[\PHPUnit\Framework\Attributes\DataProvider('existingExpertRows')]
+    public function test_all_existing_expert_rows_are_preserved_byte_for_byte(string $status,?int $id):void
+    {
+        $this->refresh(true);DB::table('ppb_game_expert_publications')->insert(['game_id'=>8100,'wp_site'=>'https://csdatw.com','wp_expert_id'=>$id,'status'=>$status,'wp_request_id'=>'synthetic-request','payload_sha256'=>str_repeat('b',64),'created_at'=>'2026-01-01 00:00:00','updated_at'=>'2026-01-02 00:00:00']);
+        $before=(array)DB::table('ppb_game_expert_publications')->sole();$this->fixture['games'][0]['expert_id']=30847;
+        $result=$this->expertRefresh(true,true);self::assertSame(['existing_row'=>1],$result['expert_ids']['skipped_reasons']);self::assertSame($before,(array)DB::table('ppb_game_expert_publications')->sole());
+    }
+    public static function emptyExpertIds():array{return [['missing'],[null],[''],[0],['0']];}
+    #[\PHPUnit\Framework\Attributes\DataProvider('emptyExpertIds')]
+    public function test_empty_zero_or_old_snapshot_missing_expert_field_is_skipped(mixed $value):void
+    {
+        if($value!=='missing')$this->fixture['games'][0]['expert_id']=$value;
+        $dry=$this->expertRefresh();$apply=$this->expertRefresh(true,true);self::assertSame($dry['expert_ids'],$apply['expert_ids']);
+        self::assertSame(1,$apply['expert_ids']['counts']['skipped']);self::assertSame([$value==='missing'?'field_missing':'empty_or_zero'=>1],$apply['expert_ids']['skipped_reasons']);self::assertSame(0,DB::table('ppb_game_expert_publications')->count());
+    }
+    public function test_duplicate_expert_source_ids_reject_entire_batch_and_cli_lists_numeric_owners():void
+    {
+        $this->fixture['games'][0]['expert_id']=30847;$other=$this->fixture['games'][0];$other['id']=8101;$other['game_number']=18;$this->fixture['games'][]=$other;$this->writeSnapshot();
+        $this->artisan('ppb:import-legacy-snapshot',['dir'=>$this->fixtureDirectory,'--import-expert-ids'=>true])->expectsOutputToContain('"expert_id":30847,"source_schedule_ids":[8100,8101]')->assertFailed();
+        $this->artisan('ppb:import-legacy-snapshot',['dir'=>$this->fixtureDirectory,'--apply'=>true,'--import-expert-ids'=>true,'--confirm-expert-ids'=>true,'--confirm-v2-backup'=>true,'--backup-receipt'=>$this->backup()])->expectsOutputToContain('duplicate_source_expert_id')->assertFailed();
+        self::assertSame(0,DB::table('ppb_games')->count());self::assertSame(0,DB::table('ppb_game_expert_publications')->count());
+    }
+    public function test_expert_already_owned_by_another_v2_game_rejects_and_rolls_back_snapshot_changes():void
+    {
+        DB::table('ppb_games')->insert(['id'=>9100,'month_key'=>'2026-12','game_type'=>1,'game_number'=>99,'active_number'=>99,'recommended_at'=>'2026-12-20 03:00:00','sport'=>'TestSport','league'=>'NativeLeague','away_team'=>'NativeAway','home_team'=>'NativeHome']);
+        DB::table('ppb_game_expert_publications')->insert(['game_id'=>9100,'wp_site'=>'https://csdatw.com','wp_expert_id'=>30847,'status'=>'published']);
+        $this->fixture['games'][0]['expert_id']=30847;$this->writeSnapshot();
+        foreach([false,true] as $apply){
+            $args=['dir'=>$this->fixtureDirectory,'--import-expert-ids'=>true];if($apply)$args+=['--apply'=>true,'--confirm-expert-ids'=>true,'--confirm-v2-backup'=>true,'--backup-receipt'=>$this->backup()];
+            $this->artisan('ppb:import-legacy-snapshot',$args)->expectsOutputToContain('"existing_game_id":9100')->assertFailed();
+            self::assertFalse(DB::table('ppb_games')->where('id',8100)->exists());self::assertSame(1,DB::table('ppb_game_expert_publications')->count());self::assertSame(0,DB::table('ppb_submissions')->count());
+        }
+    }
+
+    public function test_expert_step_cannot_attach_to_a_conflicting_or_reassigned_source_game():void
+    {
+        $this->refresh(true);DB::table('ppb_games')->where('id',8100)->update(['recommended_at'=>'2026-11-08 05:00:00']);
+        $this->fixture['games'][0]['expert_id']=30847;$result=$this->expertRefresh(true,true);
+        self::assertSame(['game_mapping_conflict'=>1],$result['expert_ids']['skipped_reasons']);self::assertSame(0,DB::table('ppb_game_expert_publications')->count());
+    }
+    public function test_expert_schema_is_required_only_for_opted_in_step_and_never_created_by_import():void
+    {
+        DB::statement('DROP TABLE ppb_game_expert_publications');$this->fixture['games'][0]['expert_id']=30847;$this->writeSnapshot();
+        $this->artisan('ppb:import-legacy-snapshot',['dir'=>$this->fixtureDirectory,'--import-expert-ids'=>true])->expectsOutputToContain('V2_EXPERT_ID_SCHEMA_REQUIRED')->assertFailed();
+        $this->refresh(true);self::assertFalse(DB::getSchemaBuilder()->hasTable('ppb_game_expert_publications'));
+    }
+    public static function invalidExpertIds():array{return [[-1],['12A'],[1.5],[false],[['private'=>'not printed']]];}
+    #[\PHPUnit\Framework\Attributes\DataProvider('invalidExpertIds')]
+    public function test_invalid_expert_identity_is_fail_closed_without_printing_values(mixed $id):void
+    {
+        $this->fixture['games'][0]['expert_id']=$id;$this->writeSnapshot();
+        $this->artisan('ppb:import-legacy-snapshot',['dir'=>$this->fixtureDirectory,'--import-expert-ids'=>true])->expectsOutputToContain('V2_EXPERT_SOURCE_ID_INVALID')->assertFailed();
+        self::assertSame(0,DB::table('ppb_games')->count());self::assertSame(0,DB::table('ppb_game_expert_publications')->count());
     }
 
 }
