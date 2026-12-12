@@ -101,7 +101,11 @@ Route::prefix('admin')->middleware([
 
     Route::prefix('rating')->middleware(PpbCan::class.':evaluations.view')->group(function () {
         foreach (['index' => 'rating-salary', 'salary' => 'salary', 'change' => 'rating'] as $path => $kind) {
-            Route::get('/'.$path, [LegacyAdminController::class, 'report'])->defaults('kind', $kind)->name('ppb.rating.'.$path);
+            Route::get('/'.$path, [LegacyAdminController::class, 'report'])->defaults('kind', $kind)->defaults('standalone',false)->defaults('rating_path',$path)->name('ppb.rating.'.$path);
+            Route::get('/'.$path.'/page', [LegacyAdminController::class, 'report'])->defaults('kind',$kind)->defaults('standalone',true)->defaults('rating_path',$path)->name('ppb.rating.'.$path.'.page');
+        }
+        foreach(['short','long','video','absence'] as $detail){
+            Route::get('/details/'.$detail, \App\Http\Controllers\Ppb\RatingDetailController::class)->defaults('kind','rating')->defaults('detail_kind',$detail)->middleware('throttle:30,1')->name('ppb.rating.detail.'.$detail);
         }
         Route::get('/summary/{type}/{id}', [LegacyAdminController::class, 'summary'])
             ->whereIn('type', ['legacy', 'v2'])->whereNumber('id')->defaults('kind', 'rating')->name('ppb.rating.summary');

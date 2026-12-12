@@ -21,7 +21,7 @@ class RobotFaviconTest extends TestCase
             self::assertSame(1,substr_count($text,"@include('ppb.partials.favicon')"),$file->getFilename());
             self::assertMatchesRegularExpression("~<head\\b[^>]*>.*?@include\\('ppb\\.partials\\.favicon'\\).*?</head>~si",$text);
         }
-        sort($found);$expected=['ppb/deployment-check.blade.php','ppb/layout.blade.php','ppb/line/home.blade.php','ppb/line/liff.blade.php','ppb/line/portal.blade.php','ppb/login.blade.php','ppb/public-articles.blade.php','ppb/public-overview.blade.php','ppb/public/ranking.blade.php','ppb/public/rotation.blade.php','welcome.blade.php'];sort($expected);self::assertSame($expected,$found);
+        sort($found);$expected=['ppb/deployment-check.blade.php','ppb/layout.blade.php','ppb/line/home.blade.php','ppb/line/liff.blade.php','ppb/line/portal.blade.php','ppb/login.blade.php','ppb/public-articles.blade.php','ppb/public-overview.blade.php','ppb/public/ranking.blade.php','ppb/public/rotation.blade.php','ppb/rating/index.blade.php','ppb/rating/salary.blade.php','ppb/rating/rating.blade.php','welcome.blade.php'];sort($expected);self::assertSame($expected,$found);
         $html=view('ppb.partials.favicon')->render();$dom=new \DOMDocument();@$dom->loadHTML($html);$links=$dom->getElementsByTagName('link');self::assertSame(4,$links->length);
         foreach(['favicon.ico'=>['icon','any'],'favicon-16x16.png'=>['icon','16x16'],'favicon-32x32.png'=>['icon','32x32'],'apple-touch-icon.png'=>['apple-touch-icon','180x180']] as $file=>[$rel,$sizes]){
             $match=[];foreach($links as $link)if($link->getAttribute('href')===asset($file).'?v=20261212-robot')$match[]=$link;

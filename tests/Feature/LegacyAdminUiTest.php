@@ -326,7 +326,7 @@ class LegacyAdminUiTest extends TestCase
         self::assertSame(1, substr_count($list->getContent(), '>分析師列表</a>'));
         $this->get(self::HOST.'/admin/performance')->assertOk()->assertSee('ppbRankingFrame')
             ->assertDontSee('>薪資與評級<', false)->assertDontSee('>系統設定<', false);
-        $this->get(self::HOST.'/admin/rating/index')->assertForbidden();
+        $this->get(self::HOST.'/admin/rating/index/page')->assertForbidden();
         $this->get(self::HOST.'/admin/rating/summary/legacy/4')->assertForbidden();
 
         $this->actor(['schedules.view', 'schedules.manage', 'evaluations.view']);
@@ -335,9 +335,9 @@ class LegacyAdminUiTest extends TestCase
         $this->get(self::HOST.'/admin/games/readonly')->assertOk()
             ->assertDontSee('新增賽事')->assertDontSee('編輯／補齊人員')
             ->assertDontSee('id="ppbCancelGameForm"', false);
-        $this->get(self::HOST.'/admin/rating/index')->assertOk()->assertSee('更新當月評級')->assertSee('評鑑・薪酬・稿件');
-        $this->get(self::HOST.'/admin/rating/salary')->assertOk()->assertSee('總計');
-        $this->get(self::HOST.'/admin/rating/change')->assertOk()->assertSee('評級異動');
+        $this->get(self::HOST.'/admin/rating/index/page')->assertOk()->assertSee('更新當月評級')->assertDontSee('評鑑・薪酬・稿件');
+        $this->get(self::HOST.'/admin/rating/salary/page')->assertOk()->assertSee('總計');
+        $this->get(self::HOST.'/admin/rating/change/page')->assertOk()->assertSee('評級異動');
     }
 
     public function test_attendance_merges_taipei_months_and_caches_the_paged_legacy_source(): void
@@ -679,13 +679,11 @@ class LegacyAdminUiTest extends TestCase
             ->assertJsonPath('salary.absent', -100)->assertJsonPath('salary.long', 400)
             ->assertJsonPath('salary.video', 400)->assertJsonPath('salary.total', 850)
             ->assertJsonPath('scores', [68, 67, 66]);
-        $this->get(self::HOST.'/admin/rating/index')->assertOk()
-            ->assertSeeInOrder(['>850<', '>S<', '>A<', '>升級<', '>68<', '>67<', '>66<', '總計'], false)
-            ->assertSee('<option>D</option>', false)->assertDontSee('載入中...');
-        $salary = $this->get(self::HOST.'/admin/rating/salary')->assertOk()->assertDontSee('載入中...');
-        self::assertMatchesRegularExpression('~data-report-total="total"\s*>850</td>~', $salary->getContent());
-        $this->get(self::HOST.'/admin/rating/change')->assertOk()
-            ->assertSeeInOrder(['>S<', '>A<', '>升級<', '>68<', '>67<', '>66<'], false)->assertDontSee('載入中...');
+        $inner=$this->get(self::HOST.'/admin/rating/index/page')->assertOk()->assertSee('value="D"',false);
+        $dom=new \DOMDocument;@$dom->loadHTML($inner->getContent());$x=new \DOMXPath($dom);$cells=array_map(fn($n)=>trim($n->textContent),iterator_to_array($x->query('//tbody[@id="tableBody"]/tr[1]/td')));
+        self::assertSame(['200','-50','-100','400','400','850','S','A','升級','68','67','66'],array_slice($cells,1));
+        $salary=$this->get(self::HOST.'/admin/rating/salary/page')->assertOk();self::assertStringContainsString('class="total-salary">850</td>',$salary->getContent());
+        $inner=$this->get(self::HOST.'/admin/rating/change/page')->assertOk();$dom=new \DOMDocument;@$dom->loadHTML($inner->getContent());$x=new \DOMXPath($dom);self::assertSame(['S','A','升級','68','67','66'],array_slice(array_map(fn($n)=>trim($n->textContent),iterator_to_array($x->query('//tbody[@id="tableBody"]/tr[1]/td'))),1));
 
         // The second summary and the warm page requests perform no new snapshots.
         $this->getJson(self::HOST.'/admin/rating/summary/legacy/4')->assertOk()->assertJsonPath('salary.total', 850);
@@ -736,9 +734,9 @@ class LegacyAdminUiTest extends TestCase
         $this->actor(['evaluations.view']);
         $headers = ['11月評級', '10月評級', '評級異動', '10月評分', '9月評分', '8月評分'];
         foreach (['index', 'salary', 'change'] as $page) {
-            $response = $this->get(self::HOST.'/admin/rating/'.$page)->assertOk()->assertViewHas('month', '2026-10')
-                ->assertSee('class="ppb-segments ppb-list-tabs" aria-label="月份"', false);
-            self::assertMatchesRegularExpression('/aria-current="page"\s*>2026年10月<\/a>/u', $response->getContent());
+            $response = $this->get(self::HOST.'/admin/rating/'.$page.'/page')->assertOk()->assertViewHas('currentMonth', '2026-10')
+                ->assertSee('class="tabs"',false);
+            self::assertMatchesRegularExpression('/class="tab active"[\s\S]*?data-month="2026-10"/u',$response->getContent());
             preg_match_all('/2026年[0-9]+月/u', $response->getContent(), $tabs);
             self::assertSame(['2026年10月', '2026年9月', '2026年8月', '2026年7月', '2026年6月'], $tabs[0]);
 
@@ -755,11 +753,11 @@ class LegacyAdminUiTest extends TestCase
         $this->actor(['evaluations.view']);
         $reader = $this->bindReportReader();
         $reader->shouldReceive('snapshot')->once()->with(4, '2026-10')->andThrow(new \RuntimeException('LEGACY_READER_UNAVAILABLE'));
-        $salary = $this->get(self::HOST.'/admin/rating/salary')->assertOk()->assertSee('載入中...');
-        self::assertMatchesRegularExpression('~data-report-total="total"\s*>—</td>~u', $salary->getContent());
+        $salary = $this->get(self::HOST.'/admin/rating/salary/page')->assertOk()->assertSee('載入中...');
+        self::assertStringContainsString('載入中...',$salary->getContent());
         $this->getJson(self::HOST.'/admin/rating/summary/legacy/4')->assertStatus(503)
             ->assertExactJson(['message' => '讀取失敗']);
-        $this->get(self::HOST.'/admin/rating/salary')->assertOk()->assertSee('載入中...');
+        $this->get(self::HOST.'/admin/rating/salary/page')->assertOk()->assertSee('載入中...');
     }
 
     private function bindReportReader(): LegacyReader
@@ -872,8 +870,8 @@ class LegacyAdminUiTest extends TestCase
             ->assertSee('盤口類型')->assertSee('手動填寫玩法')->assertSee('BONUS 分析師')
             ->assertDontSee('id="ppbUnsettledCount"', false)->assertDontSee('id="ppbUnsettledDropdown"', false);
 
-        $this->get(self::HOST.'/admin/rating/index')->assertOk()
-            ->assertSee('11月評級')->assertSee('10月評級')->assertDontSee('載入中...')
+        $this->get(self::HOST.'/admin/rating/index/page')->assertOk()
+            ->assertSee('11月評級')->assertSee('10月評級')
             ->assertDontSee('12月評級');
         $this->get(self::HOST.'/admin/performance')->assertOk()->assertSee('ppbRankingFrame')->assertSee('admin-sidebar');
         $this->get(self::HOST.'/admin/schedule/videos')->assertOk()
@@ -1460,6 +1458,80 @@ class LegacyAdminUiTest extends TestCase
         $public=$this->get(self::HOST.'/analysts/performance')->assertOk()->assertDontSee('admin-sidebar');self::assertSame($inside->getContent(),$public->getContent());
         $publicData=$this->getJson(self::HOST.'/analysts/performance/data?month=2026-11')->assertOk()->json();self::assertSame($insideData,$publicData);
         self::assertSame(50,$publicData['data'][0]['month_rate']);self::assertNull($publicData['data'][0]['recent10_rate']);
+    }
+
+    public function test_three_rating_shells_keep_sidebar_and_embed_authenticated_inner_pages_with_month():void
+    {
+        $this->actor(['evaluations.view']);
+        foreach(['index','salary','change'] as $page){
+            $outer=$this->get(self::HOST.'/admin/rating/'.$page.'?month=2025-06')->assertOk()->assertSee('admin-sidebar');
+            $dom=new \DOMDocument;@$dom->loadHTML($outer->getContent());$x=new \DOMXPath($dom);self::assertSame(0,$x->query('//main//h1')->length);
+            self::assertSame(self::HOST.'/admin/rating/'.$page.'/page?month=2025-06',$x->query('//iframe')->item(0)->getAttribute('src'));
+            $inner=$this->get(self::HOST.'/admin/rating/'.$page.'/page?month=2025-06')->assertOk()->assertDontSee('admin-sidebar')->assertDontSee('rebuildMonthlyRating');
+            $this->actor([]);$this->get(self::HOST.'/admin/rating/'.$page.'/page')->assertForbidden();$this->actor(['evaluations.view']);
+        }
+        $this->app['auth']->forgetGuards();foreach(['index','salary','change'] as $page)$this->get(self::HOST.'/admin/rating/'.$page.'/page')->assertRedirect();
+    }
+    public function test_rating_details_read_same_single_subject_report_and_equal_summary_cells():void
+    {
+        $this->actor(['evaluations.view']);$reader=$this->bindReportReader();
+        foreach(['2026-11','2026-10'] as $month)$reader->shouldReceive('snapshot')->with(4,$month)->andReturn($this->reportSnapshot($month));
+        $summary=$this->getJson(self::HOST.'/admin/rating/summary/legacy/4?month=2026-11')->assertOk()->json('salary');
+        $subject=$this->app->make(\App\Services\Ppb\Evaluation\EvaluationSubjects::class)->get('legacy',4);
+        $raw=$this->app->make(\App\Services\Ppb\Evaluation\EvaluationService::class)->load($subject,'2026-11',true);self::assertSame($summary,$raw['current']['salary']);
+        foreach(['short','long','video','absence'] as $kind){
+            $this->app->make(\App\Services\Ppb\RatingPayDetails::class)->build($raw,$kind,'2026-11',$subject['label']);
+            $before=DB::table('ppb_evaluation_events')->count();$r=$this->getJson(self::HOST.'/admin/rating/details/'.$kind.'?analyst_id=legacy:4&month=2026-11')->assertOk()->assertJsonPath('code',1);$payload=$r->json();
+            $expected=$kind==='absence'?$summary['late']+$summary['absent']:$summary[$kind];self::assertSame($expected,$payload['totalPay']);
+            self::assertSame($expected,array_sum(array_column($payload['rows'],$kind==='absence'?'deductAmount':'pay')));self::assertStringContainsString('no-store',$r->headers->get('Cache-Control'));self::assertSame($before,DB::table('ppb_evaluation_events')->count());
+        }
+        $subject=$this->app->make(\App\Services\Ppb\Evaluation\EvaluationSubjects::class)->get('legacy',4);$service=$this->app->make(\App\Services\Ppb\Evaluation\EvaluationService::class);$plain=$service->load($subject,'2026-11');$detailed=$service->load($subject,'2026-11',true);unset($detailed['_pay_details']);self::assertSame($plain,$detailed,'Default evaluation output and hashes cannot change.');
+    }
+    public function test_rating_detail_errors_and_original_permission_are_exact_and_readonly():void
+    {
+        $this->actor(['evaluations.view']);
+        foreach(['short','long','video','absence'] as $kind){
+            $url=self::HOST.'/admin/rating/details/'.$kind;
+            $this->getJson($url)->assertExactJson(['code'=>0,'msg'=>'缺少分析師 ID']);
+            $this->getJson($url.'?analyst_id=v2:999&month=no')->assertExactJson(['code'=>0,'msg'=>'月份格式錯誤']);
+            $this->getJson($url.'?analyst_id=v2:999&month=2026-11')->assertExactJson(['code'=>0,'msg'=>'找不到分析師']);
+            $this->actor([]);$this->getJson($url)->assertForbidden();$this->actor(['evaluations.view']);
+        }
+    }
+    public function test_short_detail_exact_old_pay_matrix_bonus_and_missing_grade_default_a():void
+    {
+        $builder=$this->app->make(\App\Services\Ppb\RatingPayDetails::class);
+        foreach([[0,1,20,15],[1,1,25,25],[2,1,50,50],[3,1,60,60],[0,2,25,10],[1,2,30,20],[2,2,70,30],[3,2,70,50],[null,2,70,30]] as [$grade,$market,$base,$bonus])foreach([0,1] as $isBonus)foreach([1,2] as $result){
+            $expected=($isBonus?0:$base)+($result===1?$bonus:0);$pick=['_schedule_key'=>'v2:987','_game_code'=>'G31','recommended_time'=>'2026-11-01 11:00:00','is_bonus'=>$isBonus,'is_win'=>$result];
+            $report=['current'=>['level'=>$grade,'selected'=>['salary_short'=>[$pick]],'salary'=>['short'=>$expected]],'_pay_details'=>['schedules'=>['v2:987'=>['market_type'=>$market]]]];
+            $out=$builder->build($report,'short','2026-11','Synthetic');self::assertSame($expected,$out['totalPay']);self::assertSame($isBonus?0:$base,$out['rows'][0]['basePay']);self::assertSame($result===1?$bonus:0,$out['rows'][0]['targetPay']);self::assertSame('G31'.($isBonus?' BONUS':''),$out['rows'][0]['gameNo']);
+        }
+    }
+    public function test_absence_first_then_later_deductions_and_video_cancelled_rows_and_unknown_fields():void
+    {
+        $builder=$this->app->make(\App\Services\Ppb\RatingPayDetails::class);$records=[];
+        foreach([1,2,0] as $i=>$status)$records[]=['gid'=>987,'source'=>'v2_correction','_detail_schedule_key'=>'v2:987','attendance_status'=>$status,'recommended_time'=>'2026-11-0'.($i+1).' 11:00:00'];
+        $report=['current'=>['salary'=>['late'=>-50,'absent'=>-300,'video'=>400]],'_pay_details'=>['attendance'=>$records,'schedules'=>[],'videos'=>[['scheduled_at'=>'2026-11-01 03:00:00','week_no'=>1,'cancelled'=>false],['scheduled_at'=>'2026-11-02 03:00:00','week_no'=>2,'cancelled'=>true]]]];
+        $out=$builder->build($report,'absence','2026-11','Synthetic');self::assertSame([-50,-100,-200],array_column($out['rows'],'deductAmount'));self::assertSame(-350,$out['totalPay']);
+        $video=$builder->build($report,'video','2026-11','Synthetic');self::assertCount(1,$video['rows']);self::assertSame(['date'=>'11/01','week'=>'第一周','pay'=>400],$video['rows'][0]);
+        $report['_pay_details']['videos']=[];$unknown=$builder->build($report,'video','2026-11','Synthetic');self::assertSame(['date'=>'—','week'=>'—','pay'=>400],$unknown['rows'][0]);
+    }
+
+    public function test_v2_video_same_guest_in_multiple_slots_counts_once_and_cancelled_video_is_excluded():void
+    {
+        PpbAnalyst::unguarded(fn()=>PpbAnalyst::create(['id'=>7,'name'=>'Synthetic','user_type'=>0,'status'=>'active']));$this->actor(['evaluations.view']);
+        DB::table('ppb_evaluation_videos')->insert([['scheduled_at'=>'2026-11-03 03:00:00','guest_1'=>'v2:7','guest_2'=>'v2:7','cancelled'=>false,'week_no'=>1],['scheduled_at'=>'2026-11-04 03:00:00','guest_1'=>'v2:7','guest_2'=>null,'cancelled'=>true,'week_no'=>2]]);
+        $summary=$this->getJson(self::HOST.'/admin/rating/summary/v2/7?month=2026-11')->assertOk()->assertJsonPath('salary.video',400);
+        $this->getJson(self::HOST.'/admin/rating/details/video?analyst_id=v2:7&month=2026-11')->assertOk()->assertJsonPath('code',1)->assertJsonPath('totalPay',400)->assertJsonCount(1,'rows')->assertJsonPath('rows.0.date','11/03')->assertJsonPath('rows.0.week','第一周');
+        $subject=$this->app->make(\App\Services\Ppb\Evaluation\EvaluationSubjects::class)->get('v2',7);$service=$this->app->make(\App\Services\Ppb\Evaluation\EvaluationService::class);$plain=$service->loadLocal($subject,'2026-11');$extra=$service->loadLocal($subject,'2026-11',null,true);unset($extra['_pay_details']);self::assertSame($plain,$extra);
+    }
+
+    public function test_rating_detail_rate_limit_is_enforced():void
+    {
+        $this->actor(['evaluations.view']);
+        $url=self::HOST.'/admin/rating/details/short';
+        for($i=0;$i<30;$i++)$this->getJson($url)->assertOk();
+        $this->getJson($url)->assertStatus(429);
     }
 
 }
