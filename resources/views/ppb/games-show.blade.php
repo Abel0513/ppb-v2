@@ -53,11 +53,11 @@
 <a class="link" href="{{ route('ppb.games.index',['month'=>$game->month_key,'type'=>$game->game_type]) }}">返回列表</a></div>
 @if($game->status!=='cancelled')
 <div style="margin-top:18px;border-top:1px solid #e3e7f1;padding-top:16px">
-@if(!$wpLocked && !$game->submissions()->exists() && !$game->publications()->exists() && !$game->hasRenumberBlockingHistory())
-<form id="delete-game" method="post" action="{{ route('ppb.games.destroy',$game) }}" style="margin-top:12px" onsubmit="return confirm('永久刪除此場尚無投稿的賽事？操作不可復原，確認後會整理安全可動的 G/E 編號。')">@csrf @method('DELETE')
+@if($deletionBlock===null)
+<form id="delete-game" method="post" action="{{ route('ppb.games.destroy',$game) }}" style="margin-top:12px" onsubmit="return confirm('永久刪除此賽事及其全部稿件？操作不可復原，會依同月同類型規則補位 G/E 編號；不刪除官網 Expert 文章。')">@csrf @method('DELETE')
 <input type="hidden" name="revision_token" value="{{ old('revision_token', \App\Services\Ppb\ScheduleVersion::game($game)) }}">
-<button class="admin-button admin-button-danger" type="submit">刪除無投稿賽事</button>
-</form>@else<p id="delete-game" class="notice">這場賽事有發布、投稿或歷史關聯，請先核對關聯資料及刪除限制。</p>@endif
+<button class="admin-button admin-button-danger" type="submit">刪除賽事</button>
+</form>@else<p id="delete-game" class="notice">{{ $deletionBlock }}</p>@endif
 </div>@endif</div>@endif
 {{-- PPB CT2 2026-11-05 | Historical manuscript evidence, never a publishing claim. --}}
 @if($canSeeManuscripts)

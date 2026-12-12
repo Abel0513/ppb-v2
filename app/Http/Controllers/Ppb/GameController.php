@@ -241,8 +241,11 @@ class GameController extends Controller
                 else unset($longArticleLinks[$id]);
             }
         }
+        $deletionBlocks=[];
+        if(!$readOnly && auth('ppb')->user()?->hasPpbPermission('schedules.manage'))
+            foreach($visible as $item)$deletionBlocks[$item->id]=app(ScheduleManager::class)->deletionBlockReason($item);
         $pickDisplay = app(\App\Services\Ppb\SchedulePickDisplay::class)->load($visible);
-        return view('ppb.games-index',compact('pickDisplay','games','month','type','status','matchNo','matchDate','reviewers','insertGaps','longArticleLinks','readOnly'));
+        return view('ppb.games-index',compact('deletionBlocks','pickDisplay','games','month','type','status','matchNo','matchDate','reviewers','insertGaps','longArticleLinks','readOnly'));
     }
     private function formData(?PpbGame $game): array {
         $analysts=PpbAnalyst::query()->where('status','active')->whereIn('user_type',[0,1])->orderBy('name')
@@ -436,7 +439,8 @@ class GameController extends Controller
                 $archivedPickIds[(int)$decoded['source_pick_id']]=true;
             }
         }
-        return view('ppb.games-show',compact('game','analysts','events','legacyPicks','archivedPickIds','canSeeManuscripts','wpVerifiedByPick'));
+        $deletionBlock=$canSeeManuscripts?app(ScheduleManager::class)->deletionBlockReason($game):null;
+        return view('ppb.games-show',compact('deletionBlock','game','analysts','events','legacyPicks','archivedPickIds','canSeeManuscripts','wpVerifiedByPick'));
     }
     private function validateInputs(Request $request,?PpbGame $game=null): array {
         $v=$request->validate([

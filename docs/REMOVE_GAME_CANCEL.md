@@ -15,3 +15,9 @@
 測試：有管理權限的列表與詳情不再有取消表單／按鈕；取消 URL 404 且資料／事件零變動；HTTP status 注入無法取消、服務 create 拒絕取消；新匯入不會取消、舊歷史仍保留；runtime app source 不含直接取消狀態寫入／cancel 方法呼叫。舊取消專屬的測試改為歷史資料 fixture 相容測試；編號補位與稽核失敗回滾改測原有刪除流程，保留 MySQL 雙 session／交易驗證。
 
 本批未操作正式 DB、WP、LINE或舊站，未執行 migration／部署。上述 fixture 只在既有記憶體／獲准 tmpfs 隔離環境。
+
+## 審查修正：刪除入口與 D20 後端一致
+
+ADM:1722-1792 不因投稿或發布而阻止刪除。列表與詳情均使用 ScheduleManager::deletionBlockReason 的唯讀投影，共用原本 assertGameRemoval（跨場豁免／評分 FK）與歷史 cancelled 守門；GET 不建 scope、不取寫鎖、不呼叫 WP。真正 DELETE 原本的交易、重驗、D20 同月同類型補位與 Expert 文章不刪均不改。
+
+確認文字明示一併刪稿、不可復原及補位。畫面有投稿／已發布時可刪，歷史 cancelled 不顯示；新增畫面＋HTTP DELETE 成功與跨場豁免拒絕的回歸。

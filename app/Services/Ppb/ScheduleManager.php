@@ -397,6 +397,14 @@ class ScheduleManager
         // Other games' waiver references and scoring references remain protected.
         $this->assertSubmissionRefs(DB::table('ppb_submissions')->where('game_id',$game->id)->pluck('id')->all(),(int)$game->id);
     }
+    /** Read-only UI projection of D20 / ADM:1722-1792; delete() remains authoritative under lock. */
+    public function deletionBlockReason(PpbGame $game):?string
+    {
+        if($game->status==='cancelled')return '已取消賽事保留歷史，不再刪除。';
+        try{$this->assertGameRemoval($game);}
+        catch(ValidationException $e){return $e->errors()['schedule'][0];}
+        return null;
+    }
     /** Validate before the controller attempts external deletion; delete() repeats under its scope lock. */
     public function preflightDelete(PpbGame $game,string $version):void
     {
