@@ -1304,7 +1304,7 @@
 
         function adjustMonthlyInitiative(delta) {
             var newVal = monthlyRatingData.initiative + delta;
-            if (newVal < -10) newVal = -10;
+            if (newVal < 0) newVal = 0;
             if (newVal > 5) newVal = 5;
             
             monthlyRatingData.initiative = newVal;

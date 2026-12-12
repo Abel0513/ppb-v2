@@ -34,4 +34,21 @@ function classes(){return {v:new Set,add(...s){s.forEach(x=>this.v.add(x))},remo
  const tabs=['2026-12','2026-11'].map(month=>({dataset:{month},classList:classes(),addEventListener(e,fn){this.click=fn}}));const sections=tabs.map(t=>({dataset:t.dataset,classList:classes()}));
  const js=fs.readFileSync('resources/views/ppb/legacy-admin/videos.blade.php','utf8').split('<script>')[1].split('  const people')[0];vm.runInNewContext(js,{document:{querySelectorAll:q=>q==='.tab'?tabs:sections}});tabs[1].click();assert(sections[1].classList.contains('active'));assert(!sections[0].classList.contains('active'));
 }
+// Owner review: monthly initiative is 0..5; only per-pick bonus permits negatives.
+// Execute the actual two functions from the single-page Blade (not copied clamp logic).
+{
+ const source=fs.readFileSync('resources/views/ppb/evaluations/show.blade.php','utf8');
+ const c={monthlyRatingData:{initiative:0},pickRatingData:{bonus:0},updateMonthlyScores(){},updatePickScores(){},document:{getElementById:()=>({textContent:'',classList:classes()})}};
+ vm.createContext(c);
+ for(const fn of ['adjustMonthlyInitiative','adjustPickBonus']){
+  const actual=source.match(new RegExp('function '+fn+'\\(delta\\) \\{[\\s\\S]*?\\n        \\}'));
+  assert(actual,'actual Blade function must exist: '+fn);vm.runInContext(actual[0],c);
+ }
+ for(let i=0;i<20;i++)c.adjustMonthlyInitiative(-1);assert.equal(c.monthlyRatingData.initiative,0);
+ for(let i=0;i<20;i++)c.adjustMonthlyInitiative(1);assert.equal(c.monthlyRatingData.initiative,5);
+ c.adjustMonthlyInitiative(-1);assert.equal(c.monthlyRatingData.initiative,4);
+ for(let i=0;i<30;i++)c.adjustPickBonus(-1);assert.equal(c.pickRatingData.bonus,-10);
+ for(let i=0;i<30;i++)c.adjustPickBonus(1);assert.equal(c.pickRatingData.bonus,10);
+ c.adjustPickBonus(-1);assert.equal(c.pickRatingData.bonus,9);
+}
 console.log('batch3b modal XHR/zero/default/toggle/bonus/colors/conflict + analyst search/sort + video tabs PASS');
