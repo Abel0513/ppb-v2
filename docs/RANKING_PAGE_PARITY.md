@@ -4,7 +4,7 @@
 
 ## 頁面
 
-公開 `/analysts/performance` 與原登入＋schedules.view 的 `/admin/performance` 均用 `ppb.public.ranking`，後台無後台外框。CSS逐字相同，banner在container外、alt=Banner、原圖仍為 #183 已核實檔案；表頭、膠囊月份、三色、勝敗上色、字型／手機CSS全部照原文。保留 #191 favicon partial。JS移到唯一 public/assets/ppb/analyst-performance.js。
+公開 `/analysts/performance` 仍為無側欄的 `ppb.public.ranking`。依業主後續查證 Admin/View/Index/index.tpl:965,979，登入＋schedules.view 的 `/admin/performance` 改用原後台外框保留側欄，內容 iframe 指向此同一公開頁，等同舊 ManagesContentIfram 內容頁。CSS逐字相同，banner在container外、alt=Banner、原圖仍為 #183 已核實檔案；表頭、膠囊月份、三色、勝敗上色、字型／手機CSS全部照原文。保留 #191 favicon partial。JS移到唯一 public/assets/ppb/analyst-performance.js。
 
 只有必要整合差異：兩個XHR網址透過body data屬性指向V2 GET JSON，script改共用外部檔；分析師名稱額外以textContent跳脫，維持純文字與V2既有安全性，不恢復舊碼直接拼接名稱的HTML注入。原未使用的 analystStatsUrl 變數保留來源文字但沒有連結或請求。沒有新增姓名連結。
 
@@ -31,3 +31,11 @@ RankingJson只映射 month/recent10/bonus 的 rate/wins/losses 至要求的11欄
 - 沒有舊碼證據而未改：舊系統新增分析師sort_id預設值、登入後姓名連結及目標頁、其他報表、資料月份補齊、舊排序怪點、舊錯誤列colspan。favicon只保留已上線partial，不重做。
 
 不改migration／release.json（migrate=false）、config/.env/IAM/workflow/ops、WP、LINE／LIFF、Cron或舊站。測試合成資料及既有記憶體／tmpfs隔離環境。保留Draft，不自行合併或部署。
+
+## 側欄後續修正
+
+業主確認 index.tpl:965,979 的兩個入口 target=ManagesContentIfram，非整站離開後台。本批只改後台外框與導覽接線：作業管理／報表兩個入口均 `/admin/performance`、active；不是_blank。wrapper使用既有legacy-admin.layout，iframe src僅公開 `/analysts/performance`，不複製表格、CSS或JS。公開頁與/help連結均不動。
+
+因此兩個可見表格是同一份公開頁與同一GET JSON，不可能走不同計算。原 `/admin/performance/data` 及 `/admin/performance/summary/{type}/{id}` 的EvaluationPerformance數字來源保留不改；前者不再作為wrapper內表格的資料端點。沒有修改AnalystResults、EvaluationSubjects、RankingJson、任一排序或計算公式；0勝怪點亦原封保留。
+
+測試鎖定後台有側欄、兩入口同窗active、iframe精確src、訪客不能進後台／無權限403；登入iframe與免登入公開頁HTML逐位元組相同、JSON逐欄相同，公開無側欄。既有Node排序與summary回歸均保留。此修正不重新讀取舊站、不部署。
