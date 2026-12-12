@@ -1219,7 +1219,7 @@
         var analystId = {{ \Illuminate\Support\Js::from($analyst['id']) }};
         var currentMonth = {{ \Illuminate\Support\Js::from($currentMonth) }};
         var tabsContainer = document.getElementById('tabsContainer');
-        var daysInMonth = {{ \Illuminate\Support\Js::from(date('t', strtotime($currentMonth . '-01'))) }};
+        var daysInMonth = {{ \Illuminate\Support\Js::from((int)date('t', strtotime($currentMonth . '-01'))) }};
 
         // ==================== 月度評鑑 (4~6) ====================
         var monthlyRatingData = {
@@ -1248,15 +1248,15 @@
 
         function loadMonthlyEvaluationData() {
             // 從 PHP 傳入的資料設定初始值
-            monthlyRatingData.w1 = {{ \Illuminate\Support\Js::from($evaluation['score_interaction_w1'] !== null ? $evaluation['score_interaction_w1'] : 40) }};
-            monthlyRatingData.w2 = {{ \Illuminate\Support\Js::from($evaluation['score_interaction_w2'] !== null ? $evaluation['score_interaction_w2'] : 40) }};
-            monthlyRatingData.w3 = {{ \Illuminate\Support\Js::from($evaluation['score_interaction_w3'] !== null ? $evaluation['score_interaction_w3'] : 40) }};
-            monthlyRatingData.w4 = {{ \Illuminate\Support\Js::from($evaluation['score_interaction_w4'] !== null ? $evaluation['score_interaction_w4'] : 40) }};
-            monthlyRatingData.w5 = {{ \Illuminate\Support\Js::from($evaluation['score_interaction_w5'] !== null ? $evaluation['score_interaction_w5'] : 40) }};
-            monthlyRatingData.initiative = {{ \Illuminate\Support\Js::from($evaluation['score_initiative'] !== null ? $evaluation['score_initiative'] : 0) }};
-            monthlyRatingData.winrate = {{ \Illuminate\Support\Js::from($evaluation['score_winrate_bonus'] !== null ? $evaluation['score_winrate_bonus'] : 0) }};
-            monthlyRatingData.extra = {{ \Illuminate\Support\Js::from($evaluation['score_extra_adjustment'] !== null ? $evaluation['score_extra_adjustment'] : 0) }};
-            monthlyRatingData.feedback = {{ \Illuminate\Support\Js::from($evaluation['score_interaction_feedback'] !== null ? $evaluation['score_interaction_feedback'] : 0) }};
+            monthlyRatingData.w1 = {{ \Illuminate\Support\Js::from((float)($evaluation['score_interaction_w1'] !== null ? $evaluation['score_interaction_w1'] : 40)) }};
+            monthlyRatingData.w2 = {{ \Illuminate\Support\Js::from((float)($evaluation['score_interaction_w2'] !== null ? $evaluation['score_interaction_w2'] : 40)) }};
+            monthlyRatingData.w3 = {{ \Illuminate\Support\Js::from((float)($evaluation['score_interaction_w3'] !== null ? $evaluation['score_interaction_w3'] : 40)) }};
+            monthlyRatingData.w4 = {{ \Illuminate\Support\Js::from((float)($evaluation['score_interaction_w4'] !== null ? $evaluation['score_interaction_w4'] : 40)) }};
+            monthlyRatingData.w5 = {{ \Illuminate\Support\Js::from((float)($evaluation['score_interaction_w5'] !== null ? $evaluation['score_interaction_w5'] : 40)) }};
+            monthlyRatingData.initiative = {{ \Illuminate\Support\Js::from((float)($evaluation['score_initiative'] !== null ? $evaluation['score_initiative'] : 0)) }};
+            monthlyRatingData.winrate = {{ \Illuminate\Support\Js::from((float)($evaluation['score_winrate_bonus'] !== null ? $evaluation['score_winrate_bonus'] : 0)) }};
+            monthlyRatingData.extra = {{ \Illuminate\Support\Js::from((float)($evaluation['score_extra_adjustment'] !== null ? $evaluation['score_extra_adjustment'] : 0)) }};
+            monthlyRatingData.feedback = {{ \Illuminate\Support\Js::from((float)($evaluation['score_interaction_feedback'] !== null ? $evaluation['score_interaction_feedback'] : 0)) }};
             // 更新按鈕狀態
             updateMonthlyButtonStates();
             

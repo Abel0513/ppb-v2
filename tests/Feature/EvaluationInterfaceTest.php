@@ -160,8 +160,9 @@ class EvaluationInterfaceTest extends TestCase
 
     public function test_synthetic_legacy_template_body_structure_and_fixed_text_are_preserved():void
     {
-        $this->actor();$report=$this->report();$report['subject']['label']='Synthetic';$this->bindPageReport($report);
+        $this->actor();$report=$this->report();$report['subject']['label']='Synthetic';foreach(range(1,5) as $w)$report['manual']['score_interaction_w'.$w]='40.00';$this->bindPageReport($report);
         $r=$this->get('https://v2.csdatw.xyz/admin/evaluations/legacy/2?month=2026-05')->assertOk();
+        if($dir=getenv('PPB_TEST_EVAL_HTML_DIR'))file_put_contents($dir.'/page.html',$r->getContent());
         $data=$r->original->getData();extract($data,EXTR_SKIP);
         $template=file_get_contents(base_path('tests/Fixtures/evaluation/analyststats.tpl'));
         $start=strpos($template,"        $".'from = I(');$end=strpos($template,'        ?>',$start);

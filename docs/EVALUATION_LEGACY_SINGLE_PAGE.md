@@ -20,7 +20,7 @@
 
 ### 與舊模板逐字不同之處（資料／安全接線）
 
-1. PHP echo 改 Blade 的 escaped output；JS 內由 Js::from 編碼。頭像 onerror 的首字也安全編碼，避免把姓名插入可執行字串。沒有引入 favicon、外部 CSS／JS 或新圖片。
+1. PHP echo 改 Blade 的 escaped output；JS 內由 Js::from 編碼；DECIMAL 字串先轉數字，保留舊 PHP 直接輸出數字的加法語意，避免字串相加。頭像 onerror 的首字也安全編碼，避免把姓名插入可執行字串。沒有引入 favicon、外部 CSS／JS 或新圖片。
 2. U() 改 V2 既有 route。返回仍優先 from=AnalystRating、其次 referer analystlist、最後排行榜；V2 列表的實際 `/admin/analyst-list` 亦映射同一返回目的地（URL 接線），沒有改 window.top。換月仍 window.location.href，不保留 from，照舊。
 3. analystId 改主體字串、data-pick-id 改來源字串；GET 評分附目前月份，否則無法套 V2 當月歸屬檢查。
 4. POST 附 CSRF header、每次新 UUID、revision、source_sha256、月份；revision/source 隱藏值由伺服器渲染。仍 alert/reload。
