@@ -67,6 +67,21 @@ class LegacyReader
         return $s;
     }
 
+    /** ADM:2847–2886: actual authored months, SELECT only; never fabricate six tabs. */
+    public function availableMonths(int $id): array
+    {
+        $now=\Carbon\CarbonImmutable::now('Asia/Taipei');
+        $start=$now->subMonthsWithOverflow(6)->startOfMonth()->format('Y-m-d H:i:s');
+        $end=$now->endOfMonth()->format('Y-m-d H:i:s');$months=[];
+        for($offset=0;$offset<=5000;$offset+=50){
+            $result=$this->query(['operation'=>'select','table'=>'pay.pay_analyst_pick','columns'=>['id','recommended_time'],
+                'filters'=>[['column'=>'analyst_name','op'=>'=','value'=>$id],['column'=>'recommended_time','op'=>'>=','value'=>$start],['column'=>'recommended_time','op'=>'<=','value'=>$end]],'limit'=>50,'offset'=>$offset]);
+            foreach($result['rows'] as $row){$month=substr($row['recommended_time'],0,7);if(!preg_match('/^20[0-9]{2}-(0[1-9]|1[0-2])$/D',$month)||$row['recommended_time']<$start||$row['recommended_time']>$end)throw new \RuntimeException('MONTH_COVERAGE_INVALID');$months[$month]=true;}
+            if(count($result['rows'])<50){$values=array_keys($months);rsort($values);return array_slice($values,0,6);}
+        }
+        throw new \RuntimeException('MONTH_COVERAGE_LIMIT');
+    }
+
     public function profiles(): array
     {
         $rows = [];

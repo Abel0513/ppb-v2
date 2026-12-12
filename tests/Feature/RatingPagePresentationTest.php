@@ -13,7 +13,8 @@ class RatingPagePresentationTest extends TestCase
             foreach(['doSearch','resetSearch','escapeHtml','renderShortPickRows','renderLongPickRows','renderAbsenceRows','renderVideoRows'] as $function){
                 $start=strpos($source,'function '.$function.'(');if($start===false)continue;
                 $extract=static function($text,$start){$end=strpos($text,"\nfunction ",$start+1);if($end===false)$end=strpos($text,'</script>',$start);return rtrim(substr($text,$start,$end-$start));};
-                self::assertSame($extract($source,$start),$extract($view,strpos($view,'function '.$function.'(')),'Unchanged legacy inline JS: '.$function);
+                $normalizedView=str_replace("' + (row.gameNoUnverified ? ' title=\"待查證：賽事編號來源\"' : '') + '",'', $view);
+                self::assertSame($extract($source,$start),$extract($normalizedView,strpos($normalizedView,'function '.$function.'(')),'Unchanged legacy inline JS: '.$function);
             }
             self::assertStringNotContainsString('rebuildMonthlyRating',$view);self::assertStringNotContainsString('admin-sidebar',$view);self::assertStringContainsString('target="_top"',$view);
         }
@@ -53,4 +54,16 @@ class RatingPagePresentationTest extends TestCase
             if($page!=='salary'){self::assertSame(1,$x->query('//button[@id="updateLatestRatingBtn" and @disabled]')->length);self::assertSame(1,$x->query('//span[contains(@class,"score-low")]')->length);self::assertStringContainsString('change-up',$html);}
         }
     }
+    public function test_initial_html_all_pending_cells_and_totals_match_progressive_states():void
+    {
+        foreach([null,['failed'=>true]] as $cells)foreach(['index','salary','rating'] as $page){
+            $row=Presenter::row(['type'=>'v2','id'=>7,'label'=>'Synthetic'],$cells,'2026-11');$expected=$cells?'讀取失敗':'載入中...';
+            $html=view('ppb.rating.'.$page,['page'=>$page,'currentMonth'=>'2026-11','monthList'=>Presenter::months('2026-11'),'list'=>[$row],'monthHeaders'=>array_fill_keys(['rank_next','rank_current','score_current','score_prev1','score_prev2'],'Synthetic')])->render();
+            $d=new \DOMDocument;@$d->loadHTML($html);$x=new \DOMXPath($d);
+            foreach($x->query('//tbody[@id="tableBody"]/tr/td[position()>1]') as $td)self::assertSame($expected,trim($td->textContent));
+            if($page!=='rating')foreach($x->query('//tfoot/tr/td[position()>1 and position()<=7]') as $td)self::assertSame($expected,trim($td->textContent));
+            self::assertStringNotContainsString('rel="icon"',$html);
+        }
+    }
+
 }

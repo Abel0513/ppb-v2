@@ -1,5 +1,7 @@
 # 薪資與評級三頁：舊版呈現與 V2 唯讀接線
 
+> 2026-12-12 後續：SSR 載入狀態、內頁移除 favicon、批次賽程查詢、原始 pick 編號／出缺勤純數字，以及單人頁目標已由 [EVALUATION_LEGACY_SINGLE_PAGE.md](EVALUATION_LEGACY_SINGLE_PAGE.md) 的業主決策更新；下文保留 #195 的歷史說明。
+
 ## 頁面與權限
 
 `/admin/rating/index`、`salary`、`change` 保留原側欄與 `evaluations.view`，內容嵌入同路徑 `/page`。內頁同樣需登入與原權限，並非公開頁。外框沿用 #194：不加內容標題、外層不捲動，iframe 填滿頂欄以下剩餘高度。

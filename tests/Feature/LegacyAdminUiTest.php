@@ -5,7 +5,6 @@ namespace Tests\Feature;
 use App\Models\PpbAccount;
 use App\Models\PpbAnalyst;
 use App\Models\PpbGame;
-use App\Services\Ppb\Evaluation\EvaluationPreviewReport;
 use App\Services\Ppb\Evaluation\EvaluationService;
 use App\Services\Ppb\Evaluation\EvaluationSubjects;
 use App\Services\Ppb\Evaluation\LegacyReader;
@@ -542,8 +541,6 @@ class LegacyAdminUiTest extends TestCase
         $after = $service->load($subject, '2026-10');
         self::assertNotSame($before['source_sha256'], $after['source_sha256']);
         self::assertSame(0, $after['current']['salary']['absent']);
-        $preview = $this->app->make(EvaluationPreviewReport::class)->load($subject, '2026-10');
-        self::assertSame(0, $preview['current']['salary']['absent']);
     }
 
     public function test_attendance_delete_rejects_unknown_and_unmigrated_legacy_targets(): void
@@ -1532,6 +1529,31 @@ class LegacyAdminUiTest extends TestCase
         $url=self::HOST.'/admin/rating/details/short';
         for($i=0;$i<30;$i++)$this->getJson($url)->assertOk();
         $this->getJson($url)->assertStatus(429);
+    }
+
+    public function test_legacy_stored_game_code_beats_current_schedule_and_absence_stays_numeric_without_writes():void
+    {
+        (require database_path('migrations/2026_12_14_000026_add_legacy_pick_game_code.php'))->up();
+        DB::table('ppb_games')->insert([['id'=>111,'game_type'=>1,'game_number'=>2,'matchup_text'=>'Wrong game','notes'=>'{"legacy_source_schedule_id":999}'],['id'=>999,'game_type'=>1,'game_number'=>3,'matchup_text'=>'Correct game','notes'=>'{"legacy_source_schedule_id":111}']]);
+        DB::table('ppb_legacy_pick_contents')->insert(['source_pick_id'=>77,'legacy_analyst_id'=>4,'legacy_pick_game_code'=>'G123','recommend_pick'=>'Synthetic original']);
+        $p=array_fill_keys(LegacyScheduleCalculator::RATING_FIELDS,0)+['_source_type'=>'legacy','_source_id'=>77,'_schedule_key'=>'legacy:111','_game_code'=>'G3','_is_substitution'=>false,'recommended_time'=>'2026-11-01 11:00:00','is_long'=>0,'is_bonus'=>0,'is_win'=>1];
+        $report=['current'=>['selected'=>['records'=>[$p],'absences'=>[],'salary_short'=>[$p]],'level'=>2,'salary'=>['short'=>100,'late'=>-50,'absent'=>0]],'_pay_details'=>['schedules'=>['legacy:111'=>['market_type'=>1,'game_id'=>3,'_display_code'=>'G3']],'attendance'=>[['attendance_status'=>1,'recommended_time'=>'2026-11-01 11:00:00','_detail_schedule_key'=>'legacy:111']]]];
+        $writes=0;DB::listen(function($query)use(&$writes){if(preg_match('/^(insert|update|delete|replace) /i',$query->sql))$writes++;});
+        $records=app(\App\Services\Ppb\Evaluation\LegacyEvaluationPage::class)->records($report);self::assertSame('G123',$records[0]['game_id']);self::assertSame('Correct game',$records[0]['matchup']);self::assertSame('Synthetic original',$records[0]['recommend_pick']);self::assertSame('11/01(日)',$records[0]['date']);self::assertFalse($records[0]['game_code_unverified']);
+        $details=app(\App\Services\Ppb\RatingPayDetails::class);self::assertSame('G123',$details->build($report,'short','2026-11','Synthetic')['rows'][0]['gameNo']);self::assertSame('3',$details->build($report,'absence','2026-11','Synthetic')['rows'][0]['gameNo']);self::assertSame(0,$writes);
+        DB::table('ppb_legacy_pick_contents')->where('source_pick_id',77)->update(['legacy_pick_game_code'=>null]);$fallback=app(\App\Services\Ppb\Evaluation\LegacyEvaluationPage::class)->records($report);self::assertSame('G3',$fallback[0]['game_id']);self::assertTrue($fallback[0]['game_code_unverified']);
+    }
+
+    public function test_pay_details_batch_schedule_lookup_is_bounded_and_resets_between_builds():void
+    {
+        DB::table('ppb_games')->insert([['id'=>9,'game_type'=>2,'game_number'=>7,'matchup_text'=>'Legacy mapped game','notes'=>'{"legacy_source_schedule_id":101}'],['id'=>20,'game_type'=>1,'game_number'=>3,'matchup_text'=>'Native game','notes'=>'not JSON']]);
+        $legacy=['_schedule_key'=>'legacy:101','recommended_time'=>'2026-11-01 11:00:00'];$native=['_schedule_key'=>'v2:20','recommended_time'=>'2026-11-02 11:00:00'];
+        $report=['current'=>['selected'=>['salary_long'=>[$legacy,$legacy,$native,$native]],'salary'=>['long'=>1600]],'_pay_details'=>[]];$queries=[];
+        DB::listen(function($q)use(&$queries){if(str_contains($q->sql,'from "ppb_games"'))$queries[]=$q->sql;});
+        $builder=app(\App\Services\Ppb\RatingPayDetails::class);$result=$builder->build($report,'long','2026-11','Synthetic');
+        self::assertCount(2,$queries,'One native batch and one legacy batch, regardless of repeated rows.');self::assertSame(['E7','E7','G3','G3'],array_column($result['rows'],'gameNo'));self::assertSame(['Legacy mapped game','Legacy mapped game','Native game','Native game'],array_column($result['rows'],'matchup'));
+        $queries=[];$report['current']['selected']['salary_long']=[['_schedule_key'=>'legacy:999','recommended_time'=>'2026-11-01 11:00:00']];$report['current']['salary']['long']=400;
+        $next=$builder->build($report,'long','2026-11','Synthetic');self::assertCount(1,$queries);self::assertSame('—',$next['rows'][0]['matchup']);self::assertSame('—',$next['rows'][0]['gameNo']);
     }
 
 }

@@ -176,4 +176,11 @@ class VerifiedCutoverExportTest extends TestCase
         self::assertSame('League  Away @ Home',\CutoverSnapshotExport::read($pdo)['games'][0]['matchup']);
     }
 
+    public function test_pick_stored_code_exports_verbatim_separately_from_schedule_foreign_key():void
+    {
+        $pdo=$this->sourcePDO();$this->sourceInsert($pdo,'pay_schedule',$this->sourceGame());
+        $this->sourceInsert($pdo,'pay_analyst_pick',$this->sourcePick(['game_id'=>'G001']));
+        $out=\CutoverSnapshotExport::read($pdo);self::assertSame('G001',$out['picks'][0]['pick_game_code']);self::assertSame(8100,$out['picks'][0]['game_id']);self::assertSame(17,$out['games'][0]['game_number']);
+    }
+
 }

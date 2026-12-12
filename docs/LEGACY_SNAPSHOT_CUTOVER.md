@@ -88,6 +88,7 @@ php scripts/legacy/export-cutover-snapshot.php /private/new-cutover-snapshot --v
 | `games.has_long` | EXISTS pick WHERE gid=s.id AND is_long=1；輸出bool | ADM:800-808 |
 | `picks.id` | pay_analyst_pick.id | ADM shift:252/287/313-314；shiftPublic:1159/1189/1214 |
 | `picks.game_id` | pay_analyst_pick.gid（不是pick.game_id展示編號） | 同上 |
+| `picks.pick_game_code`（新增、可選） | pay_analyst_pick.game_id 的儲存值，原樣不 trim／不重算 | 業主 2026-12-12 r19m；新增 nullable archive 欄位須先走 migration gate，詳 EVALUATION_LEGACY_SINGLE_PAGE.md |
 | `picks.kind` | is_long=1優先long，其次is_bonus=1為bonus，否則short；兩旗標只接受0/1 | 同上；業主(4) |
 | `picks.slot` | 同gid／kind內依pick.id ASC從1起算；查詢ORDER BY p.game_id,p.id | 同上；業主(10)與892/892快照核對 |
 | `picks.analyst_id` | pay_analyst_pick.analyst_name（數字ID） | ADM shift:252/287/313-314 |

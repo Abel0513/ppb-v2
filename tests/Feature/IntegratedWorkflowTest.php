@@ -52,9 +52,9 @@ class IntegratedWorkflowTest extends TestCase
             DB::statement('ALTER TABLE ppb_legacy_pick_contents ADD legacy_analyst_id BIGINT NULL');
             EvaluationIntegrationFixture::create();Http::preventStrayRequests();
             $reader=Mockery::mock(LegacyReader::class);$reader->shouldReceive('profiles')->andReturn([]);$this->app->instance(LegacyReader::class,$reader);
-            $this->get(self::HOST.'/admin/evaluations')->assertRedirect();
+            $this->get(self::HOST.'/admin/evaluations/v2/9')->assertRedirect();
             $schedule=['schedules.view','schedules.manage'];$evaluation=['evaluations.view','evaluations.manage'];
-            $this->actor($schedule);$this->get(self::HOST.'/admin/evaluations')->assertForbidden();
+            $this->actor($schedule);$this->get(self::HOST.'/admin/evaluations/v2/9')->assertForbidden();
             $this->actor($evaluation);$this->postJson(self::HOST.'/admin/manuscripts/assignments/1/save',[])->assertForbidden();
             $this->actor([...$schedule,...$evaluation]);
             // Use the actual scheduling HTTP validation/controller entrypoint.
@@ -71,6 +71,22 @@ class IntegratedWorkflowTest extends TestCase
             $scores=array_fill_keys(LegacyScheduleCalculator::RATING_FIELDS,60)+['source_type'=>'v2','source_id'=>$sid,'result_state'=>1];
             $this->evaluate(9,$authored,'rate',$scores)->assertRedirect();$rated=$this->report(9);
             self::assertSame(100,$rated['current']['salary']['short']);
+            // MySQL-specific JSON notes lookup must ignore non-JSON history and never assume legacy gid equals V2 PK.
+            $oldNotes=DB::table('ppb_games')->where('id',$gid)->value('notes');$otherNotes=DB::table('ppb_games')->where('id',1)->value('notes');
+            DB::table('ppb_games')->where('id',$gid)->update(['notes'=>'{"legacy_source_schedule_id":7654321}']);DB::table('ppb_games')->where('id',1)->update(['notes'=>'legacy non JSON']);
+            $detail=app(\App\Services\Ppb\RatingPayDetails::class)->build(['current'=>['selected'=>['salary_long'=>[['_schedule_key'=>'legacy:7654321','_game_code'=>'G99','recommended_time'=>'2026-11-20 11:00:00']]],'salary'=>['long'=>400]],'_pay_details'=>[]],'long','2026-11','Synthetic');
+            self::assertSame(PpbGame::findOrFail($gid)->matchup_text,$detail['rows'][0]['matchup']);
+            DB::table('ppb_games')->where('id',$gid)->update(['notes'=>$oldNotes]);DB::table('ppb_games')->where('id',1)->update(['notes'=>$otherNotes]);
+
+            // Real HTTP legacy-shaped adapters retain V2 writer receipts, ratings and cached averages.
+            $rowsBefore=DB::table('ppb_evaluation_events')->count();
+            $this->getJson(self::HOST.'/admin/evaluations/v2/9/rating?month=2026-11&pick_id=v2:'.$sid)->assertOk()->assertJsonPath('code',1)->assertJsonPath('data.score_delivery_time',60);
+            self::assertSame($rowsBefore,DB::table('ppb_evaluation_events')->count());
+            $adapterScores=array_replace(array_fill_keys(LegacyScheduleCalculator::RATING_FIELDS,60),['score_professional_bonus'=>5]);
+            $this->postJson(self::HOST.'/admin/evaluations/v2/9/saveRating',$adapterScores+['month'=>'2026-11','pick_id'=>'v2:'.$sid,'request_id'=>(string)Str::uuid(),'revision'=>$rated['revision'],'source_sha256'=>$rated['source_sha256']])->assertExactJson(['code'=>1,'msg'=>'儲存成功']);
+            $rated=$this->report(9);self::assertSame(5,(int)DB::table('ppb_evaluation_ratings')->where('source_id',$sid)->value('score_professional_bonus'));
+            self::assertSame((float)$rated['current']['cached']['score_delivery_time'],(float)DB::table('ppb_evaluations')->where('subject_id',9)->value('score_delivery_time'));
+
             self::assertSame($w2,$this->token($gid,$aid));self::assertSame($version,ScheduleVersion::game(PpbGame::findOrFail($gid)),'Evaluation writes cannot invalidate unrelated W2/schedule tokens.');
             $snapshotId=(string)Str::uuid();$this->evaluate(9,$rated,'salary_snapshot',[],$snapshotId)->assertRedirect();
             $snapshot=$this->report(9)['saved_salary'];$events=DB::table('ppb_evaluation_events')->count();
@@ -113,7 +129,7 @@ class IntegratedWorkflowTest extends TestCase
             $this->evaluate(10,$stale,'salary_snapshot')->assertConflict();
             self::assertSame($snapshot,$this->report(9)['saved_salary'],'Later W2 changes cannot overwrite a settled snapshot.');
             $this->get(self::HOST.'/Admin/AnalystRating/salary.html?month=2026-11')->assertRedirect();
-            $this->get(self::HOST.'/admin/evaluations/v2/9?month=2026-11&format=summary')->assertOk()->assertJsonStructure(['score','salary','performance']);
+            $this->get(self::HOST.'/admin/evaluations/v2/9?month=2026-11&format=summary')->assertNotFound();
             // Removed cancellation URLs must not mutate authored evaluation history.
             $this->travel(61)->seconds();
             $game=PpbGame::findOrFail($gid);$this->postJson(self::HOST.'/admin/games/'.$gid.'/cancel',['reason'=>'Synthetic cancellation','revision_token'=>ScheduleVersion::game($game)])->assertNotFound();

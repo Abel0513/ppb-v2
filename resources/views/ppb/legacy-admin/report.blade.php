@@ -46,9 +46,6 @@
   <button type="submit" class="action">搜尋</button>
   <button type="reset" class="admin-button admin-button-secondary">重置</button>
   @if($showRatings)<button type="button" class="action" disabled>更新當月評級</button>@endif
-  @if($isRating && $canSeeWork)
-    <a class="link" href="{{ route('ppb.evaluations.index', ['month' => $month]) }}">月評鑑與薪酬</a>
-  @endif
 </form>
 @endif
 @include('ppb.legacy-admin.month-tabs', ['ratingTabs' => $isRating])
@@ -64,7 +61,6 @@
         @endif
       </th>
     @endforeach
-    @if($isRating && $canSeeWork)<th>作業</th>@endif
   </tr></thead>
   <tbody>
     @foreach($roster as $subject)
@@ -95,7 +91,6 @@
             <td class="ppb-report-number"><span data-report-field="{{ $field }}" data-empty="{{ $empty }}">{{ $display }}{{ $isRate ? '%' : '' }}</span></td>
           @endif
         @endforeach
-        @if($isRating && $canSeeWork)<td><a class="link" href="{{ route('ppb.evaluations.show', $key) }}">評鑑・薪酬・稿件</a></td>@endif
       </tr>
     @endforeach
   </tbody>
@@ -104,7 +99,6 @@
       @foreach($headers as $field => $header)
         <td @if(isset($salaryHeaders[$field])) data-report-total="{{ $field }}" @endif>@if(isset($salaryHeaders[$field])){{ $unavailable || $values->contains(fn ($row) => !isset($row[$field])) ? '—' : number_format($values->sum($field)) }}@endif</td>
       @endforeach
-      @if($canSeeWork)<td></td>@endif
     </tr></tfoot>
   @endif
 </table>
