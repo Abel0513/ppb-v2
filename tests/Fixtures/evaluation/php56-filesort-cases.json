@@ -1,0 +1,645 @@
+[
+  {
+    "analyst_id": 2,
+    "month": "2026-12",
+    "groups": {
+      "A": [
+        {
+          "id": 4470,
+          "gid": 719,
+          "recommended_time": "2026-12-02 11:00:00",
+          "is_win": 1,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4474,
+          "gid": 719,
+          "recommended_time": "2026-12-02 11:00:00",
+          "is_win": 1,
+          "is_bonus": 1,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4475,
+          "gid": 720,
+          "recommended_time": "2026-12-02 16:00:00",
+          "is_win": 1,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4480,
+          "gid": 720,
+          "recommended_time": "2026-12-02 16:00:00",
+          "is_win": 1,
+          "is_bonus": 1,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4501,
+          "gid": 724,
+          "recommended_time": "2026-12-03 16:00:00",
+          "is_win": 1,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4528,
+          "gid": 728,
+          "recommended_time": "2026-12-05 11:00:00",
+          "is_win": 1,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4533,
+          "gid": 728,
+          "recommended_time": "2026-12-05 11:00:00",
+          "is_win": 1,
+          "is_bonus": 1,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4548,
+          "gid": 731,
+          "recommended_time": "2026-12-06 11:00:00",
+          "is_win": 2,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4568,
+          "gid": 734,
+          "recommended_time": "2026-12-07 11:00:00",
+          "is_win": 1,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4587,
+          "gid": 737,
+          "recommended_time": "2026-12-08 11:00:00",
+          "is_win": 1,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4631,
+          "gid": 744,
+          "recommended_time": "2026-12-10 16:00:00",
+          "is_win": 1,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        }
+      ],
+      "B": [
+        {
+          "id": 4534,
+          "gid": 728,
+          "recommended_time": "2026-12-05 11:00:00",
+          "is_win": null,
+          "is_bonus": 0,
+          "is_long": 1,
+          "is_substitute": 0
+        }
+      ],
+      "C": [
+        {
+          "id": 4451,
+          "gid": 716,
+          "recommended_time": "2026-12-01 11:00:00",
+          "is_win": 1,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 2
+        },
+        {
+          "id": 4618,
+          "gid": 742,
+          "recommended_time": "2026-12-09 16:00:00",
+          "is_win": 2,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 2
+        }
+      ]
+    },
+    "expected_ids": [
+      4451,
+      4470,
+      4474,
+      4480,
+      4475,
+      4501,
+      4534,
+      4533,
+      4528,
+      4548,
+      4568,
+      4587,
+      4618,
+      4631
+    ]
+  },
+  {
+    "analyst_id": 5,
+    "month": "2026-12",
+    "groups": {
+      "A": [
+        {
+          "id": 4450,
+          "gid": 716,
+          "recommended_time": "2026-12-01 11:00:00",
+          "is_win": 1,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4455,
+          "gid": 716,
+          "recommended_time": "2026-12-01 11:00:00",
+          "is_win": 1,
+          "is_bonus": 1,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4460,
+          "gid": 717,
+          "recommended_time": "2026-12-01 16:00:00",
+          "is_win": 1,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4461,
+          "gid": 717,
+          "recommended_time": "2026-12-01 16:00:00",
+          "is_win": 2,
+          "is_bonus": 1,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4557,
+          "gid": 732,
+          "recommended_time": "2026-12-06 16:00:00",
+          "is_win": 1,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4558,
+          "gid": 732,
+          "recommended_time": "2026-12-06 16:00:00",
+          "is_win": 1,
+          "is_bonus": 1,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4559,
+          "gid": 733,
+          "recommended_time": "2026-12-06 16:00:00",
+          "is_win": 1,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4564,
+          "gid": 733,
+          "recommended_time": "2026-12-06 16:00:00",
+          "is_win": 1,
+          "is_bonus": 1,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4570,
+          "gid": 734,
+          "recommended_time": "2026-12-07 11:00:00",
+          "is_win": 1,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4571,
+          "gid": 734,
+          "recommended_time": "2026-12-07 11:00:00",
+          "is_win": 2,
+          "is_bonus": 1,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4585,
+          "gid": 737,
+          "recommended_time": "2026-12-08 11:00:00",
+          "is_win": 1,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4590,
+          "gid": 737,
+          "recommended_time": "2026-12-08 11:00:00",
+          "is_win": 2,
+          "is_bonus": 1,
+          "is_long": 0,
+          "is_substitute": 0
+        }
+      ],
+      "B": [
+        {
+          "id": 4462,
+          "gid": 717,
+          "recommended_time": "2026-12-01 16:00:00",
+          "is_win": null,
+          "is_bonus": 0,
+          "is_long": 1,
+          "is_substitute": 0
+        },
+        {
+          "id": 4565,
+          "gid": 733,
+          "recommended_time": "2026-12-06 16:00:00",
+          "is_win": null,
+          "is_bonus": 0,
+          "is_long": 1,
+          "is_substitute": 0
+        },
+        {
+          "id": 4572,
+          "gid": 734,
+          "recommended_time": "2026-12-07 11:00:00",
+          "is_win": null,
+          "is_bonus": 0,
+          "is_long": 1,
+          "is_substitute": 0
+        },
+        {
+          "id": 4591,
+          "gid": 737,
+          "recommended_time": "2026-12-08 11:00:00",
+          "is_win": null,
+          "is_bonus": 0,
+          "is_long": 1,
+          "is_substitute": 0
+        }
+      ],
+      "C": []
+    },
+    "expected_ids": [
+      4450,
+      4455,
+      4462,
+      4460,
+      4461,
+      4565,
+      4564,
+      4557,
+      4558,
+      4559,
+      4571,
+      4570,
+      4572,
+      4591,
+      4590,
+      4585
+    ]
+  },
+  {
+    "analyst_id": 9,
+    "month": "2026-11",
+    "groups": {
+      "A": [
+        {
+          "id": 3979,
+          "gid": 643,
+          "recommended_time": "2026-11-06 16:00:00",
+          "is_win": 1,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 3998,
+          "gid": 646,
+          "recommended_time": "2026-11-07 16:00:00",
+          "is_win": 2,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4018,
+          "gid": 649,
+          "recommended_time": "2026-11-08 16:00:00",
+          "is_win": 2,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4021,
+          "gid": 649,
+          "recommended_time": "2026-11-08 16:00:00",
+          "is_win": 2,
+          "is_bonus": 1,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4054,
+          "gid": 655,
+          "recommended_time": "2026-11-10 16:00:00",
+          "is_win": 2,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4099,
+          "gid": 661,
+          "recommended_time": "2026-11-12 16:00:00",
+          "is_win": 1,
+          "is_bonus": 1,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4094,
+          "gid": 661,
+          "recommended_time": "2026-11-12 16:00:00",
+          "is_win": 1,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4107,
+          "gid": 663,
+          "recommended_time": "2026-11-13 16:00:00",
+          "is_win": 2,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4135,
+          "gid": 667,
+          "recommended_time": "2026-11-14 16:00:00",
+          "is_win": 2,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4137,
+          "gid": 667,
+          "recommended_time": "2026-11-14 16:00:00",
+          "is_win": 2,
+          "is_bonus": 1,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4191,
+          "gid": 676,
+          "recommended_time": "2026-11-17 16:00:00",
+          "is_win": 2,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4213,
+          "gid": 679,
+          "recommended_time": "2026-11-18 16:00:00",
+          "is_win": 2,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4243,
+          "gid": 684,
+          "recommended_time": "2026-11-20 16:00:00",
+          "is_win": 2,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4247,
+          "gid": 684,
+          "recommended_time": "2026-11-20 16:00:00",
+          "is_win": 1,
+          "is_bonus": 1,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4281,
+          "gid": 690,
+          "recommended_time": "2026-11-22 16:00:00",
+          "is_win": 2,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4329,
+          "gid": 697,
+          "recommended_time": "2026-11-24 16:00:00",
+          "is_win": 1,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4386,
+          "gid": 706,
+          "recommended_time": "2026-11-27 16:00:00",
+          "is_win": 2,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4390,
+          "gid": 706,
+          "recommended_time": "2026-11-27 16:00:00",
+          "is_win": 1,
+          "is_bonus": 1,
+          "is_long": 0,
+          "is_substitute": 0
+        }
+      ],
+      "B": [
+        {
+          "id": 4022,
+          "gid": 649,
+          "recommended_time": "2026-11-08 16:00:00",
+          "is_win": null,
+          "is_bonus": 0,
+          "is_long": 1,
+          "is_substitute": 0
+        },
+        {
+          "id": 4248,
+          "gid": 684,
+          "recommended_time": "2026-11-20 16:00:00",
+          "is_win": null,
+          "is_bonus": 0,
+          "is_long": 1,
+          "is_substitute": 0
+        },
+        {
+          "id": 4391,
+          "gid": 706,
+          "recommended_time": "2026-11-27 16:00:00",
+          "is_win": null,
+          "is_bonus": 0,
+          "is_long": 1,
+          "is_substitute": 0
+        }
+      ],
+      "C": [
+        {
+          "id": 4078,
+          "gid": 658,
+          "recommended_time": "2026-11-11 16:00:00",
+          "is_win": 1,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 9
+        }
+      ]
+    },
+    "expected_ids": [
+      3979,
+      3998,
+      4022,
+      4021,
+      4018,
+      4054,
+      4078,
+      4099,
+      4094,
+      4107,
+      4137,
+      4135,
+      4191,
+      4213,
+      4248,
+      4243,
+      4247,
+      4281,
+      4329,
+      4391,
+      4390,
+      4386
+    ]
+  },
+  {
+    "analyst_id": 10,
+    "month": "2026-12",
+    "groups": {
+      "A": [
+        {
+          "id": 4499,
+          "gid": 723,
+          "recommended_time": "2026-12-03 16:00:00",
+          "is_win": 2,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4500,
+          "gid": 723,
+          "recommended_time": "2026-12-03 16:00:00",
+          "is_win": 1,
+          "is_bonus": 1,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4583,
+          "gid": 736,
+          "recommended_time": "2026-12-07 16:00:00",
+          "is_win": 2,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4595,
+          "gid": 738,
+          "recommended_time": "2026-12-08 16:00:00",
+          "is_win": 1,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4609,
+          "gid": 740,
+          "recommended_time": "2026-12-09 11:00:00",
+          "is_win": 1,
+          "is_bonus": 1,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4607,
+          "gid": 740,
+          "recommended_time": "2026-12-09 11:00:00",
+          "is_win": 2,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        },
+        {
+          "id": 4626,
+          "gid": 743,
+          "recommended_time": "2026-12-10 11:00:00",
+          "is_win": 1,
+          "is_bonus": 0,
+          "is_long": 0,
+          "is_substitute": 0
+        }
+      ],
+      "B": [],
+      "C": []
+    },
+    "expected_ids": [
+      4499,
+      4500,
+      4583,
+      4595,
+      4609,
+      4607,
+      4626
+    ]
+  }
+]

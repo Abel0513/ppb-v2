@@ -5,6 +5,7 @@ document.addEventListener('DOMContentLoaded',function(){
  modal.querySelector('[data-cancel]').onclick=close;modal.onclick=e=>{if(e.target===modal)close();};
  modal.querySelector('[data-confirm]').onclick=function(){if(!target||this.disabled)return;this.disabled=true;
  const xhr=new XMLHttpRequest();xhr.open('POST',modal.dataset.url);xhr.setRequestHeader('Content-Type','application/json');xhr.setRequestHeader('X-CSRF-TOKEN',modal.dataset.csrf);xhr.setRequestHeader('Accept','application/json');
- xhr.onload=()=>{this.disabled=false;try{const r=JSON.parse(xhr.responseText);if(r.status==1)location.reload();else alert(r.msg||'刪除失敗');}catch(e){alert('刪除失敗');}};
- xhr.onerror=()=>{this.disabled=false;alert('刪除失敗');};xhr.send(JSON.stringify(target));};
+ // attendanceRecord.tpl:337: close BEFORE reload/alert, including HTTP failures.
+ xhr.onload=()=>{close();this.disabled=false;try{const r=JSON.parse(xhr.responseText);if(xhr.status===200&&r.status==1)location.reload();else alert([200,404,422].includes(xhr.status)?(r.msg||'刪除失敗'):'刪除失敗');}catch(e){alert('刪除失敗');}};
+ xhr.onerror=()=>{close();this.disabled=false;alert('刪除失敗');};xhr.send(JSON.stringify(target));};
 });

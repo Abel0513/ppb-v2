@@ -12,6 +12,7 @@ class OwnerEvaluationReadTest extends TestCase
     use LineBusinessFixture;
     private function prepare():void
     {
+        $reader=\Mockery::mock(\App\Services\Ppb\Evaluation\LegacyReader::class);$reader->shouldReceive('ratingHistory')->andReturn([]);$this->app->instance(\App\Services\Ppb\Evaluation\LegacyReader::class,$reader);
         $this->businessDatabase();DB::table('ppb_submissions')->where('id','!=',3)->delete();
         DB::table('ppb_games')->where('id',1)->update(['recommended_at'=>'2026-12-11 03:00:00']);
         DB::table('ppb_submissions')->where('id',3)->update(['status'=>'submitted','submitted_at'=>'2026-12-11 02:00:00']);

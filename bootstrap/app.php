@@ -18,6 +18,14 @@ return Application::configure(basePath: dirname(__DIR__))
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->dontFlash(['line_id','line_name','id_token','access_token','refresh_token','code','state','challenge','code_verifier','client_secret']);
+        // attendanceRecordDelete ADM:604–643: old AJAX messages, retaining HTTP status/guards.
+        $exceptions->render(function (\Throwable $error, Request $request) {
+            if (!$request->is('admin/schedule/attendance/delete') || (!$request->expectsJson()&&!$request->ajax())) return null;
+            $status=$error instanceof \Illuminate\Auth\AuthenticationException?401:($error instanceof \Illuminate\Validation\ValidationException?422:
+                ($error instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface?$error->getStatusCode():500));
+            $message=match($status){404=>'資料不存在',422=>'缺少參數',default=>'刪除失敗'};
+            return response()->json(['status'=>0,'msg'=>$message],$status);
+        });
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );

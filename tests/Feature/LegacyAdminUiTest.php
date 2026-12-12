@@ -1645,4 +1645,54 @@ class LegacyAdminUiTest extends TestCase
         $this->postJson(self::ATTENDANCE_DELETE,['source'=>'v2','subject_type'=>'legacy','subject_id'=>999,'game_id'=>7,'request_id'=>(string)Str::uuid()])->assertOk()->assertJsonPath('status',1);
         $this->assertDatabaseCount('ppb_evaluation_attendance',0);$this->assertDatabaseCount('ppb_attendance_waivers',0);
     }
+
+    public function test_fix198_php56_same_game_order_is_shared_by_the_single_and_liff_page_adapter():void {
+        $this->travelTo(CarbonImmutable::parse('2026-12-31 12:00:00','Asia/Taipei'));
+        $rows=json_decode(file_get_contents(base_path('tests/Fixtures/evaluation/php56-order.json')),true);
+        $rows=array_map(fn($p)=>$p+array_fill_keys(LegacyScheduleCalculator::RATING_FIELDS,0),$rows);
+        $report=['month'=>'2026-12','current'=>['selected'=>['records'=>array_slice($rows,0,12),'absences'=>array_slice($rows,12)]]];
+        $adapter=app(\App\Services\Ppb\Evaluation\LegacyEvaluationPage::class);
+        self::assertSame(\Tests\Unit\LegacyPhp56SortTest::EXPECTED,array_column($adapter->records($report),'case_label'));
+        $longA=$rows[11];$longB=$longA;$longA['_source_id']=42;$longB['_source_id']=41;
+        $report['current']['selected']=['records'=>[$longA,$longB],'absences'=>[]];
+        // SQL long input is 41,42, then PHP5.6's two equal elements swap to 42,41.
+        self::assertSame([42,41],array_column($adapter->records($report),'_source_id'));
+    }
+    public function test_fix198_attendance_json_missing_row_parameters_and_generic_failures():void {
+        $this->actor(['evaluations.view','evaluations.manage']);
+        $base=['source'=>'v2','subject_type'=>'v2','subject_id'=>999,'game_id'=>999,'request_id'=>(string)Str::uuid()];
+        $this->postJson(self::ATTENDANCE_DELETE,$base)->assertNotFound()->assertExactJson(['status'=>0,'msg'=>'資料不存在']);
+        foreach(['subject_id','game_id','request_id','source'] as $key){$payload=$base;unset($payload[$key]);$this->postJson(self::ATTENDANCE_DELETE,$payload)->assertUnprocessable()->assertExactJson(['status'=>0,'msg'=>'缺少參數']);}
+        $this->postJson(self::ATTENDANCE_DELETE,['source'=>'legacy','request_id'=>(string)Str::uuid()])->assertUnprocessable()->assertJsonPath('msg','缺少參數');
+        $this->postJson(self::ATTENDANCE_DELETE,['source'=>'legacy','legacy_record_id'=>3,'request_id'=>(string)Str::uuid()])->assertOk()->assertExactJson(['status'=>0,'msg'=>'舊資料轉入後才能刪除']);
+        $this->actor(['evaluations.view']);$this->postJson(self::ATTENDANCE_DELETE,$base)->assertForbidden()->assertExactJson(['status'=>0,'msg'=>'刪除失敗']);
+        $handler=app(\Illuminate\Contracts\Debug\ExceptionHandler::class);
+        $request=\Illuminate\Http\Request::create('/admin/schedule/attendance/delete','POST',[],[],[],['HTTP_ACCEPT'=>'application/json']);
+        foreach([419,503,500] as $status){$error=new \Symfony\Component\HttpKernel\Exception\HttpException($status,'do not expose');$response=$handler->render($request,$error);self::assertSame($status,$response->getStatusCode());self::assertSame(['status'=>0,'msg'=>'刪除失敗'],json_decode($response->getContent(),true));}
+
+    }
+    public function test_fix198_imported_name_for_non_roster_profile_uses_only_v2_mapping():void {
+        $this->actor(['schedules.view']);$reader=Mockery::mock(LegacyReader::class);
+        $reader->shouldReceive('profiles')->andReturn([['id'=>77,'sort_id'=>77,'user_type'=>2,'rating_level'=>2,'analyst_level'=>1]]);
+        $this->mockLegacyAttendance($reader);$this->app->instance(LegacyReader::class,$reader);
+        DB::table('ppb_analysts')->insert(['id'=>900,'name'=>'Imported synthetic name','display_name'=>'Imported synthetic display','user_type'=>2]);
+        Schema::create('ppb_legacy_analyst_links',function(Blueprint $t){$t->integer('legacy_analyst_id');$t->integer('analyst_id');});
+        DB::table('ppb_games')->insert(['id'=>7,'game_type'=>1,'game_number'=>9,'recommended_at'=>'2026-11-01 03:00:00']);
+        DB::table('ppb_evaluation_attendance')->insert(['subject_type'=>'legacy','subject_id'=>77,'game_id'=>7,'attendance_status'=>1]);
+        $this->get(self::ATTENDANCE)->assertOk()->assertSee(\App\Services\Ppb\LegacyDisplayLabels::unmappedAnalyst(77))->assertDontSee('Imported synthetic display');
+        DB::table('ppb_legacy_analyst_links')->insert(['legacy_analyst_id'=>77,'analyst_id'=>900]);
+        $this->get(self::ATTENDANCE)->assertOk()->assertSee('Imported synthetic display');
+    }
+    public function test_fix198_loadlocal_current_rating_matches_full_load_for_legacy_and_native():void {
+        $reader=$this->publicProfiles();$reader->shouldReceive('ratingHistory')->andReturn([['analyst_id'=>4,'rating_month'=>'2026-11','rating_level'=>3]]);
+        DB::table('ppb_analysts')->insert(['id'=>90,'name'=>'Synthetic','status'=>'active','user_type'=>0,'rating_level'=>1]);
+        $service=app(EvaluationService::class);$subjects=app(EvaluationSubjects::class);
+        foreach([['legacy',4],['v2',90]] as [$type,$id]){
+            $subject=$subjects->get($type,$id);$local=$service->loadLocal($subject,'2026-11');$full=$service->load($subject,'2026-11');
+            self::assertSame($full['subject']['current_rating_level'],$local['subject']['current_rating_level']);
+            self::assertSame($type==='legacy'?3:1,$local['subject']['current_rating_level']);
+        }
+        DB::table('ppb_evaluations')->insert(['subject_type'=>'v2','subject_id'=>90,'month'=>'2026-10','next_rating_level'=>0]);
+        self::assertSame(0,$service->loadLocal($subjects->get('v2',90),'2026-11')['subject']['current_rating_level']);
+    }
 }
