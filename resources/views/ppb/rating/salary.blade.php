@@ -1,8 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-TW">
 <head>
-    @include('ppb.partials.favicon')
-    <meta charset="UTF-8">
+        <meta charset="UTF-8">
     <title>分析師薪資</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
@@ -670,14 +669,14 @@ $lateAmount   = intval($item['late_amount']);
                                 <td>
                                     <span class="amount-link {{ $lateAmount < 0 ? 'amount-negative' : '' }}"
                                           onclick="openAbsenceDetail(@js($item['subject_key']), @js($item['member_name']))">
-                                        {{ $lateAmount }}
+                                        {{ \App\Services\Ppb\RatingPagePresenter::amount($item,'late_amount') }}
                                     </span>
                                 </td>
 
                                 <td>
                                     <span class="amount-link {{ $absentAmount < 0 ? 'amount-negative' : '' }}"
                                           onclick="openAbsenceDetail(@js($item['subject_key']), @js($item['member_name']))">
-                                        {{ $absentAmount }}
+                                        {{ \App\Services\Ppb\RatingPagePresenter::amount($item,'absent_amount') }}
                                     </span>
                                 </td>
 
@@ -706,7 +705,7 @@ endforeach;
 else:
 @endphp
                         <tr>
-                            <td colspan="7" class="empty-row">{{ ($unavailable??false)?'讀取失敗':'目前沒有資料' }}</td>
+                            <td colspan="7" class="empty-row">目前沒有資料</td>
                         </tr>
                     @php
 endif;
@@ -716,12 +715,12 @@ endif;
                 <tfoot>
                     <tr>
                         <td class="total-label">總計</td>
-                        <td class="total-value">{{ intval($totalShort) }}</td>
-                        <td class="total-value {{ $totalLate < 0 ? 'total-negative' : '' }}">{{ intval($totalLate) }}</td>
-                        <td class="total-value {{ $totalAbsent < 0 ? 'total-negative' : '' }}">{{ intval($totalAbsent) }}</td>
-                        <td class="total-value">{{ intval($totalLong) }}</td>
-                        <td class="total-value">{{ intval($totalVideo) }}</td>
-                        <td class="total-salary">{{ intval($totalSalary) }}</td>
+                        <td class="total-value">{{ \App\Services\Ppb\RatingPagePresenter::total($list,'short_analysis') }}</td>
+                        <td class="total-value {{ $totalLate < 0 ? 'total-negative' : '' }}">{{ \App\Services\Ppb\RatingPagePresenter::total($list,'late_amount') }}</td>
+                        <td class="total-value {{ $totalAbsent < 0 ? 'total-negative' : '' }}">{{ \App\Services\Ppb\RatingPagePresenter::total($list,'absent_amount') }}</td>
+                        <td class="total-value">{{ \App\Services\Ppb\RatingPagePresenter::total($list,'long_analysis') }}</td>
+                        <td class="total-value">{{ \App\Services\Ppb\RatingPagePresenter::total($list,'video_fee') }}</td>
+                        <td class="total-salary">{{ \App\Services\Ppb\RatingPagePresenter::total($list,'total_salary') }}</td>
                     </tr>
                 </tfoot>
             </table>
@@ -905,7 +904,7 @@ function renderShortPickRows(rows) {
         }
 
         html += '<tr>';
-        html += '<td class="col-game">' + escapeHtml(row.gameNo) + '</td>';
+        html += '<td class="col-game"' + (row.gameNoUnverified ? ' title="待查證：賽事編號來源"' : '') + '>' + escapeHtml(row.gameNo) + '</td>';
         html += '<td class="col-date">' + escapeHtml(row.gameDate) + '</td>';
         html += '<td class="col-matchup matchup-td">' + escapeHtml(row.matchup) + '</td>';
         html += '<td class="col-type">' + escapeHtml(row.type) + '</td>';
@@ -940,7 +939,7 @@ function renderLongPickRows(rows) {
 
     rows.forEach(function(row) {
         html += '<tr>';
-        html += '<td class="col-game">' + escapeHtml(row.gameNo) + '</td>';
+        html += '<td class="col-game"' + (row.gameNoUnverified ? ' title="待查證：賽事編號來源"' : '') + '>' + escapeHtml(row.gameNo) + '</td>';
         html += '<td class="col-date">' + escapeHtml(row.gameDate) + '</td>';
         html += '<td class="col-matchup matchup-td">' + escapeHtml(row.matchup) + '</td>';
         html += '<td class="col-long-pay">' + parseInt(row.pay || 0, 10) + '</td>';

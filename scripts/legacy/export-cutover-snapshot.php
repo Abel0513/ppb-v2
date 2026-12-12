@@ -34,7 +34,7 @@ final class CutoverSnapshotExport
             // ADM:800-808 (EXISTS), 1722-1792 (physical deletion, no cancelled column).
             'games' => 'SELECT s.id, s.expert_id, s.game_type, s.game_id AS game_number, s.recommended_time, s.lottery_no, s.matchup, s.play_type, s.play_value, s.market_type, s.reviewer AS reviewer_id, s.fixture_snapshot, EXISTS (SELECT 1 FROM pay_analyst_pick l WHERE l.gid = s.id AND l.is_long = 1) AS has_long FROM pay_schedule s WHERE s.recommended_time >= :start ORDER BY s.id',
             // ADM shift:252/287/313-314, shiftPublic:1159/1189/1214; owner-verified explicit id order.
-            'picks' => "SELECT p.id, p.gid AS game_id, p.analyst_name AS analyst_id, p.is_substitute, p.is_win, p.is_bonus, p.is_long, p.recommend_pick, p.short_analysis, CASE WHEN p.is_long = 1 THEN 'long' WHEN p.is_bonus = 1 THEN 'bonus' ELSE 'short' END AS kind FROM pay_analyst_pick p INNER JOIN pay_schedule s ON s.id = p.gid WHERE s.recommended_time >= :start ORDER BY p.game_id, p.id",
+            'picks' => "SELECT p.id, p.gid AS game_id, p.game_id AS pick_game_code, p.analyst_name AS analyst_id, p.is_substitute, p.is_win, p.is_bonus, p.is_long, p.recommend_pick, p.short_analysis, CASE WHEN p.is_long = 1 THEN 'long' WHEN p.is_bonus = 1 THEN 'bonus' ELSE 'short' END AS kind FROM pay_analyst_pick p INNER JOIN pay_schedule s ON s.id = p.gid WHERE s.recommended_time >= :start ORDER BY p.game_id, p.id",
             // ADM:37-41 + 53-57; union of normal and bonus analyst cohorts.
             'analysts' => 'SELECT id, analyst_name AS name FROM pay_analyst_profiles WHERE user_type IN (0,1,2) ORDER BY id',
             'fixtures' => 'SELECT id, game_time, sport, league, away, home FROM pay_sport_schedule ORDER BY id',

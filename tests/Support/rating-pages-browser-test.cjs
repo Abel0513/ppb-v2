@@ -3,6 +3,7 @@ const fs=require('fs'),assert=require('assert'),{chromium}=require('playwright')
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.PPB_TEST_CHROMIUM||'/usr/bin/chromium',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
  try {for(const name of ['index','salary','rating']){
+ const detail=name==='index'?'#shortPickDetailContent':'#detailContent';
  const html=fs.readFileSync(`${process.argv[2]}/${name}.html`,'utf8'),page=await browser.newPage(),errors=[],requests=[];
  page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/*',async r=>{const u=new URL(r.request().url());requests.push(u.pathname);
@@ -18,7 +19,7 @@ const fs=require('fs'),assert=require('assert'),{chromium}=require('playwright')
  if(name!=='salary'){await page.locator('#searchRank').selectOption('B');await page.evaluate(()=>doSearch());assert.equal(await page.locator('#tableBody tr:visible').count(),0);await page.evaluate(()=>resetSearch());await page.locator('#searchChange').selectOption('升級');await page.evaluate(()=>doSearch());assert.equal(await page.locator('#tableBody tr:visible').count(),1);await page.evaluate(()=>resetSearch());assert(await page.locator('#updateLatestRatingBtn').isDisabled());await page.evaluate(()=>updateLatestMonthlyRating());assert.equal(await page.locator('.score-low').count(),1);}
  if(name!=='rating'){for(const fn of ['openShortPickDetail','openLongPickDetail','openVideoDetail','openAbsenceDetail']){
  await page.evaluate(f=>window[f]('v2:7','Synthetic'),fn);await page.waitForTimeout(30);
- }assert.equal(requests.filter(u=>u.includes('/details/')).length,4);}
+ }assert.equal(requests.filter(u=>u.includes('/details/')).length,4);await page.evaluate(()=>renderShortPickRows([{gameNo:'G3',gameNoUnverified:true}]));assert.equal(await page.locator(detail+' .col-game[title]').getAttribute('title'),'待查證：賽事編號來源');await page.evaluate(()=>renderShortPickRows([{gameNo:'G001',gameNoUnverified:false}]));assert.equal(await page.locator(detail+' td.col-game').textContent(),'G001');assert.equal(await page.locator(detail+' td.col-game[title]').count(),0);}
  assert(!requests.some(u=>u.includes('rebuild')));assert.deepEqual(errors,[]);
  await page.close();console.log(`PASS ${name}: filters, totals, disabled action, modal GET, no JS errors`);
  }

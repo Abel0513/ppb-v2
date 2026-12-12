@@ -9,7 +9,7 @@ final class RatingPagePresenter
     public static function analystUrl(array $subject,string $month):string
     {
         // Owner provisional target: centralized for later confirmation, always leave the iframe.
-        return route('ppb.evaluations.show',['type'=>$subject['type'],'id'=>$subject['id'],'month'=>$month]);
+        return route('ppb.evaluations.show',['type'=>$subject['type'],'id'=>$subject['id'],'month'=>$month,'from'=>'AnalystRating']);
     }
     public static function months(string $month):array
     {
@@ -29,6 +29,12 @@ final class RatingPagePresenter
     {
         $order=['S'=>4,'A'=>3,'B'=>2,'C'=>1];if(!isset($order[$next],$order[$current]))return ['無資料','change-none'];
         return $order[$next]>$order[$current]?['升級','change-up']:($order[$next]<$order[$current]?['降級','change-down']:['維持','change-stay']);
+    }
+    public static function total(array $rows,string $field):int|string
+    {
+        if(collect($rows)->contains(fn($r)=>$r['_failed']))return '讀取失敗';
+        if(collect($rows)->contains(fn($r)=>$r['_loading']))return '載入中...';
+        return array_sum(array_map(fn($r)=>(int)$r[$field],$rows));
     }
     public static function amount(array $row,string $field):int|string
     {

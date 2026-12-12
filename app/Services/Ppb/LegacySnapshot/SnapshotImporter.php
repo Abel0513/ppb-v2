@@ -296,6 +296,13 @@ final class SnapshotImporter
 
     private function importPick(array $pick, array $game, int $gameId, array $mapping, string $analystName, array &$counts): void
     {
+        $code=[];
+        if(array_key_exists('pick_game_code',$pick)){
+            if($pick['pick_game_code']!==null&&(!is_string($pick['pick_game_code'])||mb_strlen($pick['pick_game_code'])>30))throw new RuntimeException('LEGACY_PICK_GAME_CODE_INVALID');
+            if(!$this->db->getSchemaBuilder()->hasColumn('ppb_legacy_pick_contents','legacy_pick_game_code'))throw new RuntimeException('LEGACY_PICK_GAME_CODE_MIGRATION_REQUIRED');
+            $code=['legacy_pick_game_code'=>$pick['pick_game_code']];
+        }
+
         if (isset($this->removed[$pick['id']])) {
             $this->conflicts['picks_removed_in_v2'][] = (string) $pick['id'];
             ++$counts['ppb_legacy_pick_contents']['skipped'];
@@ -369,8 +376,8 @@ final class SnapshotImporter
             // after the earlier import. Keep the existing V2 attribution, links and
             // numbers; refresh only the text and record the reconciliation.
             $text = ['recommend_pick' => $pick['long_url'] ?? $pick['recommend'],
-                'short_analysis' => $kind === 'long' ? ($archive->short_analysis ?? $pick['analysis']) : $pick['analysis']];
-            $text = array_filter($text, fn ($value) => $value !== null);
+                'short_analysis' => $kind === 'long' ? ($archive->short_analysis ?? $pick['analysis']) : $pick['analysis']]+$code;
+            $text = array_filter($text, fn ($value) => $value !== null)+$code;
             if ($this->changes($archive, $text)) {
                 $kept = array_merge((array) $archive, $text);
                 $text['source_sha256'] = hash('sha256', $this->json($source + [
@@ -380,7 +387,7 @@ final class SnapshotImporter
                     'legacy_is_win' => $kept['legacy_is_win'] === null ? null : (int) $kept['legacy_is_win'],
                     'legacy_recommended_time' => $kept['legacy_recommended_time'],
                     'legacy_source_schedule_id' => $game['id'],
-                ]));
+                ]+$code));
             }
             $this->save('ppb_legacy_pick_contents', $source, $archive, $text, $counts['ppb_legacy_pick_contents'], false);
             $this->conflicts['picks_reconciled_author'][] = $pick['id'].':'.$archive->legacy_analyst_id.'->'.$analystId;
@@ -398,7 +405,7 @@ final class SnapshotImporter
             'short_analysis' => $kind === 'long' ? ($archive?->short_analysis ?? $pick['analysis']) : $pick['analysis'],
             'legacy_is_substitute' => $pick['is_substitute'], 'legacy_is_win' => $pick['is_win'],
             'legacy_recommended_time' => $game['recommended_time'],
-        ];
+        ]+$code;
         $archiveChanged = !$archive || $this->changes($archive, $values) !== [];
         if ($archiveChanged) {
             $sourceContent = array_diff_key($values, ['game_id' => true]);

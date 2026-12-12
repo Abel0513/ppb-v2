@@ -7,7 +7,6 @@ use Illuminate\Http\Request;
 use App\Models\PpbAssignment;
 use App\Models\PpbGame;
 use Illuminate\Support\Facades\Schema;
-use App\Services\Ppb\LegacyDisplayLabels;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
 
@@ -19,29 +18,12 @@ class EvaluationController extends Controller
         $data=$request->validate(['month'=>['nullable','date_format:Y-m','after_or_equal:1000-01','before_or_equal:2999-12']]);
         return $data['month']??now('Asia/Taipei')->format('Y-m');
     }
-    public function index(Request $request)
-    {
-        $month=$this->month($request);$options=$request->validate(['page'=>['nullable','integer','min:1','max:1000']]);
-        $page=(int)($options['page']??1);$all=$this->subjects->all();$total=count($all);$subjects=array_slice($all,($page-1)*5,5);
-        return view('ppb.evaluations.index',compact('month','subjects','page','total'));
-    }
     public function show(Request $request,string $type,int $id)
     {
-        $report=$this->service->load($this->subjects->get($type,$id),$this->month($request));
-        if($request->query('format')==='summary'){
-            return response()->json(['score'=>$report['current']['rating']['total_score'],'previous_score'=>$report['previous']['rating']['total_score'],
-                'earlier_score'=>$report['history'][$report['earlier_month']]['rating']['total_score'],'level'=>$report['current']['level'],
-                'next_level'=>$report['current']['next_rating']['rating_level'],
-                'level_label'=>LegacyDisplayLabels::rating($report['current']['level']),
-                'next_level_label'=>LegacyDisplayLabels::rating($report['current']['next_rating']['rating_level']),'salary'=>$report['current']['salary'],
-                'performance'=>$report['current']['performance']],200,['Cache-Control'=>'private,no-store']);
-        }
-        if($request->query('format')==='csv'){
-            $salary=$report['current']['salary'];$values=[$report['subject']['label'],$report['month'],...array_values($salary)];
-            return response()->streamDownload(function()use($values){$f=fopen('php://output','w');fwrite($f,"\xEF\xBB\xBF");fputcsv($f,['分析師','月份','短稿','長稿','影片','遲到','缺勤','合計'],',','"','');
-                fputcsv($f,array_map(fn($v)=>is_string($v)&&preg_match('/^[=+@\-\t\r]/u',$v)?"'".$v:$v,$values),',','"','');fclose($f);},'evaluation-'.$report['month'].'.csv',['Content-Type'=>'text/csv; charset=UTF-8','Cache-Control'=>'private,no-store']);
-        }
-        return response()->view('ppb.evaluations.show',['report'=>$report,'subjects'=>$this->subjects->all()])->header('Cache-Control','private,no-store');
+        abort_if(in_array($request->query('format'),['summary','csv'],true),404);
+        $month=$this->month($request);
+        $report=$this->service->load($this->subjects->get($type,$id),$month);
+        return response()->view('ppb.evaluations.show',app(\App\Services\Ppb\Evaluation\LegacyEvaluationPage::class)->data($report,app(\App\Services\Ppb\Evaluation\LegacyEvaluationLongRows::class)->read($report)))->header('Cache-Control','private, no-store');
     }
     public function scheduleRating(Request $request, PpbGame $game, PpbAssignment $assignment, LocalEvaluationData $data, LegacyScheduleCalculator $calculator)
     {

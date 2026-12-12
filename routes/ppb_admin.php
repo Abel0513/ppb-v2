@@ -146,18 +146,12 @@ Route::prefix('admin')->middleware([
     Route::post('/manuscripts/submissions/{submission}/review', [ManuscriptController::class, 'review'])
         ->whereNumber('submission')->middleware([PpbCan::class.':schedules.manage','throttle:30,1'])->name('ppb.manuscripts.review');
 
+    foreach(['months','rating'] as $action)Route::get('/evaluations/{type}/{id}/'.$action,[\App\Http\Controllers\Ppb\EvaluationLegacyController::class,$action])->whereIn('type',['legacy','v2'])->whereNumber('id')->middleware(PpbCan::class.':evaluations.view')->name('ppb.evaluations.'.$action);
+    foreach(['saveRating','saveEvaluation'] as $action)Route::post('/evaluations/{type}/{id}/'.$action,[\App\Http\Controllers\Ppb\EvaluationLegacyController::class,$action])->whereIn('type',['legacy','v2'])->whereNumber('id')->middleware('throttle:30,1')->name('ppb.evaluations.'.$action);
+
     // Evaluations remain an administrative workflow, not analyst authentication.
-    Route::get('/evaluations', [\App\Http\Controllers\Ppb\EvaluationController::class,'index'])->middleware(PpbCan::class.':evaluations.view')->name('ppb.evaluations.index');
     Route::get('/evaluations/{type}/{id}', [\App\Http\Controllers\Ppb\EvaluationController::class,'show'])->whereIn('type',['legacy','v2'])->whereNumber('id')->middleware(PpbCan::class.':evaluations.view')->name('ppb.evaluations.show');
     Route::post('/evaluations/{type}/{id}', [\App\Http\Controllers\Ppb\EvaluationController::class,'save'])->whereIn('type',['legacy','v2'])->whereNumber('id')->middleware([PpbCan::class.':evaluations.manage','throttle:30,1'])->name('ppb.evaluations.save');
-
-    // Owner-only read-only preview. Never requires/migrates ppb_evaluation* tables.
-    Route::get('/evaluations-preview', [\App\Http\Controllers\Ppb\EvaluationPreviewController::class, 'index'])
-        ->middleware(PpbCan::class.':accounts.manage')->name('ppb.evalpreview.index');
-    Route::get('/evaluations-preview/health', [\App\Http\Controllers\Ppb\EvaluationPreviewController::class, 'health'])
-        ->middleware(PpbCan::class.':accounts.manage')->name('ppb.evalpreview.health');
-    Route::get('/evaluations-preview/legacy/{id}', [\App\Http\Controllers\Ppb\EvaluationPreviewController::class, 'show'])
-        ->whereNumber('id')->middleware(PpbCan::class.':accounts.manage')->name('ppb.evalpreview.show');
 
     Route::post('/logout', [AdminController::class, 'logout'])
         ->middleware('throttle:10,1')
@@ -166,7 +160,7 @@ Route::prefix('admin')->middleware([
 
 // Compatibility applies only to this Laravel V2 host; old server routes are unchanged.
 Route::middleware([PpbRequireSecureHost::class,'auth:ppb',PpbEnsureActive::class,PpbCan::class.':evaluations.view'])->group(function(){
-    foreach(['/Admin/AnalystRating/index','/Admin/AnalystRating/salary','/Admin/AnalystRating/rating','/Admin/AnalystPerformance/index'] as $legacyEntry){
-        foreach([$legacyEntry,$legacyEntry.'.html'] as $entry)Route::get($entry,fn(\Illuminate\Http\Request $request)=>redirect()->route('ppb.evaluations.index',['month'=>$request->query('month')]));
+    foreach(['/Admin/AnalystRating/index'=>'ppb.rating.index','/Admin/AnalystRating/salary'=>'ppb.rating.salary','/Admin/AnalystRating/rating'=>'ppb.rating.change','/Admin/AnalystPerformance/index'=>'ppb.performance'] as $legacyEntry=>$destination){
+        foreach([$legacyEntry,$legacyEntry.'.html'] as $entry)Route::get($entry,fn(\Illuminate\Http\Request $request)=>redirect()->route($destination,['month'=>$request->query('month')]));
     }
 });

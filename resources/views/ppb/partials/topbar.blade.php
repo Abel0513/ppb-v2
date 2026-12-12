@@ -7,9 +7,8 @@
       // Section label for the heading breadcrumb, matching the sidebar groups.
       $ppbSection = match (true) {
           request()->routeIs('ppb.performance', 'ppb.performance.*') => ['報表', 'chart'],
-          request()->routeIs('ppb.evaluations.*') => ['月評鑑與薪酬', 'doc'],
+          request()->routeIs('ppb.evaluations.*') => [($report['subject']['label'] ?? '').' - 分析師個人戰績', 'doc'],
           request()->routeIs('ppb.rating.*') => ['薪資與評級', 'doc'],
-          request()->routeIs('ppb.evalpreview.*') => ['月評鑑預覽', 'doc'],
           request()->routeIs('ppb.csda.*') => ['CSDA 用戶', 'user'],
           request()->routeIs('ppb.accounts.*', 'ppb.roles.*') => ['系統設定', 'gear'],
           default => ['作業管理', 'calendar'],

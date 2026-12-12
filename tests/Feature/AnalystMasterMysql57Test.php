@@ -70,7 +70,7 @@ class AnalystMasterMysql57Test extends TestCase
             $current=PpbAnalyst::findOrFail($id);self::assertSame(123,$current->wp_photo);self::assertSame(0,$current->author_id);self::assertSame('synthetic-private-id',$current->line_id);self::assertSame('#FFE5A0',$current->background);self::assertSame(1,$current->analyst_level);
             self::assertSame($history,DB::table('ppb_submissions')->get()->toJson());self::assertSame($assignments,DB::table('ppb_assignments')->get()->toJson());self::assertSame($version,ScheduleVersion::game(PpbGame::findOrFail($game->id)));
             self::assertSame($w2Before,$this->get(self::HOST.'/admin/games/'.$game->id.'/manuscripts')->assertOk()->viewData('tokens')[$aid]);
-            $this->get(self::HOST.'/admin/evaluations/v2/'.$id.'?month=2026-11')->assertOk()->assertDontSee('synthetic-private-id')->assertDontSee('Synthetic private display');
+            $this->get(self::HOST.'/admin/evaluations/v2/'.$id.'?month=2026-11')->assertOk()->assertDontSee('synthetic-private-id')->assertDontSee('Synthetic private display')->assertDontSee('admin-sidebar')->assertDontSee('admin-topbar');
             $fresh=$service->load($subjects->get('v2',$id),'2026-11');self::assertSame($report['source_sha256'],$fresh['source_sha256']);self::assertSame($report['current']['salary'],$fresh['current']['salary']);self::assertSame($report['saved_salary'],$fresh['saved_salary']);
             self::assertSame('#ABCDEF',$current->scheduleColors()['color']);self::assertSame('#FFE5A0',$current->scheduleColors()['background']);
             $page=$this->get(self::HOST.'/admin/games?month=2026-11')->assertOk()->assertSee('color:#ABCDEF',false)->assertSee('background-color:#FFE5A0',false)->assertDontSee('synthetic-private-id');

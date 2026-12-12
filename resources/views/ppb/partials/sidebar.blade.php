@@ -46,9 +46,6 @@
     </div>
     @endif
     @if($ppbCanEvaluate)
-    <a class="admin-menu-item {{ request()->routeIs('ppb.evaluations.*') ? 'active' : '' }}" href="{{ route('ppb.evaluations.index') }}">
-      <span class="admin-menu-icon" aria-hidden="true">▤</span><span>月評鑑與薪酬</span>
-    </a>
     <div class="admin-menu-group" data-admin-menu-group="rating">
       <button class="admin-menu-group-title" type="button" data-admin-menu-group-toggle="1" aria-expanded="true">
         <span class="admin-menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7h6m-6 5h6m-6 5h4"/></svg></span><span>薪資與評級</span><span class="admin-menu-group-arrow">›</span>
@@ -59,12 +56,6 @@
         <a class="admin-submenu-item {{ request()->routeIs('ppb.rating.change') ? 'active' : '' }}" href="{{ route('ppb.rating.change') }}">分析師評級異動</a>
       </div>
     </div>
-    @endif
-    {{-- PPB EVALPREVIEW | Owner-only GET preview, not the unpublished assessment writer. --}}
-    @if($ppbIsOwner && $ppbUser->hasPpbPermission('accounts.manage'))
-    <a class="admin-menu-item {{ request()->routeIs('ppb.evalpreview.*') ? 'active' : '' }}" href="{{ route('ppb.evalpreview.index') }}">
-      <span class="admin-menu-icon" aria-hidden="true">▤</span><span>月評鑑預覽（唯讀）</span>
-    </a>
     @endif
     @if($ppbCanSchedules)
     <a class="admin-menu-item {{ request()->routeIs('ppb.csda.users') ? 'active' : '' }}" href="{{ route('ppb.csda.users') }}">

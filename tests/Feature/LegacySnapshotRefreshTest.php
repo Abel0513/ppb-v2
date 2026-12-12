@@ -47,6 +47,7 @@ class LegacySnapshotRefreshTest extends TestCase
             '2026_11_14_000011_create_ppb_evaluation_tables.php',
             '2026_11_26_000014_add_ppb_evaluation_video_staff_fields.php',
             '2026_12_11_000024_create_ppb_game_expert_publications.php',
+            '2026_12_14_000026_add_legacy_pick_game_code.php',
         ] as $migration) {
             (require database_path('migrations/'.$migration))->up();
         }
@@ -546,6 +547,16 @@ class LegacySnapshotRefreshTest extends TestCase
         $this->fixture['games'][0]['expert_id']=$id;$this->writeSnapshot();
         $this->artisan('ppb:import-legacy-snapshot',['dir'=>$this->fixtureDirectory,'--import-expert-ids'=>true])->expectsOutputToContain('V2_EXPERT_SOURCE_ID_INVALID')->assertFailed();
         self::assertSame(0,DB::table('ppb_games')->count());self::assertSame(0,DB::table('ppb_game_expert_publications')->count());
+    }
+
+    public function test_stored_pick_game_code_is_raw_nullable_gated_and_refresh_idempotent():void
+    {
+        $migration=require database_path('migrations/2026_12_14_000026_add_legacy_pick_game_code.php');$migration->up();$migration->up();
+        $this->fixture['picks'][0]['pick_game_code']='G123';$this->writeSnapshot();
+        $before=DB::table('ppb_legacy_pick_contents')->count();$this->refresh(false);self::assertSame($before,DB::table('ppb_legacy_pick_contents')->count());
+        $this->refresh(true);$id=$this->fixture['picks'][0]['id'];self::assertSame('G123',DB::table('ppb_legacy_pick_contents')->where('source_pick_id',$id)->value('legacy_pick_game_code'));
+        $again=$this->refresh(true);self::assertSame(0,$again['tables']['ppb_legacy_pick_contents']['updated']);
+        $migration->down();self::assertFalse(DB::getSchemaBuilder()->hasColumn('ppb_legacy_pick_contents','legacy_pick_game_code'));
     }
 
 }

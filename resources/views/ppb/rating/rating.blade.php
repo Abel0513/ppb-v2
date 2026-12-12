@@ -1,8 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-TW">
 <head>
-    @include('ppb.partials.favicon')
-    <meta charset="UTF-8">
+        <meta charset="UTF-8">
     <title>分析師評級異動</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
@@ -531,7 +530,7 @@ $scoreCurrent = intval($item['score_current']);
                                     </span>
                                 </td>
 
-                                <td>
+                                <td>@if($item['_loading']||$item['_failed'])<span>{{ $item['_failed']?'讀取失敗':'載入中...' }}</span>@else
                                     @php
 if (in_array($item['rank_next'], array('S', 'A', 'B', 'C', 'D'))):
 @endphp
@@ -543,9 +542,9 @@ else:
                                     @php
 endif;
 @endphp
-                                </td>
+                                @endif</td>
 
-                                <td>
+                                <td>@if($item['_loading']||$item['_failed'])<span>{{ $item['_failed']?'讀取失敗':'載入中...' }}</span>@else
                                     @php
 if (in_array($item['rank_current'], array('S', 'A', 'B', 'C', 'D'))):
 @endphp
@@ -557,29 +556,29 @@ else:
                                     @php
 endif;
 @endphp
-                                </td>
+                                @endif</td>
 
-                                <td>
+                                <td>@if($item['_loading']||$item['_failed'])<span>{{ $item['_failed']?'讀取失敗':'載入中...' }}</span>@else
                                     <span class="change-status {{ $item['rating_change_class'] }}">
                                         {{ $item['rating_change'] }}
                                     </span>
-                                </td>
+                                @endif</td>
 
                                 <td>
                                     <span class="num {{ ($scoreCurrent > 0 && $scoreCurrent < 60) ? 'score-low' : '' }}">
-                                        {{ $scoreCurrent }}
+                                        {{ \App\Services\Ppb\RatingPagePresenter::amount($item,'score_current') }}
                                     </span>
                                 </td>
 
                                 <td>
                                     <span class="num {{ ($scorePrev1 > 0 && $scorePrev1 < 60) ? 'score-low' : '' }}">
-                                        {{ $scorePrev1 }}
+                                        {{ \App\Services\Ppb\RatingPagePresenter::amount($item,'score_prev1') }}
                                     </span>
                                 </td>
 
                                 <td>
                                     <span class="num {{ ($scorePrev2 > 0 && $scorePrev2 < 60) ? 'score-low' : '' }}">
-                                        {{ $scorePrev2 }}
+                                        {{ \App\Services\Ppb\RatingPagePresenter::amount($item,'score_prev2') }}
                                     </span>
                                 </td>
                             </tr>
@@ -590,7 +589,7 @@ endforeach;
 else:
 @endphp
                         <tr>
-                            <td colspan="7" class="empty-row">{{ ($unavailable??false)?'讀取失敗':'目前沒有資料' }}</td>
+                            <td colspan="7" class="empty-row">目前沒有資料</td>
                         </tr>
                     @php
 endif;
