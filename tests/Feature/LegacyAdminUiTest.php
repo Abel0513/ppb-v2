@@ -1620,6 +1620,7 @@ class LegacyAdminUiTest extends TestCase
         self::assertSame($archive,DB::table('ppb_legacy_pick_contents')->get()->toJson());$this->assertDatabaseCount('ppb_evaluation_attendance',0);
     }
     public function test_batch3a_supplied_liff_template_css_and_no_extra_shell():void {
+        self::assertFileDoesNotExist(public_path('assets/ppb/ppb-attendance-legacy.css'),'E2: old V2 dialog/correction-only stylesheet has no remaining callers');
         $original=file_get_contents(base_path('tests/Fixtures/liff/analyststats_liff.tpl'));self::assertSame('8cb36d945d47b84e4538328d967f88af2a10613b5562ccae999ba23a46cb8cb8',hash('sha256',$original));
         preg_match('~<style>(.*?)</style>~s',$original,$a);preg_match('~<style>(.*?)</style>~s',file_get_contents(resource_path('views/ppb/line/stats-legacy.blade.php')),$b);self::assertSame($a[1],$b[1]);
     }
