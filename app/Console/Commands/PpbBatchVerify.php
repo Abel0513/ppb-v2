@@ -39,7 +39,7 @@ class PpbBatchVerify extends Command {
             $this->pass(Validator::make(['password'=>'abcdefghi'],['password'=>['required','min:10','max:128']])->fails(),'PASSWORD_NINE_REJECT');
             $this->pass(\Illuminate\Support\Facades\Schema::hasColumn('ppb_accounts','username'),'SCHEMA_USERNAME');
             foreach(['ppb.login','ppb.logout','ppb.games.index','ppb.games.store','ppb.games.update',
-                'ppb.games.destroy','ppb.games.cancel','ppb.games.anchors'] as $name) {
+                'ppb.games.destroy','ppb.games.anchors'] as $name) {
                 $this->pass(Route::has($name),'ROUTE_'.str_replace('.','_',$name));
             }
             $this->line('AUTH_USERS='.DB::table('ppb_accounts')->count());
@@ -96,15 +96,12 @@ class PpbBatchVerify extends Command {
                 $blocked=false;
                 try{$manager->create($base,$empty,'before',$g2->id);}catch(ValidationException $e){$blocked=true;}
                 $this->pass($blocked,'LOCKED_INSERT_REJECT');
-                $manager->cancel($insert,'合成取消測試');
-                $this->pass($insert->fresh()->active_number===null && $g2->fresh()->game_number===3,'CANCEL_RELEASE_WITH_LOCK');
                 $manager->delete($g1);
                 $this->pass(!PpbGame::whereKey($g1->id)->exists(),'DELETE_NO_SUBMISSION');
                 PpbSubmission::create(['game_id'=>$g3->id,'kind'=>'pick','status'=>'submitted','submitted_at'=>now()]);
                 $blocked=false;
                 try{$manager->delete($g3);}catch(ValidationException $e){$blocked=true;}
                 $this->pass($blocked,'SUBMITTED_DELETE_REJECT');
-                $manager->cancel($g3,'保留投稿測試');
                 $this->pass($g3->fresh()->submissions()->count()===1,'SUBMISSION_HISTORY_PRESERVED');
                 $this->pass($g2->fresh()->game_number===3,'WP_NUMBER_UNCHANGED');
                 // Per-month/type isolation and safe compaction with no WP locks.

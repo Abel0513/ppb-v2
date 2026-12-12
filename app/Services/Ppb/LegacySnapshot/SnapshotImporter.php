@@ -258,7 +258,7 @@ final class SnapshotImporter
             throw $this->skip("Legacy schedule {$legacyId} conflicts with occupied V2 slot {$month} {$code}");
         }
 
-        $cancelled = $source['cancelled'];
+        // Owner decision: legacy import cancellation flag stays in the format, but cannot cancel a new V2 game.
         $settled = $picks->whereIn('kind', ['short', 'bonus']);
         $completed = $settled->isNotEmpty() && $settled->every(fn ($pick) => in_array($pick['is_win'], [1, 2], true));
         $notes = array_filter([
@@ -273,9 +273,9 @@ final class SnapshotImporter
         ++$count['inserted'];
         return (int) $this->db->table('ppb_games')->insertGetId($identity + $play + [
             'month_key' => $month, 'game_type' => $type, 'game_number' => $number,
-            'active_number' => $cancelled ? null : $number,
+            'active_number' => $number,
             'recommended_at' => $time, 'starts_at' => $fixture?->starts_at,
-            'status' => $cancelled ? 'cancelled' : ($completed ? 'completed' : 'scheduled'),
+            'status' => $completed ? 'completed' : 'scheduled',
             'notes' => $this->json($notes), 'reviewer_analyst_id' => $reviewer,
             'has_long_article' => $source['has_long'], 'matchup_text' => $source['matchup'],
             'matchup_mode' => $fixture ? 'fixture' : 'manual', 'fixture_id' => $fixture?->id,

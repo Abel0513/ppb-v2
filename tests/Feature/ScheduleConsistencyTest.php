@@ -118,25 +118,29 @@ class ScheduleConsistencyTest extends TestCase
             $after=(array)DB::table('ppb_submissions')->first();
             foreach(['id','assignment_id','game_id','analysis_text','recommend_pick','status'] as $key)if(array_key_exists($key,$row))self::assertSame($row[$key],$after[$key]);
             self::assertSame(9,(int)$after['submitted_analyst_id']);self::assertSame($count,DB::table('ppb_substitutions')->count());
-            $row=$after; // Subsequent cancellation must preserve the newly reassigned manuscript.
+            $row=$after; // Historical cancelled fixtures must preserve the newly reassigned manuscript.
 
             self::assertSame($unrelated,ScheduleVersion::game(PpbGame::findOrFail(2)));
-            // A verified published cancellation keeps the irrevocable G/E slot.
+            // A historical cancelled published row still reserves its irrevocable G/E slot.
             DB::table('ppb_games')->insert(['id'=>3,'game_number'=>3,'active_number'=>3,'reviewer_analyst_id'=>9]);
             DB::table('ppb_publications')->insert(['game_id'=>3,'status'=>'published','verified_at'=>'2026-11-15 00:00:00']);
-            $published=PpbGame::findOrFail(3);$manager->cancel($published,'Published fixture',ScheduleVersion::game($published));
+            $published=PpbGame::findOrFail(3);DB::table('ppb_games')->where('id',3)->update(['status'=>'cancelled']); // Historical read-compatibility fixture only.
             self::assertSame(3,PpbGame::findOrFail(3)->active_number);self::assertSame(3,PpbGame::findOrFail(3)->game_number);
-            // Inject failure after BOTH cancellation and a following safe renumber.
+            // Delete remains transactional, including its following safe compaction.
+            foreach([4,5] as $id)DB::table('ppb_games')->insert(['id'=>$id,'month_key'=>'2026-12','game_type'=>2,'game_number'=>$id-3,'active_number'=>$id-3,'status'=>'scheduled']);
             $gamesBefore=DB::table('ppb_games')->orderBy('id')->get()->map(fn($r)=>(array)$r)->all();$eventsBefore=DB::table('ppb_schedule_events')->count();$failSchedule=true;
             DB::listen(function($q)use(&$failSchedule){
                 if($failSchedule&&str_starts_with($q->sql,'insert into `ppb_schedule_events`')&&in_array('renumber.compact',$q->bindings,true))throw new \RuntimeException('INJECTED_COMPACTION_AUDIT_FAILURE');
             });
-            $cancel=PpbGame::findOrFail(1);
-            try{$manager->cancel($cancel,'Rollback fixture',ScheduleVersion::game($cancel));self::fail('Compaction audit must roll back cancellation too.');}
+            $deleting=PpbGame::findOrFail(4);
+            try{$manager->delete($deleting,ScheduleVersion::game($deleting));self::fail('Compaction audit must roll back deletion too.');}
             catch(\RuntimeException $e){self::assertSame('INJECTED_COMPACTION_AUDIT_FAILURE',$e->getMessage());}finally{$failSchedule=false;}
             self::assertSame($gamesBefore,DB::table('ppb_games')->orderBy('id')->get()->map(fn($r)=>(array)$r)->all());
             self::assertSame($eventsBefore,DB::table('ppb_schedule_events')->count());self::assertSame(0,DB::transactionLevel());
-            $cancel=PpbGame::findOrFail(1);$manager->cancel($cancel,'Fixture cancel',ScheduleVersion::game($cancel));
+            $manager->delete(PpbGame::findOrFail(4));
+            // Emulate already-stored legacy cancellation/numbering, not a runtime cancellation entrypoint.
+            DB::table('ppb_games')->where('id',1)->update(['status'=>'cancelled','active_number'=>null]);
+            DB::table('ppb_games')->where('id',2)->update(['game_number'=>1,'active_number'=>1]);
             self::assertNull(PpbGame::findOrFail(1)->active_number);self::assertSame(1,PpbGame::findOrFail(2)->active_number);self::assertSame(3,PpbGame::findOrFail(3)->active_number);
 
             self::assertSame($row,(array)DB::table('ppb_submissions')->first());$writes=0;

@@ -114,11 +114,11 @@ class IntegratedWorkflowTest extends TestCase
             self::assertSame($snapshot,$this->report(9)['saved_salary'],'Later W2 changes cannot overwrite a settled snapshot.');
             $this->get(self::HOST.'/Admin/AnalystRating/salary.html?month=2026-11')->assertRedirect();
             $this->get(self::HOST.'/admin/evaluations/v2/9?month=2026-11&format=summary')->assertOk()->assertJsonStructure(['score','salary','performance']);
-            // Preserve real throttling: this is a later management action, not
-            // a burst sharing the lower cancellation limit of the same actor.
+            // Removed cancellation URLs must not mutate authored evaluation history.
             $this->travel(61)->seconds();
-            $game=PpbGame::findOrFail($gid);$this->postJson(self::HOST.'/admin/games/'.$gid.'/cancel',['reason'=>'Synthetic cancellation','revision_token'=>ScheduleVersion::game($game)])->assertRedirect();
-            self::assertCount(1,$this->report(9)['current']['selected']['records'],'Cancelling a match cannot silently delete authored evaluation history.');
+            $game=PpbGame::findOrFail($gid);$this->postJson(self::HOST.'/admin/games/'.$gid.'/cancel',['reason'=>'Synthetic cancellation','revision_token'=>ScheduleVersion::game($game)])->assertNotFound();
+            self::assertSame('scheduled',$game->fresh()->status);
+            self::assertCount(1,$this->report(9)['current']['selected']['records'],'The removed cancellation endpoint cannot delete authored evaluation history.');
             self::assertSame($snapshot,$this->report(9)['saved_salary']);
             $plan=json_decode(file_get_contents(base_path('resources/ppb/release.json')),true,flags:JSON_THROW_ON_ERROR);
             self::assertIsArray($plan);

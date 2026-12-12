@@ -75,8 +75,8 @@ class ConcurrentScheduleTest extends TestCase
             $this->snapshotPair('stale_review_after_resubmission',['op'=>'review'],['op'=>'return_resubmit'],409,'first_submission_read');
             self::assertSame('submitted',$this->scalar('SELECT status FROM ppb_submissions WHERE id=1'));
             $this->clear();
-            $this->snapshotPair('old_snapshot_pending_cancel',['op'=>'cancel','outer_snapshot'=>true],['op'=>'wp_pending_fixture'],422,'snapshot');
-            self::assertSame('scheduled',$this->scalar('SELECT status FROM ppb_games WHERE id=1'));
+            $this->snapshotPair('old_snapshot_pending_delete',['op'=>'delete','outer_snapshot'=>true],['op'=>'wp_pending_fixture'],200,'snapshot');
+            self::assertSame(0,(int)$this->scalar('SELECT COUNT(*) FROM ppb_games WHERE id=1'),'Owner D20 deletion remains available; removing cancellation must not add a publication gate.');
             $this->clear();
             $this->snapshotPair('old_snapshot_submitted_insert',['op'=>'insert_before','game'=>2,'assignment'=>3,'outer_snapshot'=>true],['op'=>'save','game'=>2,'assignment'=>3],422,'snapshot');
             self::assertSame(2,(int)$this->scalar('SELECT game_number FROM ppb_games WHERE id=2'));
@@ -87,15 +87,15 @@ class ConcurrentScheduleTest extends TestCase
             self::assertSame(0,(int)$this->scalar('SELECT COUNT(*) FROM ppb_submissions'));
             $this->clear();$this->seedSubmission();$this->pair('review_then_complete',['op'=>'review'],['op'=>'status','status'=>'completed'],302,302);
             self::assertSame('approved',$this->scalar('SELECT status FROM ppb_submissions'));self::assertSame('completed',$this->scalar('SELECT status FROM ppb_assignments WHERE id=1'));
-            $this->clear();$this->seedSubmission();$this->pair('review_then_cancel',['op'=>'review'],['op'=>'cancel'],302,200);
+            $this->clear();$this->seedSubmission();$this->pair('review_then_legacy_cancelled_fixture',['op'=>'review'],['op'=>'legacy_cancelled_fixture'],302,200);
             self::assertSame('approved',$this->scalar('SELECT status FROM ppb_submissions'));self::assertSame('cancelled',$this->scalar('SELECT status FROM ppb_games WHERE id=1'));
-            $this->clear();$this->seedSubmission();$this->pair('cancel_then_review',['op'=>'cancel'],['op'=>'review'],200,422);
+            $this->clear();$this->seedSubmission();$this->pair('legacy_cancelled_fixture_then_review',['op'=>'legacy_cancelled_fixture'],['op'=>'review'],200,422);
             self::assertSame('submitted',$this->scalar('SELECT status FROM ppb_submissions'));
             $this->clear();$this->seedSubmission();$this->pair('two_reviewers_one_version',['op'=>'review'],['op'=>'review'],302,409);
             $this->restoreVersusOldReview();
             $this->clear();$this->seedSubmission();$this->pair('complete_then_review',['op'=>'status','status'=>'completed'],['op'=>'review'],302,409);
             self::assertSame('submitted',$this->scalar('SELECT status FROM ppb_submissions'));
-            foreach(['substitute','save'] as $operation){$this->clear();$this->pair('cancel_then_'.$operation,['op'=>'cancel'],['op'=>$operation],200,422);self::assertSame(0,(int)$this->scalar('SELECT COUNT(*) FROM ppb_substitutions'));self::assertSame(0,(int)$this->scalar('SELECT COUNT(*) FROM ppb_submissions'));}
+            foreach(['substitute','save'] as $operation){$this->clear();$this->pair('legacy_cancelled_fixture_then_'.$operation,['op'=>'legacy_cancelled_fixture'],['op'=>$operation],200,422);self::assertSame(0,(int)$this->scalar('SELECT COUNT(*) FROM ppb_substitutions'));self::assertSame(0,(int)$this->scalar('SELECT COUNT(*) FROM ppb_submissions'));}
             foreach(['wp_pending_fixture','wp_verified_fixture'] as $wp)foreach(['substitute','save'] as $operation){
                 $allowedEdit=$wp==='wp_verified_fixture'&&$operation==='save';
                 $this->clear();$this->pair($wp.'_then_'.$operation,['op'=>$wp],['op'=>$operation],200,$allowedEdit?302:422,$wp==='wp_pending_fixture'?'publication_write':'game_lock');
@@ -111,7 +111,7 @@ class ConcurrentScheduleTest extends TestCase
             $this->clear();$this->observer->exec("UPDATE ppb_assignments SET status='completed' WHERE id=1");
             $this->pair('substitute_then_conflicting_restore',['op'=>'substitute','assignment'=>2,'target'=>9],['op'=>'status','status'=>'active'],302,422);
             $this->clear();$this->pair('same_scope_different_game',['op'=>'update'],['op'=>'update','game'=>2,'assignment'=>3],200,200,'scope_lock');
-            $this->clear();$this->pair('renumber_stales_waiting_edit',['op'=>'cancel'],['op'=>'update','game'=>2,'assignment'=>3],200,409,'scope_lock');
+            $this->clear();$this->pair('delete_renumber_stales_waiting_edit',['op'=>'delete'],['op'=>'update','game'=>2,'assignment'=>3],200,409,'scope_lock');
             $this->clear();
             $a=$this->peer(['op'=>'update','pause'=>'scope_lock']);$b=$this->peer(['op'=>'update','game'=>3,'actor'=>42]);$a->send('start');$a->take('barrier','scope_lock');$b->send('start');$this->finish($b,200,'different_scope');$a->send('continue');$this->finish($a,200,'different_scope');
             $this->evidence[]=['case'=>'different_scope_no_block','sessions'=>[$a->ready['session'],$b->ready['session']],'B_committed_while_A_held_scope'=>true];
@@ -122,11 +122,11 @@ class ConcurrentScheduleTest extends TestCase
             $this->clear();$this->pair('failed_submission_then_substitute',['op'=>'save','fail_audit'=>true],['op'=>'substitute'],500,302);
             self::assertSame(0,(int)$this->scalar('SELECT COUNT(*) FROM ppb_submissions'));
             $this->clear();$before=$this->state();
-            $this->pair('compaction_audit_failure_then_waiting_edit',['op'=>'cancel','fail_audit'=>'compaction'],['op'=>'update','game'=>2,'assignment'=>3],500,200,'scope_lock');
+            $this->pair('compaction_audit_failure_then_waiting_edit',['op'=>'delete','fail_audit'=>'compaction'],['op'=>'update','game'=>2,'assignment'=>3],500,200,'scope_lock');
             self::assertSame('scheduled',$this->scalar('SELECT status FROM ppb_games WHERE id=1'));
             self::assertSame(1,(int)$this->scalar('SELECT game_number FROM ppb_games WHERE id=1'));
             self::assertSame(2,(int)$this->scalar('SELECT game_number FROM ppb_games WHERE id=2'));
-            self::assertSame(0,(int)$this->scalar("SELECT COUNT(*) FROM ppb_schedule_events WHERE event IN ('game.cancelled','renumber.compact')"));
+            self::assertSame(0,(int)$this->scalar("SELECT COUNT(*) FROM ppb_schedule_events WHERE event IN ('game.deleted','renumber.compact')"));
             $this->timeoutAndRefresh();$this->negativeDeadlockProbe();
             self::assertSame(4,(int)$this->scalar('SELECT COUNT(*) FROM information_schema.SCHEMATA'));
             $container->proof['shared_innodb_tables']=(int)$this->scalar("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='mysql' AND TABLE_NAME LIKE 'ppb_%' AND ENGINE='InnoDB'");

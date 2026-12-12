@@ -46,16 +46,15 @@ class LongPostDeletionTest extends TestCase
         Http::assertSent(fn($r)=>$r['post_id']===123);
         Http::assertNotSent(fn($r)=>($r['post_id']??null)===321);
     }
-    public function test_whole_game_wp_deletion_does_not_release_the_original_cancel_number_gate(): void
+    public function test_whole_game_wp_deletion_does_not_cancel_or_renumber_the_game(): void
     {
         $this->published();DB::statement('ALTER TABLE ppb_games ADD COLUMN cancel_reason TEXT');DB::statement('ALTER TABLE ppb_games ADD COLUMN cancelled_at DATETIME');
         DB::table('ppb_games')->insert(['id'=>2,'status'=>'scheduled','month_key'=>'2026-12','game_type'=>1,'game_number'=>2,'active_number'=>2]);
         Http::swap((new Factory)->preventStrayRequests()->fake(fn()=>Http::response(['ok'=>true])));$game=PpbGame::find(1);$version=ScheduleVersion::game($game);
         self::assertTrue(app(LongPostDeletion::class)->remove($game,$version,true));
-        app(\App\Services\Ppb\ScheduleManager::class)->cancel($game,'保留歷史',$version);
-        self::assertSame('cancelled',PpbGame::find(1)->status);self::assertSame(1,(int)PpbGame::find(1)->active_number);self::assertSame(2,(int)PpbGame::find(2)->game_number);
+        self::assertSame('scheduled',PpbGame::find(1)->status);self::assertSame(1,(int)PpbGame::find(1)->active_number);self::assertSame(2,(int)PpbGame::find(2)->game_number);
         self::assertSame('published',DB::table('ppb_publications')->value('status'));self::assertNotNull(DB::table('ppb_publications')->value('verified_at'));
-        self::assertSame(1,DB::table('ppb_schedule_events')->where('event','game.cancelled')->count());self::assertSame(3,DB::table('ppb_assignments')->count());Http::assertSentCount(1);
+        self::assertSame(0,DB::table('ppb_schedule_events')->where('event','game.cancelled')->count());self::assertSame(3,DB::table('ppb_assignments')->count());Http::assertSentCount(1);
     }
     public static function disabled():array{return [['flag'],['test realm']];}
     #[\PHPUnit\Framework\Attributes\DataProvider('disabled')]
