@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>分析師戰績表</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
+            background: #f8fafc;
+        }
+
+        /* Banner 圖片 */
+        .banner {
+            width: 100%;
+            margin: 0 auto;
+            display: block;
+        }
+
+        .banner img {
+            width: 100%;
+            height: auto;
+            display: block;
+        }
+
+        /* 容器 */
+        .container {
+            width: 100%;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 24px;
+        }
+
+        /* 月份標籤頁 */
+        .tabs-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            margin: 10px 0 14px 0;
+            flex-wrap: wrap;
+        }
+
+        .tabs {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        .tab {
+            border: 1px solid #e5e7eb;
+            background: #fff;
+            color: #374151;
+            padding: 10px 14px;
+            border-radius: 999px;
+            font-weight: 800;
+            font-size: 13px;
+            cursor: pointer;
+            transition: .15s ease;
+            user-select: none;
+        }
+
+        .tab:hover {
+            transform: translateY(-1px);
+        }
+
+        .tab.active {
+            border-color: #c7d2fe;
+            background: #eef2ff;
+            color: #3730a3;
+            box-shadow: 0 6px 18px rgba(0,0,0,.05);
+        }
+
+        /* 表格容器 */
+        .table-container {
+            width: 100%;
+            background: #fff;
+            border-radius: 14px;
+            overflow: hidden;
+            box-shadow: 0 6px 18px rgba(0,0,0,.04);
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            background: #fff;
+            table-layout: auto;
+        }
+
+        thead th {
+            background: #f1f5f9;
+            color: #475569;
+            font-weight: 700;
+            font-size: 0.95rem;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            padding: 14px 16px;
+            text-align: center;
+            border-bottom: 2px solid #e2e8f0;
+            position: relative;
+            cursor: pointer;
+            user-select: none;
+            white-space: nowrap;
+            transition: background 0.15s ease;
+        }
+
+        thead th:first-child {
+            text-align: left;
+            cursor: default;
+        }
+
+        thead th:not(:first-child):hover {
+            background: #e2e8f0;
+        }
+
+        thead th:first-child::after {
+            content: '';
+        }
+
+        thead th::after {
+            content: '⇅';
+            margin-left: 6px;
+            opacity: 0.4;
+            font-size: 0.7rem;
+            font-weight: 700;
+            transition: opacity 0.15s ease;
+        }
+
+        thead th:not(:first-child):hover::after {
+            opacity: 0.8;
+        }
+
+        /* 排序指示器 */
+        thead th.sort-asc::after {
+            content: '▲';
+            opacity: 1;
+            color: #3730a3;
+        }
+
+        thead th.sort-desc::after {
+            content: '▼';
+            opacity: 1;
+            color: #3730a3;
+        }
+
+        tbody tr {
+            transition: background 0.15s ease;
+        }
+
+        tbody tr:hover {
+            background: #f8fafc;
+        }
+
+        tbody tr:not(:last-child) {
+            border-bottom: 1px solid #f1f5f9;
+        }
+
+        td {
+            padding: 16px;
+            color: #334155;
+            font-size: 0.95rem;
+            text-align: center;
+        }
+
+        td:first-child {
+            text-align: left;
+        }
+
+        .analyst-name {
+            font-weight: 600;
+            color: #1e293b;
+        }
+
+        .analyst-name a {
+            color: #3730a3;
+            text-decoration: none;
+            transition: color 0.15s ease;
+        }
+
+        .analyst-name a:hover {
+            color: #4f46e5;
+            text-decoration: underline;
+        }
+
+        /* 勝率 Badge */
+        .rate-badge {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 4px 12px;
+            border-radius: 20px;
+            font-weight: 600;
+            font-size: 0.85rem;
+            min-width: 55px;
+        }
+
+        .rate-high {
+            background: #dcfce7;
+            color: #166534;
+        }
+
+        .rate-mid {
+            background: #fef3c7;
+            color: #92400e;
+        }
+
+        .rate-low {
+            background: #fee2e2;
+            color: #991b1b;
+        }
+
+        /* 戰績 */
+        .record {
+            font-family: 'SF Mono', 'Monaco', 'Consolas', monospace;
+            color: #64748b;
+            font-size: 0.9rem;
+        }
+
+        .record .win {
+            color: #16a34a;
+            font-weight: 600;
+        }
+
+        .record .lose {
+            color: #dc2626;
+            font-weight: 600;
+        }
+
+        /* 未達標 */
+        .no-data {
+            color: #94a3b8;
+            font-style: italic;
+            font-size: 0.85rem;
+        }
+
+        /* Loading */
+        .loading {
+            text-align: center;
+            padding: 40px;
+            color: #94a3b8;
+        }
+
+        /* Responsive */
+        @media (max-width: 768px) {
+            .container {
+                padding: 16px;
+            }
+
+            .tabs {
+                gap: 8px;
+            }
+
+            .tab {
+                padding: 8px 12px;
+                font-size: 12px;
+            }
+
+            thead th, td {
+                padding: 12px 10px;
+                font-size: 0.85rem;
+            }
+
+            .rate-badge {
+                padding: 3px 8px;
+                font-size: 0.8rem;
+                min-width: 50px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <!-- Banner 圖片 -->
+    <div class="banner">
+        <img src="/Public/ui/images/analyst_performance.jpg" alt="Banner">
+    </div>
+
+    <div class="container">
+        <!-- 月份標籤頁 -->
+        <div class="tabs-row">
+            <div class="tabs" id="tabsContainer">
+                <!-- 動態生成月份標籤 -->
+            </div>
+        </div>
+
+        <!-- 表格容器 -->
+        <div class="table-container">
+            <table id="analystTable">
+                <thead>
+                    <tr>
+                        <th>分析師</th>
+                        <th data-sort="month_rate" class="sort-desc">本月戰績</th>
+                        <th data-sort="month_record">本月勝敗</th>
+                        <th data-sort="recent10_rate">近10場勝率</th>
+                        <th data-sort="recent10_record">近10場勝敗</th>
+                        <th data-sort="bonus_record">BONUS勝敗</th>
+                        <th data-sort="bonus_rate">BONUS勝率</th>
+                    </tr>
+                </thead>
+                <tbody id="tableBody">
+                    <tr>
+                        <td colspan="7" class="loading">載入中...</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        // 分析師詳細頁面 URL
+        var analystStatsUrl = '/eveonline_AdminSchedule_analyststats.html';
+        
+        // 當前排序狀態
+        var currentSort = {
+            column: 'month_rate',
+            direction: 'desc'
+        };
+
+        var tableBody = document.getElementById('tableBody');
+        var tabsContainer = document.getElementById('tabsContainer');
+        var currentMonth = ''; // 當前選中的月份
+
+        // 從後端取得可用月份並生成標籤
+        function loadAvailableMonths() {
+            var xhr = new XMLHttpRequest();
+            xhr.open('GET', '/eveonline_AnalystPerformance_getAvailableMonths.html', true);
+            xhr.onload = function() {
+                if (xhr.status === 200) {
+                    var res = JSON.parse(xhr.responseText);
+                    if (res.code === 1 && res.data.length > 0) {
+                        generateMonthTabs(res.data);
+                        // 載入第一個月份的資料
+                        currentMonth = res.data[0].value;
+                        loadMonthData(currentMonth);
+                    } else {
+                        tabsContainer.innerHTML = '<div class="tab active">無資料</div>';
+                        tableBody.innerHTML = '<tr><td colspan="6" class="loading">無可用月份資料</td></tr>';
+                    }
+                }
+            };
+            xhr.onerror = function() {
+                tabsContainer.innerHTML = '<div class="tab active">載入失敗</div>';
+                tableBody.innerHTML = '<tr><td colspan="6" class="loading">載入月份失敗</td></tr>';
+            };
+            xhr.send();
+        }
+
+        // 生成月份標籤 (根據後端返回的資料)
+        function generateMonthTabs(months) {
+            // 渲染標籤
+            var html = '';
+            months.forEach(function(m, index) {
+                html += '<div class="tab' + (index === 0 ? ' active' : '') + '" data-month="' + m.value + '">' + m.label + '</div>';
+            });
+            tabsContainer.innerHTML = html;
+            
+            // 綁定點擊事件
+            bindTabEvents();
+        }
+
+        // 綁定月份標籤點擊事件
+        function bindTabEvents() {
+            var tabs = document.querySelectorAll('.tab');
+            tabs.forEach(function(tab) {
+                tab.addEventListener('click', function() {
+                    // 移除所有 active
+                    tabs.forEach(function(t) {
+                        t.classList.remove('active');
+                    });
+                    
+                    // 設定當前 active
+                    this.classList.add('active');
+                    
+                    // 取得選擇的月份
+                    currentMonth = this.getAttribute('data-month');
+                    
+                    // 載入該月份資料
+                    loadMonthData(currentMonth);
+                });
+            });
+        }
+
+        // 載入月份資料
+        function loadMonthData(month) {
+            // 顯示載入中
+            tableBody.innerHTML = '<tr><td colspan="7" class="loading">載入中...</td></tr>';
+            
+            var xhr = new XMLHttpRequest();
+            xhr.open('GET', '/eveonline_AnalystPerformance_getAnalystList.html?month=' + month, true);
+            xhr.onload = function() {
+                if (xhr.status === 200) {
+                    var res = JSON.parse(xhr.responseText);
+                    if (res.code === 1) {
+                        renderTable(res.data);
+                        // 重新應用當前排序
+                        sortTable(currentSort.column, currentSort.direction);
+                    } else {
+                        tableBody.innerHTML = '<tr><td colspan="6" class="loading">載入失敗：' + res.msg + '</td></tr>';
+                    }
+                } else {
+                    tableBody.innerHTML = '<tr><td colspan="6" class="loading">載入失敗，請稍後再試</td></tr>';
+                }
+            };
+            xhr.onerror = function() {
+                tableBody.innerHTML = '<tr><td colspan="6" class="loading">載入失敗，請稍後再試</td></tr>';
+            };
+            xhr.send();
+        }
+
+        // 渲染表格
+        function renderTable(data) {
+            if (!data || data.length === 0) {
+                tableBody.innerHTML = '<tr><td colspan="6" class="loading">本月無資料</td></tr>';
+                return;
+            }
+            
+            var html = '';
+            data.forEach(function(analyst) {
+                // 準備 data 屬性
+                var monthRate = analyst.month_rate !== null ? analyst.month_rate : -1;
+                var recent10Rate = analyst.recent10_rate !== null ? analyst.recent10_rate : -1;
+                var bonusRate = analyst.bonus_rate !== null ? analyst.bonus_rate : -1;
+                
+                html += '<tr ';
+                html += 'data-month-rate="' + monthRate + '" ';
+                html += 'data-month-win="' + (analyst.month_win || 0) + '" ';
+                html += 'data-month-lose="' + (analyst.month_lose || 0) + '" ';
+                html += 'data-recent10-rate="' + recent10Rate + '" ';
+                html += 'data-recent10-win="' + (analyst.recent10_win || -1) + '" ';
+                html += 'data-recent10-lose="' + (analyst.recent10_lose || -1) + '" ';
+                html += 'data-bonus-rate="' + bonusRate + '" ';
+                html += 'data-bonus-win="' + (analyst.bonus_win || -1) + '" ';
+                html += 'data-bonus-lose="' + (analyst.bonus_lose || -1) + '">';
+                
+                // 分析師名稱（可點擊）
+                html += '<td class="analyst-name">';
+                                html += analyst.name;
+                                html += '</td>';
+                
+                // 本月戰績
+                if (analyst.month_rate !== null) {
+                    html += '<td><span class="rate-badge ' + getRateClass(analyst.month_rate) + '">' + analyst.month_rate + '%</span></td>';
+                } else {
+                    html += '<td><span class="no-data">未分析</span></td>';
+                }
+                
+                // 本月勝敗
+                if (analyst.month_win !== null && analyst.month_lose !== null) {
+                    html += '<td class="record"><span class="win">' + analyst.month_win + '</span> - <span class="lose">' + analyst.month_lose + '</span></td>';
+                } else {
+                    html += '<td><span class="no-data">未分析</span></td>';
+                }
+                
+                // 近10場勝率
+                if (analyst.recent10_rate !== null) {
+                    html += '<td><span class="rate-badge ' + getRateClass(analyst.recent10_rate) + '">' + analyst.recent10_rate + '%</span></td>';
+                } else {
+                    html += '<td><span class="no-data">未達10場</span></td>';
+                }
+                
+                // 近10場勝敗
+                if (analyst.recent10_win !== null && analyst.recent10_lose !== null) {
+                    html += '<td class="record"><span class="win">' + analyst.recent10_win + '</span> - <span class="lose">' + analyst.recent10_lose + '</span></td>';
+                } else {
+                    html += '<td><span class="no-data">未達10場</span></td>';
+                }
+                
+                // BONUS勝敗
+                if (analyst.bonus_win !== null && analyst.bonus_lose !== null) {
+                    html += '<td class="record"><span class="win">' + analyst.bonus_win + '</span> - <span class="lose">' + analyst.bonus_lose + '</span></td>';
+                } else {
+                    html += '<td><span class="no-data">未分析</span></td>';
+                }
+                
+                // BONUS勝率
+                if (analyst.bonus_rate !== null) {
+                    html += '<td><span class="rate-badge ' + getRateClass(analyst.bonus_rate) + '">' + analyst.bonus_rate + '%</span></td>';
+                } else {
+                    html += '<td><span class="no-data">未分析</span></td>';
+                }
+                
+                html += '</tr>';
+            });
+            
+            tableBody.innerHTML = html;
+        }
+
+        // 取得勝率樣式
+        function getRateClass(rate) {
+            if (rate >= 55) return 'rate-high';
+            if (rate >= 45) return 'rate-mid';
+            return 'rate-low';
+        }
+
+        // ===== 排序功能 =====
+        var table = document.getElementById('analystTable');
+        var headers = table.querySelectorAll('thead th[data-sort]');
+
+        headers.forEach(function(header) {
+            header.addEventListener('click', function() {
+                var sortKey = this.getAttribute('data-sort');
+                var direction = 'desc';
+                
+                // 如果點擊同一欄，切換排序方向
+                if (currentSort.column === sortKey) {
+                    direction = currentSort.direction === 'desc' ? 'asc' : 'desc';
+                }
+                
+                currentSort = {
+                    column: sortKey,
+                    direction: direction
+                };
+                
+                sortTable(sortKey, direction);
+            });
+        });
+
+        function sortTable(sortKey, direction) {
+            var rows = Array.from(tableBody.querySelectorAll('tr'));
+            
+            // 如果沒有資料行，直接返回
+            if (rows.length === 0 || rows[0].cells.length === 1) {
+                return;
+            }
+            
+            rows.sort(function(a, b) {
+                var aVal, bVal;
+                
+                if (sortKey === 'month_rate') {
+                    aVal = parseFloat(a.getAttribute('data-month-rate'));
+                    bVal = parseFloat(b.getAttribute('data-month-rate'));
+                    if (aVal === -1) aVal = direction === 'desc' ? -Infinity : Infinity;
+                    if (bVal === -1) bVal = direction === 'desc' ? -Infinity : Infinity;
+                }  else if (sortKey === 'month_record') {
+                    aVal = parseInt(a.getAttribute('data-month-win'));
+                    bVal = parseInt(b.getAttribute('data-month-win'));
+                    if (isNaN(aVal) || (aVal === 0 && parseInt(a.getAttribute('data-month-lose')) === 0)) aVal = direction === 'desc' ? -Infinity : Infinity;
+                    if (isNaN(bVal) || (bVal === 0 && parseInt(b.getAttribute('data-month-lose')) === 0)) bVal = direction === 'desc' ? -Infinity : Infinity;
+                } else if (sortKey === 'recent10_rate') {
+                    aVal = parseFloat(a.getAttribute('data-recent10-rate'));
+                    bVal = parseFloat(b.getAttribute('data-recent10-rate'));
+                    // -1 表示無資料，放到最後
+                    if (aVal === -1) aVal = direction === 'desc' ? -Infinity : Infinity;
+                    if (bVal === -1) bVal = direction === 'desc' ? -Infinity : Infinity;
+                } else if (sortKey === 'recent10_record') {
+                    aVal = parseInt(a.getAttribute('data-recent10-win'));
+                    bVal = parseInt(b.getAttribute('data-recent10-win'));
+                    if (aVal === -1) aVal = direction === 'desc' ? -Infinity : Infinity;
+                    if (bVal === -1) bVal = direction === 'desc' ? -Infinity : Infinity;
+                } else if (sortKey === 'bonus_rate') {
+                    aVal = parseFloat(a.getAttribute('data-bonus-rate'));
+                    bVal = parseFloat(b.getAttribute('data-bonus-rate'));
+                    if (aVal === -1) aVal = direction === 'desc' ? -Infinity : Infinity;
+                    if (bVal === -1) bVal = direction === 'desc' ? -Infinity : Infinity;
+                } else if (sortKey === 'bonus_record') {
+                    aVal = parseInt(a.getAttribute('data-bonus-win'));
+                    bVal = parseInt(b.getAttribute('data-bonus-win'));
+                    if (aVal === -1) aVal = direction === 'desc' ? -Infinity : Infinity;
+                    if (bVal === -1) bVal = direction === 'desc' ? -Infinity : Infinity;
+                }
+                
+                if (direction === 'desc') {
+                    return bVal - aVal;
+                } else {
+                    return aVal - bVal;
+                }
+            });
+            
+            // 重新插入排序後的行
+            rows.forEach(function(row) {
+                tableBody.appendChild(row);
+            });
+            
+            // 更新表頭排序指示器
+            updateSortIndicators(sortKey, direction);
+        }
+
+        function updateSortIndicators(sortKey, direction) {
+            // 移除所有排序類別
+            headers.forEach(function(header) {
+                header.classList.remove('sort-asc', 'sort-desc');
+            });
+            
+            // 添加當前排序類別
+            var currentHeader = table.querySelector('thead th[data-sort="' + sortKey + '"]');
+            if (currentHeader) {
+                currentHeader.classList.add('sort-' + direction);
+            }
+        }
+
+        // 頁面載入時初始化
+        window.addEventListener('DOMContentLoaded', function() {
+            // 從後端取得可用月份並載入資料
+            loadAvailableMonths();
+        });
+    </script>
+</body>
+</html>

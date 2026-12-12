@@ -187,7 +187,8 @@ class LegacySnapshotRefreshTest extends TestCase
         });
         \Illuminate\Support\Facades\Schema::create('ppb_line_manuscript_states', fn ($t) => [$t->id(), $t->integer('assignment_id'), $t->boolean('open_substitute')]);
         $this->refresh(true);
-        $this->get('/analysts/performance')->assertOk()->assertSee('2026/7月')->assertSee('2026/9月');
+        $this->get('/analysts/performance')->assertOk();
+        $this->getJson('/analysts/performance/months')->assertOk()->assertJsonPath('data.5.label','2026/7月')->assertJsonPath('data.3.label','2026/9月');
         self::assertSame(['2026-12','2026-11','2026-10','2026-09','2026-08','2026-07'], $this->get('/analysts/performance')->viewData('months')->all());
     }
     private function legacySource(): \PDO { return $this->sourcePDO(); }

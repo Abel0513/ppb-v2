@@ -1,0 +1,33 @@
+# 戰績表共用舊頁（2026-12-12）
+
+來源是業主提供、CRLF→LF 後603行的公開 `eveonline_AdminSchedule_analystperformance.html`。業主約15:20台北重新GET確認；本環境先前GET403，未登入或讀舊DB。本PR只用附件來源，不再探測舊站。無token／LINE ID；附錄真實名單不納入repo，測試只用合成資料。原603行存 tests/Fixtures/ranking/legacy-performance.html。
+
+## 頁面
+
+公開 `/analysts/performance` 與原登入＋schedules.view 的 `/admin/performance` 均用 `ppb.public.ranking`，後台無後台外框。CSS逐字相同，banner在container外、alt=Banner、原圖仍為 #183 已核實檔案；表頭、膠囊月份、三色、勝敗上色、字型／手機CSS全部照原文。保留 #191 favicon partial。JS移到唯一 public/assets/ppb/analyst-performance.js。
+
+只有必要整合差異：兩個XHR網址透過body data屬性指向V2 GET JSON，script改共用外部檔；分析師名稱額外以textContent跳脫，維持純文字與V2既有安全性，不恢復舊碼直接拼接名稱的HTML注入。原未使用的 analystStatsUrl 變數保留來源文字但沒有連結或請求。沒有新增姓名連結。
+
+保留舊JS的預設month_rate desc／▼、同欄切換、別欄desc開始、換月後套用目前排序、null永遠最後及同分穩定。**刻意保留舊怪點**：L434-438 的 `(win || -1)`，近10場與BONUS之0勝被當缺值置底；只影響勝敗欄排序，不改數字。月份空資料與載入失敗字串，以及錯誤列的既有colspan=6均保留，不自行修舊頁細節。
+
+## JSON與數字來源
+
+| 端點 | 來源 |
+|---|---|
+| GET /analysts/performance/months | 現有 AnalystResults 的近6個月有稿月份，新到舊最多6；標籤YYYY/M月（附錄A），兩頁共用此可用月份 |
+| GET /analysts/performance/data?month=YYYY-MM | 原 AnalystResults::page，數字／篩選／近10不限月份不變；JSON回復名單順序，前端再排序 |
+| GET /admin/performance/data?month=YYYY-MM | 逐筆呼叫原 LegacyAdminController::summary（kind=schedule），同快取／LegacyReader／loadLocal／EvaluationPerformance，僅取performance轉JSON，不重算 |
+| GET /admin/performance/summary/{type}/{id} | 完全保留，分析師列表等仍引用，未刪除或改公式 |
+
+RankingJson只映射 month/recent10/bonus 的 rate/wins/losses 至要求的11欄（含字串id與name），保留0與null，不把未滿10場改成0，不新增計算。公開資料沒有月份／稿件數補灌；切換前數字和舊站差異不在本批修正。
+
+依業主補充：沿用 EvaluationSubjects::all 的舊sort_id、同sort再id；V2獨有的user_type 0/1保留、沿用100000+id放最後。public page原本為SSR預先依勝率排好的view資料保持相容，**JSON**依上述名單順序回傳（不是預先勝率排序）。後台直接用既有all()順序。沒有新sort_id欄位或新排序值。姓名維持既有label，不猜舊登入後姓名連結。
+
+## 驗證與未做
+
+- 原CSS位元組、603行來源、JS移植允許差異、標題／表頭／banner／共用頁與favicon。
+- Node實跑實際共用JS：XHR／月份active／換月重排、44/45/54/55邊界、紅綠勝敗、null字串、六欄升降冪、null置底、0勝怪點、同分順序、純文字名稱、安全跳脫及空／錯誤狀態。
+- HTTP公開免登入與JSON null／id／順序／唯讀；後台未登入轉登入、無原權限403；既有summary數字和新JSON一致，其他報表仍有原回歸。
+- 沒有舊碼證據而未改：舊系統新增分析師sort_id預設值、登入後姓名連結及目標頁、其他報表、資料月份補齊、舊排序怪點、舊錯誤列colspan。favicon只保留已上線partial，不重做。
+
+不改migration／release.json（migrate=false）、config/.env/IAM/workflow/ops、WP、LINE／LIFF、Cron或舊站。測試合成資料及既有記憶體／tmpfs隔離環境。保留Draft，不自行合併或部署。
