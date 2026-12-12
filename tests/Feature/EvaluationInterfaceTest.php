@@ -110,7 +110,7 @@ class EvaluationInterfaceTest extends TestCase
     public function test_three_return_paths_old_template_css_and_standalone_contract():void
     {
         $this->actor();$this->bindPageReport();
-        foreach([['?from=AnalystRating','','返回分析師評級異動','/admin/rating/index'],['','https://v2.csdatw.xyz/admin/analystlist','返回分析師列表','/admin/analyst-list'],['','https://v2.csdatw.xyz/admin/analyst-list','返回分析師列表','/admin/analyst-list'],['','https://v2.csdatw.xyz/admin/rating/salary/page','返回戰績排行榜','/admin/performance']] as [$query,$referer,$label,$target]){
+        foreach([['?from=AnalystRating','','返回分析師評級異動','/admin/rating/index'],['','https://v2.csdatw.xyz/admin/analystlist','返回分析師列表','/admin/analyst-list'],['','https://v2.csdatw.xyz/admin/analyst-list','返回分析師列表','/admin/analyst-list'],['','https://v2.csdatw.xyz/admin/analyst-list/page','返回分析師列表','/admin/analyst-list/page'],['','https://v2.csdatw.xyz/admin/rating/salary/page','返回戰績排行榜','/admin/performance']] as [$query,$referer,$label,$target]){
             $r=$this->withHeader('referer',$referer)->get('https://v2.csdatw.xyz/admin/evaluations/legacy/2'.$query)->assertOk()->assertSee($label)->assertDontSee('admin-sidebar')->assertDontSee('admin-topbar')->assertDontSee('<iframe',false);
             $html=$r->getContent();preg_match('~<style>(.*?)</style>~s',$html,$new);
             $old=file_get_contents(base_path('tests/Fixtures/evaluation/analyststats.tpl'));preg_match('~<style>(.*?)</style>~s',$old,$original);self::assertSame($original[1],$new[1]);
@@ -176,4 +176,11 @@ class EvaluationInterfaceTest extends TestCase
         self::assertSame($tokens($old),$tokens($r->getContent()));
     }
 
+    public function test_batch3b_single_page_bonus_accepts_minus_ten_zero_ten_and_rejects_both_outside_values():void {
+        $this->actor();$report=$this->report();$report['current']['selected']['records']=[array_fill_keys(LegacyScheduleCalculator::RATING_FIELDS,0)+['_source_type'=>'legacy','_source_id'=>77]];$this->bindPageReport($report);
+        $writer=Mockery::mock(EvaluationWriter::class);$writer->shouldReceive('save')->times(3)->withArgs(fn($subject,$month,$op,$payload)=>$op==='rate'&&in_array($payload['score_professional_bonus'],[-10,0,10],true))->andReturn(['revision'=>1]);$this->app->instance(EvaluationWriter::class,$writer);
+        $body=array_fill_keys(LegacyScheduleCalculator::RATING_FIELDS,0)+['pick_id'=>'legacy:77','month'=>'2026-05','request_id'=>'99b1e56d-7db5-4524-b567-8f028610079a','revision'=>0,'source_sha256'=>str_repeat('a',64)];
+        foreach([-10,0,10] as $bonus)$this->postJson('https://v2.csdatw.xyz/admin/evaluations/legacy/2/saveRating',array_replace($body,['score_professional_bonus'=>$bonus]))->assertExactJson(['code'=>1,'msg'=>'儲存成功']);
+        foreach([-11,11] as $bonus)$this->postJson('https://v2.csdatw.xyz/admin/evaluations/legacy/2/saveRating',array_replace($body,['score_professional_bonus'=>$bonus]))->assertUnprocessable()->assertExactJson(['code'=>0,'msg'=>'資料格式錯誤']);
+    }
 }

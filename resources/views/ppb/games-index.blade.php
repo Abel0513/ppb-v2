@@ -158,7 +158,7 @@
           @endphp
           <div class="ppb-shift-row">
             <span class="ppb-shift-label ppb-shift-label-bonus">BONUS</span>
-            @include('ppb.partials.schedule-rating-trigger', ['slotAssignment' => $bonus, 'archivedName' => $unlinkedBonus['name'] ?? null, 'pick' => $legacyBonus, 'colors' => $bonusColor])
+            @include('ppb.partials.schedule-rating-trigger', ['ratingKind'=>'bonus','slotAssignment' => $bonus, 'archivedName' => $unlinkedBonus['name'] ?? null, 'pick' => $legacyBonus, 'colors' => $bonusColor])
             <span class="ppb-shift-pick" @if($bonusPickColor) style="background-color:{{ $bonusPickColor }}" @endif>{{ ($bonus || $unlinkedBonus) ? (($legacyBonus['recommend_pick'] ?? null) ?: '尚未推薦') : '尚未指派' }}</span>
             <span class="ppb-shift-note">{{ ($legacyBonus['short_analysis'] ?? null) ?: (($bonus || $unlinkedBonus) ? '分析內容…' : '—') }}</span>
           </div>
@@ -169,7 +169,7 @@
             @endphp
             <div class="ppb-shift-row ppb-shift-row-long">
               <span class="ppb-shift-label ppb-shift-label-long">分析文</span>
-              @include('ppb.partials.schedule-rating-trigger', ['slotAssignment' => $long, 'archivedName' => $unlinkedLong['name'] ?? null, 'pick' => $pickDisplay['assigned'][$long?->id] ?? $unlinkedLong['preview'] ?? [], 'colors' => $longColor])
+              @include('ppb.partials.schedule-rating-trigger', ['ratingKind'=>'long','slotAssignment' => $long, 'archivedName' => $unlinkedLong['name'] ?? null, 'pick' => $pickDisplay['assigned'][$long?->id] ?? $unlinkedLong['preview'] ?? [], 'colors' => $longColor])
               {{-- PPB CT6 | Old is_long=1 pick.recommend_pick stores WP URL; short_analysis is the WP post ID. --}}
               @if(isset($longArticleLinks[(int)$game->id]))
                 <a class="ppb-shift-long-note" style="color:#0000ee;text-decoration:underline" href="{{ $longArticleLinks[(int)$game->id] }}" target="_blank" rel="noopener noreferrer" title="開啟原 WordPress 分析文章">{{ $longArticleLinks[(int)$game->id] }}</a>
@@ -306,5 +306,5 @@
     </div></main>
   </div>
 </div>
-<script src="{{ asset('assets/ppb/ppb-schedule-dialogs.js') }}?v=v2-style-20261126" defer></script>
+
 @endsection

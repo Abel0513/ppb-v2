@@ -659,6 +659,7 @@
         @php
         $from = trim((string)request()->query('from',''));
         if($from==='AnalystRating'){$backUrl=route('ppb.rating.index');$backText='返回分析師評級異動';}
+        elseif(parse_url(request()->header('referer',''),PHP_URL_PATH)===parse_url(route('ppb.analyst-list.page'),PHP_URL_PATH)){$backUrl=route('ppb.analyst-list.page');$backText='返回分析師列表';}
         elseif((str_contains(request()->header('referer',''),'analystlist')||str_contains(request()->header('referer',''),parse_url(route('ppb.analyst-list'),PHP_URL_PATH)))){$backUrl=route('ppb.analyst-list');$backText='返回分析師列表';}
         else{$backUrl=route('ppb.performance');$backText='返回戰績排行榜';}
         @endphp

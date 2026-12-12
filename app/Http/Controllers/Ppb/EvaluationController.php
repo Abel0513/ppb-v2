@@ -86,7 +86,7 @@ class EvaluationController extends Controller
                     'score_reference_accuracy' => [20, 10, 0], 'score_logic_consistency' => [20, 10, 0],
                     'score_language_appropriateness' => [10, 5, 0]];
                 foreach ($options as $field => $values) $rules[$field][] = Rule::in($values);
-                $rules['score_professional_bonus'] = ['required', 'integer', 'between:0,10'];
+                $rules['score_professional_bonus'] = ['required', 'integer', 'between:-10,10'];
             }
             if($request->input('source_type')==='v2' && $scope !== 'rating')$rules['result_state']=['present','nullable','integer',Rule::in([0,1,2])];
             elseif($request->has('result_state'))abort(422);

@@ -59,26 +59,9 @@ class LegacyAdminController extends Controller
         ]);
     }
 
-    public function videos(Request $request, LocalEvaluationData $data)
-    {
-        $month = $this->month($request);
-        $ready = Schema::hasTable('ppb_evaluation_videos');
-        $date = CarbonImmutable::createFromFormat('!Y-m', $month, 'Asia/Taipei');
-        $videos = $ready ? DB::table('ppb_evaluation_videos')
-            ->where('scheduled_at', '>=', $date->utc()->toDateTimeString())
-            ->where('scheduled_at', '<', $date->addMonth()->utc()->toDateTimeString())
-            ->orderBy('scheduled_at')->orderBy('id')->get() : collect();
-        $roster = collect($data->roster());
-
-        $canManageVideos = $data->ready() && Schema::hasColumn('ppb_evaluation_videos', 'week_no') && $request->user('ppb')->hasPpbPermission('evaluations.view')
-            && $request->user('ppb')->hasPpbPermission('evaluations.manage');
-
-        return view('ppb.legacy-admin.videos', compact('month', 'ready', 'videos', 'roster', 'canManageVideos'));
-    }
-
     public function attendance(Request $request, LocalEvaluationData $data, EvaluationInputs $inputs, LegacyAttendanceSource $source)
     {
-        if(!$request->route()->defaults['standalone'])return response()->view('ppb.rating.frame',['frameTitle'=>'出缺勤紀錄表','frameUrl'=>route('ppb.schedule.attendance.page',$request->query())])->header('Cache-Control','private, no-store');
+        if(!$request->route()->defaults['standalone'])return response()->view('ppb.legacy-admin.frame',['frameTitle'=>'出缺勤紀錄表','frameUrl'=>route('ppb.schedule.attendance.page',$request->query())])->header('Cache-Control','private, no-store');
         $requestedMonth = $request->has('month') ? $this->month($request) : null;
         $ready = Schema::hasTable('ppb_evaluation_attendance');
         $roster = collect($data->roster());
@@ -146,6 +129,7 @@ class LegacyAdminController extends Controller
     public function report(Request $request, EvaluationSubjects $subjects, LocalEvaluationData $data, EvaluationService $service)
     {
         $kind = $request->route()->defaults['kind'];
+        if($kind==='analyst-list')return $this->analystList($request,$subjects,$data,$service);
         if($kind==='performance')return response()->view('ppb.legacy-admin.performance')->header('Cache-Control','private, no-store');
         $title = self::REPORT_TITLES[$kind];
         $isPay = in_array($kind, ['rating-salary', 'salary', 'rating'], true);
@@ -221,6 +205,25 @@ class LegacyAdminController extends Controller
         ))->header('Cache-Control', 'private, no-store');
     }
 
+    /** ADM:3125–3302; standalone old list inside the existing admin iframe. */
+    private function analystList(Request $request,EvaluationSubjects $subjects,LocalEvaluationData $data,EvaluationService $service)
+    {
+        if(!$request->route()->defaults['standalone'])return response()->view('ppb.legacy-admin.frame',['frameTitle'=>'分析師列表','frameUrl'=>route('ppb.analyst-list.page',$request->only('month'))]);
+        $currentMonth=$this->month($request);$roster=$subjects->all();$months=[];$list=[];
+        $context=$data->ready()?$data->context(CarbonImmutable::createFromFormat('!Y-m',$currentMonth,'Asia/Taipei')):null;
+        $nativeNames=Schema::hasColumn('ppb_analysts','line_name')?DB::table('ppb_analysts')->pluck('line_name','id')->all():[];
+        $legacyNames=Schema::hasTable('ppb_legacy_analyst_profiles')?DB::table('ppb_legacy_analyst_profiles')->pluck('line_name','legacy_analyst_id')->all():[];
+        foreach($roster as $subject){
+            $report=$subject['type']==='legacy'?$service->load($subject,$currentMonth):$service->loadLocal($subject,$currentMonth,$context);
+            if($subject['type']==='legacy')foreach(app(LegacyReader::class)->availableMonths($subject['id']) as $m)$months[]=is_array($m)?($m['month']??$m['value']??''):$m;
+            $list[]=['id'=>$subject['id'],'type'=>$subject['type'],'name'=>$subject['label'],'line_name'=>$subject['type']==='legacy'?($legacyNames[$subject['id']]??$nativeNames[$subject['native_id']??0]??''):($nativeNames[$subject['native_id']]??''),'month_rate'=>$report['current']['performance']['month']['rate'],'total_score'=>\App\Services\Ppb\Evaluation\AnalystListScore::fromReport($report),'rank_label'=>[0=>'C',1=>'B',2=>'A',3=>'S'][$subject['rating_level']??-1]??'-','level_label'=>(int)($subject['analyst_level']??0)===1?'資深分析師':'新銳分析師'];
+        }
+        foreach($data->records() as $p)$months[]=substr($p['recommended_time'],0,7);
+        $now=CarbonImmutable::now('Asia/Taipei');$months=array_values(array_unique(array_filter($months,fn($m)=>$m>=$now->subMonthsNoOverflow(6)->startOfMonth()->format('Y-m')&&$m<=$now->format('Y-m'))));rsort($months);$months=array_slice($months,0,6);
+        $monthList=array_map(fn($m)=>['value'=>$m,'label'=>substr($m,0,4).'/'.(int)substr($m,5).'月'],$months);
+        return response()->view('ppb.legacy-admin.analyst-list',compact('list','monthList','currentMonth'))->header('Cache-Control','private, no-store');
+    }
+
     public function performanceRows(Request $request,EvaluationSubjects $subjects,LocalEvaluationData $data,EvaluationService $service)
     {
         // Same summary/cache/reader and EvaluationPerformance as the original admin report.
@@ -289,6 +292,8 @@ class LegacyAdminController extends Controller
             'schedule' => [
                 'rating' => LegacyDisplayLabels::rating($listLevel),
                 'score' => $current['view']['total_score'],
+                'has_monthly_evaluation'=>$report['has_monthly_evaluation']??false,
+                'analyst_list_score'=>\App\Services\Ppb\Evaluation\AnalystListScore::fromReport($report),
                 'performance' => $current['performance'],
             ],
             'rating' => [

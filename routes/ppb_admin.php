@@ -86,10 +86,15 @@ Route::prefix('admin')->middleware([
         Route::get('/games/readonly', [GameController::class, 'index'])->name('ppb.games.readonly');
         Route::get('/schedule/overview', [GameController::class, 'index'])->name('ppb.schedule.overview');
         Route::get('/schedule/articles', [LegacyAdminController::class, 'articles'])->name('ppb.schedule.articles');
-        Route::get('/schedule/videos', [LegacyAdminController::class, 'videos'])->name('ppb.schedule.videos');
+        Route::get('/schedule/videos', [\App\Http\Controllers\Ppb\VideoScheduleController::class, 'page'])->defaults('standalone',false)->name('ppb.schedule.videos');
+        Route::get('/schedule/videos/page', [\App\Http\Controllers\Ppb\VideoScheduleController::class, 'page'])->defaults('standalone',true)->name('ppb.schedule.videos.page');
+        Route::get('/schedule/videos/page/get', [\App\Http\Controllers\Ppb\VideoScheduleController::class, 'get'])->name('ppb.schedule.videos.get');
+        foreach(['add'=>false,'edit'=>true] as $action=>$edit)Route::any('/schedule/videos/page/'.$action,[\App\Http\Controllers\Ppb\VideoScheduleController::class,'save'])->defaults('edit',$edit)->middleware(PpbCan::class.':evaluations.manage')->name('ppb.schedule.videos.'.$action);
+        Route::any('/schedule/videos/page/delete',[\App\Http\Controllers\Ppb\VideoScheduleController::class,'delete'])->middleware(PpbCan::class.':evaluations.manage')->name('ppb.schedule.videos.delete');
         Route::get('/schedule/attendance', [LegacyAdminController::class, 'attendance'])->defaults('standalone',false)->name('ppb.schedule.attendance');
         Route::get('/schedule/attendance/page', [LegacyAdminController::class, 'attendance'])->defaults('standalone',true)->name('ppb.schedule.attendance.page');
-        Route::get('/analyst-list', [LegacyAdminController::class, 'report'])->defaults('kind', 'analyst-list')->name('ppb.analyst-list');
+        Route::get('/analyst-list', [LegacyAdminController::class, 'report'])->defaults('kind', 'analyst-list')->defaults('standalone',false)->name('ppb.analyst-list');
+        Route::get('/analyst-list/page',[LegacyAdminController::class,'report'])->defaults('kind','analyst-list')->defaults('standalone',true)->name('ppb.analyst-list.page');
         Route::get('/performance/page',[\App\Http\Controllers\Ppb\PublicAnalystController::class,'ranking'])->name('ppb.performance.page');
         Route::get('/performance', [LegacyAdminController::class, 'report'])->defaults('kind', 'performance')->name('ppb.performance');
         Route::get('/performance/data', [LegacyAdminController::class, 'performanceRows'])->defaults('kind','schedule')->name('ppb.performance.rows');

@@ -97,7 +97,7 @@ class EvaluationMysql57Test extends TestCase
             self::assertNotSame($afterInput['source_sha256'],$withVideo['source_sha256']);
             $video['video_id']=(int)DB::table('ppb_evaluation_videos')->value('id');$video['cancelled']=true;
             $realWriter->save($origin,'2026-05','input',$video,'683f084d-b85d-437b-9d9c-b280ce473e93',2,$withVideo['source_sha256'],71);
-            self::assertSame(0,$realService->load($origin,'2026-05')['current']['salary']['video']);
+            self::assertSame(400,$realService->load($origin,'2026-05')['current']['salary']['video']); // Owner 3b: cancelled videos still count.
             $substitute=['type'=>'v2','id'=>10,'native_id'=>10];$subReport=$realService->load($substitute,'2026-05');
             $subRating=array_fill_keys(LegacyScheduleCalculator::RATING_FIELDS,50)+['source_type'=>'v2','source_id'=>6,'result_state'=>1];
             $realWriter->save($substitute,'2026-05','rate',$subRating,'683f084d-b85d-437b-9d9c-b280ce473e94',0,$subReport['source_sha256'],71);

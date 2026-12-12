@@ -71,7 +71,7 @@ final class RatingPayDetails
             if($deductions['lateTotal']!==$salary['late']||$deductions['absentTotal']!==$salary['absent'])throw new \RuntimeException('PAY_DETAILS_TOTAL_MISMATCH');
             return ['code'=>1,'month'=>$month,'analyst'=>$name,'lateTotal'=>$salary['late'],'absentTotal'=>$salary['absent'],'totalPay'=>$salary['late']+$salary['absent'],'rows'=>$rows];
         }else{
-            $videos=array_values(array_filter($meta['videos'],fn($v)=>!$v['cancelled']));
+            $videos=array_values($meta['videos']);
             // Legacy bridge has counts only; do not guess which snapshot cards were counted twice.
             if(isset($meta['native_video_count'])&&count($videos)!==$meta['native_video_count'])$videos=[];
             foreach($videos as $v)$rows[]=['date'=>CarbonImmutable::parse($v['scheduled_at'],'UTC')->tz('Asia/Taipei')->format('m/d'),'week'=>isset($v['week_no'])?([1=>'第一周',2=>'第二周',3=>'第三周',4=>'第四周',5=>'第五周'][$v['week_no']]??''):'','pay'=>$this->pay->videoPay(1)];

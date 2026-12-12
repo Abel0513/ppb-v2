@@ -18,7 +18,7 @@ class RobotFaviconTest extends TestCase
             if(!$file->isFile()||!str_ends_with($file->getFilename(),'.blade.php'))continue;
             $text=file_get_contents($file->getPathname());if(!preg_match('/<head\b[^>]*>/i',$text))continue;
             $relative=str_replace(resource_path('views').'/', '',$file->getPathname());
-            if(in_array($relative,['ppb/line/stats-legacy.blade.php','ppb/legacy-admin/attendance.blade.php','ppb/public/ranking.blade.php','ppb/evaluations/show.blade.php','ppb/rating/index.blade.php','ppb/rating/salary.blade.php','ppb/rating/rating.blade.php'],true)){self::assertStringNotContainsString("@include('ppb.partials.favicon')",$text);continue;}
+            if(in_array($relative,['ppb/legacy-admin/videos.blade.php','ppb/legacy-admin/analyst-list.blade.php','ppb/line/stats-legacy.blade.php','ppb/legacy-admin/attendance.blade.php','ppb/public/ranking.blade.php','ppb/evaluations/show.blade.php','ppb/rating/index.blade.php','ppb/rating/salary.blade.php','ppb/rating/rating.blade.php'],true)){self::assertStringNotContainsString("@include('ppb.partials.favicon')",$text);continue;}
             $found[]=str_replace(resource_path('views').'/', '',$file->getPathname());
             self::assertSame(1,substr_count($text,"@include('ppb.partials.favicon')"),$file->getFilename());
             self::assertMatchesRegularExpression("~<head\\b[^>]*>.*?@include\\('ppb\\.partials\\.favicon'\\).*?</head>~si",$text);

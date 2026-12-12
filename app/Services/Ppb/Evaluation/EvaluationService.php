@@ -49,7 +49,7 @@ class EvaluationService
             $inputs[$name] = ['attendance' => $absences, 'videos' => $monthVideos->map(fn ($v) => (array) $v)->values()->all()];
             $grade = $level($name);
             $history[$name] = $this->report->calculate($selected, $manuals[$name], $schedules, $absences,
-                $monthVideos->where('cancelled', false)->count(), $grade) + ['level' => $grade, 'selected' => $selected];
+                $monthVideos->count(), $grade) + ['level' => $grade, 'selected' => $selected];
         }
         $current = $history[$month];
         $previous = $history[$date->subMonth()->format('Y-m')];
@@ -63,7 +63,7 @@ class EvaluationService
                 (int) $current['rating']['total_score'], (int) $previous['rating']['total_score']);
         }
         return [
-            'subject' => $subject, 'current' => $current, 'history' => $history, 'manual' => $manuals[$month], 'inputs' => $inputs[$month],
+            'has_monthly_evaluation'=>$local->has($month), 'subject' => $subject, 'current' => $current, 'history' => $history, 'manual' => $manuals[$month], 'inputs' => $inputs[$month],
             'recorded_next_level' => $level($date->addMonth()->format('Y-m')), 'revision' => $local->get($month)?->revision ?? 0,
             'source_sha256' => hash('sha256', json_encode([$key, $month, $records->all(), $inputs, $history],
                 JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION)),
@@ -115,6 +115,7 @@ class EvaluationService
             usort($attendance,fn($a,$b)=>[$a['recommended_time'],(int)($a['id']??$a['gid'])]<=>[$b['recommended_time'],(int)($b['id']??$b['gid'])]);
             $level=$this->level($snapshot,$local,$period);
             $reports[$period]=$this->report->calculate($selected,$manual,$schedules,$attendance,(int)($snapshot['video_counts'][$period]??0)+$inputs[$period]['video_count'],$level);
+            $reports[$period]['has_monthly_evaluation']=$local->has($period)||collect($snapshot['evaluations'])->contains(fn($e)=>$e['eval_month']===$period);
             $reports[$period]['level']=$level;$reports[$period]['selected']=$selected;
         }
         // A preceding month's V2 grade/manual/rating can affect this month's
@@ -146,7 +147,7 @@ class EvaluationService
             'manual'=>$manuals[$month],'current'=>$current,'previous'=>$previous,'revision'=>$local->has($month)?$local[$month]->revision:0,
             'earlier_month'=>$earlier,'history'=>$reports,
             'recorded_next_level'=>$this->level($snapshot,$local,$date->addMonth()->format('Y-m')),'saved_next_rating'=>$local->has($month)?$local[$month]->next_rating_level:null,'recent'=>$recent,'source_rows'=>count($rows),
-            'native_attendance_video_supported'=>true,'inputs'=>$inputs[$month],'saved_salary'=>$savedSalary]+($includePayDetails?['_pay_details'=>['schedules'=>$schedules,'attendance'=>$payAttendance,'videos'=>$inputs[$month]['videos'],'legacy_video_count'=>(int)($snapshot['video_counts'][$month]??0),'native_video_count'=>$inputs[$month]['video_count']]]:[]);
+            'has_monthly_evaluation'=>$reports[$month]['has_monthly_evaluation'],'native_attendance_video_supported'=>true,'inputs'=>$inputs[$month],'saved_salary'=>$savedSalary]+($includePayDetails?['_pay_details'=>['schedules'=>$schedules,'attendance'=>$payAttendance,'videos'=>$inputs[$month]['videos'],'legacy_video_count'=>(int)($snapshot['video_counts'][$month]??0),'native_video_count'=>$inputs[$month]['video_count']]]:[]);
     }
 
     /** Each month is one fixed snapshot; shared-month drift aborts the read. */
