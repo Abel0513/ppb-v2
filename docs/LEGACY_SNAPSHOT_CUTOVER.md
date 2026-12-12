@@ -43,10 +43,10 @@ apply 先驗證既有私有備份回條格式（參照 `ops/deploy/isolation/lif
 
 ```sh
 php scripts/legacy/export-cutover-snapshot.php /private/new-cutover-snapshot
-# 必須有業主對這些指定賽事拆法的確認，才可明確加上：
-php scripts/legacy/export-cutover-snapshot.php /private/new-cutover-snapshot --accept-matchup-split=459
-# 預先提供月份參數；沒有預設值，也不會解除尚待業主決定的 month_range 閘門：
-php scripts/legacy/export-cutover-snapshot.php /private/new-cutover-snapshot --videos-from=2026-07
+# 459已預設允許；其他ID仍須另行確認後才明確加入，例如：
+php scripts/legacy/export-cutover-snapshot.php /private/new-cutover-snapshot --accept-matchup-split=460
+# 影音預設2026-07，可明確覆寫起始月份：
+php scripts/legacy/export-cutover-snapshot.php /private/new-cutover-snapshot --videos-from=2026-06
 ```
 
 所有 SQL 都是程式內固定 SELECT 白名單，不讀外部契約，不接受任意 SQL。使用另行提供的 SELECT-only 帳號；憑證只取 `PPB_LEGACY_EXPORT_DSN`、`PPB_LEGACY_EXPORT_USER`、`PPB_LEGACY_EXPORT_PASSWORD`（不列值、不修改 .env）。DSN 必須指定 `pay`；不執行 SET／BEGIN／臨時表／DB寫入，不更改 grants。
@@ -60,7 +60,7 @@ php scripts/legacy/export-cutover-snapshot.php /private/new-cutover-snapshot --v
 - 整數／布林轉換延續11/26格式，nullable數值保留null；`market_type/play_value/lottery_no` 的**空字串**轉null。lottery_no非空值保留前導0；稿件內容不壓縮內部連續空白。無效整數／溢位／日期／旗標／玩法／URL拒絕，不猜值。
 - reviewer為0或NULL：`EXPORT_UNVERIFIED_EMPTY_VALUE:reviewer`，整批拒絕，沒有選擇預設核稿人。
 - `is_win` 原值0／1／2／null輸出；只有1、2視為已結算（SnapshotImporter::importGame）。`market_type` **2＝三路盤，其他＝兩路盤**（GasApiController.class.php:59-65（業主提供之檔名／行號））；僅註明意義，匯出不改碼。
-- `writeSnapshot()` 為private，內部也重驗同一UNVERIFIED閘門；測試證明外部直接呼叫失敗，反射呼叫仍不能略過影音閘門。沒有提供 skip/force 未核對政策的 CLI 選項。
+- `writeSnapshot()` 為private，保留內部UNVERIFIED檢查機制；本次月份政策已由業主決定，UNVERIFIED為空。外部直接呼叫私有writer仍然失敗。
 - SELECT-only 不能保證跨表一致性；正式cutover仍須先凍結業務寫入。本 PR 不操作停機或 Cron。
 
 ### 輸出欄位 ← 舊表.欄位／已核實規則／舊碼出處
@@ -74,7 +74,7 @@ php scripts/legacy/export-cutover-snapshot.php /private/new-cutover-snapshot --v
 | `games.game_number` | pay_schedule.game_id（展示編號） | ADM:1290-1305 |
 | `games.recommended_time` | pay_schedule.recommended_time 原值 | ADM:1290-1305 |
 | `games.lottery_no` | pay_schedule.lottery_no；空字串→null | WordPressApiController.class.php:325；業主(a) |
-| `games.matchup` | pay_schedule.matchup 原值 | ADM:1299-1305/1599-1605 |
+| `games.matchup` | pay_schedule.matchup 頭尾trim，內部空白保留 | ADM:1299-1305/1599-1605 |
 | `games.league` | fixture_snapshot 有三個字串鍵則直接取；否則嚴格拆分規則見下 | LSR:115；ADM:1299-1305/1599-1605；業主(11) |
 | `games.away` | 同上 | 同上 |
 | `games.home` | 同上 | 同上 |
@@ -120,26 +120,26 @@ php scripts/legacy/export-cutover-snapshot.php /private/new-cutover-snapshot --v
 
 A：fixture_snapshot為JSON物件且具league/away/home字串鍵，直接取三值，不回頭拆matchup；聯賽名／隊名可含空白。該三鍵已存在但型別無法判定則拒絕。
 
-B：其他情況，matchup以第一個@切開；左側trim後以連續空白切，恰2段才取league/away；右側trim為home。支援文字含空白的 `A @ B` 分隔。缺@、缺值、或左側3段以上，整批丟 `EXPORT_UNVERIFIED_MATCHUP_SPLIT:<id清單>`，不輸出預設值。
+matchup輸出前先做頭尾trim，不壓縮內部空白。B：其他情況，matchup以第一個@切開；左側trim後以連續空白切，恰2段才取league/away；右側trim為home。支援文字含空白的 `A @ B` 分隔。缺@、缺值、或左側3段以上，整批丟 `EXPORT_UNVERIFIED_MATCHUP_SPLIT:<id清單>`，不輸出預設值。
 
-只有CLI明確列入 `--accept-matchup-split=<id,id>` 的ID才允許「第一個空白前為league、其餘為away」；缺@等仍拒絕。不內建459白名單、不自動接受；459須業主確認後才由操作者明確傳參數。這是業主確認的parse.py相容策略，不冒稱舊控制器曾反向拆matchup。
+業主已確認459，預設允許「第一個空白前為league、其餘為away」；對戰為「WTA美國網球公開賽雙打 詹皓晴 / M.瓊特@謝淑薇 / 奧斯塔佩科」，取league「WTA美國網球公開賽雙打」、away「詹皓晴 / M.瓊特」、home「謝淑薇 / 奧斯塔佩科」。`--accept-matchup-split=<id,id>` 可額外加入其他已確認ID，不取代預設459；其餘不符2-token規則的列仍拒絕。缺@等情況即使在允許名單內仍拒絕。這是業主確認的parse.py相容策略，不冒稱舊控制器曾反向拆matchup。
 
 prediction 的正數讓分加號使用同組PHP `is_numeric(value)`、`value > 0`、`strpos(value,'+') === false`，不換成自訂數字regex；market_type不參與文案。最後 `trim(preg_replace('/\s+/u',' ',...))`。短文則只trim＋正規化CR，不壓縮內部空白或刪空行，不替換資料庫內的字串為模板占位文字。
 
-### 唯一未決項：videos.month_range
+### 業主已定案：影音預設2026-07起
 
-`UNVERIFIED = ['videos' => ['month_range']]`。業主尚在2026-05／06／07起的選項間決定；**無預設值**。預先支援 `--videos-from=YYYY-MM`，只套 `schedule_date >= 該月1日00:00:00`，月份不合法拒絕。即使明確帶參數或篩到零列，只要來源有影音資料仍拒絕匯出（額外唯讀SELECT檢查來源是否存在），避免藉參數偷選政策。月份核定後另按業主指示定預設與移除閘門。
+`--videos-from` 預設 `2026-07`（本次匯入7～12月歷史影音），仍可明確覆寫。只改既有開始月份參數，不新增其他日期條件；篩選仍為 `schedule_date >= 該月1日00:00:00`。月份格式驗證不變。`videos.month_range` 未核對gate已移除，`UNVERIFIED=[]` 保留機制，來源有影音不再阻擋匯出。
 
 ### 快照比對與現場限制
 
 `VerifiedCutoverExportTest`：prediction 133/133、has_long 138/138、league/away/home 138/138、影音month/sport_tag 24/24、亂序picks slot 892/892；合成profiles依已核實user_type條件取得與快照相同35／33個ID。測試不記錄真實分析師名字或LINE ID；來源SQLite為記憶體，DATE_FORMAT只在測試註冊與MySQL同格式的函式。
 
-合成來源另驗證kind、NULL、CRLF/CR、長文WP ID不可當原稿、URL、特殊玩法、空字串null、reviewer拒絕、對戰例外、CLI參數、私有writer與影音政策不可繞過，以及真實SQL匯出後重匯零衝突。11/26有5場play_type未成功解析為1～3，所以prediction快照基準是已核實的133場；實際來源play_type不在1～5時明確拒絕，不為了通過測試補值。
+合成來源另驗證kind、NULL、CRLF/CR、長文WP ID不可當原稿、URL、特殊玩法、空字串null、reviewer拒絕、對戰例外、CLI參數、私有writer、影音預設與參數覆寫，以及真實SQL匯出後重匯零衝突。11/26有5場play_type未成功解析為1～3，所以prediction快照基準是已核實的133場；實際來源play_type不在1～5時明確拒絕，不為了通過測試補值。
 
-業主提供歷史筆數：07 93/601、08 93/601、09 91/590、10 93/602、11 90/581、12至今39/252（schedule/pick），只供對帳，不寫死為門檻。正式權限、備份還原、部署commit注入、現場筆數／影音差異與459的人工確認未在本PR執行。
+業主提供歷史筆數：07 93/601、08 93/601、09 91/590、10 93/602、11 90/581、12至今39/252（schedule/pick），只供對帳，不寫死為門檻。正式權限、備份還原、部署commit注入、現場筆數／影音差異未在本PR執行；459拆法採業主明確決議。
 
 ## 驗收與復原
 
 記憶體小型 fixture：dry-run 的 V2 SQL 全程零寫入、apply 冪等、來源勝負更新、V2 原生稿保護、manifest 防竄改、備份閘門、explicit links／正式 LINE 綁定不變、已核實改派、July～December 公開月份、SELECT 匯出與匯入 round-trip、拒絕危險 SQL。測試不接正式端點或舊 DB。
 
-正式 cutover 尚需：業主核定影音月份範圍並解除閘門 → 停止業務寫入 → 真實 V2 備份／還原驗證 → 私人匯出 → dry-run 審查衝突 → 人工 apply → 比對筆數與公開頁 → 切換。衝突不強制覆寫。apply 已提交後不提供自動反向刪資料；回復使用該次 V2 專用備份與既有核准復原程序。本 PR 不執行其中的正式操作。
+正式 cutover 尚需： 停止業務寫入 → 真實 V2 備份／還原驗證 → 私人匯出 → dry-run 審查衝突 → 人工 apply → 比對筆數與公開頁 → 切換。衝突不強制覆寫。apply 已提交後不提供自動反向刪資料；回復使用該次 V2 專用備份與既有核准復原程序。本 PR 不執行其中的正式操作。

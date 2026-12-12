@@ -39,19 +39,17 @@ class VerifiedCutoverExportTest extends TestCase
         self::assertSame(133,$predictions);self::assertSame(138,$matchups);self::assertCount(138,$rows);
     }
 
-    public function test_golden_24_video_months_and_sport_tags_and_pending_range_cannot_be_overridden(): void
+    public function test_golden_24_video_months_and_sport_tags_remain_available_with_explicit_june_override(): void
     {
         $pdo=$this->sourcePDO();$expected=[];
         foreach($this->golden('videos') as $v){
             $this->sourceInsert($pdo,'pay_video_schedule',['id'=>$v['id'],'schedule_date'=>$v['date'].' 00:00:00','schedule_week'=>$v['week_label'],'matchup'=>$v['sport_tag'].'   ']);
             $expected[$v['id']]=[$v['month'],$v['sport_tag'],$v['date']];
         }
-        $rows=\CutoverSnapshotExport::read($pdo)['videos'];self::assertCount(24,$rows);
+        $rows=\CutoverSnapshotExport::read($pdo,[],'2026-06')['videos'];self::assertCount(24,$rows);
         foreach($rows as $v)self::assertSame($expected[$v['id']],[$v['month'],$v['sport_tag'],$v['date']]);
-        self::assertSame(['videos'=>['month_range']],\CutoverSnapshotExport::UNVERIFIED);
-        $this->fails(fn()=>\CutoverSnapshotExport::export($pdo,$this->directory),'EXPORT_UNVERIFIED_FIELDS:videos.month_range');
-        $this->fails(fn()=>\CutoverSnapshotExport::export($pdo,$this->directory,[],'2099-01'),'EXPORT_UNVERIFIED_FIELDS:videos.month_range');
-        self::assertDirectoryDoesNotExist($this->directory);
+        self::assertSame([],\CutoverSnapshotExport::UNVERIFIED);
+        self::assertSame(24,\CutoverSnapshotExport::export($pdo,$this->directory,[],'2026-06')['videos.json']);
     }
 
     public function test_golden_892_pick_slots_are_independent_of_input_order(): void
@@ -115,12 +113,12 @@ class VerifiedCutoverExportTest extends TestCase
         $this->sourceInsert($pdo,'pay_schedule',$this->sourceGame(['fixture_snapshot'=>json_encode($fixture),'matchup'=>'do not split this']));
         $g=\CutoverSnapshotExport::read($pdo)['games'][0];self::assertSame($fixture,array_intersect_key($g,$fixture));
         $pdo->exec('DELETE FROM pay_schedule');
-        $this->sourceInsert($pdo,'pay_schedule',$this->sourceGame(['id'=>459,'matchup'=>'League Away With Spaces @ Home']));
-        $this->fails(fn()=>\CutoverSnapshotExport::export($pdo,$this->directory),'EXPORT_UNVERIFIED_MATCHUP_SPLIT:459');
-        $g=\CutoverSnapshotExport::read($pdo,[459])['games'][0];self::assertSame(['League','Away With Spaces','Home'],[$g['league'],$g['away'],$g['home']]);
-        self::assertSame(1,\CutoverSnapshotExport::export($pdo,$this->directory,[459])['games.json']);
+        $this->sourceInsert($pdo,'pay_schedule',$this->sourceGame(['id'=>460,'matchup'=>'League Away With Spaces @ Home']));
+        $this->fails(fn()=>\CutoverSnapshotExport::export($pdo,$this->directory),'EXPORT_UNVERIFIED_MATCHUP_SPLIT:460');
+        $g=\CutoverSnapshotExport::read($pdo,[460])['games'][0];self::assertSame(['League','Away With Spaces','Home'],[$g['league'],$g['away'],$g['home']]);
+        self::assertSame(1,\CutoverSnapshotExport::export($pdo,$this->directory,[460])['games.json']);
         $pdo->exec("UPDATE pay_schedule SET matchup='no separator'");
-        $this->fails(fn()=>\CutoverSnapshotExport::read($pdo,[459]),'EXPORT_UNVERIFIED_MATCHUP_SPLIT:459');
+        $this->fails(fn()=>\CutoverSnapshotExport::read($pdo,[460]),'EXPORT_UNVERIFIED_MATCHUP_SPLIT:460');
     }
 
     public function test_invalid_flags_results_and_long_urls_are_rejected_without_rewriting(): void
@@ -136,30 +134,46 @@ class VerifiedCutoverExportTest extends TestCase
         $this->fails(fn()=>\CutoverSnapshotExport::picks([$row]),'EXPORT_IS_WIN_INVALID');
     }
 
-    public function test_video_filter_has_no_default_and_cannot_bypass_gate_or_private_writer(): void
+    public function test_video_filter_defaults_to_july_and_is_overridable_while_writer_stays_private(): void
     {
         $pdo=$this->sourcePDO();
         foreach([1=>'2026-06-30 23:59:59',2=>'2026-07-01 00:00:00'] as $id=>$at)$this->sourceInsert($pdo,'pay_video_schedule',['id'=>$id,'schedule_date'=>$at,'matchup'=>'NBA']);
-        self::assertCount(2,\CutoverSnapshotExport::read($pdo)['videos']);
+        self::assertSame([2],array_column(\CutoverSnapshotExport::read($pdo)['videos'],'id'));
+        self::assertCount(2,\CutoverSnapshotExport::read($pdo,[],'2026-06')['videos']);
         self::assertSame([2],array_column(\CutoverSnapshotExport::read($pdo,[],'2026-07')['videos'],'id'));
         $this->fails(fn()=>\CutoverSnapshotExport::queries('2026-13'),'EXPORT_VIDEOS_FROM_INVALID');
         $method=new \ReflectionMethod(\CutoverSnapshotExport::class,'writeSnapshot');self::assertTrue($method->isPrivate());
         try{\CutoverSnapshotExport::writeSnapshot(['videos'=>[]],$this->directory);self::fail('Private writer externally callable');}catch(\Error $e){self::assertStringContainsString('private',$e->getMessage());}
-        $rows=\CutoverSnapshotExport::read($pdo);
-        $this->fails(fn()=>$method->invoke(null,$rows,$this->directory),'EXPORT_UNVERIFIED_FIELDS:videos.month_range');
-        self::assertDirectoryDoesNotExist($this->directory);
+        self::assertSame(1,\CutoverSnapshotExport::export($pdo,$this->directory)['videos.json']);
     }
-    public function test_cli_options_parse_explicit_accepted_ids_and_video_month_without_defaults(): void
+    public function test_cli_options_keep_owner_defaults_and_extend_ids_or_override_month(): void
     {
         $pdo=$this->sourcePDO();
-        self::assertSame([$this->directory,[],null],\CutoverSnapshotExport::options([$this->directory]));
-        [$directory,$accept,$from]=\CutoverSnapshotExport::options(['--videos-from=2026-07',$this->directory,'--accept-matchup-split=459,460']);
-        self::assertSame([$this->directory,[459,460],'2026-07'],[$directory,$accept,$from]);
+        self::assertSame([$this->directory,[459],'2026-07'],\CutoverSnapshotExport::options([$this->directory]));
+        [$directory,$accept,$from]=\CutoverSnapshotExport::options(['--videos-from=2026-06',$this->directory,'--accept-matchup-split=460']);
+        self::assertSame([$this->directory,[459,460],'2026-06'],[$directory,$accept,$from]);
         $this->sourceInsert($pdo,'pay_schedule',$this->sourceGame(['id'=>459,'matchup'=>'League Away With Spaces @ Home']));
         self::assertSame(1,\CutoverSnapshotExport::export($pdo,$directory,$accept,$from)['games.json']);
         foreach(['--accept-matchup-split=0','--accept-matchup-split=459,x','--accept-matchup-split=99999999999999999999999','--videos-from=2026-13'] as $option){
             try{\CutoverSnapshotExport::options([$this->directory,$option]);self::fail('Invalid CLI option accepted');}catch(RuntimeException $e){self::assertStringStartsWith('EXPORT_',$e->getMessage());}
         }
+    }
+
+    public function test_owner_confirmed_459_defaults_and_matchup_trim_preserve_internal_spacing(): void
+    {
+        $pdo=$this->sourcePDO();
+        $text='WTA美國網球公開賽雙打 詹皓晴 / M.瓊特@謝淑薇 / 奧斯塔佩科';
+        $this->sourceInsert($pdo,'pay_schedule',$this->sourceGame(['id'=>459,'matchup'=>" \t".$text."\r\n"]));
+        $game=\CutoverSnapshotExport::read($pdo)['games'][0];
+        self::assertSame([$text,'WTA美國網球公開賽雙打','詹皓晴 / M.瓊特','謝淑薇 / 奧斯塔佩科'],[$game['matchup'],$game['league'],$game['away'],$game['home']]);
+        self::assertSame(1,\CutoverSnapshotExport::export($pdo,$this->directory)['games.json']);
+        $pdo->exec('DELETE FROM pay_schedule');
+        $this->sourceInsert($pdo,'pay_schedule',$this->sourceGame(['id'=>460,'matchup'=>$text]));
+        $this->fails(fn()=>\CutoverSnapshotExport::read($pdo),'EXPORT_UNVERIFIED_MATCHUP_SPLIT:460');
+        self::assertSame('詹皓晴 / M.瓊特',\CutoverSnapshotExport::read($pdo,[460])['games'][0]['away']);
+        $pdo->exec('DELETE FROM pay_schedule');
+        $this->sourceInsert($pdo,'pay_schedule',$this->sourceGame(['matchup'=>"  League  Away @ Home  "]));
+        self::assertSame('League  Away @ Home',\CutoverSnapshotExport::read($pdo)['games'][0]['matchup']);
     }
 
 }
