@@ -34,7 +34,7 @@
 2. 舊稿 game_id 的 G/E 前綴未核，暫用 V2 `_game_code`，集中 `RatingPayDetails::gameNo`。
 3. 舊 bridge 只有影音計數、沒有日期／週次時，保留相同筆數與薪資，日期／週次為「—」。若混合快照排除後無法確定哪些原生影音列已計入，同樣不猜列身分，改以未知欄位列表示該計數。原生可確定列仍顯示真實日期；原生未填週次為空字串。
 4. legacy 出勤缺 gid、無唯一 V2 匯入對應、或 V2 無 matchup／客主隊時，對戰及無法取得的編號顯示「—」。絕不把 legacy 數字 id 直接視為 V2 id。可取時對戰採 `ppb_games.matchup_text`，否則 away@home。
-5. 不實作更新當月評級；不改其他報表、評鑑頁、公開頁、側欄或公式。
+5. 批次 3a＋J 已依業主核定啟用更新當月評級，使用 POST＋CSRF 與既有 EvaluationWriter；目前評級解析與驗證方式見 docs/BATCH3A_LEGACY_PAGES.md。
 
 ## 驗證
 

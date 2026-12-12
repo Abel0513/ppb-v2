@@ -87,14 +87,17 @@ Route::prefix('admin')->middleware([
         Route::get('/schedule/overview', [GameController::class, 'index'])->name('ppb.schedule.overview');
         Route::get('/schedule/articles', [LegacyAdminController::class, 'articles'])->name('ppb.schedule.articles');
         Route::get('/schedule/videos', [LegacyAdminController::class, 'videos'])->name('ppb.schedule.videos');
-        Route::get('/schedule/attendance', [LegacyAdminController::class, 'attendance'])->name('ppb.schedule.attendance');
+        Route::get('/schedule/attendance', [LegacyAdminController::class, 'attendance'])->defaults('standalone',false)->name('ppb.schedule.attendance');
+        Route::get('/schedule/attendance/page', [LegacyAdminController::class, 'attendance'])->defaults('standalone',true)->name('ppb.schedule.attendance.page');
         Route::get('/analyst-list', [LegacyAdminController::class, 'report'])->defaults('kind', 'analyst-list')->name('ppb.analyst-list');
+        Route::get('/performance/page',[\App\Http\Controllers\Ppb\PublicAnalystController::class,'ranking'])->name('ppb.performance.page');
         Route::get('/performance', [LegacyAdminController::class, 'report'])->defaults('kind', 'performance')->name('ppb.performance');
         Route::get('/performance/data', [LegacyAdminController::class, 'performanceRows'])->defaults('kind','schedule')->name('ppb.performance.rows');
         Route::get('/performance/summary/{type}/{id}', [LegacyAdminController::class, 'summary'])
             ->whereIn('type', ['legacy', 'v2'])->whereNumber('id')->defaults('kind', 'schedule')->name('ppb.performance.summary');
         Route::get('/csda/users', [LegacyAdminController::class, 'csda'])->name('ppb.csda.users');
     });
+    Route::post('/rating/rebuild-monthly', \App\Http\Controllers\Ppb\MonthlyRatingController::class)->middleware([PpbCan::class.':evaluations.view',PpbCan::class.':evaluations.manage','throttle:10,1'])->name('ppb.rating.rebuild');
     Route::post('/schedule/attendance/delete', AttendanceDeleteController::class)
         ->middleware([PpbCan::class.':evaluations.view', PpbCan::class.':evaluations.manage', 'throttle:30,1'])
         ->name('ppb.schedule.attendance.delete');

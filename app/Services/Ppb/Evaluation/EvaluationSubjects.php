@@ -84,4 +84,7 @@ class EvaluationSubjects
         foreach($this->mappings() as $legacy=>$native)if($native===$id)return ['type'=>'legacy','id'=>$legacy];
         return ['type'=>'v2','id'=>$id];
     }
+    /** L1: single public namespace; never equate a native PK to a legacy id. */
+    public function publicId(array $subject):?int { return app(PublicAnalystIdentity::class)->id($subject); }
+    public function forPublicId(int $id):?array { return app(PublicAnalystIdentity::class)->resolve($id); }
 }

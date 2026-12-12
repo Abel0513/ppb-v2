@@ -81,6 +81,7 @@ class EvaluationService
             $snapshot=$this->history($snapshot,$older,$prior);
             $snapshot=(new AttendanceDeletions)->filterSnapshot($snapshot,(int)$subject['id']);
         }
+        $subject['current_rating_level']=app(CurrentRating::class)->resolve($subject,$subject['type']==='legacy'?$this->reader->ratingHistory((int)$subject['id']):[]);
         $rows=RemovedManuscripts::filter($this->selector->legacyRows($snapshot));$schedules=[];
         foreach($snapshot['schedules'] as $s){$s['_display_code']=((int)$s['game_type']===1?'G':'E').($s['game_id']??'?');$schedules['legacy:'.$s['id']]=$s;}
         [$native,$nativeSchedules]=$this->nativeRows($date,$subject);
@@ -122,7 +123,7 @@ class EvaluationService
         $dependencies=array_map(static fn($r)=>array_intersect_key($r,array_flip(['view','rating','salary','level'])),$reports);
         $sourceHash=hash('sha256',json_encode([$sourceHash,$inputs,$dependencies],JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));
         $current=$reports[$month];$previous=$reports[$prior];
-        $base=$current['level']??(int)($snapshot['profile']['rating_level']??2);
+        $base=$current['level']??($subject['type']==='v2'?($subject['rating_level']??2):(int)($snapshot['profile']['rating_level']??2));
         if(!in_array($base,[0,1,2,3],true))throw new \RuntimeException('UNVERIFIED_PROFILE_RATING_LEVEL');
         $current['next_rating']=$this->rating->rating($base,$previous['level'],(int)$current['rating']['total_score'],(int)$previous['rating']['total_score']);
         $recent=[];

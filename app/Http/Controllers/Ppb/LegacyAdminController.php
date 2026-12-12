@@ -78,9 +78,12 @@ class LegacyAdminController extends Controller
 
     public function attendance(Request $request, LocalEvaluationData $data, EvaluationInputs $inputs, LegacyAttendanceSource $source)
     {
+        if(!$request->route()->defaults['standalone'])return response()->view('ppb.rating.frame',['frameTitle'=>'出缺勤紀錄表','frameUrl'=>route('ppb.schedule.attendance.page',$request->query())])->header('Cache-Control','private, no-store');
         $requestedMonth = $request->has('month') ? $this->month($request) : null;
         $ready = Schema::hasTable('ppb_evaluation_attendance');
         $roster = collect($data->roster());
+        // ADM:537-567: a missing LOCAL mapping is not proof the old profile is absent.
+        try{$legacyProfileIds=array_fill_keys(array_map(fn($p)=>(int)$p['id'],app(\App\Services\Ppb\Evaluation\LegacyReader::class)->profiles()),true);}catch(\RuntimeException $e){$legacyProfileIds=[];}
         $native = $ready ? collect($inputs->attendanceRows($data->records(attendanceOnly: true), $data->corrections()))
             ->filter(fn ($row) => $roster->has($row['subject_type'].':'.$row['subject_id'])) : collect();
 
@@ -117,35 +120,23 @@ class LegacyAdminController extends Controller
         }))->groupBy(fn ($row) => substr($row['recommended_time'], 0, 7));
 
         $current = now('Asia/Taipei')->format('Y-m');
-        $months = $byMonth->keys();
-        if ($unavailable) {
-            $months->push($current);
-        }
-        $months = $months->unique()->sortDesc()->values();
-        $monthIndex = $months->search($requestedMonth, true);
-        $page = $monthIndex === false ? (int) $request->query('p', 1) : $monthIndex + 1;
-        $page = max(1, min($months->count(), $page));
-        $pager = new LengthAwarePaginator($months->forPage($page, 1), $months->count(), 1, $page, [
-            'path' => $request->url(), 'pageName' => 'p',
-        ]);
-        $month = $pager->getCollection()->first() ?? $current;
-        $selected = $byMonth->get($month, collect())->sortBy(['recommended_time', 'gid']);
+        $months=$byMonth->keys()->reject(fn($m)=>$m===$current)->sortDesc()->values();
+        if($byMonth->isNotEmpty())$months->prepend($current);
+        $monthIndex=$months->search($requestedMonth,true);$page=max(1,$monthIndex===false?(int)$request->query('p',1):$monthIndex+1);
+        $pager=new LengthAwarePaginator($months->forPage($page,1),$months->count(),1,$page,['path'=>$request->url(),'pageName'=>'p']);
+        $month=$months->get($page-1)??$current;
+        $selected=$byMonth->get($month,collect())->sort(fn($a,$b)=>[(int)$a['gid'],(int)$a['subject_id']]<=>[(int)$b['gid'],(int)$b['subject_id']]);
         $actor = $request->user('ppb');
         $canCorrect = $actor->hasPpbPermission('evaluations.view') && $actor->hasPpbPermission('evaluations.manage');
-        $attendance = $selected->map(function ($row) use ($roster, $canCorrect, $month) {
+        $attendance = $selected->map(function ($row) use ($roster, $canCorrect, $month,$legacyProfileIds) {
             $subject = $roster->get($row['subject_type'].':'.$row['subject_id']);
-            $correctionUrl = $canCorrect && $row['source'] !== 'legacy'
-                ? route('ppb.evaluations.show', ['type' => $row['subject_type'], 'id' => $row['subject_id'], 'month' => $month]).'#evaluation-attendance'
-                : null;
-
             return $row + [
-                'name' => $subject['label'] ?? LegacyDisplayLabels::unmappedAnalyst($row['subject_id']),
-                'correctionUrl' => $correctionUrl,
+                'name' => $subject['label'] ?? ($row['subject_type']==='legacy'&&isset($legacyProfileIds[$row['subject_id']])?LegacyDisplayLabels::unmappedAnalyst($row['subject_id']):'未知'),
                 'native_id' => $subject['native_id'] ?? null,
             ];
         });
 
-        return view('ppb.legacy-admin.attendance', compact('month', 'ready', 'attendance', 'pager', 'unavailable', 'canCorrect'));
+        return response()->view('ppb.legacy-admin.attendance', compact('month', 'ready', 'attendance', 'pager', 'unavailable', 'canCorrect'));
     }
 
     public function report(Request $request, EvaluationSubjects $subjects, LocalEvaluationData $data, EvaluationService $service)
@@ -288,7 +279,7 @@ class LegacyAdminController extends Controller
         $current = $report['current'];
         $level = $current['level'];
         $next = $report['recorded_next_level'] ?? ($level !== null ? ($current['next_rating']['rating_level'] ?? null) : null);
-        $listLevel = $level ?? ($month === now('Asia/Taipei')->format('Y-m') ? ($subject['rating_level'] ?? null) : null);
+        $listLevel = $level ?? ($month === now('Asia/Taipei')->format('Y-m') ? ($report['subject']['current_rating_level'] ?? $subject['rating_level'] ?? null) : null);
 
         return [
             'schedule' => [

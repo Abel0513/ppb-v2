@@ -186,3 +186,7 @@ php artisan ppb:import-legacy-snapshot /private/new-cutover-snapshot \
 整批先檢查同一 Expert ID 是否出現在多個來源 schedule，再檢查該ID是否已由站內其他 V2 game 持有；任一衝突即拒絕整批，不做部分套用，CLI exit1 的 JSON 列數值 Expert／來源 schedule／V2 game ID 與固定原因，`planned_writes=0`。不輸出分析師姓名、LINE ID、稿件、SQL或帳密。來源格式錯誤 fail closed。匯入取 game lock 再檢查既存列，與 ExpertPublisher claim 順序一致，unique 約束仍是競爭下的最後守門；重跑完全不覆蓋。
 
 此步驟完全不呼叫 WP、GPT、ExpertPublisher 或其他網路服務，不改任何發文旗標。必須已有原 000024 表，否則 `V2_EXPERT_ID_SCHEMA_REQUIRED`，工具不建立表、不跑 migration。`release.json` 的 migrate 維持 false。
+
+## 批次 3a 出缺勤與公開編號
+
+出缺勤可選匯入及完整 legacy id 保留清單見 [批次 3a 文件](BATCH3A_LEGACY_PAGES.md)。新增輸出：attendance 的 id/gid/uid/attendance_status 逐欄來自 pay_attendance_record 同名欄；analyst_public_ids.id 來自 pay_analyst_profiles.id（全部列，不能套 roster user_type 篩選）。既有匯入預設不寫出缺勤；需 --import-attendance 與 apply 的明確確認旗標。

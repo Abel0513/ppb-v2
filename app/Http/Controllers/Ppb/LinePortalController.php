@@ -24,6 +24,12 @@ class LinePortalController extends Controller
             return response()->view('ppb.line.home',app(\App\Services\Ppb\Line\AnalystWorkbench::class)->page($analyst->id,(int)($v['page']??1))
                 +['label'=>$analyst->display_name?:$analyst->name]);
         }
+        if($page==='stats'){
+            $subject=app(\App\Services\Ppb\Evaluation\EvaluationSubjects::class)->forNative((int)$analyst->id);
+            $id=app(\App\Services\Ppb\Evaluation\PublicAnalystIdentity::class)->id($subject);
+            if($id===null)return response('找不到分析師',404);
+            return redirect()->route('ppb.public.analyst_stats_liff',['id'=>$id]);
+        }
         $month = $this->month($request);
         if($page==='longtext')$request->validate(['pick_id'=>['nullable','integer','min:1']]);
         $label = $analyst->display_name ?: $analyst->name;
@@ -35,8 +41,7 @@ class LinePortalController extends Controller
         if ($page === 'upload') $picks = array_values(array_filter($picks, fn ($p) => $p['editable']));
         if ($page === 'longtext') $picks = array_values(array_filter($picks, fn ($p) => $p['is_long'] && $p['editable']));
         $videos = $page === 'schedule' ? $this->portal->videos((int) $analyst->id, $month) : [];
-        $stats = $page === 'stats' ? $this->portal->stats((int) $analyst->id, $month) : [];
-        return response()->view('ppb.line.portal', compact('page', 'month', 'label', 'picks', 'videos', 'stats','standalone','canChooseAuthor','authors'));
+        return response()->view('ppb.line.portal', compact('page', 'month', 'label', 'picks', 'videos','standalone','canChooseAuthor','authors'));
     }
 
     public function submit(Request $request)

@@ -26,6 +26,6 @@ class LineStatsHistoryTest extends TestCase
         self::assertSame(['wins'=>0,'losses'=>1,'rate'=>0],$stats['bonus']);
         self::assertSame(['wins'=>null,'losses'=>null,'rate'=>null],$stats['month']);
         self::assertArrayNotHasKey('coverage',$stats);
-        $this->get('https://v2.csdatw.xyz/liff/stats?month=2026-12')->assertOk()->assertDontSee('查詢範圍')->assertDontSee('近十場／連續結果限此範圍');
+        $this->get('https://v2.csdatw.xyz/liff/stats?month=2026-12')->assertNotFound()->assertDontSee('查詢範圍')->assertDontSee('近十場／連續結果限此範圍');
     }
 }

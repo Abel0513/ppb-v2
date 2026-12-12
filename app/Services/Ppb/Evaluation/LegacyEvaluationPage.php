@@ -59,7 +59,7 @@ final class LegacyEvaluationPage
         $stats=fn($r)=>['rate'=>$r['rate'],'win'=>$r['wins'],'lose'=>$r['losses']];
         $streak=$performance['streak'];$type=$streak['outcome']===1?'win':($streak['outcome']===2?'lose':'none');
         return ['report'=>$report,'analyst'=>['id'=>$subject['type'].':'.$subject['id'],'analyst_name'=>$subject['label'],'analyst_level_text'=>($subject['analyst_level']??null)==0?'新銳運彩分析師':'資深運彩分析師'],
-            'rankImage'=>'/Public/ui/images/rank_'.([0=>'c',1=>'b',2=>'a',3=>'s'][$subject['rating_level']??-1]??'c').'.png',
+            'rankImage'=>'/Public/ui/images/rank_'.([0=>'c',1=>'b',2=>'a',3=>'s'][$subject['current_rating_level']??$subject['rating_level']??-1]??'c').'.png',
             'currentMonth'=>$report['month'],'monthStats'=>$stats($performance['month']),'recent10Stats'=>$stats($performance['recent10']),'bonusStats'=>$stats($performance['bonus']),
             'streakStats'=>['type'=>$type,'text'=>$streak['count']?($streak['count'].'連'.($type==='win'?'勝':'敗')):'無資料'],
             'totalStats'=>['total'=>$report['current']['counts']['regular']],'totalEvaluationScore'=>$report['current']['view']['total_score'],

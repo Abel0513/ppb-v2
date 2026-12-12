@@ -1,6 +1,6 @@
 
         // 分析師詳細頁面 URL
-        var analystStatsUrl = '/eveonline_AdminSchedule_analyststats.html';
+        var isLogin = document.body.dataset.statsLinks === '1';
         
         // 當前排序狀態
         var currentSort = {
@@ -126,7 +126,10 @@
                 
                 // 分析師名稱（可點擊）
                 html += '<td class="analyst-name">';
-                                html += escapeAnalystName(analyst.name);
+                                if (isLogin && analyst.stats_url) {
+                    var link = document.createElement('a'); link.href = analyst.stats_url;
+                    link.textContent = analyst.name; html += link.outerHTML;
+                } else html += escapeAnalystName(analyst.name);
                                 html += '</td>';
                 
                 // 本月戰績

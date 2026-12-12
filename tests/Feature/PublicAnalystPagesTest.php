@@ -14,7 +14,8 @@ class PublicAnalystPagesTest extends TestCase
         Schema::table('ppb_legacy_pick_contents',fn($t)=>$t->dateTime('legacy_recommended_time')->nullable());
         Schema::table('ppb_games',fn($t)=>$t->unsignedBigInteger('reviewer_analyst_id')->nullable());
         Schema::create('ppb_evaluation_ratings',function($t){$t->id();$t->string('source_type');$t->unsignedBigInteger('source_id');$t->integer('result_state')->nullable();});
-        $subjects=[['user_type'=>0,'native_id'=>8,'label'=>'Analyst B','sort'=>1],['user_type'=>1,'native_id'=>7,'label'=>'Analyst A','sort'=>2],['user_type'=>2,'native_id'=>9,'label'=>'EXCLUDED','sort'=>0]];
+        (require database_path('migrations/2026_12_15_000028_create_ppb_public_analyst_ids.php'))->up();DB::table('ppb_public_analyst_ids')->insert([['public_id'=>107,'subject_type'=>'v2','subject_id'=>7],['public_id'=>108,'subject_type'=>'v2','subject_id'=>8]]);
+        $subjects=[['type'=>'v2','id'=>8,'user_type'=>0,'native_id'=>8,'label'=>'Analyst B','sort'=>1],['type'=>'v2','id'=>7,'user_type'=>1,'native_id'=>7,'label'=>'Analyst A','sort'=>2],['type'=>'v2','id'=>9,'user_type'=>2,'native_id'=>9,'label'=>'EXCLUDED','sort'=>0]];
         $this->mock(EvaluationSubjects::class,function($mock)use($subjects){$mock->shouldReceive('all')->andReturn($subjects);$mock->shouldReceive('mappings')->andReturn([]);});
     }
     private function pick(int $id,string $time,int $win,string $kind='pick',int $author=7,bool $sub=false):void
@@ -181,7 +182,7 @@ class PublicAnalystPagesTest extends TestCase
     {
         $this->prepare();$this->pick(10,'2026-12-01',1);$before=$this->businessSnapshot();
         $response=$this->getJson('/analysts/performance/data?month=2026-12')->assertOk()->assertJsonPath('code',1)->assertJsonPath('msg','獲取成功');
-        $rows=$response->json('data');self::assertSame(['Analyst B','Analyst A'],array_column($rows,'name'));self::assertSame(['8','7'],array_column($rows,'id'));
+        $rows=$response->json('data');self::assertSame(['Analyst B','Analyst A'],array_column($rows,'name'));self::assertSame(['108','107'],array_column($rows,'id'));
         foreach(['month_rate','month_win','month_lose','recent10_rate','recent10_win','recent10_lose','bonus_win','bonus_lose','bonus_rate'] as $field)self::assertNull($rows[0][$field]);
         self::assertSame(100,$rows[1]['month_rate']);self::assertNull($rows[1]['recent10_rate']);self::assertSame(11,count($rows[0]));
         self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();

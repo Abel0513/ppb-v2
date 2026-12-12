@@ -38,7 +38,7 @@ class PpbRecordLate extends Command
                     $subject=app(EvaluationSubjects::class)->forNative((int)$a->current_analyst_id);
                     $query=DB::table('ppb_evaluation_attendance')->where('game_id',$game->id)->where('subject_type',$subject['type'])->where('subject_id',$subject['id']);
                     $old=$query->lockForUpdate()->first();
-                    if($old&&$old->attendance_status===null&&$old->waived_submission_id!==null){LineAudit::event($game->id,'late.skipped',['code'=>'WAIVER_UNVERIFIED','assignment_id'=>$a->id]);continue;}
+                    if(($old&&$old->attendance_status===null&&$old->waived_submission_id!==null)||\App\Services\Ppb\Evaluation\AttendanceWaivers::rows([$game->id])->contains(fn($w)=>$w->subject_type===$subject['type']&&(int)$w->subject_id===(int)$subject['id'])){LineAudit::event($game->id,'late.skipped',['code'=>'WAIVER_UNVERIFIED','assignment_id'=>$a->id]);continue;}
                     // TSK:104-107: overwrite 2 (absent) as well as any other existing status.
                     $values=['attendance_status'=>1,'revision'=>$old?(int)$old->revision+1:1,'updated_at'=>now()];
                     if($old)$query->update($values);else $query->insert($values+['game_id'=>$game->id,'subject_type'=>$subject['type'],'subject_id'=>$subject['id'],'created_at'=>now()]);

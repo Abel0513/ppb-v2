@@ -45,7 +45,7 @@
   @endif
   <button type="submit" class="action">搜尋</button>
   <button type="reset" class="admin-button admin-button-secondary">重置</button>
-  @if($showRatings)<button type="button" class="action" disabled>更新當月評級</button>@endif
+  @if($showRatings)<button type="button" class="action" id="updateLatestRatingBtn" onclick="updateLatestMonthlyRating()">更新當月評級</button>@endif
 </form>
 @endif
 @include('ppb.legacy-admin.month-tabs', ['ratingTabs' => $isRating])
@@ -108,4 +108,5 @@
 
 @section('legacy-scripts')
 <script src="{{ asset('assets/ppb/ppb-legacy-admin.js') }}?v=v2-style-20261126" defer></script>
+@if($showRatings)@include('ppb.rating.rebuild-script',['ratingReturnUrl'=>request()->url()])@endif
 @endsection
