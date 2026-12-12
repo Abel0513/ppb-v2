@@ -74,35 +74,72 @@ class PpbExpertLiveDraftTest extends Command
         return self::SUCCESS;
     }
 
-    private function ownedPost(PendingRequest $client, int $id, array $initial, array $updated): array
+    private function ownedPost(PendingRequest $client, int $id, array $initial, array $updated, bool $diagnose = false): array
     {
         $res = $client->get(self::BASE.'/'.$id,['context'=>'edit']);
         $data = $res->json();
-        if (!$res->successful() || !is_array($data) || ($data['id']??null) !== $id || ($data['type']??null) !== 'expert'
-            || ($data['status']??null) !== 'draft' || ($data['slug']??null) !== $initial['slug']
-            || !in_array($data['title']['raw']??null,[$initial['title'],$updated['title']],true)
-            || !in_array($data['content']['raw']??null,[$initial['content'],$updated['content']],true)) throw new \RuntimeException();
+        if (!$res->successful() || !is_array($data)) {
+            if ($diagnose) $this->readbackFailure($res->successful()?'post':'http_status',$res->successful()?$data:$res->status());
+            throw new \RuntimeException();
+        }
+        $checks = [
+            'post.id'=>[($data['id']??null) === $id,$data['id']??null],
+            'post.type'=>[($data['type']??null) === 'expert',$data['type']??null],
+            'post.status'=>[($data['status']??null) === 'draft',$data['status']??null],
+            'post.slug'=>[($data['slug']??null) === $initial['slug'],$data['slug']??null],
+            'post.title.raw'=>[in_array($data['title']['raw']??null,[$initial['title'],$updated['title']],true),$data['title']['raw']??null],
+            'post.content.raw'=>[in_array($data['content']['raw']??null,[$initial['content'],$updated['content']],true),$data['content']['raw']??null],
+        ];
+        foreach ($checks as $name=>[$ok,$read]) if (!$ok) {
+            if ($diagnose) $this->readbackFailure($name,$read);
+            throw new \RuntimeException();
+        }
         return $data;
     }
 
     private function verify(PendingRequest $client, int $id, array $initial, array $updated, array $expected, array $fields): void
     {
-        $data = $this->ownedPost($client,$id,$initial,$updated);
-        if ($data['title']['raw'] !== $expected['title'] || $data['content']['raw'] !== $expected['content']) throw new \RuntimeException();
+        $data = $this->ownedPost($client,$id,$initial,$updated,true);
+        foreach (['title','content'] as $part) if ($data[$part]['raw'] !== $expected[$part]) $this->readbackFailure('post.'.$part.'.raw',$data[$part]['raw']);
         $res = $client->get(self::ACF.$id);
-        if (!$res->successful()) throw new \RuntimeException();
+        if (!$res->successful()) $this->readbackFailure('acf.http_status',$res->status());
         $acf = $res->json('acf'); $alternate = $res->json('fields');
-        if ($acf !== null && $alternate !== null && $acf !== $alternate) throw new \RuntimeException();
+        if ($acf !== null && $alternate !== null && $acf !== $alternate) $this->readbackFailure('acf/fields',$acf);
         $actual = $acf ?? $alternate;
-        if (!is_array($actual)) throw new \RuntimeException();
+        if (!is_array($actual)) $this->readbackFailure('acf',$actual);
         foreach ($fields as $name=>$value) {
-            if (!array_key_exists($name,$actual)) throw new \RuntimeException();
+            if (!array_key_exists($name,$actual)) $this->readbackFailure($name,null,false);
             $read = $actual[$name];
+            if ($name === '日期') {
+                if (!$this->sameAcfDate($value,$read)) $this->readbackFailure($name,$read);
+                continue;
+            }
             if ($value === '' && ($read === null || $read === false)) $read = '';
             if (is_int($value) && is_bool($read)) $read = (int) $read;
-            if (!is_scalar($read) || (string)$read !== (string)$value) throw new \RuntimeException();
+            if (!is_scalar($read) || (string)$read !== (string)$value) $this->readbackFailure($name,$actual[$name]);
         }
         $this->line('PASS EXPERT_DRAFT_READBACK');
+    }
+
+    /** Diagnostics contain only fixed expected field names/types, never values, headers or response bodies. */
+    private function readbackFailure(string $field, mixed $read, bool $present = true): never
+    {
+        $this->line('EXPERT_DRAFT_READBACK_MISMATCH field='.$field.' type='.($present?get_debug_type($read):'missing'));
+        throw new \RuntimeException();
+    }
+
+    private function sameAcfDate(string $expected, mixed $read): bool
+    {
+        if (!is_string($read)) return false;
+        if ($read === $expected) return true;
+        // Owner's read-only ACF evidence: 12月12日 下午 11:00. The display omits year/seconds;
+        // compare every represented component only. This does not change the Y-m-d H:i:s write format.
+        if (!preg_match('/\A([0-9]{1,2})月([0-9]{1,2})日 (上午|下午) ([0-9]{1,2}):([0-9]{2})\z/u',$read,$parts)) return false;
+        if ((int)$parts[4]<1 || (int)$parts[4]>12 || (int)$parts[5]>59) return false;
+        $date=\Carbon\CarbonImmutable::createFromFormat('!Y-m-d H:i:s',$expected,'Asia/Taipei');
+        $hour=(int)$parts[4]%12+($parts[3]==='下午'?12:0);
+        return (int)$parts[1]===$date->month && (int)$parts[2]===$date->day
+            && $hour===$date->hour && (int)$parts[5]===$date->minute;
     }
 
     private function fields(): array
