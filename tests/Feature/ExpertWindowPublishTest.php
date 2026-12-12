@@ -115,4 +115,20 @@ class ExpertWindowPublishTest extends TestCase
         }
         self::assertSame(['0 11 * * *','0 16 * * *'],$expert);self::assertSame(['15 11 * * *','15 16 * * *'],$late);
     }
+    public function test_next_scheduled_window_retries_failed_known_id_updates_without_a_create():void
+    {
+        $this->prepare();$this->game(1,0);
+        DB::table('ppb_game_expert_publications')->insert(['game_id'=>1,'wp_site'=>'https://csdatw.com','wp_expert_id'=>1001,'status'=>'published']);
+        $puts=0;
+        Http::swap((new Factory)->preventStrayRequests()->fake(function($r)use(&$puts){
+            if($r->method()==='PUT')return Http::response([],++$puts===1?503:200);
+            return Http::response([],200);
+        }));
+        $this->artisan('ppb:expert-window-publish')->assertSuccessful();
+        self::assertSame('pending',DB::table('ppb_game_expert_publications')->sole()->status);
+        $this->artisan('ppb:expert-window-publish')->assertSuccessful();
+        self::assertSame('published',DB::table('ppb_game_expert_publications')->sole()->status);self::assertSame(2,$puts);
+        Http::assertNotSent(fn($r)=>$r->method()==='POST'&&str_ends_with($r->url(),'/wp/v2/expert'));
+    }
+
 }
