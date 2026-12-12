@@ -154,6 +154,7 @@ class LegacyAdminController extends Controller
         if($kind==='performance')return response()->view('ppb.legacy-admin.performance')->header('Cache-Control','private, no-store');
         $title = self::REPORT_TITLES[$kind];
         $isPay = in_array($kind, ['rating-salary', 'salary', 'rating'], true);
+        if($isPay&&!$request->route()->defaults['standalone'])return response()->view('ppb.rating.frame',['frameTitle'=>self::REPORT_TITLES[$kind],'frameUrl'=>route('ppb.rating.'.$request->route()->defaults['rating_path'].'.page',['month'=>$this->month($request,true)])])->header('Cache-Control','private, no-store');
         $month = $this->month($request, $isPay);
         $unavailable = false;
         try {
@@ -211,6 +212,14 @@ class LegacyAdminController extends Controller
             $legacyLineNames = DB::table('ppb_legacy_analyst_profiles')->pluck('line_name', 'legacy_analyst_id')->all();
         }
 
+        if($isPay){
+            $currentMonth=$month;$monthList=\App\Services\Ppb\RatingPagePresenter::months($month);
+            $list=$roster->map(fn($subject)=>\App\Services\Ppb\RatingPagePresenter::row($subject,$values->get($subject['type'].':'.$subject['id']),$month))->all();
+            $date=CarbonImmutable::createFromFormat('!Y-m',$month,'Asia/Taipei');
+            $monthHeaders=['rank_next'=>$date->addMonth()->format('n月評級'),'rank_current'=>$date->format('n月評級'),'score_current'=>$date->format('n月評分'),'score_prev1'=>$date->subMonth()->format('n月評分'),'score_prev2'=>$date->subMonths(2)->format('n月評分')];
+            $page=['rating-salary'=>'index','salary'=>'salary','rating'=>'rating'][$kind];
+            return response()->view('ppb.rating.'.$page,compact('currentMonth','monthList','list','monthHeaders','page','unavailable'))->header('Cache-Control','private, no-store');
+        }
         return response()->view($kind === 'analyst-list' ? 'ppb.legacy-admin.analyst-list' : 'ppb.legacy-admin.report', compact(
             'kind', 'title', 'month', 'roster', 'profiles', 'canSeeLineName', 'canSeeWork', 'unavailable', 'values', 'isPay',
             'legacyLineNames'

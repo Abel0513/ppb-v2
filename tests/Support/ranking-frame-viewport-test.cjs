@@ -4,7 +4,7 @@ const assert = require('assert');
 const { chromium } = require('playwright');
 
 (async () => {
-    const view = fs.readFileSync('resources/views/ppb/legacy-admin/performance.blade.php', 'utf8');
+    const view = fs.readFileSync(process.argv[2] || 'resources/views/ppb/legacy-admin/performance.blade.php', 'utf8');
     const local = view.match(/<style>([\s\S]*?)<\/style>/)[1];
     const css = fs.readFileSync('public/assets/ppb/ppb-admin-csda-source.css', 'utf8');
     const child = "<!DOCTYPE html><html><body style='margin:0'><div style='height:3000px'>Synthetic long table</div></body></html>";

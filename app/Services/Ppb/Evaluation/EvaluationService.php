@@ -11,7 +11,7 @@ class EvaluationService
 {
     public function __construct(private LegacyReader $reader,private EvaluationSubjects $subjects,private LegacyMonthSelector $selector,private EvaluationReport $report,private LegacyRatingCalculator $rating) {}
 
-    public function loadLocal(array $subject, string $month, ?array $context = null): array
+    public function loadLocal(array $subject, string $month, ?array $context = null, bool $includePayDetails = false): array
     {
         $date = CarbonImmutable::createFromFormat('!Y-m', $month, 'Asia/Taipei');
         $context ??= app(LocalEvaluationData::class)->context($date);
@@ -66,10 +66,10 @@ class EvaluationService
             'recorded_next_level' => $level($date->addMonth()->format('Y-m')), 'revision' => $local->get($month)?->revision ?? 0,
             'source_sha256' => hash('sha256', json_encode([$key, $month, $records->all(), $inputs, $history],
                 JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION)),
-        ];
+        ] + ($includePayDetails?['_pay_details'=>['schedules'=>$schedules,'attendance'=>array_map(fn($a)=>$a+['_detail_schedule_key'=>isset($a['gid'])?'v2:'.$a['gid']:'missing'],$inputs[$month]['attendance']),'videos'=>$inputs[$month]['videos'],'legacy_video_count'=>0]]:[]);
     }
 
-    public function load(array $subject,string $month): array
+    public function load(array $subject,string $month,bool $includePayDetails = false): array
     {
         $date=CarbonImmutable::createFromFormat('!Y-m',$month,'Asia/Taipei');
         if(!$date||$date->format('Y-m')!==$month)throw new \InvalidArgumentException('Invalid month.');
@@ -104,6 +104,11 @@ class EvaluationService
             $selected=$this->selector->select($rows,$key,$period,$schedules);
             $inputs[$period]=(new EvaluationInputs)->read($subject,$period,$native);
             $attendance=array_values(array_filter($snapshot['attendance'],fn($a)=>substr($a['recommended_time'],0,7)===$period));
+            if($includePayDetails){
+                // Provenance is explicit: never infer legacy/V2 schedule identity from numeric gids.
+                $payAttendance=array_merge(array_map(fn($a)=>$a+['_detail_schedule_key'=>isset($a['gid'])?'legacy:'.$a['gid']:'missing'],$attendance),array_map(fn($a)=>$a+['_detail_schedule_key'=>isset($a['gid'])?'v2:'.$a['gid']:'missing'],$inputs[$period]['attendance']));
+                usort($payAttendance,fn($a,$b)=>[$a['recommended_time'],(int)($a['id']??$a['gid'])]<=>[$b['recommended_time'],(int)($b['id']??$b['gid'])]);
+            }
             $attendance=array_merge($attendance,$inputs[$period]['attendance']);
             usort($attendance,fn($a,$b)=>[$a['recommended_time'],(int)($a['id']??$a['gid'])]<=>[$b['recommended_time'],(int)($b['id']??$b['gid'])]);
             $level=$this->level($snapshot,$local,$period);
@@ -139,7 +144,7 @@ class EvaluationService
             'manual'=>$manuals[$month],'current'=>$current,'previous'=>$previous,'revision'=>$local->has($month)?$local[$month]->revision:0,
             'earlier_month'=>$earlier,'history'=>$reports,
             'recorded_next_level'=>$this->level($snapshot,$local,$date->addMonth()->format('Y-m')),'saved_next_rating'=>$local->has($month)?$local[$month]->next_rating_level:null,'recent'=>$recent,'source_rows'=>count($rows),
-            'native_attendance_video_supported'=>true,'inputs'=>$inputs[$month],'saved_salary'=>$savedSalary];
+            'native_attendance_video_supported'=>true,'inputs'=>$inputs[$month],'saved_salary'=>$savedSalary]+($includePayDetails?['_pay_details'=>['schedules'=>$schedules,'attendance'=>$payAttendance,'videos'=>$inputs[$month]['videos'],'legacy_video_count'=>(int)($snapshot['video_counts'][$month]??0),'native_video_count'=>$inputs[$month]['video_count']]]:[]);
     }
 
     /** Each month is one fixed snapshot; shared-month drift aborts the read. */
