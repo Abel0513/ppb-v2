@@ -1,5 +1,6 @@
 <!doctype html>
-<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>分析師工作台</title><link rel="stylesheet" href="{{ asset('assets/ppb/ppb-line-portal.css') }}"></head>
+<html lang="zh-Hant"><head>
+    @include('ppb.partials.favicon')<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>分析師工作台</title><link rel="stylesheet" href="{{ asset('assets/ppb/ppb-line-portal.css') }}"></head>
 <body><div class="page"><h1>分析師工作台</h1><p>已登入：{{ $label }}</p>
 <nav>@foreach(['schedule'=>'班表查詢','upload'=>'短文+推薦上傳','longtext'=>'分析文上傳','stats'=>'個人戰績'] as $key=>$title)<a href="{{ route('ppb.line.liff.'.$key) }}">{{ $title }}</a> @endforeach</nav>
 {{-- D18 / ULF:198-423,204,209-211,257-264,291-311; DSH:807-890 --}}
