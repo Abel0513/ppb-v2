@@ -1,169 +1,266 @@
-(() => {
-  async function json(path, options = {}) {
-    const url = new URL(path, location.origin);
-    if (url.origin !== location.origin) throw new Error('無法取得資料。');
-    const response = await fetch(url, {
-      ...options, credentials: 'same-origin', cache: 'no-store', redirect: 'error',
-      headers: {Accept: 'application/json'}
-    });
-    const body = await response.json();
-    if (!response.ok) throw new Error(Object.values(body.errors ?? {}).flat()[0] ?? body.message ?? '操作失敗。');
-    return body;
-  }
 
-  function bindDialog(dialog, form, prepare, onSaved) {
-    const status = dialog.querySelector('[data-dialog-status]');
-    let pending;
-    let busy = false;
-    const close = () => { if (!busy) dialog.close(); };
-    dialog.querySelectorAll('[data-dialog-close]').forEach(button => button.addEventListener('click', close));
-    dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
-    dialog.addEventListener('close', () => { pending = null; });
-    form.addEventListener('submit', async event => {
-      event.preventDefault();
-      if (busy) return;
-      busy = true;
-      const submit = form.querySelector('[type=submit]');
-      submit.disabled = true;
-      status.textContent = '儲存中…';
-      try {
-        const body = new FormData(form);
-        const signature = JSON.stringify([...body.entries()]);
-        if (pending?.signature !== signature) {
-          const receipt = await prepare(body);
-          if (!receipt?.save_url) throw new Error('這筆資料目前無法儲存。');
-          body.set('request_id', crypto.randomUUID());
-          body.set('revision', receipt.revision);
-          body.set('source_sha256', receipt.source_sha256);
-          if (receipt.month) body.set('month', receipt.month);
-          pending = {signature, body, url: receipt.save_url};
-        }
-        await json(pending.url, {method: 'POST', body: pending.body});
-        pending = null;
-        await onSaved();
-      } catch (error) {
-        status.textContent = error.message;
-      } finally {
-        busy = false;
-        submit.disabled = false;
-      }
-    });
-    return status;
-  }
 
-  const rating = document.querySelector('#ppbScheduleRating');
-  if (rating) {
-    const form = rating.querySelector('form');
-    const fields = rating.querySelector('[data-rating-fields]');
-    const submit = form.querySelector('[type=submit]');
-    let active;
-    let receipt;
-    function renderScores(saved, average) {
-      const score = name => Number(form.elements.namedItem(name).value);
-      const professional = fields.querySelector('[data-score-section="professional"]');
-      const sections = saved ?? {
-        delivery: score('score_delivery_time'),
-        compliance: (score('score_word_count') + score('score_format')) / 2,
-        professional: [...professional.querySelectorAll('input:checked')]
-          .reduce((sum, input) => sum + Number(input.value), score('score_professional_bonus')),
-      };
-      for (const [section, value] of Object.entries(sections)) {
-        fields.querySelector(`[data-score-section="${section}"] [data-section-score]`).textContent = value;
-      }
-      const values = Object.values(sections);
-      const mean = average ?? values.reduce((sum, value) => sum + value, 0) / values.length;
-      rating.querySelector('[data-rating-total]').textContent = Math.round(mean);
-    }
-    const status = bindDialog(rating, form, body => {
-      if (!receipt?.save_url) return null;
-      body.set('source_type', receipt.pick._source_type);
-      body.set('source_id', receipt.pick._source_id);
-      return receipt;
-    }, async () => {
-      rating.close();
-    });
+/* ================= 分析師評鑑 Modal ================= */
+var ratingMask = document.getElementById('ratingMask');
+var currentPickId = null;
+var ratingReceipt = null, ratingRequest = null, ratingGeneration = 0, ratingTrigger = null;
 
-    async function open(trigger) {
-      active?.abort();
-      const controller = new AbortController();
-      active = controller;
-      receipt = null;
-      form.reset();
-      fields.disabled = true;
-      submit.hidden = true;
-      for (const key of ['game', 'matchup', 'time', 'analyst', 'recommendation']) {
-        rating.querySelector(`[data-rating-${key}]`).textContent = trigger.dataset[key];
-      }
-      for (const output of rating.querySelectorAll('[data-rating-total], [data-section-score]')) {
-        output.textContent = '';
-      }
-      status.textContent = trigger.dataset.ratingUrl ? '讀取評鑑資料…' : '這個歷史名額沒有可評鑑的稿件。';
-      rating.showModal();
-      if (!trigger.dataset.ratingUrl) return;
-      try {
-        const result = await json(trigger.dataset.ratingUrl, {signal: controller.signal});
-        if (controller.signal.aborted) return;
-        receipt = result;
-        if (!result.pick) {
-          status.textContent = '此場次與分析師目前沒有可評鑑的稿件。';
-          return;
-        }
-        const hasScores = Object.entries(result.pick).some(([key, value]) => key.startsWith('score_') && Number(value) !== 0);
-        for (const [key, value] of Object.entries(result.pick)) {
-          if (!key.startsWith('score_') || !hasScores) continue;
-          const control = form.elements.namedItem(key);
-          if (!control) continue;
-          if (control instanceof RadioNodeList && ![...control].some(input => Number(input.value) === Number(value))) {
-            for (const input of control) input.checked = false;
-            for (const input of control) input.required = true;
-            continue;
-          }
-          control.value = key === 'score_professional_bonus' ? Math.min(10, Math.max(0, Number(value))) : value;
-        }
-        fields.disabled = !result.save_url;
-        submit.hidden = !result.save_url;
-        status.textContent = result.save_url ? '' : '此評鑑供唯讀查閱。';
-        renderScores(result.sections, result.average);
-      } catch (error) {
-        if (!controller.signal.aborted) status.textContent = error.message;
-      }
+// 評分資料
+var ratingData = {
+    // (1) 交稿時間
+    submitTime: 60,
+    // (2) 規範遵照程度
+    wordCount: 60,
+    formatRule: 60,
+    // (3) 分析師專業
+    typo: 20,
+    clarity: 20,
+    reference: 20,
+    logic: 20,
+    wording: 10,
+    bonus: 0
+};
+
+function openRating(el) {
+    var pickId = el.getAttribute('data-pick-id');
+    if (!pickId || pickId == '0') {
+        alert('此分析師尚未指派');
+        return;
     }
 
-    form.addEventListener('change', () => renderScores());
-    rating.querySelectorAll('[data-rating-step]').forEach(button => button.addEventListener('click', () => {
-      const bonus = form.elements.score_professional_bonus;
-      bonus.value = Math.min(10, Math.max(0, Number(bonus.value) + Number(button.dataset.ratingStep)));
-      renderScores();
-    }));
-    document.querySelectorAll('[data-open-rating]').forEach(button => button.addEventListener('click', () => open(button)));
-    rating.addEventListener('close', () => {
-      active?.abort();
-      for (const input of fields.querySelectorAll('[required]')) input.required = false;
-    });
-  }
+    currentPickId = pickId;ratingTrigger=el;ratingReceipt=null;ratingRequest=null;
 
-  const video = document.querySelector('#ppbVideoDialog');
-  if (video) {
-    const form = video.querySelector('form');
-    const title = video.querySelector('h2');
-    const submit = form.querySelector('[type=submit]');
-    let originalReceiptUrl;
-    const status = bindDialog(video, form, () => json(originalReceiptUrl ?? form.elements.guest_1.selectedOptions[0].dataset.receiptUrl),
-      async () => location.reload());
-    const open = (raw, cancelling) => {
-      form.reset();
-      const fields = raw ? JSON.parse(raw) : {};
-      for (const [key, value] of Object.entries(fields)) form.elements.namedItem(key).value = value ?? '';
-      originalReceiptUrl = raw ? form.elements.guest_1.selectedOptions[0]?.dataset.receiptUrl : null;
-      if (cancelling) form.elements.cancelled.value = '1';
-      video.querySelector('[data-video-fields]').hidden = cancelling;
-      title.textContent = cancelling ? '取消影音排班' : raw ? '編輯影音排班' : '新增影音排班';
-      submit.textContent = cancelling ? '確認取消排班' : raw ? '儲存變更' : '建立排班';
-      status.textContent = cancelling ? '取消後仍會保留排班紀錄。' : '';
-      video.showModal();
+    // 設定顯示資料
+    document.getElementById('ratingPickId').value = pickId;
+    document.getElementById('ratingGameBadge').textContent = el.getAttribute('data-game-id') || 'G--';
+    document.getElementById('ratingMatchup').textContent = el.getAttribute('data-matchup') || '';
+    document.getElementById('ratingGameInfo').textContent = el.getAttribute('data-game-info') || '';
+
+    var analystName = el.getAttribute('data-analyst-name') || '';
+    document.getElementById('ratingAnalystName').textContent = analystName;
+    document.getElementById('ratingAvatar').textContent = analystName.charAt(0) || '?';
+
+    var recommend = el.getAttribute('data-recommend') || '尚未推薦';
+    var type = el.getAttribute('data-type') || 'short';
+    var typeTag = type === 'bonus' ? '<span class="tag tag-bonus" style="font-size:10px;padding:1px 6px;margin-left:4px;">BONUS</span>' : '<span class="tag tag-short" style="font-size:10px;padding:1px 6px;margin-left:4px;">短文</span>';
+    document.getElementById('ratingAnalystMeta').textContent = '推薦：' + recommend + ' ';
+    document.getElementById('ratingAnalystMeta').insertAdjacentHTML('beforeend',typeTag);
+
+    // 從後端讀取評鑑資料
+    loadRatingData(pickId);
+
+    ratingMask.classList.add('show');
+}
+
+function closeRating() {
+    ratingMask.classList.remove('show');ratingGeneration++;ratingReceipt=null;
+}
+
+ratingMask.onclick = function(e) {
+    if (e.target === ratingMask) {
+        closeRating();
+    }
+};
+
+// 從後端載入評鑑資料
+function loadRatingData(pickId) {
+    var generation=++ratingGeneration;resetRating();
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', ratingTrigger.getAttribute('data-rating-url'), true);
+    xhr.setRequestHeader('Accept','application/json');
+    xhr.onload = function() {
+        if(generation!==ratingGeneration)return;
+        var result=JSON.parse(xhr.responseText);ratingReceipt=result;
+        var res={code:result.pick?1:0,data:result.pick};
+        if (res.code == 1 && res.data) {
+            // 有已存的評鑑資料
+            var d = res.data;
+            ratingData = {
+                submitTime: pickScore(d.score_delivery_time, 60),
+                wordCount: pickScore(d.score_word_count, 60),
+                formatRule: pickScore(d.score_format, 60),
+                typo: pickScore(d.score_typos, 20),
+                clarity: pickScore(d.score_semantic_clarity, 20),
+                reference: pickScore(d.score_reference_accuracy, 20),
+                logic: pickScore(d.score_logic_consistency, 20),
+                wording: pickScore(d.score_language_appropriateness, 10),
+                bonus: pickScore(d.score_professional_bonus, 0)
+            };
+
+            // 更新按鈕狀態
+            updateButtonStates();
+
+            // 更新額外加分顯示
+            var bonusEl = document.getElementById('rating-bonus');
+            bonusEl.textContent = ratingData.bonus > 0 ? '+' + ratingData.bonus : ratingData.bonus;
+            bonusEl.classList.remove('positive', 'negative');
+            if (ratingData.bonus > 0) bonusEl.classList.add('positive');
+            else if (ratingData.bonus < 0) bonusEl.classList.add('negative');
+
+            // 更新所有分數
+            updateAllScores();
+        } else {
+            // 沒有評鑑資料，使用預設值
+            resetRating();
+        }
     };
-    for (const button of document.querySelectorAll('[data-open-video], [data-cancel-video]')) {
-      button.addEventListener('click', () => open(button.dataset.openVideo ?? button.dataset.cancelVideo, button.hasAttribute('data-cancel-video')));
+    xhr.onerror = function() {
+        console.error('載入評鑑資料失敗');
+        resetRating();
+    };
+    xhr.send();
+}
+
+// 更新按鈕狀態
+function updateButtonStates() {
+    document.querySelectorAll('.toggle-btn').forEach(function(btn) {
+        var key = btn.getAttribute('data-key');
+        var value = parseInt(btn.getAttribute('data-value'));
+        btn.classList.remove('active');
+        if (ratingData[key] === value) {
+            btn.classList.add('active');
+        }
+    });
+}
+
+function resetRating() {
+    ratingData = {
+        submitTime: 60,
+        wordCount: 60,
+        formatRule: 60,
+        typo: 20,
+        clarity: 20,
+        reference: 20,
+        logic: 20,
+        wording: 10,
+        bonus: 0
+    };
+
+    // 重置所有按鈕狀態
+    updateButtonStates();
+
+    // 重置額外加分
+    document.getElementById('rating-bonus').textContent = '0';
+    document.getElementById('rating-bonus').classList.remove('positive', 'negative');
+
+    updateAllScores();
+}
+
+function setToggle(btn) {
+    var key = btn.getAttribute('data-key');
+    var value = parseInt(btn.getAttribute('data-value'));
+
+    // 移除同組的 active
+    btn.parentElement.querySelectorAll('.toggle-btn').forEach(function(b) {
+        b.classList.remove('active');
+    });
+    btn.classList.add('active');
+
+    // 更新資料
+    ratingData[key] = value;
+    updateAllScores();
+}
+
+function adjustBonus(delta) {
+    var newVal = ratingData.bonus + delta;
+    // 限制範圍 -10 ~ +10
+    if (newVal < -10) newVal = -10;
+    if (newVal > 10) newVal = 10;
+
+    ratingData.bonus = newVal;
+
+    var el = document.getElementById('rating-bonus');
+    el.textContent = newVal > 0 ? '+' + newVal : newVal;
+    el.classList.remove('positive', 'negative');
+    if (newVal > 0) el.classList.add('positive');
+    else if (newVal < 0) el.classList.add('negative');
+
+    updateAllScores();
+}
+
+function updateAllScores() {
+    // (1) 交稿時間
+    var section1 = ratingData.submitTime;
+    document.getElementById('section1-score').textContent = section1;
+
+    // (2) 規範遵照程度
+    var section2 = ( ratingData.wordCount + ratingData.formatRule )/2;
+    document.getElementById('section2-score').textContent = section2;
+
+    // (3) 分析師專業
+    var section3 = ratingData.typo + ratingData.clarity + ratingData.reference + ratingData.logic + ratingData.wording + ratingData.bonus;
+    document.getElementById('section3-score').textContent = section3;
+
+    // 平均分
+    var total = Math.round((section1 + section2 + section3) / 3);
+    var totalEl = document.getElementById('ratingTotal');
+    totalEl.textContent = total;
+
+    // 顏色（280 為滿分基準）
+    if (total >= 80) {
+        totalEl.style.color = '#16a34a'; // 綠色
+    } else if (total >= 60) {
+        totalEl.style.color = '#3b82f6'; // 藍色
+    } else {
+        totalEl.style.color = '#dc2626'; // 紅色
     }
-  }
-})();
+}
+
+function saveRating() {
+    if (!currentPickId) {
+        alert('缺少 pick_id');
+        return;
+    }
+
+    if(!ratingReceipt || !ratingReceipt.save_url){alert('儲存失敗：此場次與分析師目前沒有可評鑑的稿件。');return;}
+    // 準備要送到後端的資料
+    var postData = {
+        pick_id: currentPickId,
+        score_delivery_time: ratingData.submitTime,
+        score_word_count: ratingData.wordCount,
+        score_format: ratingData.formatRule,
+        score_typos: ratingData.typo,
+        score_semantic_clarity: ratingData.clarity,
+        score_reference_accuracy: ratingData.reference,
+        score_logic_consistency: ratingData.logic,
+        score_language_appropriateness: ratingData.wording,
+        score_professional_bonus: ratingData.bonus
+    };
+
+    var xhr = new XMLHttpRequest();
+    xhr.open('POST', ratingReceipt.save_url, true);
+    xhr.setRequestHeader('Accept','application/json');
+    xhr.setRequestHeader('X-CSRF-TOKEN',document.querySelector('#ratingForm [name=_token]').value);
+    xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+    xhr.onload = function() {
+        var result = JSON.parse(xhr.responseText);
+        var res={code:xhr.status===200?1:0,msg:result.message||Object.values(result.errors||{}).flat()[0]};
+        if (res.code == 1) {
+            alert('評鑑已儲存！\n平均分：' + document.getElementById('ratingTotal').textContent);
+            closeRating();
+            // 可以選擇重新載入頁面或更新列表
+            // location.reload();
+        } else {
+            alert('儲存失敗：' + (res.msg || '未知錯誤'));
+        }
+    };
+    xhr.onerror = function() {
+        alert('儲存失敗，請稍後再試');
+    };
+
+    postData=Object.assign(postData,{request_id:ratingRequest||(ratingRequest=crypto.randomUUID()),revision:ratingReceipt.revision,source_sha256:ratingReceipt.source_sha256,operation:'rate',schedule_scope:'rating',month:ratingReceipt.month,source_type:ratingReceipt.pick._source_type,source_id:ratingReceipt.pick._source_id});
+    // 將 JSON 轉為 form data
+    var formData = [];
+    for (var key in postData) {
+        formData.push(encodeURIComponent(key) + '=' + encodeURIComponent(postData[key]));
+    }
+    xhr.send(formData.join('&'));
+}
+// 只有在值真的不存在（null/undefined/空字串）時才用預設值，0 是合法值要保留
+function pickScore(val, defaultVal) {
+    if (val === null || val === undefined || val === '') {
+        return defaultVal;
+    }
+    var n = parseInt(val);
+    return isNaN(n) ? defaultVal : n;
+}

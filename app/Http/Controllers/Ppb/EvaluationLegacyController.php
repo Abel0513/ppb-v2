@@ -62,7 +62,7 @@ final class EvaluationLegacyController
             if($operation==='rate'){
                 if(!$request->input('pick_id'))return $this->json(['code'=>0,'msg'=>'缺少 pick_id']);
                 $pick=$this->pick($report,$request->input('pick_id'));if(!$pick)return $this->json(['code'=>0,'msg'=>'找不到該資料']);
-                $rules=array_fill_keys(LegacyScheduleCalculator::RATING_FIELDS,'required|integer|between:-32768,32767');$rules['score_professional_bonus']='required|integer|between:0,10';
+                $rules=array_fill_keys(LegacyScheduleCalculator::RATING_FIELDS,'required|integer|between:-32768,32767');$rules['score_professional_bonus']='required|integer|between:-10,10';
                 $payload=$request->validate($rules)+['source_type'=>$pick['_source_type'],'source_id'=>$pick['_source_id']];
             }else{
                 // Owner U5: literal "null" from an absent W5 becomes 0, matching ADM:2937 floatval.

@@ -54,24 +54,9 @@ class EvaluationInputs
         if(count($videos)>1000)throw new \RuntimeException('V2_VIDEO_COVERAGE_LIMIT');
         // The bridge already counts legacy video attendance. Retain snapshot
         // cards for V2 local reports and exclude their weekly keys here.
-        $snapshotKeys = $subject['type'] === 'legacy' && $videos ? $this->snapshotVideoKeys() : [];
-        $videoCount = count(array_filter($videos, fn ($video) => !$video['cancelled']
-            && !isset($snapshotKeys[$video['scheduled_at'].':'.($video['week_no'] ?? '')])));
+        $snapshotKeys = $subject['type'] === 'legacy' && $videos ? VideoOrigins::snapshotKeys() : [];
+        $videoCount = count(array_filter($videos, fn ($video) => !isset($snapshotKeys[$video['scheduled_at'].':'.($video['week_no'] ?? '')])));
         return ['attendance'=>$attendance,'games'=>$games,'overrides'=>$overrides->map(fn($r)=>(array)$r)->all(),'videos'=>$videos,'video_count'=>$videoCount];
-    }
-
-    private function snapshotVideoKeys(): array
-    {
-        $path = database_path('data/legacy-import-20261126/videos.json');
-        if (!is_file($path)) return [];
-
-        $weeks = ['第一周' => 1, '第二周' => 2, '第三周' => 3, '第四周' => 4, '第五周' => 5];
-        $keys = [];
-        foreach (json_decode(file_get_contents($path), true, 512, JSON_THROW_ON_ERROR) as $video) {
-            $date = CarbonImmutable::parse($video['date'], 'Asia/Taipei')->utc()->toDateTimeString();
-            $keys[$date.':'.$weeks[$video['week_label']]] = true;
-        }
-        return $keys;
     }
 
     private function games(array $subject,CarbonImmutable $date): array
@@ -142,8 +127,9 @@ class EvaluationInputs
             $old=DB::table('ppb_evaluation_videos')->where('id',(int)$payload['video_id'])->lockForUpdate()->first();
             abort_unless($old&&in_array($key,[$old->guest_1,$old->guest_2,$old->guest_3],true),422);
             abort_unless((int)$old->revision===(int)$reference['revision'] && (!isset($payload['video_revision']) || (int) $old->revision === (int) $payload['video_revision']),409,'影片已由其他評鑑更新，請重新讀取。');
+            if(!empty($payload['legacy_video_form'])){$values['scheduled_at']=$old->scheduled_at;$values['week_no']=$old->week_no;}
             $values['revision']=(int)$old->revision+1;DB::table('ppb_evaluation_videos')->where('id',$old->id)->update($values);$id=(int)$old->id;
-        }else{$values['revision']=1;$id=DB::table('ppb_evaluation_videos')->insertGetId($values+['created_at'=>now()]);}
+        }else{if(!empty($payload['legacy_video_form']))abort_if(DB::table('ppb_evaluation_videos')->where('scheduled_at',$values['scheduled_at'])->where('week_no',$values['week_no'])->exists(),422,'該日期和週次的班表已存在');$values['revision']=1;$id=DB::table('ppb_evaluation_videos')->insertGetId($values+['created_at'=>now()]);}
         return ['before'=>$old?(array)$old:null,'after'=>$values+['id'=>$id]];
     }
 }

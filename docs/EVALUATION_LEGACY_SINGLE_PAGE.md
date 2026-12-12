@@ -58,7 +58,7 @@ F1：SSR 所有 pending/failed 金額、評分、評級／異動及總計與 pro
 未核而不臆造：
 - 姓名沿用 subject.label，未證明每位和舊 analyst_name 相同。
 - 切換前新舊資料覆蓋範圍、舊稿內容缺漏照空值；原始編號缺值照 fallback/title，不把舊站查核筆數當成 V2 匯入驗收結果。
-- bonus 舊 modal 可調 -10..10，本批新 JSON adapter 依規格暫用 V2 0..10，負分回 code0；原共用寫入路徑不擴張或改動。
+- bonus：批次3b業主01:54決定，單人頁與排班評分視窗同步採 -10..10；兩個JSON寫入端點同步驗證，-11/11拒絕，不需 migration。
 - 頭像與 rank_s/a/b/c.png 只寫舊路徑，圖片由業主另行提交；不生成或換用 people 素材。
 - /Admin/AnalystPerformance/index 暫轉 ppb.performance，仍標未驗證；三個 AnalystRating 轉址已核且保留 month。
 - 舊排行榜來源有姓名連結與既有 V2 fixture 不一致，本批不改排行榜，也不改分析師列表的權限條件。

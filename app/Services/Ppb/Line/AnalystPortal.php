@@ -111,7 +111,7 @@ class AnalystPortal
         $subject = app(EvaluationSubjects::class)->forNative($id); // Existing V2 lineage only; no legacy reader calls.
         $keys = array_unique(['v2:'.$id, $subject['type'].':'.$subject['id']]);
         $date = CarbonImmutable::now('Asia/Taipei')->startOfDay();
-        $rows = DB::table('ppb_evaluation_videos')->where('cancelled', false)
+        $rows = DB::table('ppb_evaluation_videos')
             ->where('scheduled_at', '>=', $date->utc())->where('scheduled_at', '<', $date->startOfMonth()->addMonth()->utc())
             ->where(function ($q) use ($keys) {
                 foreach (range(1, 3) as $slot) $q->orWhereIn('guest_'.$slot, $keys);

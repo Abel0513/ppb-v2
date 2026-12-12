@@ -176,4 +176,11 @@ class EvaluationInterfaceTest extends TestCase
         self::assertSame($tokens($old),$tokens($r->getContent()));
     }
 
+    public function test_batch3b_single_page_bonus_accepts_minus_ten_zero_ten_and_rejects_both_outside_values():void {
+        $this->actor();$report=$this->report();$report['current']['selected']['records']=[array_fill_keys(LegacyScheduleCalculator::RATING_FIELDS,0)+['_source_type'=>'legacy','_source_id'=>77]];$this->bindPageReport($report);
+        $writer=Mockery::mock(EvaluationWriter::class);$writer->shouldReceive('save')->times(3)->withArgs(fn($subject,$month,$op,$payload)=>$op==='rate'&&in_array($payload['score_professional_bonus'],[-10,0,10],true))->andReturn(['revision'=>1]);$this->app->instance(EvaluationWriter::class,$writer);
+        $body=array_fill_keys(LegacyScheduleCalculator::RATING_FIELDS,0)+['pick_id'=>'legacy:77','month'=>'2026-05','request_id'=>'99b1e56d-7db5-4524-b567-8f028610079a','revision'=>0,'source_sha256'=>str_repeat('a',64)];
+        foreach([-10,0,10] as $bonus)$this->postJson('https://v2.csdatw.xyz/admin/evaluations/legacy/2/saveRating',array_replace($body,['score_professional_bonus'=>$bonus]))->assertExactJson(['code'=>1,'msg'=>'儲存成功']);
+        foreach([-11,11] as $bonus)$this->postJson('https://v2.csdatw.xyz/admin/evaluations/legacy/2/saveRating',array_replace($body,['score_professional_bonus'=>$bonus]))->assertUnprocessable()->assertExactJson(['code'=>0,'msg'=>'資料格式錯誤']);
+    }
 }

@@ -58,7 +58,7 @@ class LegacyAdminUiTest extends TestCase
         $this->installSchema();
         Schema::create('ppb_accounts',fn(Blueprint $t)=>$t->id());DB::table('ppb_accounts')->insert(['id'=>71]);
         (require database_path('migrations/2026_12_15_000027_create_ppb_attendance_waivers.php'))->up();
-        $reader = Mockery::mock(LegacyReader::class);$reader->shouldReceive('ratingHistory')->andReturn([])->byDefault();$reader->shouldReceive('profiles')->andReturn([])->byDefault();
+        $reader = Mockery::mock(LegacyReader::class);$reader->shouldReceive('availableMonths')->andReturn(['2026-11','2026-09'])->byDefault();$reader->shouldReceive('ratingHistory')->andReturn([])->byDefault();$reader->shouldReceive('profiles')->andReturn([])->byDefault();
         $reader->shouldReceive('profiles')->andReturn([]);
         $reader->shouldReceive('query')->with(Mockery::on(fn ($query) =>
             $query['operation'] === 'select' && in_array($query['table'], ['pay.pay_attendance_record', 'pay.pay_analyst_pick'], true)))
@@ -175,7 +175,7 @@ class LegacyAdminUiTest extends TestCase
             $table->string('guest_1', 32)->nullable();
             $table->string('guest_2', 32)->nullable();
             $table->string('guest_3', 32)->nullable();
-            $table->boolean('cancelled')->default(false);
+            $table->boolean('cancelled')->default(false);$table->unsignedBigInteger('revision')->default(1);$table->unsignedBigInteger('actor_id')->nullable();$table->timestamps();
             $table->unsignedTinyInteger('week_no')->nullable();
             $table->string('sport_label')->nullable();
             $table->string('host_name')->nullable();
@@ -314,27 +314,29 @@ class LegacyAdminUiTest extends TestCase
 
         $this->actor(['schedules.view']);
         foreach (self::PAGES as $path => $label) {
+            if(in_array($path,['/admin/schedule/videos','/admin/analyst-list'],true)){$this->get(self::HOST.$path)->assertOk()->assertSee('admin-sidebar')->assertSee('<iframe',false)->assertDontSee('<main><h1',false);continue;}
             if($path==='/admin/performance'){$this->get(self::HOST.$path)->assertOk()->assertSee('ppbRankingFrame');continue;}
             $this->get(self::HOST.$path)->assertOk()
                 ->assertSee('<h1 class="admin-page-title">'.$label.'</h1>', false)
                 ->assertSee('active" href="'.self::HOST.$path.'"', false);
         }
-        $list = $this->get(self::HOST.'/admin/analyst-list')->assertOk()
+        $reader=$this->bindReportReader();$reader->shouldReceive('snapshot')->andReturn($this->reportSnapshot('2026-11'));
+        $list = $this->get(self::HOST.'/admin/analyst-list/page')->assertOk()
             ->assertSee('本月勝率')->assertSee('資深分析師')->assertSee('Line名稱')
-            ->assertSee('ppb-analyst-list-legacy.css')->assertSee('class="table-container"', false)
-            ->assertSee('class="type-senior"', false)->assertSee('placeholder="搜尋分析師名稱"', false)
+            ->assertSee('class="table-container"', false)
+            ->assertSee('💎')->assertSee('placeholder="搜尋分析師名稱"', false)
             ->assertDontSee('分析師資料管理')->assertDontSee('>分析師資料<', false)
-            ->assertSee('<span>管理後台</span><span>作業管理</span>', false);
+            ->assertDontSee('admin-sidebar');
         // 作業管理 now owns the single 分析師列表 entry (the old 報表 duplicate is gone).
-        self::assertSame(1, substr_count($list->getContent(), '>分析師列表</a>'));
+        self::assertSame(0, substr_count($list->getContent(), '>分析師列表</a>'));
         $this->get(self::HOST.'/admin/performance')->assertOk()->assertSee('ppbRankingFrame')
             ->assertDontSee('>薪資與評級<', false)->assertDontSee('>系統設定<', false);
         $this->get(self::HOST.'/admin/rating/index/page')->assertForbidden();
         $this->get(self::HOST.'/admin/rating/summary/legacy/4')->assertForbidden();
 
         $this->actor(['schedules.view', 'schedules.manage', 'evaluations.view']);
-        $this->get(self::HOST.'/admin/analyst-list')->assertOk()
-            ->assertSee('分析師資料管理')->assertSee('class="analyst-link" href="', false);
+        $this->get(self::HOST.'/admin/analyst-list/page')->assertOk()
+            ->assertDontSee('分析師資料管理')->assertSee('class="analyst-link"', false);
         $this->get(self::HOST.'/admin/games/readonly')->assertOk()
             ->assertDontSee('新增賽事')->assertDontSee('編輯／補齊人員')
             ->assertDontSee('id="ppbCancelGameForm"', false);
@@ -386,7 +388,7 @@ class LegacyAdminUiTest extends TestCase
             $schedules[] = ['id' => $id, 'game_id' => $id, 'game_type' => 1, 'recommended_time' => '2026-11-02 12:00:00'];
         }
         $schedules[] = ['id' => 851, 'game_id' => 8, 'game_type' => 2, 'recommended_time' => '2026-11-03 13:00:00'];
-        $reader = Mockery::mock(LegacyReader::class);$reader->shouldReceive('ratingHistory')->andReturn([])->byDefault();$reader->shouldReceive('profiles')->andReturn([])->byDefault();
+        $reader = Mockery::mock(LegacyReader::class);$reader->shouldReceive('availableMonths')->andReturn(['2026-11','2026-09'])->byDefault();$reader->shouldReceive('ratingHistory')->andReturn([])->byDefault();$reader->shouldReceive('profiles')->andReturn([])->byDefault();
         $reader->shouldReceive('query')->times(5)->andReturnUsing(function (array $query) use ($records, $schedules) {
             self::assertSame('select', $query['operation']);
             self::assertSame(50, $query['limit']);
@@ -447,7 +449,7 @@ class LegacyAdminUiTest extends TestCase
         DB::table('ppb_evaluation_attendance')->insert([
             'game_id' => 7, 'subject_type' => 'v2', 'subject_id' => 9, 'attendance_status' => 2,
         ]);
-        $reader = Mockery::mock(LegacyReader::class);$reader->shouldReceive('ratingHistory')->andReturn([])->byDefault();$reader->shouldReceive('profiles')->andReturn([])->byDefault();
+        $reader = Mockery::mock(LegacyReader::class);$reader->shouldReceive('availableMonths')->andReturn(['2026-11','2026-09'])->byDefault();$reader->shouldReceive('ratingHistory')->andReturn([])->byDefault();$reader->shouldReceive('profiles')->andReturn([])->byDefault();
         $reader->shouldReceive('query')->once()->with(Mockery::on(fn ($query) =>
             $query['operation'] === 'select' && $query['table'] === 'pay.pay_attendance_record'))
             ->andThrow(new \RuntimeException('LEGACY_READER_UNAVAILABLE'));
@@ -487,7 +489,7 @@ class LegacyAdminUiTest extends TestCase
 
     public function test_attendance_delete_requires_both_permissions_and_keeps_web_csrf(): void
     {
-        $reader = Mockery::mock(LegacyReader::class);$reader->shouldReceive('ratingHistory')->andReturn([])->byDefault();$reader->shouldReceive('profiles')->andReturn([])->byDefault();
+        $reader = Mockery::mock(LegacyReader::class);$reader->shouldReceive('availableMonths')->andReturn(['2026-11','2026-09'])->byDefault();$reader->shouldReceive('ratingHistory')->andReturn([])->byDefault();$reader->shouldReceive('profiles')->andReturn([])->byDefault();
         $this->mockLegacyAttendance($reader);
         $this->app->instance(LegacyReader::class, $reader);
         $payload = ['source' => 'legacy', 'legacy_record_id' => 106, 'request_id' => (string) Str::uuid()];
@@ -559,7 +561,7 @@ class LegacyAdminUiTest extends TestCase
         self::assertSame(-100, $service->loadLocal($subject, '2026-11')['current']['salary']['absent']);
     }
 
-    public function test_analyst_list_only_reads_line_name_with_both_master_permissions(): void
+    public function test_analyst_list_shows_line_name_with_schedule_view_and_never_reads_line_id(): void
     {
         PpbAnalyst::unguarded(fn () => PpbAnalyst::query()->create([
             'id' => 7,
@@ -585,13 +587,13 @@ class LegacyAdminUiTest extends TestCase
         });
 
         $this->actor(['schedules.view', 'accounts.manage']);
-        $this->get(self::HOST.'/admin/analyst-list')->assertOk()->assertSee('Line名稱')->assertDontSee('Fixture private name');
-        self::assertFalse(collect($queries)->contains(fn ($sql) => str_contains($sql, 'line_name')));
+        $this->get(self::HOST.'/admin/analyst-list/page')->assertOk()->assertSee('Line名稱')->assertSee('Fixture private name');
+        self::assertTrue(collect($queries)->contains(fn ($sql) => str_contains($sql, 'line_name')));
         self::assertFalse(collect($queries)->contains(fn ($sql) => str_contains($sql, 'line_id')));
 
         $queries = [];
         $this->actor(['schedules.view', 'schedules.manage', 'accounts.manage']);
-        $this->get(self::HOST.'/admin/analyst-list')->assertOk()->assertSee('Fixture private name');
+        $this->get(self::HOST.'/admin/analyst-list/page')->assertOk()->assertSee('Fixture private name');
         self::assertTrue(collect($queries)->contains(fn ($sql) => str_contains($sql, 'line_name')));
         self::assertFalse(collect($queries)->contains(fn ($sql) => str_contains($sql, 'line_id')));
     }
@@ -600,14 +602,14 @@ class LegacyAdminUiTest extends TestCase
     {
         $this->actor(['schedules.view', 'evaluations.view']);
         $reader = $this->bindReportReader();
-        $reader->shouldReceive('snapshot')->once()->with(4, '2026-11')->andReturn($this->reportSnapshot('2026-11'));
-        $reader->shouldReceive('snapshot')->twice()->with(4, '2026-10')->andReturn($this->reportSnapshot('2026-10'));
-        $reader->shouldReceive('snapshot')->once()->with(4, '2026-09')->andReturn($this->reportSnapshot('2026-09'));
+        $reader->shouldReceive('snapshot')->with(4, '2026-11')->andReturn($this->reportSnapshot('2026-11'));
+        $reader->shouldReceive('snapshot')->with(4, '2026-10')->andReturn($this->reportSnapshot('2026-10'));
+        $reader->shouldReceive('snapshot')->with(4, '2026-09')->andReturn($this->reportSnapshot('2026-09'));
 
-        $this->get(self::HOST.'/admin/analyst-list')->assertOk()
-            ->assertSeeInOrder(['哆啦', '資深分析師', '載入中...'])
-            ->assertSee('/admin/performance/summary/legacy/4?month=2026-11')
-            ->assertSee('2026/11月')->assertSee('2026/6月')->assertDontSee('洛老師');
+        $this->get(self::HOST.'/admin/analyst-list/page')->assertOk()
+            ->assertSeeInOrder(['哆啦', '資深分析師'])->assertDontSee('載入中...')
+            ->assertDontSee('/admin/performance/summary/legacy/4?month=2026-11')
+            ->assertSee('2026/11月')->assertSee('2026/9月')->assertDontSee('洛老師');
 
         $this->getJson(self::HOST.'/admin/performance/summary/legacy/4')
             ->assertOk()->assertJsonPath('rating', 'S')->assertJsonPath('score', 69)
@@ -615,8 +617,8 @@ class LegacyAdminUiTest extends TestCase
             ->assertJsonPath('performance.recent10.rate', 60)
             ->assertJsonPath('performance.bonus.rate', 100)
             ->assertJsonMissingPath('salary')->assertJsonMissingPath('line_name');
-        $this->get(self::HOST.'/admin/analyst-list')->assertOk()
-            ->assertSeeInOrder(['資深分析師', '50%', '>69<', '>S<'], false)->assertDontSee('載入中...');
+        $this->get(self::HOST.'/admin/analyst-list/page')->assertOk()
+            ->assertSeeInOrder(['資深分析師', '50%', '>69<', '>B<'], false)->assertDontSee('載入中...');
         $this->get(self::HOST.'/admin/performance')->assertOk()
             ->assertSee('ppbRankingFrame')->assertSee('admin-sidebar');
         $this->getJson(self::HOST.'/admin/performance/data')->assertOk()->assertJsonPath('data.0.month_rate',50)->assertJsonPath('data.0.month_win',1)->assertJsonPath('data.0.recent10_rate',60)->assertJsonPath('data.0.bonus_rate',100);
@@ -648,12 +650,12 @@ class LegacyAdminUiTest extends TestCase
         foreach (['2026-11', '2026-10'] as $month) {
             $snapshot = $this->reportSnapshot($month);
             $snapshot['ratings'] = [];
-            $reader->shouldReceive('snapshot')->once()->with(4, $month)->andReturn($snapshot);
+            $reader->shouldReceive('snapshot')->with(4, $month)->andReturn($snapshot);
         }
 
         $this->getJson(self::HOST.'/admin/performance/summary/legacy/4')
             ->assertOk()->assertJsonPath('rating', 'B')->assertJsonPath('performance.month.rate', 50);
-        $this->get(self::HOST.'/admin/analyst-list')->assertOk()
+        $this->get(self::HOST.'/admin/analyst-list/page')->assertOk()
             ->assertSeeInOrder(['50%', '>69<', '>B<'], false)->assertDontSee('載入中...');
     }
 
@@ -668,11 +670,11 @@ class LegacyAdminUiTest extends TestCase
         $this->getJson(self::HOST.'/admin/performance/summary/legacy/4')->assertOk();
         $this->travel(10)->minutes();
 
-        $page = $this->get(self::HOST.'/admin/analyst-list')->assertOk()
-            ->assertSeeInOrder(['資深分析師', '50%', '>69<', '>S<'], false)->assertDontSee('載入中...');
+        $page = $this->get(self::HOST.'/admin/analyst-list/page')->assertOk()
+            ->assertSeeInOrder(['資深分析師', '50%', '>69<', '>B<'], false)->assertDontSee('載入中...');
         $html = $page->getContent();
         // The stale row is refreshed by the browser but is not shown as loading.
-        self::assertStringContainsString('/admin/performance/summary/legacy/4?month=2026-11', $html);
+        self::assertStringNotContainsString('/admin/performance/summary/legacy/4?month=2026-11', $html);
         self::assertStringNotContainsString('aria-busy', $html);
         $this->get(self::HOST.'/admin/performance')->assertOk()->assertSee('ppbRankingFrame')->assertSee('admin-sidebar');
     }
@@ -710,7 +712,7 @@ class LegacyAdminUiTest extends TestCase
 
     private function bindReportReader(): LegacyReader
     {
-        $reader = Mockery::mock(LegacyReader::class);$reader->shouldReceive('ratingHistory')->andReturn([])->byDefault();$reader->shouldReceive('profiles')->andReturn([])->byDefault();
+        $reader = Mockery::mock(LegacyReader::class);$reader->shouldReceive('availableMonths')->andReturn(['2026-11','2026-09'])->byDefault();$reader->shouldReceive('ratingHistory')->andReturn([])->byDefault();$reader->shouldReceive('profiles')->andReturn([])->byDefault();
         $reader->shouldReceive('profiles')->andReturn([
             ['id' => 7, 'sort_id' => 1, 'user_type' => 2, 'rating_level' => 0, 'analyst_level' => 0],
             ['id' => 4, 'sort_id' => 4, 'user_type' => 0, 'rating_level' => 1, 'analyst_level' => 1],
@@ -758,7 +760,7 @@ class LegacyAdminUiTest extends TestCase
 
     public function test_verified_legacy_label_does_not_create_a_mapping(): void
     {
-        $reader = Mockery::mock(LegacyReader::class);$reader->shouldReceive('ratingHistory')->andReturn([])->byDefault();$reader->shouldReceive('profiles')->andReturn([])->byDefault();
+        $reader = Mockery::mock(LegacyReader::class);$reader->shouldReceive('availableMonths')->andReturn(['2026-11','2026-09'])->byDefault();$reader->shouldReceive('ratingHistory')->andReturn([])->byDefault();$reader->shouldReceive('profiles')->andReturn([])->byDefault();
         $reader->shouldReceive('profiles')->andReturn([
             ['id' => 4, 'sort_id' => 4, 'user_type' => 0, 'rating_level' => 2, 'analyst_level' => 1],
             ['id' => 7, 'sort_id' => 7, 'user_type' => 0, 'rating_level' => 0, 'analyst_level' => 0],
@@ -811,7 +813,7 @@ class LegacyAdminUiTest extends TestCase
             ->assertSee('<strong id="ppbUnsettledTitle">未結算場次</strong><span>待處理</span>', false)
             ->assertSee('<p class="admin-sidebar-label">MAIN</p>', false)->assertSee('安全登出')
             ->assertDontSee('首页')->assertDontSee('定時廣播')->assertDontSee('中華民國運動彩券發展協會')
-            ->assertSee('data-open-rating', false)->assertSee('id="ppbScheduleRatingTitle">分析師評鑑</h2>', false);
+            ->assertSee('data-open-rating', false)->assertSee('id="ratingMask"',false)->assertSee('📋 分析師評鑑');
         $shift->assertViewHas('games', fn ($pager) => $pager->getCollection()->pluck('id')->all() === [15]);
 
         $this->get(self::HOST.'/admin/games/create?modal=1')->assertOk()
@@ -822,8 +824,7 @@ class LegacyAdminUiTest extends TestCase
             ->assertSee('11月評級')->assertSee('10月評級')
             ->assertDontSee('12月評級');
         $this->get(self::HOST.'/admin/performance')->assertOk()->assertSee('ppbRankingFrame')->assertSee('admin-sidebar');
-        $this->get(self::HOST.'/admin/schedule/videos')->assertOk()
-            ->assertSee('影音排班')->assertSee('新增影音排班')->assertSee('週次');
+        $this->get(self::HOST.'/admin/schedule/videos/page')->assertOk()->assertSee('影音<span>班表</span>',false)->assertSee('＋ 新增班表')->assertSee('週次');
         $this->get(self::HOST.'/admin/csda/users')->assertOk()->assertSee('CSDA 用戶資料目前未匯入 V2');
     }
 
@@ -966,7 +967,7 @@ class LegacyAdminUiTest extends TestCase
                 'matchup_text' => 'Unrelated V2 game', 'status' => 'completed', 'notes' => null],
         ]);
         $url = self::HOST.'/admin/games/unsettled-count';
-        $reader = Mockery::mock(LegacyReader::class);$reader->shouldReceive('ratingHistory')->andReturn([])->byDefault();$reader->shouldReceive('profiles')->andReturn([])->byDefault();
+        $reader = Mockery::mock(LegacyReader::class);$reader->shouldReceive('availableMonths')->andReturn(['2026-11','2026-09'])->byDefault();$reader->shouldReceive('ratingHistory')->andReturn([])->byDefault();$reader->shouldReceive('profiles')->andReturn([])->byDefault();
         $this->app->instance(LegacyReader::class, $reader);
         $this->get(self::HOST.'/admin/games')->assertOk()
             ->assertSee('data-url="/admin/games/unsettled-count">—</span>', false);
@@ -1056,7 +1057,7 @@ class LegacyAdminUiTest extends TestCase
             ],
             'limit' => 50, 'offset' => 0,
         ];
-        $reader = Mockery::mock(LegacyReader::class);$reader->shouldReceive('ratingHistory')->andReturn([])->byDefault();$reader->shouldReceive('profiles')->andReturn([])->byDefault();
+        $reader = Mockery::mock(LegacyReader::class);$reader->shouldReceive('availableMonths')->andReturn(['2026-11','2026-09'])->byDefault();$reader->shouldReceive('ratingHistory')->andReturn([])->byDefault();$reader->shouldReceive('profiles')->andReturn([])->byDefault();
         $reader->shouldReceive('query')->once()->with($query)->andReturn(['rows' => [
             ['id' => 1, 'is_substitute' => 4],
             ['id' => 2, 'is_substitute' => '4'],
@@ -1228,28 +1229,13 @@ class LegacyAdminUiTest extends TestCase
         self::assertContains($this->get(self::HOST.'/admin/schedule/articles')->getStatusCode(), [302, 401]);
     }
 
-    public function test_videos_page_uses_old_system_cards(): void
-    {
-        $this->actor(['schedules.view', 'evaluations.view', 'evaluations.manage']);
-        DB::table('ppb_analysts')->insert(['id' => 62, 'name' => '羅蘋哥', 'user_type' => 0, 'color' => '#f3f9fd', 'background' => '#0642b1']);
-        DB::table('ppb_evaluation_videos')->insert([
-            'scheduled_at' => '2026-11-08 04:00:00', 'guest_1' => 'v2:62', 'week_no' => 1, 'sport_label' => 'NBA',
-            'host_name' => '湘瑩', 'editor_name' => 'BONBON', 'cancelled' => false,
-        ]);
-        $html = $this->get(self::HOST.'/admin/schedule/videos?month=2026-11')->assertOk()
-            ->assertSee('<span class="sport-tag nba">NBA</span>', false)
-            ->assertSee('<span class="card-date">11/8（第一周）</span>', false)
-            ->assertSee('<div class="avatar" style="background:#7f1d1d;color:#fee2e2">湘瑩</div>', false)
-            ->assertSee('<div class="avatar" style="background:#0642b1;color:#f3f9fd"><img src="', false)
-            ->assertSee('assets/ppb/people/'.substr(sha1('羅蘋哥'), 0, 12).'.webp', false)
-            ->assertSee('<span class="person-role">來賓 3</span>', false)
-            ->assertSee('<span class="editor-name">BONBON</span>', false)
-            ->assertSee('＋ 新增班表')
-            ->assertDontSee('影音<span>班表</span>', false)
-            ->assertDontSee('aria-label="較早的月份"', false)
-            ->getContent();
-        self::assertStringContainsString('ppb-videos-legacy.css', $html);
-        self::assertFileExists(public_path('assets/ppb/people/'.substr(sha1('BONBON'), 0, 12).'.webp'));
+    public function test_videos_page_uses_old_system_cards():void {
+        $this->actor(['schedules.view','evaluations.view','evaluations.manage']);
+        DB::table('ppb_analysts')->insert(['id'=>62,'name'=>'Synthetic guest','user_type'=>0,'color'=>'#f3f9fd','background'=>'#0642b1']);
+        DB::table('ppb_evaluation_videos')->insert(['scheduled_at'=>'2026-11-08 04:00:00','guest_1'=>'v2:62','week_no'=>1,'sport_label'=>'NBA','host_name'=>'Synthetic host','editor_name'=>'Synthetic editor','cancelled'=>true]);
+        $this->get(self::HOST.'/admin/schedule/videos')->assertOk()->assertSee('admin-sidebar')->assertSee('/admin/schedule/videos/page');
+        $html=$this->get(self::HOST.'/admin/schedule/videos/page')->assertOk()->assertDontSee('admin-sidebar')->assertSee('sport-tag nba')->assertSee('11/8（第一周）')->assertSee('/Public/ui/images/Synthetic guest.png')->assertSee('background:#0642b1; color:#f3f9fd;',false)->assertDontSee('來賓 3</span>',false)->assertSee('Synthetic editor')->assertSee('＋ 新增班表')->assertDontSee('已取消')->assertDontSee('assets/ppb/people')->getContent();
+        self::assertStringContainsString('id="addModal"',$html);self::assertStringContainsString('確定要刪除這筆班表嗎？',$html);
     }
 
     public function test_attendance_deletions_migration_recovers_partial_first_attempt(): void
@@ -1459,18 +1445,18 @@ class LegacyAdminUiTest extends TestCase
     {
         $builder=$this->app->make(\App\Services\Ppb\RatingPayDetails::class);$records=[];
         foreach([1,2,0] as $i=>$status)$records[]=['gid'=>987,'source'=>'v2_correction','_detail_schedule_key'=>'v2:987','attendance_status'=>$status,'recommended_time'=>'2026-11-0'.($i+1).' 11:00:00'];
-        $report=['month'=>'2026-11','current'=>['salary'=>['late'=>-50,'absent'=>-300,'video'=>400]],'_pay_details'=>['attendance'=>$records,'schedules'=>[],'videos'=>[['scheduled_at'=>'2026-11-01 03:00:00','week_no'=>1,'cancelled'=>false],['scheduled_at'=>'2026-11-02 03:00:00','week_no'=>2,'cancelled'=>true]]]];
+        $report=['month'=>'2026-11','current'=>['salary'=>['late'=>-50,'absent'=>-300,'video'=>800]],'_pay_details'=>['attendance'=>$records,'schedules'=>[],'videos'=>[['scheduled_at'=>'2026-11-01 03:00:00','week_no'=>1,'cancelled'=>false],['scheduled_at'=>'2026-11-02 03:00:00','week_no'=>2,'cancelled'=>true]]]];
         $out=$builder->build($report,'absence','2026-11','Synthetic');self::assertSame([-50,-100,-200],array_column($out['rows'],'deductAmount'));self::assertSame(-350,$out['totalPay']);
-        $video=$builder->build($report,'video','2026-11','Synthetic');self::assertCount(1,$video['rows']);self::assertSame(['date'=>'11/01','week'=>'第一周','pay'=>400],$video['rows'][0]);
-        $report['_pay_details']['videos']=[];$unknown=$builder->build($report,'video','2026-11','Synthetic');self::assertSame(['date'=>'—','week'=>'—','pay'=>400],$unknown['rows'][0]);
+        $video=$builder->build($report,'video','2026-11','Synthetic');self::assertCount(2,$video['rows']);self::assertSame(['date'=>'11/01','week'=>'第一周','pay'=>400],$video['rows'][0]);
+        $report['_pay_details']['videos']=[];$report['current']['salary']['video']=400;$unknown=$builder->build($report,'video','2026-11','Synthetic');self::assertSame(['date'=>'—','week'=>'—','pay'=>400],$unknown['rows'][0]);
     }
 
-    public function test_v2_video_same_guest_in_multiple_slots_counts_once_and_cancelled_video_is_excluded():void
+    public function test_v2_video_same_guest_in_multiple_slots_counts_once_and_cancelled_video_is_counted_by_owner_decision():void
     {
         PpbAnalyst::unguarded(fn()=>PpbAnalyst::create(['id'=>7,'name'=>'Synthetic','user_type'=>0,'status'=>'active']));$this->actor(['evaluations.view']);
         DB::table('ppb_evaluation_videos')->insert([['scheduled_at'=>'2026-11-03 03:00:00','guest_1'=>'v2:7','guest_2'=>'v2:7','cancelled'=>false,'week_no'=>1],['scheduled_at'=>'2026-11-04 03:00:00','guest_1'=>'v2:7','guest_2'=>null,'cancelled'=>true,'week_no'=>2]]);
-        $summary=$this->getJson(self::HOST.'/admin/rating/summary/v2/7?month=2026-11')->assertOk()->assertJsonPath('salary.video',400);
-        $this->getJson(self::HOST.'/admin/rating/details/video?analyst_id=v2:7&month=2026-11')->assertOk()->assertJsonPath('code',1)->assertJsonPath('totalPay',400)->assertJsonCount(1,'rows')->assertJsonPath('rows.0.date','11/03')->assertJsonPath('rows.0.week','第一周');
+        $summary=$this->getJson(self::HOST.'/admin/rating/summary/v2/7?month=2026-11')->assertOk()->assertJsonPath('salary.video',800);
+        $this->getJson(self::HOST.'/admin/rating/details/video?analyst_id=v2:7&month=2026-11')->assertOk()->assertJsonPath('code',1)->assertJsonPath('totalPay',800)->assertJsonCount(2,'rows')->assertJsonPath('rows.0.date','11/03')->assertJsonPath('rows.0.week','第一周');
         $subject=$this->app->make(\App\Services\Ppb\Evaluation\EvaluationSubjects::class)->get('v2',7);$service=$this->app->make(\App\Services\Ppb\Evaluation\EvaluationService::class);$plain=$service->loadLocal($subject,'2026-11');$extra=$service->loadLocal($subject,'2026-11',null,true);unset($extra['_pay_details']);self::assertSame($plain,$extra);
     }
 
@@ -1694,5 +1680,94 @@ class LegacyAdminUiTest extends TestCase
         }
         DB::table('ppb_evaluations')->insert(['subject_type'=>'v2','subject_id'=>90,'month'=>'2026-10','next_rating_level'=>0]);
         self::assertSame(0,$service->loadLocal($subjects->get('v2',90),'2026-11')['subject']['current_rating_level']);
+    }
+    private function batch3bLock():void {
+        $held=false;$pdo=DB::connection()->getPdo();$pdo->sqliteCreateFunction('CONNECTION_ID',fn()=>1,0);
+        $pdo->sqliteCreateFunction('IS_USED_LOCK',function()use(&$held){return $held?1:null;},1);
+        $pdo->sqliteCreateFunction('GET_LOCK',function()use(&$held){$held=true;return 1;},2);
+        $pdo->sqliteCreateFunction('RELEASE_LOCK',function()use(&$held){$held=false;return 1;},1);
+    }
+    private function batch3bPeople():void {
+        foreach([[7,0],[8,1],[9,2],[10,3],[11,4]] as [$id,$type])DB::table('ppb_analysts')->insert(['id'=>$id,'name'=>'Synthetic '.$id,'user_type'=>$type,'rating_level'=>1]);
+        $this->actor(['schedules.view','evaluations.view','evaluations.manage']);$this->batch3bLock();
+    }
+    private function batch3bVideoReceipt(string $month='2026-12',int $id=7):array {
+        $r=$this->getJson(self::HOST.'/admin/schedule/videos/receipt/v2/'.$id.'?month='.$month)->assertOk()->json();
+        return ['request_id'=>(string)Str::uuid(),'revision'=>$r['revision'],'source_sha256'=>$r['source_sha256']];
+    }
+    public function test_batch3b_video_add_edit_delete_use_writer_receipts_taipei_date_and_immutable_edit_fields():void {
+        $this->batch3bPeople();$base=self::HOST.'/admin/schedule/videos/page/';
+        $body=['schedule_date'=>'2026-12-08','schedule_week'=>'第一周','matchup'=>'NBA','host_name'=>'Synthetic 10','guest_1_name'=>'Synthetic 7','guest_2_name'=>'Synthetic 8','guest_3_name'=>'Synthetic 7','editor_name'=>'Synthetic 9'];
+        $this->postJson($base.'add',$body+$this->batch3bVideoReceipt())->assertExactJson(['status'=>1,'msg'=>'新增成功']);
+        $v=DB::table('ppb_evaluation_videos')->first();self::assertSame('2026-12-07 16:00:00',$v->scheduled_at);self::assertSame('v2:7',$v->guest_1);self::assertSame('v2:8',$v->guest_2);
+        $this->postJson($base.'add',$body+$this->batch3bVideoReceipt())->assertExactJson(['status'=>0,'msg'=>'該日期和週次的班表已存在']);$this->assertDatabaseCount('ppb_evaluation_videos',1);
+        // Preserve non-midnight seconds too, not just the date/minute displayed in the form.
+        DB::table('ppb_evaluation_videos')->where('id',$v->id)->update(['scheduled_at'=>'2026-12-08 04:30:27','cancelled'=>true]);
+        $body['id']=$v->id;$body['schedule_date']='2027-01-01';$body['schedule_week']='第五周';$body['video_revision']=1;$body['matchup']='EPL';
+        $this->postJson($base.'edit',$body+$this->batch3bVideoReceipt())->assertExactJson(['status'=>1,'msg'=>'修改成功']);
+        $v=DB::table('ppb_evaluation_videos')->first();self::assertSame('2026-12-08 04:30:27',$v->scheduled_at);self::assertSame(1,(int)$v->week_no);self::assertSame(1,(int)$v->cancelled);self::assertSame(2,(int)$v->revision);
+        $read=$this->getJson($base.'get?id='.$v->id)->assertJsonPath('data.schedule_date','2026-12-08')->assertJsonPath('data.schedule_week','第一周')->assertJsonPath('data.matchup','EPL')->json();
+        $subject=app(EvaluationSubjects::class)->get('v2',7);$service=app(EvaluationService::class);self::assertSame(400,$service->loadLocal($subject,'2026-12')['current']['salary']['video']);self::assertSame(400,$service->load($subject,'2026-12')['current']['salary']['video']);
+        $delete=['id'=>$v->id,'request_id'=>(string)Str::uuid(),'video_revision'=>2];
+        $this->postJson($base.'delete',$delete)->assertExactJson(['status'=>1,'msg'=>'刪除成功']);$this->assertDatabaseCount('ppb_evaluation_videos',0);
+        self::assertSame(0,$service->loadLocal($subject,'2026-12')['current']['salary']['video']);self::assertSame(0,$service->load($subject,'2026-12')['current']['salary']['video']);
+        $events=DB::table('ppb_schedule_events')->count();$this->postJson($base.'delete',$delete)->assertJsonPath('status',1);self::assertSame($events,DB::table('ppb_schedule_events')->count());
+        $delete['id']=999;$this->postJson($base.'delete',$delete)->assertJsonPath('status',0)->assertJsonPath('msg','此請求編號已使用。');
+        $this->getJson($base.'get?id='.$v->id)->assertExactJson(['status'=>0,'msg'=>'資料不存在']);
+    }
+    public function test_batch3b_legacy_video_both_provenance_forms_refuse_delete_without_any_writes():void {
+        $this->batch3bPeople();$source=json_decode(file_get_contents(database_path('data/legacy-import-20261126/videos.json')),true)[0];
+        $week=array_search($source['week_label'],\App\Http\Controllers\Ppb\VideoScheduleController::WEEKS,true);
+        DB::table('ppb_evaluation_videos')->insert([['id'=>1,'scheduled_at'=>CarbonImmutable::parse($source['date'],'Asia/Taipei')->utc()->toDateTimeString(),'week_no'=>$week,'guest_1'=>'v2:7'],['id'=>2,'scheduled_at'=>'2026-12-21 16:00:00','week_no'=>1,'guest_1'=>'v2:7']]);
+        DB::table('ppb_schedule_events')->insert(['game_id'=>0,'event'=>'snapshot.video_link','detail_json'=>json_encode(['source_id'=>999,'target_id'=>2,'sha256'=>str_repeat('a',64)])]);
+        $tables=['ppb_evaluation_videos','ppb_schedule_events','ppb_evaluation_events','ppb_auth_audits'];$before=[];foreach($tables as $t)$before[$t]=DB::table($t)->get()->toJson();
+        foreach([1,2] as $id)$this->postJson(self::HOST.'/admin/schedule/videos/page/delete',['id'=>$id])->assertExactJson(['status'=>0,'msg'=>'舊資料轉入後才能刪除']);
+        foreach($tables as $t)self::assertSame($before[$t],DB::table($t)->get()->toJson());
+    }
+    public function test_batch3b_video_json_messages_validation_permissions_and_six_month_ui():void {
+        $this->batch3bPeople();$base=self::HOST.'/admin/schedule/videos/page/';
+        foreach(['add','edit','delete'] as $action)$this->getJson($base.$action)->assertExactJson(['status'=>0,'msg'=>'非法請求']);
+        foreach(['get','edit','delete'] as $action){$method=$action==='get'?'getJson':'postJson';$this->$method($base.$action)->assertJsonPath('msg','缺少必要參數');}
+        $this->postJson($base.'delete',['id'=>999])->assertJsonPath('msg','資料不存在');
+        $this->postJson($base.'add',[])->assertJsonPath('msg','請填寫所有必填欄位');
+        $this->postJson($base.'add',['schedule_date'=>'2026-02-30','schedule_week'=>'第一周','matchup'=>'NBA','host_name'=>'Synthetic 10'])->assertJsonPath('msg','日期格式錯誤');
+        foreach(range(1,7) as $m)DB::table('ppb_evaluation_videos')->insert(['scheduled_at'=>sprintf('2026-%02d-03 00:00:00',$m),'week_no'=>1,'sport_label'=>[1=>'NBA',2=>'EPL'][$m]??'Tennis','guest_1'=>'v2:7']);
+        $page=$this->get(self::HOST.'/admin/schedule/videos/page')->assertOk()->assertDontSee('admin-sidebar')->assertDontSee('type="datetime-local"',false)->assertSee('type="date"',false)->assertSee('sport-tag epl')->assertSee('sport-tag other')->assertDontSee('已取消');
+        $page->assertViewHas('monthsList',fn($months)=>array_column($months,'yearMonth')===['2026-07','2026-06','2026-05','2026-04','2026-03','2026-02'])->assertViewHas('firstMonth','2026-07');
+        $page->assertViewHas('hosts',fn($p)=>array_column($p,'analyst_name')===['Synthetic 10'])->assertViewHas('guests',fn($p)=>array_column($p,'analyst_name')===['Synthetic 7','Synthetic 8'])->assertViewHas('editors',fn($p)=>array_column($p,'analyst_name')===['Synthetic 8','Synthetic 9']);
+        $this->actor(['schedules.view']);foreach(['add','edit','delete'] as $action)$this->postJson($base.$action,[])->assertForbidden();$this->get(self::HOST.'/admin/schedule/videos/page')->assertOk()->assertDontSee('＋ 新增班表');
+        $this->actor([]);foreach(['/admin/schedule/videos','/admin/schedule/videos/page','/admin/analyst-list','/admin/analyst-list/page'] as $url)$this->get(self::HOST.$url)->assertForbidden();
+    }
+    public function test_batch3b_rating_negative_boundaries_are_saved_with_existing_revision_guards():void {
+        $this->actor(['schedules.view','evaluations.view','evaluations.manage']);$this->batch3bLock();$assignment=$this->seedArchive();
+        $url=self::HOST.'/admin/games/15/assignments/'.$assignment.'/rating';
+        foreach([-10,0,10] as $bonus){$r=$this->getJson($url)->assertOk()->json();$body=array_combine(LegacyScheduleCalculator::RATING_FIELDS,[60,60,60,20,20,20,20,10,$bonus])+['month'=>'2026-11','operation'=>'rate','schedule_scope'=>'rating','source_type'=>'legacy','source_id'=>9001,'revision'=>$r['revision'],'source_sha256'=>$r['source_sha256'],'request_id'=>(string)Str::uuid()];$this->postJson(self::HOST.$r['save_url'],$body)->assertOk();self::assertSame($bonus,(int)DB::table('ppb_evaluation_ratings')->value('score_professional_bonus'));}
+        foreach([-11,11] as $bonus){$body['score_professional_bonus']=$bonus;$this->postJson(self::HOST.$r['save_url'],$body)->assertUnprocessable()->assertJsonValidationErrors('score_professional_bonus');}
+        $this->postJson(self::HOST.$r['save_url'],array_replace($body,['score_professional_bonus'=>0,'request_id'=>(string)Str::uuid(),'revision'=>0]))->assertConflict();
+    }
+    public function test_batch3b_w4_presence_is_reported_from_source_or_v2_without_get_writes():void {
+        $reader=$this->bindReportReader();$snapshot=$this->reportSnapshot('2026-11');$snapshot['evaluations']=[];
+        $reader->shouldReceive('snapshot')->andReturn($snapshot);$subject=app(EvaluationSubjects::class)->get('legacy',4);$service=app(EvaluationService::class);
+        $report=$service->load($subject,'2026-11');self::assertFalse($report['has_monthly_evaluation']);self::assertSame(60,\App\Services\Ppb\Evaluation\AnalystListScore::fromReport($report));$this->assertDatabaseCount('ppb_evaluations',0);
+        DB::table('ppb_evaluations')->insert(['subject_type'=>'legacy','subject_id'=>4,'month'=>'2026-11','revision'=>1]);
+        self::assertTrue($service->load($subject,'2026-11')['has_monthly_evaluation']);self::assertTrue($service->loadLocal($subject,'2026-11')['has_monthly_evaluation']);
+        $this->assertDatabaseCount('ppb_evaluations',1);
+    }
+    public function test_batch3b_list_native_scope_order_null_level_links_and_actual_months():void {
+        $this->batch3bPeople();
+        DB::table('ppb_analysts')->where('id',7)->update(['line_name'=>null,'analyst_level'=>null]);
+        DB::table('ppb_games')->insert(['id'=>50,'recommended_at'=>'2026-10-08 03:00:00','game_type'=>1,'game_number'=>1,'status'=>'scheduled']);
+        DB::table('ppb_assignments')->insert(['id'=>50,'game_id'=>50,'current_analyst_id'=>7,'original_analyst_id'=>7,'kind'=>'pick','slot_no'=>1,'status'=>'active']);
+        DB::table('ppb_submissions')->insert(['id'=>50,'game_id'=>50,'assignment_id'=>50,'submitted_analyst_id'=>7,'kind'=>'pick','status'=>'submitted','submitted_at'=>'2026-10-08 02:00:00']);
+        $before=DB::table('ppb_evaluation_events')->count();
+        $r=$this->get(self::HOST.'/admin/analyst-list/page?month=2026-11')->assertOk()->assertDontSee('admin-sidebar')->assertDontSee('載入中...')->assertDontSee('讀取失敗')->assertDontSee('分析師資料管理')->assertSee('🌱')->assertSee('month=2026-11')->assertSee('2026/10月')->assertDontSee('2026/9月');
+        $r->assertViewHas('list',fn($list)=>array_column($list,'id')===[7,8]&&$list[0]['level_label']==='新銳分析師'&&$list[0]['line_name']===''&&$list[0]['total_score']===60);
+        $html=$r->getContent();$dom=new \DOMDocument;@$dom->loadHTML($html);$x=new \DOMXPath($dom);self::assertSame('-',trim($x->query('//tbody/tr[1]/td[3]')->item(0)->textContent));
+        self::assertSame($before,DB::table('ppb_evaluation_events')->count());$this->assertDatabaseCount('ppb_evaluations',0);
+        $this->get(self::HOST.'/admin/analyst-list?month=2026-11')->assertOk()->assertSee('admin-sidebar')->assertSee('/admin/analyst-list/page?month=2026-11');
+    }
+    public function test_batch3b_ported_javascript_runs_and_public_pages_never_include_rating():void {
+        $p=new \Symfony\Component\Process\Process(['node',base_path('tests/Support/batch3b-ui-test.cjs')],base_path());$p->setTimeout(20);$p->run();self::assertTrue($p->isSuccessful(),$p->getErrorOutput().$p->getOutput());
+        self::assertStringNotContainsString('openRating',file_get_contents(resource_path('views/ppb/public/rotation.blade.php')));
     }
 }
