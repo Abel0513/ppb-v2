@@ -311,6 +311,7 @@ class LegacyAdminUiTest extends TestCase
 
         $this->actor(['schedules.view']);
         foreach (self::PAGES as $path => $label) {
+            if($path==='/admin/performance'){ $this->get(self::HOST.$path)->assertOk()->assertSee('<title>分析師戰績表</title>',false)->assertDontSee('admin-sidebar');continue;}
             $this->get(self::HOST.$path)->assertOk()
                 ->assertSee('<h1 class="admin-page-title">'.$label.'</h1>', false)
                 ->assertSee('active" href="'.self::HOST.$path.'"', false);
@@ -669,7 +670,8 @@ class LegacyAdminUiTest extends TestCase
         $this->get(self::HOST.'/admin/analyst-list')->assertOk()
             ->assertSeeInOrder(['資深分析師', '50%', '>69<', '>S<'], false)->assertDontSee('載入中...');
         $this->get(self::HOST.'/admin/performance')->assertOk()
-            ->assertSeeInOrder(['50%', '1 - 1', '60%', '6 - 4', '1 - 0', '100%'])->assertDontSee('載入中...');
+            ->assertSee('analyst-performance.js')->assertDontSee('admin-sidebar');
+        $this->getJson(self::HOST.'/admin/performance/data')->assertOk()->assertJsonPath('data.0.month_rate',50)->assertJsonPath('data.0.month_win',1)->assertJsonPath('data.0.recent10_rate',60)->assertJsonPath('data.0.bonus_rate',100);
 
         $this->getJson(self::HOST.'/admin/rating/summary/legacy/4')->assertOk()
             ->assertJsonPath('rating', 'A')->assertJsonPath('next_rating', 'S')->assertJsonPath('change', '升級')
@@ -726,7 +728,7 @@ class LegacyAdminUiTest extends TestCase
         // The stale row is refreshed by the browser but is not shown as loading.
         self::assertStringContainsString('/admin/performance/summary/legacy/4?month=2026-11', $html);
         self::assertStringNotContainsString('aria-busy', $html);
-        $this->get(self::HOST.'/admin/performance')->assertOk()->assertDontSee('載入中...');
+        $this->get(self::HOST.'/admin/performance')->assertOk()->assertSee('analyst-performance.js')->assertDontSee('admin-sidebar');
     }
 
     public function test_pay_month_tabs_start_at_previous_taipei_month(): void
@@ -873,7 +875,7 @@ class LegacyAdminUiTest extends TestCase
         $this->get(self::HOST.'/admin/rating/index')->assertOk()
             ->assertSee('11月評級')->assertSee('10月評級')->assertDontSee('載入中...')
             ->assertDontSee('12月評級');
-        $this->get(self::HOST.'/admin/performance')->assertOk()->assertDontSee('載入中...');
+        $this->get(self::HOST.'/admin/performance')->assertOk()->assertSee('analyst-performance.js')->assertDontSee('admin-sidebar');
         $this->get(self::HOST.'/admin/schedule/videos')->assertOk()
             ->assertSee('影音排班')->assertSee('新增影音排班')->assertSee('週次');
         $this->get(self::HOST.'/admin/csda/users')->assertOk()->assertSee('CSDA 用戶資料目前未匯入 V2');

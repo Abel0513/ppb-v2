@@ -90,6 +90,7 @@ Route::prefix('admin')->middleware([
         Route::get('/schedule/attendance', [LegacyAdminController::class, 'attendance'])->name('ppb.schedule.attendance');
         Route::get('/analyst-list', [LegacyAdminController::class, 'report'])->defaults('kind', 'analyst-list')->name('ppb.analyst-list');
         Route::get('/performance', [LegacyAdminController::class, 'report'])->defaults('kind', 'performance')->name('ppb.performance');
+        Route::get('/performance/data', [LegacyAdminController::class, 'performanceRows'])->defaults('kind','schedule')->name('ppb.performance.rows');
         Route::get('/performance/summary/{type}/{id}', [LegacyAdminController::class, 'summary'])
             ->whereIn('type', ['legacy', 'v2'])->whereNumber('id')->defaults('kind', 'schedule')->name('ppb.performance.summary');
         Route::get('/csda/users', [LegacyAdminController::class, 'csda'])->name('ppb.csda.users');

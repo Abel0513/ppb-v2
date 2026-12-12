@@ -151,6 +151,7 @@ class LegacyAdminController extends Controller
     public function report(Request $request, EvaluationSubjects $subjects, LocalEvaluationData $data, EvaluationService $service)
     {
         $kind = $request->route()->defaults['kind'];
+        if($kind==='performance')return response()->view('ppb.public.ranking',['analystsUrl'=>route('ppb.performance.rows')])->header('Cache-Control','private, no-store');
         $title = self::REPORT_TITLES[$kind];
         $isPay = in_array($kind, ['rating-salary', 'salary', 'rating'], true);
         $month = $this->month($request, $isPay);
@@ -214,6 +215,20 @@ class LegacyAdminController extends Controller
             'kind', 'title', 'month', 'roster', 'profiles', 'canSeeLineName', 'canSeeWork', 'unavailable', 'values', 'isPay',
             'legacyLineNames'
         ))->header('Cache-Control', 'private, no-store');
+    }
+
+    public function performanceRows(Request $request,EvaluationSubjects $subjects,LocalEvaluationData $data,EvaluationService $service)
+    {
+        // Same summary/cache/reader and EvaluationPerformance as the original admin report.
+        // This route defaults kind=schedule, exactly like ppb.performance.summary (retained).
+        $rows=[];
+        foreach($subjects->all() as $subject){
+            $response=$this->summary($request,$subject['type'],(int)$subject['id'],$subjects,$data,$service);
+            if($response->getStatusCode()!==200)return response()->json(['code'=>0,'msg'=>'讀取失敗','data'=>[]],503,['Cache-Control'=>'private, no-store']);
+            $summary=$response->getData(true);
+            $rows[]=\App\Services\Ppb\PublicPages\RankingJson::row((string)$subject['id'],$subject['label'],$summary['performance']);
+        }
+        return response()->json(['code'=>1,'msg'=>'獲取成功','data'=>$rows],200,['Cache-Control'=>'private, no-store']);
     }
 
     public function summary(Request $request, string $type, int $id, EvaluationSubjects $subjects, LocalEvaluationData $data, EvaluationService $service)

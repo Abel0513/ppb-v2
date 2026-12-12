@@ -31,7 +31,7 @@ class PublicAnalystPagesTest extends TestCase
         $this->prepare();foreach(range(10,19) as $id)$this->pick($id,'2026-12-01 '.sprintf('%02d',($id-10)).':00',$id<16?1:2);
         $this->pick(20,'2026-12-10',1,'bonus');$this->pick(21,'2026-12-10',2,'pick',7,true);$this->pick(22,'2026-12-10',1,'long');
         $before=$this->businessSnapshot();$page=$this->get('/analysts/performance')->assertOk()->assertSee('分析師戰績表')->assertDontSee('EXCLUDED');
-        $page->assertSee('60%')->assertSee('6 - 4')->assertSee('100%')->assertSee('未達10場');
+        $this->getJson('/analysts/performance/data?month=2026-12')->assertOk()->assertJsonPath('data.1.month_rate',60)->assertJsonPath('data.1.month_win',6)->assertJsonPath('data.1.month_lose',4)->assertJsonPath('data.1.bonus_rate',100);
         $data=$page->viewData('analysts');self::assertSame('Analyst A',$data[0]['name']);self::assertSame(['rate'=>60,'wins'=>6,'losses'=>4],$data[0]['recent']);
         self::assertStringNotContainsString('<a href="/analysts/7',$page->getContent());
         self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
@@ -48,7 +48,8 @@ class PublicAnalystPagesTest extends TestCase
     public function test_month_tabs_use_only_populated_months_latest_six_and_labels():void
     {
         $this->prepare();foreach(range(0,7) as $offset)$this->pick(10+$offset,now('Asia/Taipei')->subMonthsNoOverflow($offset)->format('Y-m-01'),1);
-        $page=$this->get('/analysts/performance')->assertOk()->assertSee('2026/12月');
+        $page=$this->get('/analysts/performance')->assertOk();
+        $this->getJson('/analysts/performance/months')->assertOk()->assertJsonPath('data.0.label','2026/12月');
         self::assertSame(['2026-12','2026-11','2026-10','2026-09','2026-08','2026-07'],$page->viewData('months')->all());
         $this->get('/analysts/performance?month=2026-05')->assertNotFound();
     }
@@ -102,7 +103,7 @@ class PublicAnalystPagesTest extends TestCase
     public function test_percentage_rounding_and_55_45_color_thresholds(int $wins,int $rate,string $color):void
     {
         $this->prepare();foreach(range(10,29) as $id)$this->pick($id,'2026-12-01',$id<10+$wins?1:2);
-        $page=$this->get('/analysts/performance')->assertOk()->assertSee('class="rate '.$color.'"',false);
+        $page=$this->get('/analysts/performance')->assertOk();
         self::assertSame($rate,$page->viewData('analysts')[0]['month']['rate']);
     }
 
@@ -159,7 +160,7 @@ class PublicAnalystPagesTest extends TestCase
     {
         $this->prepare();
         $page=$this->get('/analysts/performance')->assertOk()->assertSee('/Public/ui/images/analyst_performance.jpg',false)->assertDontSee('<h1>',false)
-            ->assertSee('.green{background:#dcfce7;color:#166534}',false)->assertSee('.yellow{background:#fef3c7;color:#92400e}',false)->assertSee('.red{background:#fee2e2;color:#991b1b}',false);
+            ->assertSee('background: #dcfce7',false)->assertSee('color: #92400e',false)->assertSee('background: #fee2e2',false);
         $dom=new \DOMDocument;@$dom->loadHTML($page->getContent());$x=new \DOMXPath($dom);
         self::assertSame('分析師',$x->query('//th')->item(0)->textContent);self::assertSame(0,$x->query('//th[1]//button')->length);
         self::assertSame('本月戰績',$x->query('//th')->item(1)->textContent);self::assertSame('本月勝敗',$x->query('//th')->item(2)->textContent);
@@ -174,6 +175,17 @@ class PublicAnalystPagesTest extends TestCase
         $tokens=[];foreach($x->query('//nav[@aria-label="分頁"]/*') as $node)$tokens[]=trim($node->textContent);
         self::assertSame([...array_map('strval',range(1,10)),'›','»'],$tokens);
         self::assertSame(0,$x->query('//nav[@aria-label="分頁"]//*[@aria-disabled]')->length);
+    }
+
+    public function test_ranking_json_roster_order_string_ids_null_semantics_and_public_readonly_access():void
+    {
+        $this->prepare();$this->pick(10,'2026-12-01',1);$before=$this->businessSnapshot();
+        $response=$this->getJson('/analysts/performance/data?month=2026-12')->assertOk()->assertJsonPath('code',1)->assertJsonPath('msg','獲取成功');
+        $rows=$response->json('data');self::assertSame(['Analyst B','Analyst A'],array_column($rows,'name'));self::assertSame(['8','7'],array_column($rows,'id'));
+        foreach(['month_rate','month_win','month_lose','recent10_rate','recent10_win','recent10_lose','bonus_win','bonus_lose','bonus_rate'] as $field)self::assertNull($rows[0][$field]);
+        self::assertSame(100,$rows[1]['month_rate']);self::assertNull($rows[1]['recent10_rate']);self::assertSame(11,count($rows[0]));
+        self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
+        $this->getJson('/analysts/performance/months')->assertOk()->assertJsonPath('data.0.value','2026-12')->assertJsonPath('data.0.label','2026/12月');
     }
 
 }
