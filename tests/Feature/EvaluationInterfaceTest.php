@@ -110,7 +110,7 @@ class EvaluationInterfaceTest extends TestCase
     public function test_three_return_paths_old_template_css_and_standalone_contract():void
     {
         $this->actor();$this->bindPageReport();
-        foreach([['?from=AnalystRating','','返回分析師評級異動','/admin/rating/index'],['','https://v2.csdatw.xyz/admin/analystlist','返回分析師列表','/admin/analyst-list'],['','https://v2.csdatw.xyz/admin/analyst-list','返回分析師列表','/admin/analyst-list'],['','https://v2.csdatw.xyz/admin/rating/salary/page','返回戰績排行榜','/admin/performance']] as [$query,$referer,$label,$target]){
+        foreach([['?from=AnalystRating','','返回分析師評級異動','/admin/rating/index'],['','https://v2.csdatw.xyz/admin/analystlist','返回分析師列表','/admin/analyst-list'],['','https://v2.csdatw.xyz/admin/analyst-list','返回分析師列表','/admin/analyst-list'],['','https://v2.csdatw.xyz/admin/analyst-list/page','返回分析師列表','/admin/analyst-list/page'],['','https://v2.csdatw.xyz/admin/rating/salary/page','返回戰績排行榜','/admin/performance']] as [$query,$referer,$label,$target]){
             $r=$this->withHeader('referer',$referer)->get('https://v2.csdatw.xyz/admin/evaluations/legacy/2'.$query)->assertOk()->assertSee($label)->assertDontSee('admin-sidebar')->assertDontSee('admin-topbar')->assertDontSee('<iframe',false);
             $html=$r->getContent();preg_match('~<style>(.*?)</style>~s',$html,$new);
             $old=file_get_contents(base_path('tests/Fixtures/evaluation/analyststats.tpl'));preg_match('~<style>(.*?)</style>~s',$old,$original);self::assertSame($original[1],$new[1]);

@@ -20,7 +20,7 @@
 三份舊模板在轉換前均與附件 SHA256 完全一致：videoschedule `129f5018…`（780行）、shift_rating_modal `6c72f430…`（387行）、analystlist `a3c2aa56…`（376行）。保留其 CSS 字串、文案、欄位順序及操作。只做以下適配：
 
 - ThinkPHP 控制標記改為 Blade；動態文字全部轉義。圖片失敗 fallback 用 `textContent` 取 alt 前兩字，評分推薦也用 `textContent`，不把分析師文字插成 HTML。
-- U() 改 V2 具名路由；影音、列表的內部跳轉指向 /page；外層保留登入、側欄與 schedules.view。只讀使用者沒有影音寫入按鈕，寫入仍須 evaluations.manage（現有 receipt 路徑亦保留 evaluations.view）。公開輪值表不含評分視窗。
+- U() 改 V2 具名路由；影音、列表的內部跳轉指向 /page；外層保留登入、側欄與 schedules.view。單人頁從列表 /page 進入時返回 /page，避免 iframe 內再嵌一層側欄；既有其他返回來源不變。只讀使用者沒有影音寫入按鈕，寫入仍須 evaluations.manage（現有 receipt 路徑亦保留 evaluations.view）。公開輪值表不含評分視窗。
 - 獨立舊模板不新增 head 標記，與既有舊單人頁／薪資頁相同；外殼仍繼承 V2 favicon。清理空白行尾，不改可見內容。
 - 影音 XHR 加 CSRF／request_id／revision／source_sha256／video_revision。先用既有唯讀 receipt 端點取得版本；編輯以原來第一位來賓與月份取 receipt，允許更換來賓。新增／編輯沿用 EvaluationWriter → EvaluationInputs，保留交易鎖、來源雜湊與版本衝突檢查。
 - 評分 XHR 沿用 scheduleRating 與 EvaluationController::save，使用來源類型／id與版本收據；舊 data-pick-id 在此為 assignment id 的顯示上下文，真正寫入來源仍由伺服器 receipt 決定。舊未指派 alert 保留；送出無權限或無稿時不寫入。
