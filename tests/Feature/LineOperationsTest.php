@@ -113,7 +113,7 @@ class LineOperationsTest extends TestCase
     {
         $this->businessDatabase();DB::table('ppb_submissions')->delete();$this->staff();
         DB::table('ppb_line_manuscript_states')->insert([['assignment_id'=>3,'open_substitute'=>1,'wp_status'=>'pending'],['assignment_id'=>1,'open_substitute'=>0,'wp_status'=>'uncertain']]);
-        $args=['errors'=>new \Illuminate\Support\ViewErrorBag,'game'=>PpbGame::find(1),'analysts'=>collect(),'events'=>collect(),'legacyPicks'=>collect(),'archivedPickIds'=>[],'canSeeManuscripts'=>false,'wpVerifiedByPick'=>collect()];
+        $args=['deletionBlock'=>app(\App\Services\Ppb\ScheduleManager::class)->deletionBlockReason(PpbGame::findOrFail(1)),'errors'=>new \Illuminate\Support\ViewErrorBag,'game'=>PpbGame::find(1),'analysts'=>collect(),'events'=>collect(),'legacyPicks'=>collect(),'archivedPickIds'=>[],'canSeeManuscripts'=>false,'wpVerifiedByPick'=>collect()];
         $html=view('ppb.games-show',$args)->render();self::assertStringContainsString('開放代班',$html);self::assertStringContainsString('取消開放',$html);self::assertStringContainsString('核對並重設',$html);
         self::assertStringContainsString('/admin/assignments/3/line-offer',$html);self::assertStringContainsString('/admin/assignments/1/line-reconcile',$html);
         config(['ppb_line.enabled'=>false]);$html=view('ppb.games-show',$args)->render();self::assertStringNotContainsString('line-offer',$html);self::assertStringNotContainsString('line-reconcile',$html);
