@@ -5,12 +5,13 @@ declare(strict_types=1);
 final class CutoverSnapshotExport
 {
     public const START = '2026-07-01 00:00:00';
-    /** Only the owner-undecided video window remains blocked, including with --videos-from. */
-    public const UNVERIFIED = ['videos' => ['month_range']];
+    public const DEFAULT_VIDEOS_FROM = '2026-07';
+    public const DEFAULT_ACCEPT_MATCHUP_SPLIT = [459]; // Owner-confirmed doubles matchup.
+    public const UNVERIFIED = [];
 
     public static function options(array $arguments): array
     {
-        $directory = null; $accept = []; $from = null;
+        $directory = null; $accept = []; $from = self::DEFAULT_VIDEOS_FROM;
         foreach ($arguments as $argument) {
             if (str_starts_with($argument, '--accept-matchup-split=')) {
                 $value = substr($argument, strlen('--accept-matchup-split='));
@@ -22,11 +23,12 @@ final class CutoverSnapshotExport
         }
         if ($directory === null) throw new RuntimeException('EXPORT_USAGE_OUTPUT_DIRECTORY');
         self::validateMonth($from);
-        return [$directory, $accept, $from];
+        return [$directory, array_values(array_unique([...self::DEFAULT_ACCEPT_MATCHUP_SPLIT, ...$accept])), $from];
     }
 
     public static function queries(?string $videosFrom = null): array
     {
+        $videosFrom ??= self::DEFAULT_VIDEOS_FROM;
         self::validateMonth($videosFrom);
         return [
             // ADM:800-808 (EXISTS), 1722-1792 (physical deletion, no cancelled column).
@@ -36,7 +38,7 @@ final class CutoverSnapshotExport
             // ADM:37-41 + 53-57; union of normal and bonus analyst cohorts.
             'analysts' => 'SELECT id, analyst_name AS name FROM pay_analyst_profiles WHERE user_type IN (0,1,2) ORDER BY id',
             'fixtures' => 'SELECT id, game_time, sport, league, away, home FROM pay_sport_schedule ORDER BY id',
-            // ADM:1813; videoschedule.tpl:417-418. Parameter does not resolve month_range policy.
+            // ADM:1813; videoschedule.tpl:417-418. Owner-selected July floor, explicitly overridable.
             'videos' => "SELECT id, DATE_FORMAT(schedule_date,'%Y-%m') AS month, schedule_date AS date, schedule_week AS week_label, TRIM(matchup) AS sport_tag, host_name AS host, guest_1_name AS guest1, guest_2_name AS guest2, guest_3_name AS guest3, editor_name AS editor FROM pay_video_schedule".($videosFrom === null ? '' : ' WHERE schedule_date >= :videos_start').' ORDER BY id',
             // ADM:3150-3152/3309-3311; AnalystRating:1152-1154; AnalystPerformance:58-61.
             'analyst_line_names' => 'SELECT id AS legacy_analyst_id, line_name FROM pay_analyst_profiles WHERE user_type IN (0,1) ORDER BY id',
@@ -46,8 +48,7 @@ final class CutoverSnapshotExport
     public static function query(string $sql): void
     {
         $queries = self::queries();
-        $allowed = [...array_values($queries), str_replace(' ORDER BY id', ' WHERE schedule_date >= :videos_start ORDER BY id', $queries['videos']),
-            'SELECT id FROM pay_video_schedule LIMIT 1'];
+        $allowed = array_values($queries);
         if (!in_array($sql, $allowed, true)) throw new RuntimeException('EXPORT_SELECT_NOT_BUILT_IN');
     }
 
@@ -58,6 +59,7 @@ final class CutoverSnapshotExport
 
     public static function read(PDO $pdo, array $acceptMatchupSplit = [], ?string $videosFrom = null): array
     {
+        $videosFrom ??= self::DEFAULT_VIDEOS_FROM;
         $data = [];
         foreach (self::queries($videosFrom) as $name => $sql) {
             self::query($sql);
@@ -91,8 +93,10 @@ final class CutoverSnapshotExport
 
     public static function games(array $rows, array $accept = []): array
     {
+        $accept = array_values(array_unique([...self::DEFAULT_ACCEPT_MATCHUP_SPLIT, ...$accept]));
         $out = []; $ambiguous = [];
         foreach ($rows as $row) {
+            $row['matchup'] = trim($row['matchup']);
             if (($row['reviewer_id'] ?? 0) === 0) throw new RuntimeException('EXPORT_UNVERIFIED_EMPTY_VALUE:reviewer');
             $row['prediction'] = self::prediction($row['play_type'] ?? 0, $row['play_value']);
             $row['cancelled'] = false; // ADM:1722-1792 deletes the row, no legacy cancellation state.
@@ -148,14 +152,10 @@ final class CutoverSnapshotExport
 
     public static function export(PDO $pdo, string $directory, array $acceptMatchupSplit = [], ?string $videosFrom = null): array
     {
-        // Even a filter excluding all videos cannot silently choose an unresolved owner policy.
-        $presenceSql = 'SELECT id FROM pay_video_schedule LIMIT 1';
-        self::query($presenceSql);
-        $hasVideos = $pdo->query($presenceSql)->fetchColumn() !== false;
         $data = self::read($pdo, $acceptMatchupSplit, $videosFrom);
         $missing = [];
         foreach (self::UNVERIFIED as $name => $fields) {
-            if ($data[$name] || ($name === 'videos' && $hasVideos)) foreach ($fields as $field) $missing[] = $name.'.'.$field;
+            if ($data[$name]) foreach ($fields as $field) $missing[] = $name.'.'.$field;
         }
         if ($missing) throw new RuntimeException('EXPORT_UNVERIFIED_FIELDS:'.implode(',', $missing));
         return self::writeSnapshot($data, $directory);

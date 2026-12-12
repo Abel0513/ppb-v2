@@ -209,7 +209,7 @@ class LegacySnapshotRefreshTest extends TestCase
         self::assertSame(2, \CutoverSnapshotExport::export($pdo, $this->fixtureDirectory.'/future-export')['games.json']);
     }
 
-    public function test_direct_source_exports_are_private_and_unknown_video_fields_fail_without_manifest(): void
+    public function test_direct_source_exports_are_private_and_july_videos_are_exportable(): void
     {
         $pdo = $this->legacySource();
         $directory = $this->fixtureDirectory.'/export';
@@ -221,10 +221,8 @@ class LegacySnapshotRefreshTest extends TestCase
         self::assertSame(hash_file('sha256', $directory.'/analysts.json'), $manifest['analysts.json']['sha256']);
         \Illuminate\Support\Facades\Schema::create('ppb_legacy_analyst_profiles', function ($t) { $t->unsignedBigInteger('legacy_analyst_id')->primary(); $t->string('line_name')->nullable(); $t->timestamps(); });
         self::assertSame(0, app(\App\Services\Ppb\LegacySnapshot\SnapshotRefresh::class)->run($directory)['tables']['ppb_games']['inserted']);
-        $pdo->exec("INSERT INTO pay_video_schedule(id,schedule_date) VALUES(7,'2026-07-01')");
-        try { \CutoverSnapshotExport::export($pdo, $this->fixtureDirectory.'/bad-video'); self::fail('Unknown video projection accepted'); }
-        catch (RuntimeException $e) { self::assertSame('EXPORT_UNVERIFIED_FIELDS:videos.month_range', $e->getMessage()); }
-        self::assertFileDoesNotExist($this->fixtureDirectory.'/bad-video/manifest.json');
+        $pdo->exec("INSERT INTO pay_video_schedule(id,schedule_date) VALUES(7,'2026-07-01 00:00:00')");
+        self::assertSame(1, \CutoverSnapshotExport::export($pdo, $this->fixtureDirectory.'/july-video')['videos.json']);
         foreach (['DELETE FROM x','SELECT SLEEP(1)','SELECT 1; SELECT 2','SELECT * FROM pay_analyst_profiles'] as $sql) {
             try { \CutoverSnapshotExport::query($sql); self::fail('Caller SQL accepted'); }
             catch (RuntimeException $e) { self::assertSame('EXPORT_SELECT_NOT_BUILT_IN', $e->getMessage()); }
@@ -415,14 +413,13 @@ class LegacySnapshotRefreshTest extends TestCase
         self::assertSame(0,$second['tables']['ppb_legacy_pick_contents']['updated']);
     }
 
-    public function test_video_datetime_projection_is_date_only_but_the_remaining_month_gate_still_blocks_export(): void
+    public function test_video_datetime_projection_preserves_date_and_default_excludes_pre_july_rows(): void
     {
         $pdo=$this->sourcePDO();
         $this->sourceInsert($pdo,'pay_video_schedule',['id'=>7,'schedule_date'=>'2026-06-09 00:00:00','matchup'=>'NBA ','schedule_week'=>'第一周']);
-        self::assertSame('2026-06-09',\CutoverSnapshotExport::read($pdo)['videos'][0]['date']);
-        try{\CutoverSnapshotExport::export($pdo,$this->fixtureDirectory.'/video');self::fail('Unresolved video range bypassed');}
-        catch(RuntimeException $e){self::assertSame('EXPORT_UNVERIFIED_FIELDS:videos.month_range',$e->getMessage());}
-        self::assertDirectoryDoesNotExist($this->fixtureDirectory.'/video');
+        self::assertSame([],\CutoverSnapshotExport::read($pdo)['videos']);
+        self::assertSame('2026-06-09',\CutoverSnapshotExport::read($pdo,[],'2026-06')['videos'][0]['date']);
+        self::assertSame(0,\CutoverSnapshotExport::export($pdo,$this->fixtureDirectory.'/video')['videos.json']);
     }
 
     public function test_export_normalization_rejects_invalid_types_and_dates_without_guessing_values(): void
