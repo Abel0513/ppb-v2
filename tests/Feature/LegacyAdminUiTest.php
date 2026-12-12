@@ -311,6 +311,7 @@ class LegacyAdminUiTest extends TestCase
 
         $this->actor(['schedules.view']);
         foreach (self::PAGES as $path => $label) {
+            if($path==='/admin/performance'){$this->get(self::HOST.$path)->assertOk()->assertSee('ppbRankingFrame');continue;}
             $this->get(self::HOST.$path)->assertOk()
                 ->assertSee('<h1 class="admin-page-title">'.$label.'</h1>', false)
                 ->assertSee('active" href="'.self::HOST.$path.'"', false);
@@ -1438,6 +1439,9 @@ class LegacyAdminUiTest extends TestCase
         $dom=new \DOMDocument;@$dom->loadHTML($page->getContent());$x=new \DOMXPath($dom);
         $links=$x->query('//aside//a[@href="'.self::HOST.'/admin/performance"]');self::assertSame(2,$links->length);
         foreach($links as $link){self::assertSame('戰績排行榜',$link->textContent);self::assertStringContainsString('active',$link->getAttribute('class'));self::assertNotSame('_blank',$link->getAttribute('target'));}
+        self::assertSame(0,$x->query('//main//h1')->length,'No extra content heading; keep the existing topbar unchanged.');
+        self::assertSame(1,$x->query('//div[contains(@class,"ppb-ranking-shell") and contains(@class,"admin-card")]/iframe[@id="ppbRankingFrame"]')->length);
+        $page->assertDontSee('min-height:600px',false)->assertDontSee('100vh - 140px',false)->assertSee('overflow:hidden',false)->assertSee('height:100dvh',false);
         $frame=$x->query('//iframe[@id="ppbRankingFrame"]');self::assertSame(1,$frame->length);self::assertSame(self::HOST.'/analysts/performance',$frame->item(0)->getAttribute('src'));
         self::assertSame($before,DB::table('ppb_schedule_events')->count());
         $this->actor([]);$this->get(self::HOST.'/admin/performance')->assertForbidden();
