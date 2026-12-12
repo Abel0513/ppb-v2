@@ -1,5 +1,6 @@
 <!doctype html>
-<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>分析師 LINE 登入</title></head>
+<html lang="zh-Hant"><head>
+    @include('ppb.partials.favicon')<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>分析師 LINE 登入</title></head>
 <body>
 <h1>分析師 LINE 登入</h1>
 <p id="line-status" role="status">正在確認 LINE 身分…</p>
