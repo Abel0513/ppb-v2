@@ -106,7 +106,8 @@ class ExpertPublishTest extends TestCase
             return Http::response(['id'=>321],201);
         }));
         $p=app(ExpertPublisher::class);$p->publish(PpbGame::find(1));$p->publish(PpbGame::find(1));$row=DB::table('ppb_game_expert_publications')->sole();
-        self::assertSame(321,$row->wp_expert_id);self::assertSame('uncertain',$row->status);Http::assertSentCount(3);
+        self::assertSame(321,$row->wp_expert_id);self::assertSame('pending',$row->status);Http::assertSentCount(6);
+        self::assertCount(1,Http::recorded(fn($r)=>$r->method()==='POST'&&str_ends_with($r->url(),'/wp/v2/expert')));
     }
     public function test_wpf_373_substitute_only_replaces_duplicate_same_analyst_and_duplicate_names_are_handled_before_sort():void
     {
@@ -183,6 +184,66 @@ class ExpertPublishTest extends TestCase
         $this->fake(json_encode($json,JSON_UNESCAPED_UNICODE));app(ExpertPublisher::class)->publish(PpbGame::find(1));
         $fields=Http::recorded(fn($r)=>str_contains($r->url(),'/acf/v3/'))->first()[0]['fields'];self::assertSame('主隊',$fields['分析師1推薦']);
         foreach(range(2,5) as $i){self::assertSame('',$fields['分析師'.$i.'推薦']);self::assertSame('',$fields['分析師'.$i.'推薦投注']);}
+    }
+
+    public static function retryFailures(): array { return [['put',false],['put',true],['acf',false],['acf',true]]; }
+    #[\PHPUnit\Framework\Attributes\DataProvider('retryFailures')]
+    public function test_existing_id_failure_returns_pending_and_admin_save_retries_same_put(string $stage,bool $network):void
+    {
+        $this->businessDatabase();$this->production();config(['ppb_line.gpt_api_key'=>'']);
+        DB::table('ppb_game_expert_publications')->insert(['game_id'=>1,'wp_site'=>'https://csdatw.com','wp_expert_id'=>321,'status'=>'published']);
+        $failed=false;
+        Http::swap((new Factory)->preventStrayRequests()->fake(function($r)use($stage,$network,&$failed){
+            self::assertSame(0,DB::transactionLevel());
+            if(!$failed && ($stage==='put'?$r->method()==='PUT':str_contains($r->url(),'/acf/v3/'))){
+                $failed=true;if($network)throw new \Illuminate\Http\Client\ConnectionException('SYNTHETIC_PRIVATE_ERROR');
+                return Http::response([],503);
+            }
+            return Http::response([],200);
+        }));
+        $p=app(ExpertPublisher::class);$p->publish(PpbGame::find(1));
+        $row=DB::table('ppb_game_expert_publications')->sole();self::assertSame('pending',$row->status);self::assertSame(321,$row->wp_expert_id);
+        $p->republishExisting(PpbGame::find(1));
+        self::assertSame('published',DB::table('ppb_game_expert_publications')->sole()->status);
+        Http::assertNotSent(fn($r)=>$r->method()==='POST'&&str_ends_with($r->url(),'/wp/v2/expert'));
+        Http::assertNotSent(fn($r)=>str_contains($r->url(),'openai'));
+        self::assertSame(1,DB::table('ppb_game_expert_publications')->count());
+        self::assertSame('line.expert_retry_pending',DB::table('ppb_schedule_events')->where('event','line.expert_retry_pending')->value('event'));
+    }
+
+    public function test_new_create_id_is_saved_before_acf_failure_and_next_attempt_puts_without_another_post():void
+    {
+        $this->businessDatabase();$this->production();config(['ppb_line.gpt_api_key'=>'']);$acf=0;
+        Http::swap((new Factory)->preventStrayRequests()->fake(function($r)use(&$acf){
+            if($r->method()==='POST'&&str_ends_with($r->url(),'/wp/v2/expert'))return Http::response(['id'=>321],201);
+            if(str_contains($r->url(),'/acf/v3/'))return Http::response([],++$acf===1?500:200);
+            return Http::response([],200);
+        }));
+        $p=app(ExpertPublisher::class);$p->publish(PpbGame::find(1));
+        self::assertSame('pending',DB::table('ppb_game_expert_publications')->sole()->status);
+        self::assertSame(321,DB::table('ppb_game_expert_publications')->sole()->wp_expert_id);
+        $p->publish(PpbGame::find(1));self::assertSame('published',DB::table('ppb_game_expert_publications')->sole()->status);
+        self::assertCount(1,Http::recorded(fn($r)=>$r->method()==='POST'&&str_ends_with($r->url(),'/wp/v2/expert')));
+        self::assertCount(1,Http::recorded(fn($r)=>$r->method()==='PUT'&&str_ends_with($r->url(),'/wp/v2/expert/321')));
+    }
+
+    public function test_preexisting_uncertain_with_known_id_can_retry_but_processing_is_not_stolen():void
+    {
+        $this->businessDatabase();$this->production();config(['ppb_line.gpt_api_key'=>'']);
+        DB::table('ppb_game_expert_publications')->insert(['game_id'=>1,'wp_site'=>'https://csdatw.com','wp_expert_id'=>321,'status'=>'uncertain']);
+        $this->fake();app(ExpertPublisher::class)->publish(PpbGame::find(1));
+        self::assertSame('published',DB::table('ppb_game_expert_publications')->sole()->status);Http::assertSentCount(2);
+        DB::table('ppb_game_expert_publications')->update(['status'=>'processing']);
+        app(ExpertPublisher::class)->publish(PpbGame::find(1));Http::assertSentCount(2);
+    }
+
+    public function test_new_post_connection_failure_remains_uncertain_and_never_resends():void
+    {
+        $this->businessDatabase();$this->production();config(['ppb_line.gpt_api_key'=>'']);$calls=0;
+        Http::swap((new Factory)->preventStrayRequests()->fake(function($r)use(&$calls){++$calls;throw new \Illuminate\Http\Client\ConnectionException('PRIVATE');}));
+        $p=app(ExpertPublisher::class);$p->publish(PpbGame::find(1));$p->publish(PpbGame::find(1));
+        self::assertSame(1,$calls);self::assertSame('uncertain',DB::table('ppb_game_expert_publications')->sole()->status);
+        self::assertNull(DB::table('ppb_game_expert_publications')->sole()->wp_expert_id);
     }
 
 }

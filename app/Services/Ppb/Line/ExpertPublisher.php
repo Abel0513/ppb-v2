@@ -35,14 +35,14 @@ class ExpertPublisher
         $job=DB::transaction(function()use($gameId){
             $game=PpbGame::whereKey($gameId)->lockForUpdate()->firstOrFail();
             $row=DB::table('ppb_game_expert_publications')->where('game_id',$gameId)->lockForUpdate()->first();
-            if($row && in_array($row->status,['processing','uncertain'],true))return null;
+            if($row && ($row->status==='processing' || ($row->status==='uncertain' && $row->wp_expert_id===null)))return null;
             $request=(string)Str::uuid();$values=['status'=>'processing','wp_request_id'=>$request,'updated_at'=>now()];
             if($row)DB::table('ppb_game_expert_publications')->where('id',$row->id)->update($values);
             else DB::table('ppb_game_expert_publications')->insert($values+['game_id'=>$gameId,'wp_site'=>'https://csdatw.com','created_at'=>now()]);
             return compact('game','row','request');
         });if(!$job)return;
         try{
-            // No external request occurs inside a DB transaction; uncertain work is never resent.
+            // No external request in a DB transaction. Unknown creates are never resent; known identities use PUT.
             $payload=$this->payload($job['game']);
             $client=Http::withBasicAuth(config('ppb_line.wp_user'),config('ppb_line.wp_app_password'))->withoutRedirecting()->timeout(30);
             $base='https://csdatw.com/wp-json/wp/v2/expert';$id=$job['row']?->wp_expert_id;
@@ -60,8 +60,15 @@ class ExpertPublisher
             // WPF:508-540: HTTP status only; no author readback and no game-publication latch.
             LineAudit::event($gameId,'line.expert_published',['expert_id'=>(int)$id]);
         }catch(\Throwable $e){
-            DB::table('ppb_game_expert_publications')->where('game_id',$gameId)->where('wp_request_id',$job['request'])->update(['status'=>'uncertain','updated_at'=>now()]);
-            LineAudit::event($gameId,'line.expert_uncertain',[]);
+            // Decide from the persisted identity, not an uncommitted/ambiguous POST response.
+            $retry=DB::transaction(function()use($gameId,$job){
+                $row=DB::table('ppb_game_expert_publications')->where('game_id',$gameId)->where('wp_request_id',$job['request'])->lockForUpdate()->first();
+                if(!$row)return null;
+                $known=$row->wp_expert_id!==null;
+                DB::table('ppb_game_expert_publications')->where('id',$row->id)->update(['status'=>$known?'pending':'uncertain','updated_at'=>now()]);
+                return $known;
+            });
+            if($retry!==null)LineAudit::event($gameId,$retry?'line.expert_retry_pending':'line.expert_uncertain',[]);
         }
     }
     private function picks(PpbGame $game): array
