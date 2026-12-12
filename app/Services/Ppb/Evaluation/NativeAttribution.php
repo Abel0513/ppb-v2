@@ -11,7 +11,7 @@ class NativeAttribution
         $ids = []; foreach ($rows as $row) $ids[] = (int) $row->game_id;
         return ['reverse' => array_flip($mappings ?? app(EvaluationSubjects::class)->mappings()),
             'waivers' => DB::table('ppb_evaluation_attendance')->whereIn('game_id', array_unique($ids))
-                ->whereNull('attendance_status')->whereNotNull('waived_submission_id')->get()];
+                ->whereNull('attendance_status')->whereNotNull('waived_submission_id')->get()->concat(AttendanceWaivers::rows(array_unique($ids)))];
     }
 
     public function resolve(object $row, array $context): array

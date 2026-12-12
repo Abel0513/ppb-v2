@@ -11,7 +11,7 @@ use RuntimeException;
 /** Extracted from frozen migration 000015; no schema or external-service operations. */
 final class SnapshotImporter
 {
-    public function __construct(private ConnectionInterface $db, private bool $updateChangedVideos = false, private bool $importExpertIds = false) {}
+    public function __construct(private ConnectionInterface $db, private bool $updateChangedVideos = false, private bool $importExpertIds = false, private bool $importAttendance = false) {}
     private const TABLES = [
         'ppb_games', 'ppb_assignments', 'ppb_submissions', 'ppb_legacy_pick_contents',
         'ppb_evaluation_videos', 'ppb_sport_fixtures', 'ppb_legacy_analyst_profiles', 'ppb_analysts', 'ppb_schedule_events',
@@ -44,6 +44,14 @@ final class SnapshotImporter
             $snapshot[$name] = $rows;
         }
 
+        $snapshot['attendance']=[];
+        if($this->importAttendance){
+            $bytes=$this->readFile($directory.'/attendance.json');$entry=$manifest['attendance.json']??[];
+            $rows=json_decode($bytes,true,512,JSON_THROW_ON_ERROR);
+            if(!hash_equals($entry['sha256']??'',hash('sha256',$bytes))||!is_array($rows)||!array_is_list($rows)||($entry['rows']??null)!==count($rows)||count(array_unique(array_column($rows,'id')))!==count($rows))throw new RuntimeException('V2_ATTENDANCE_SNAPSHOT_INVALID');
+            foreach($rows as $row)if(!isset($row['id'],$row['gid'],$row['uid'],$row['attendance_status'])||!is_int($row['id'])||!is_int($row['gid'])||!is_int($row['uid'])||$row['id']<1||$row['gid']<1||$row['uid']<1||!in_array($row['attendance_status'],[1,2],true))throw new RuntimeException('V2_ATTENDANCE_SNAPSHOT_INVALID');
+            $snapshot['attendance']=$rows;
+        }
         // 000016/000017: optional display names only; never import authentication LINE IDs or CSDA bindings.
         $snapshot['line_names'] = [];
         if (isset($manifest['analyst_line_names.json'])) {
@@ -117,6 +125,7 @@ final class SnapshotImporter
                 throw new RuntimeException('Legacy snapshot contains picks without a source game');
             }
 
+            if($this->importAttendance)$counts['ppb_evaluation_attendance']=(new SnapshotAttendance($this->db))->import($snapshot['attendance'],$gameIds,$mapping);
             if($expertImporter){
                 $this->expertReport=$expertImporter->import($expertPlan,$gameIds);
                 $counts['ppb_game_expert_publications']=$this->expertReport['counts'];

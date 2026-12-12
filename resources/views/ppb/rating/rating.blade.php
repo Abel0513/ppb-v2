@@ -456,7 +456,7 @@
 
                 <button class="btn btn-primary" onclick="doSearch()">搜尋</button>
                 <button class="btn btn-light" onclick="resetSearch()">重置</button>
-                <button class="btn btn-update" id="updateLatestRatingBtn" disabled onclick="updateLatestMonthlyRating()">更新當月評級</button>
+                <button class="btn btn-update" id="updateLatestRatingBtn" onclick="updateLatestMonthlyRating()">更新當月評級</button>
             </div>
 
             <div class="tabs">
@@ -642,9 +642,10 @@ function resetSearch() {
     });
 }
 
-function updateLatestMonthlyRating() { return; }
+
 </script>
 
 @include('ppb.rating.progressive')
+@include('ppb.rating.rebuild-script',['ratingReturnUrl'=>route('ppb.rating.change.page')])
 </body>
 </html>

@@ -42,7 +42,7 @@ class LongPostDeletion
                 ->where('a.game_id',$g->id)->where('a.kind','long')->whereNotNull('m.wp_post_id')->lockForUpdate()->get(['m.*']);
             if($rows->isEmpty())return null;
             $subjects=DB::table('ppb_submissions')->whereIn('assignment_id',$rows->pluck('assignment_id'))->pluck('id');
-            if(DB::table('ppb_evaluation_attendance')->whereIn('waived_submission_id',$subjects)->exists())$this->reject('長文仍有評鑑豁免關聯，請先核對後再刪除。');
+            if((DB::table('ppb_evaluation_attendance')->whereIn('waived_submission_id',$subjects)->exists()||\App\Services\Ppb\Evaluation\AttendanceWaivers::references($subjects)))$this->reject('長文仍有評鑑豁免關聯，請先核對後再刪除。');
             foreach($rows as $row){
                 if($row->wp_site!=='https://csdatw.com'||!in_array($row->wp_status,['published','deleted'],true))$this->reject('長文發布狀態待核對，不能刪除。');
                 DB::table('ppb_line_manuscript_states')->where('assignment_id',$row->assignment_id)->update(['wp_status'=>'processing','updated_at'=>now()]);
@@ -69,7 +69,7 @@ class LongPostDeletion
                 $ids=DB::table('ppb_assignments')->where('game_id',$g->id)->where('kind','long')->lockForUpdate()->pluck('id');
                 $subIds=DB::table('ppb_submissions')->whereIn('assignment_id',$ids)->pluck('id');
                 // Preserve evaluation history: a referenced waiver needs explicit reconciliation, never cascade it away.
-                if(DB::table('ppb_evaluation_attendance')->whereIn('waived_submission_id',$subIds)->exists())$this->reject('長文仍有評鑑豁免關聯，請先核對後再刪除。');
+                if((DB::table('ppb_evaluation_attendance')->whereIn('waived_submission_id',$subIds)->exists()||\App\Services\Ppb\Evaluation\AttendanceWaivers::references($subIds)))$this->reject('長文仍有評鑑豁免關聯，請先核對後再刪除。');
                 foreach(['ppb_manuscript_drafts','ppb_line_manuscript_states','ppb_substitutions','ppb_expert_publications'] as $table)
                     if(Schema::hasTable($table))DB::table($table)->whereIn('assignment_id',$ids)->delete();
                 DB::table('ppb_submissions')->whereIn('assignment_id',$ids)->delete();

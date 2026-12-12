@@ -74,7 +74,7 @@ class LocalEvaluationData
                 ->whereColumn('lm.legacy_source_pick_id', 'p.source_pick_id')->whereNotNull('lm.content_sha256')))
             ->leftJoin('ppb_submissions as s', fn ($q) => $q->on('s.legacy_source_pick_id', '=', 'p.source_pick_id')
                 ->on('s.game_id', '=', 'p.game_id')->on('s.kind', '=', 'p.kind')->where('s.status', 'legacy_imported')))
-            ->orderBy('p.source_pick_id')->get(['p.*', 's.content_body', 's.assignment_id', 'g.recommended_at',
+            ->orderBy('p.source_pick_id')->get(['p.*', 's.content_body', 's.assignment_id', 's.id as waiver_submission_id', 'g.recommended_at',
                 'g.game_type', 'g.game_number', 'g.market_type']);
         $reverse = array_flip($this->subjects->mappings());
         $key = fn ($id) => isset($reverse[$id]) ? 'legacy:'.$reverse[$id] : 'v2:'.$id;
@@ -86,6 +86,7 @@ class LocalEvaluationData
             ->where('status', 'active')->get(['id', 'game_id', 'kind', 'current_analyst_id'])
             ->groupBy(fn ($row) => $row->game_id.':'.$row->kind.':'.($reverse[$row->current_analyst_id] ?? ''));
         $ai = $lineMetadata && !$attendanceOnly ? DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $native->pluck('assignment_id')->all())->whereNotNull('content_sha256')->get()->keyBy('assignment_id') : collect();
+        $waivers=AttendanceWaivers::rows();
         return $native->map(function ($row) use ($key, $attendanceOnly, $ai) {
             $substitute = $row->original_analyst_id != $row->submitted_analyst_id;
             $record = $this->record($row, 'v2', $row->id, $key($row->submitted_analyst_id),
@@ -108,8 +109,8 @@ class LocalEvaluationData
             return array_replace($this->record($row, 'legacy', $row->source_pick_id, 'legacy:'.$row->legacy_analyst_id,
                 $row->legacy_is_substitute > 1 ? 'legacy:'.$row->legacy_is_substitute : null,
                 $row->legacy_is_substitute != 0, $json['is_win'] ?? $row->legacy_is_win, $row->source_sha256),
-                array_intersect_key($json, array_flip(LegacyScheduleCalculator::RATING_FIELDS)));
-        }));
+                array_intersect_key($json, array_flip(LegacyScheduleCalculator::RATING_FIELDS)),['_waiver_submission_id'=>$row->waiver_submission_id]);
+        }))->map(function($p)use($waivers){$id=$p['_waiver_submission_id']??($p['_source_type']==='v2'?$p['_source_id']:null);if($id&&$waivers->contains(fn($w)=>(int)$w->submission_id===(int)$id&&$w->subject_type.':'.$w->subject_id===$p['_absence_key'])){$p['_is_substitution']=false;$p['_absence_key']=null;}return $p;});
     }
 
     private function record(object $row, string $type, int $id, string $author, ?string $absent, bool $substitute, ?int $result, ?string $hash): array
@@ -142,7 +143,7 @@ class LocalEvaluationData
         $monthRecords = $this->records($start, $end, true);
         $corrections = $this->corrections($start, $end);
         $waived = $corrections->whereNull('attendance_status')->whereNotNull('waived_submission_id')
-            ->keyBy(fn ($row) => $row->subject_type.':'.$row->subject_id.':'.$row->waived_submission_id);
+            ->concat(AttendanceWaivers::rows())->keyBy(fn ($row) => $row->subject_type.':'.$row->subject_id.':'.$row->waived_submission_id);
         return [
             'records' => $records,
             'attendance' => collect((new EvaluationInputs)->attendanceRows($monthRecords, $corrections))

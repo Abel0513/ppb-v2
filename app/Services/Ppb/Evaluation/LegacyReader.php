@@ -82,6 +82,18 @@ class LegacyReader
         throw new \RuntimeException('MONTH_COVERAGE_LIMIT');
     }
 
+    /** J/F3: existing allowed rating columns; no snapshot/catalog/grant changes. */
+    public function ratingHistory(int $id):array
+    {
+        $out=[];$month=\Carbon\CarbonImmutable::now('Asia/Taipei')->format('Y-m');
+        for($offset=0;$offset<=5000;$offset+=50){
+            $page=$this->query(['operation'=>'select','table'=>'pay.pay_analyst_monthly_rating','columns'=>['analyst_id','rating_month','rating_level'],'filters'=>[['column'=>'analyst_id','op'=>'=','value'=>$id],['column'=>'rating_month','op'=>'<=','value'=>$month]],'limit'=>50,'offset'=>$offset])['rows'];
+            foreach($page as $row){if((int)$row['analyst_id']!==$id||!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/D',$row['rating_month'])||$row['rating_month']>$month)throw new \RuntimeException('RATING_HISTORY_SCOPE_INVALID');$out[]=$row;}
+            if(count($page)<50)return $out;
+        }
+        throw new \RuntimeException('RATING_HISTORY_COVERAGE_LIMIT');
+    }
+
     public function profiles(): array
     {
         $rows = [];

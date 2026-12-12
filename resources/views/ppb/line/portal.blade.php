@@ -1,12 +1,11 @@
 <!doctype html>
 <html lang="zh-Hant"><head>
     @include('ppb.partials.favicon')<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow">
-@php $titles=['schedule'=>'班表查詢','upload'=>'短文+推薦上傳','longtext'=>'分析文上傳','stats'=>'個人戰績']; @endphp
+@php $titles=['schedule'=>'班表查詢','upload'=>'短文+推薦上傳','longtext'=>'分析文上傳']; @endphp
 <title>{{ $titles[$page] }}</title><link rel="stylesheet" href="{{ asset('assets/ppb/ppb-line-portal.css') }}"></head>
 <body><div class="page">
 <div class="header"><div class="avatar">{{ mb_substr($label,0,2) }}</div><div><div class="user-name">{{ $label }}</div><div class="user-sub">{{ $titles[$page] }}</div></div></div>
 <nav><a href="{{ route('ppb.line.home') }}">功能入口</a></nav>
-@if($page==='stats')<form method="get"><label class="field-label" for="month">月份</label><input id="month" name="month" type="month" value="{{ $month }}"><button>查詢</button></form>@endif
 @if(session('line_status'))<p role="status">{{ session('line_status') }}</p>@endif
 @if($errors->any())<div role="alert">@foreach($errors->all() as $error)<p>{{ $error }}</p>@endforeach</div>@endif
 @if($page==='schedule')
@@ -18,10 +17,6 @@
 <div class="matchup">{{ $pick['matchup'] }}@if($pick['is_substitute'])【代班】@endif</div><p class="badge {{ ($pick['recommend_pick']!==''||$pick['is_long'])&&$pick['short_analysis']!==''?'badge-done':'badge-pending' }}">{{ ($pick['recommend_pick']!==''||$pick['is_long'])&&$pick['short_analysis']!==''?'已上傳':'未上傳' }}</p>
 @if($pick['recommend_pick']!=='')<p class="pick-label">推薦投注</p><p class="pick-value">{{ $pick['recommend_pick'] }}</p>@endif
 @if($pick['short_analysis']!=='')<p class="pick-label">{{ $pick['is_long']?'分析文':'短文' }}</p><p class="pick-value preserve-text">{{ $pick['short_analysis'] }}</p>@endif</div>@empty<p class="empty">目前沒有待上傳場次</p>@endforelse
-@elseif($page==='stats')
-<div class="card"><p>僅計 V2 原生及已匯入的本人資料；不連舊庫，歷史缺口不視為完整舊站戰績。</p>
-@foreach(['month'=>'當月戰績','bonus'=>'BONUS','recent10'=>'近十場'] as $key=>$title)<h2>{{ $title }}</h2><p>勝 {{ $stats[$key]['wins'] ?? '—' }} ／ 敗 {{ $stats[$key]['losses'] ?? '—' }} ／ 勝率 {{ $stats[$key]['rate']===null?'—':$stats[$key]['rate'].'%' }}</p>@endforeach
-<p>連續結果：{{ $stats['streak']['outcome']===1?'勝':($stats['streak']['outcome']===2?'敗':'—') }} {{ $stats['streak']['count'] }}</p></div>
 @else
 <form method="post" enctype="multipart/form-data" action="{{ route(($standalone??false)?'ppb.line.longtext.standalone':($page==='longtext'?'ppb.line.longtext':'ppb.line.upload')) }}" id="submission-form">
 @csrf<input type="hidden" name="request_id" value="{{ (string) Illuminate\Support\Str::uuid() }}"><input type="hidden" name="revision_token" id="revision-token">

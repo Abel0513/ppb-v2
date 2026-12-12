@@ -36,6 +36,8 @@ final class AttendanceDeleteController extends Controller
             'subject_id' => $positiveId, 'game_id' => $positiveId,
             'legacy_record_id' => 'missing',
         ]);
+        // D2: live legacy rows cannot be deleted before cutover; absolutely no receipt/tombstone writes.
+        if($legacy)return response()->json(['status'=>0,'msg'=>'舊資料轉入後才能刪除']);
         $requestId = strtolower($base['request_id']);
         $actor = (int) $request->user('ppb')->getAuthIdentifier();
 
@@ -70,7 +72,7 @@ final class AttendanceDeleteController extends Controller
                 }
 
                 $event = $legacy
-                    ? $this->deleteLegacy((int) $target['legacy_record_id'], $requestId, $actor, $source)
+                    ? throw new \LogicException('LEGACY_DELETE_FORBIDDEN')
                     : $this->deleteNative($target, $requestId, $actor, $data, $inputs);
 
                 DB::table('ppb_auth_audits')->insert([
@@ -90,35 +92,7 @@ final class AttendanceDeleteController extends Controller
             ? $delete(static function (): void {})
             : (new EvaluationWriteLock)->run($delete);
 
-        return response()->json($result);
-    }
-
-    private function deleteLegacy(int $id, string $requestId, int $actor, LegacyAttendanceSource $source): string
-    {
-        $records = DB::table(AttendanceDeletions::TABLE);
-        $existing = (clone $records)->where('legacy_record_id', $id)->lockForUpdate()->first();
-        abort_if($existing && $existing->restored_at === null, 409, '此出缺勤紀錄已刪除。');
-        try {
-            $row = $source->find($id);
-        } catch (\RuntimeException $error) {
-            report($error);
-            abort(503, '舊系統出缺勤暫時無法讀取。');
-        }
-        abort_if($row === null, 404, '找不到出缺勤紀錄。');
-
-        $values = [
-            'legacy_gid' => $row['gid'], 'subject_type' => $row['subject_type'], 'subject_id' => $row['subject_id'],
-            'attendance_status' => $row['attendance_status'], 'recommended_time' => $row['recommended_time'],
-            'actor_id' => $actor, 'request_id' => $requestId, 'deleted_at' => now(),
-            'restored_at' => null, 'updated_at' => now(),
-        ];
-        if ($existing) {
-            $records->where('id', $existing->id)->update($values);
-        } else {
-            $records->insert($values + ['legacy_record_id' => $id, 'created_at' => now()]);
-        }
-
-        return 'attendance.deleted#legacy:'.$id;
+        return response()->json(['status'=>1,'msg'=>'刪除成功']+$result);
     }
 
     private function deleteNative(array $target, string $requestId, int $actor, LocalEvaluationData $data, EvaluationInputs $inputs): string
@@ -129,14 +103,26 @@ final class AttendanceDeleteController extends Controller
         $game = DB::table('ppb_games')->where('id', $gameId)->lockForUpdate()->first(['id']);
         abort_unless($game && Schema::hasTable('ppb_evaluation_attendance'), 404, '找不到出缺勤紀錄。');
 
-        $subject = $data->roster()[$type.':'.$id] ?? null;
-        abort_if($subject === null, 404, '找不到出缺勤紀錄。');
+        $subject = $data->roster()[$type.':'.$id] ?? ['type'=>$type,'id'=>$id,'native_id'=>null];
+        // ADM:565 / 614: an unknown analyst still has a real attendance row; find-pick may return nothing.
         $corrections = $data->corrections(gameId: $gameId);
         $rows = $inputs->attendanceRows($data->records(attendanceOnly: true, gameId: $gameId), $corrections);
         abort_unless(collect($rows)->contains(fn ($row) => $row['subject_type'] === $type && $row['subject_id'] === $id),
             404, '找不到出缺勤紀錄。');
 
-        $inputs->writeAttendance($subject, $gameId, null, $actor);
+        $selected=collect($rows)->first(fn($row)=>$row['subject_type']===$type&&(int)$row['subject_id']===$id);
+        // D2 / ADM:621-636: physical removal; late never cancels a derived absence.
+        if((int)$selected['attendance_status']===2){
+            abort_unless(Schema::hasTable('ppb_attendance_waivers'),503,'出缺勤刪除功能尚未就緒。');
+            $submission=DB::table('ppb_submissions as p')->join('ppb_assignments as a','a.id','=','p.assignment_id')
+                ->where('p.game_id',$gameId)->whereColumn('p.game_id','a.game_id')
+                ->where('a.original_analyst_id',(int)$subject['native_id'])->whereColumn('p.submitted_analyst_id','!=','a.original_analyst_id')
+                ->whereIn('p.status',['submitted','approved','changes_requested','legacy_imported'])
+                ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('ppb_attendance_waivers as w')->whereColumn('w.submission_id','p.id'))
+                ->orderBy('p.id')->lockForUpdate()->value('p.id');
+            if($submission)DB::table('ppb_attendance_waivers')->insert(['submission_id'=>$submission,'subject_type'=>$type,'subject_id'=>$id,'game_id'=>$gameId,'source_status'=>2,'actor_id'=>$actor,'request_id'=>$requestId,'created_at'=>now()]);
+        }
+        DB::table('ppb_evaluation_attendance')->where('subject_type',$type)->where('subject_id',$id)->where('game_id',$gameId)->delete();
         DB::table('ppb_schedule_events')->insert([
             'game_id' => $gameId, 'actor_id' => $actor, 'event' => self::NATIVE_RECEIPT,
             'detail_json' => json_encode([

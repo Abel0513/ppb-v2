@@ -19,7 +19,11 @@ class PublicAnalystController
     {
         $data=$request->validate(['month'=>['nullable','date_format:Y-m']]);
         try{$page=$service->page($data['month']??null);}catch(\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e){throw $e;}catch(\RuntimeException $e){return response()->json(['code'=>0,'msg'=>'讀取失敗','data'=>[]],503);}
-        $rows=collect($page['analysts'])->sort(fn($a,$b)=>[$a['sort'],(int)$a['id']]<=>[$b['sort'],(int)$b['id']])->values()->map(fn($row)=>\App\Services\Ppb\PublicPages\RankingJson::row($row['id'],$row['name'],['month'=>$row['month'],'recent10'=>$row['recent'],'bonus'=>$row['bonus']]))->all();
+        $rows=collect($page['analysts'])->sort(fn($a,$b)=>[$a['sort'],(int)$a['id']]<=>[$b['sort'],(int)$b['id']])->values()->map(function($row)use($request){
+            $json=\App\Services\Ppb\PublicPages\RankingJson::row($row['id'],$row['name'],['month'=>$row['month'],'recent10'=>$row['recent'],'bonus'=>$row['bonus']]);
+            if($request->user('ppb')?->hasPpbPermission('evaluations.view'))$json['stats_url']=route('ppb.evaluations.show',['type'=>$row['subject_type'],'id'=>$row['subject_id']]);
+            return $json;
+        })->all();
         return response()->json(['code'=>1,'msg'=>'獲取成功','data'=>$rows],200,['Cache-Control'=>'private, no-store']);
     }
     public function rotation(Request $request,AnalystRotation $service)

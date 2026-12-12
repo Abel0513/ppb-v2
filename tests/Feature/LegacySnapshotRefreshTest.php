@@ -184,7 +184,7 @@ class LegacySnapshotRefreshTest extends TestCase
         }
         $this->mock(\App\Services\Ppb\Evaluation\EvaluationSubjects::class, function ($mock) {
             $mock->shouldReceive('mappings')->andReturn([51 => 7]);
-            $mock->shouldReceive('all')->andReturn([['user_type' => 0, 'native_id' => 7, 'label' => 'Synthetic Analyst', 'sort' => 1]]);
+            $mock->shouldReceive('all')->andReturn([['type'=>'v2','id'=>7,'user_type' => 0, 'native_id' => 7, 'label' => 'Synthetic Analyst', 'sort' => 1]]);
         });
         \Illuminate\Support\Facades\Schema::create('ppb_line_manuscript_states', fn ($t) => [$t->id(), $t->integer('assignment_id'), $t->boolean('open_substitute')]);
         $this->refresh(true);
@@ -559,4 +559,32 @@ class LegacySnapshotRefreshTest extends TestCase
         $migration->down();self::assertFalse(DB::getSchemaBuilder()->hasColumn('ppb_legacy_pick_contents','legacy_pick_game_code'));
     }
 
+
+    public function test_batch3a_attendance_dry_run_apply_idempotence_deleted_and_unmapped_rows():void {
+        (require database_path('migrations/2026_11_27_000019_create_ppb_attendance_deletions.php'))->up();
+        $this->fixture['attendance']=[['id'=>1,'gid'=>8100,'uid'=>55,'attendance_status'=>2],['id'=>2,'gid'=>99999,'uid'=>51,'attendance_status'=>1]];$this->writeSnapshot();
+        $refresh=app(\App\Services\Ppb\LegacySnapshot\SnapshotRefresh::class);
+        $preview=$refresh->run($this->fixtureDirectory,importAttendance:true);self::assertSame(1,$preview['tables']['ppb_evaluation_attendance']['inserted']);self::assertSame(1,$preview['tables']['ppb_evaluation_attendance']['unmapped_game']);self::assertSame(0,DB::table('ppb_evaluation_attendance')->count());
+        $importer=new \App\Services\Ppb\LegacySnapshot\SnapshotImporter(DB::connection(),importAttendance:true);
+        $importer->importSnapshot($this->fixtureDirectory);$importer->importSnapshot($this->fixtureDirectory);self::assertSame(1,DB::table('ppb_evaluation_attendance')->count());
+        self::assertSame(2,(int)DB::table('ppb_evaluation_attendance')->value('attendance_status'));
+    }
+    public function test_batch3a_duplicate_attendance_blocks_whole_preview_with_counts():void {
+        (require database_path('migrations/2026_11_27_000019_create_ppb_attendance_deletions.php'))->up();
+        $this->fixture['attendance']=[['id'=>1,'gid'=>8100,'uid'=>55,'attendance_status'=>2],['id'=>2,'gid'=>8100,'uid'=>55,'attendance_status'=>1]];$this->writeSnapshot();
+        try{app(\App\Services\Ppb\LegacySnapshot\SnapshotRefresh::class)->run($this->fixtureDirectory,importAttendance:true);self::fail('Duplicates must block');}catch(\App\Services\Ppb\LegacySnapshot\SnapshotAttendanceConflict $e){self::assertSame(1,$e->counts['duplicates']);}
+        self::assertSame(0,DB::table('ppb_evaluation_attendance')->count());self::assertSame(0,DB::table('ppb_games')->count());
+    }
+
+    public function test_batch3a_cutover_preserves_existing_corrections_and_deleted_tombstones():void {
+        (require database_path('migrations/2026_11_27_000019_create_ppb_attendance_deletions.php'))->up();
+        $this->fixture['attendance']=[['id'=>1,'gid'=>8100,'uid'=>55,'attendance_status'=>2],['id'=>2,'gid'=>8100,'uid'=>51,'attendance_status'=>2]];$this->writeSnapshot();
+        (new \App\Services\Ppb\LegacySnapshot\SnapshotImporter(DB::connection()))->importSnapshot($this->fixtureDirectory);
+        $game=DB::table('ppb_games')->value('id');DB::table('ppb_evaluation_attendance')->insert(['subject_type'=>'legacy','subject_id'=>51,'game_id'=>$game,'attendance_status'=>1,'revision'=>9]);
+        DB::table('ppb_attendance_deletions')->insert(['legacy_record_id'=>1,'legacy_gid'=>8100,'subject_type'=>'legacy','subject_id'=>55,'attendance_status'=>2,'recommended_time'=>'2026-11-08 11:00:00','request_id'=>(string)Str::uuid(),'deleted_at'=>now()]);
+        $tombstones=DB::table('ppb_attendance_deletions')->get()->toJson();
+        $out=(new \App\Services\Ppb\LegacySnapshot\SnapshotImporter(DB::connection(),importAttendance:true))->importSnapshot($this->fixtureDirectory);
+        self::assertSame(1,$out['tables']['ppb_evaluation_attendance']['deleted']);self::assertSame(1,$out['tables']['ppb_evaluation_attendance']['existing']);
+        self::assertSame(1,DB::table('ppb_evaluation_attendance')->count());self::assertSame(9,(int)DB::table('ppb_evaluation_attendance')->value('revision'));self::assertSame($tombstones,DB::table('ppb_attendance_deletions')->get()->toJson());
+    }
 }

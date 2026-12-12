@@ -12,8 +12,9 @@ final class SnapshotRefresh
     private const TABLES = ['ppb_schedule_scopes','ppb_games','ppb_assignments','ppb_submissions',
         'ppb_legacy_pick_contents','ppb_evaluation_videos','ppb_sport_fixtures','ppb_analysts','ppb_legacy_analyst_profiles','ppb_schedule_events'];
 
-    public function run(string $directory, bool $apply = false, ?string $receipt = null, bool $confirmed = false, bool $updateChangedVideos = false, bool $importExpertIds = false, bool $confirmExpertIds = false): array
+    public function run(string $directory, bool $apply = false, ?string $receipt = null, bool $confirmed = false, bool $updateChangedVideos = false, bool $importExpertIds = false, bool $confirmExpertIds = false, bool $importAttendance = false, bool $confirmAttendance = false): array
     {
+        if($apply&&$importAttendance&&!$confirmAttendance)throw new RuntimeException('V2_ATTENDANCE_CONFIRM_REQUIRED');
         if($confirmExpertIds&&!$importExpertIds)throw new RuntimeException('V2_EXPERT_ID_OPTION_REQUIRED');
         if($apply&&$importExpertIds&&!$confirmExpertIds)throw new RuntimeException('V2_EXPERT_ID_CONFIRMATION_REQUIRED');
         $source = DB::connection();
@@ -21,11 +22,11 @@ final class SnapshotRefresh
         if ($apply) {
             if (!$confirmed || !$receipt) throw new RuntimeException('V2_BACKUP_CONFIRMATION_REQUIRED');
             $this->verifyBackup($source, $receipt);
-            return (new SnapshotImporter($source, $updateChangedVideos, $importExpertIds))->importSnapshot($directory);
+            return (new SnapshotImporter($source, $updateChangedVideos, $importExpertIds, $importAttendance))->importSnapshot($directory);
         }
         // Explicit ephemeral connection: never change Laravel's default connection, never create a disk DB.
         $memory = new SQLiteConnection(new PDO('sqlite::memory:'));
-        foreach ([...self::TABLES,...($importExpertIds?['ppb_game_expert_publications']:[])] as $table) {
+        foreach ([...self::TABLES,...($importExpertIds?['ppb_game_expert_publications']:[]),...($importAttendance?['ppb_evaluation_attendance','ppb_attendance_deletions']:[])] as $table) {
             $columns = $source->getSchemaBuilder()->getColumns($table);
             if (!$columns && $table === 'ppb_legacy_analyst_profiles') continue;
             if (!$columns) throw new RuntimeException('V2_SNAPSHOT_SCHEMA_MISSING');
@@ -71,7 +72,7 @@ final class SnapshotRefresh
             if ($batch) $memory->table($table)->insert($batch);
         }
 
-        return (new SnapshotImporter($memory, $updateChangedVideos, $importExpertIds))->importSnapshot($directory);
+        return (new SnapshotImporter($memory, $updateChangedVideos, $importExpertIds, $importAttendance))->importSnapshot($directory);
     }
 
     private function verifyBackup(ConnectionInterface $db, string $path): void

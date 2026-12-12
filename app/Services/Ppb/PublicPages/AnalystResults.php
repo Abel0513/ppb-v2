@@ -48,7 +48,7 @@ class AnalystResults
         foreach($subjects as $subject){
             if(!in_array((int)$subject['user_type'],[0,1],true))continue;
             $own=$subject['native_id']===null?collect():$rows->where('submitted_analyst_id',$subject['native_id'])->filter(fn($r)=>$r->nonSub&&in_array((int)$r->win,[1,2],true));
-            $regular=$own->where('kind','pick');$analysts[]=['id'=>(string)($subject['id']??$subject['native_id']),'name'=>$subject['label'],'sort'=>$subject['sort'],
+            $regular=$own->where('kind','pick');$analysts[]=['subject_type'=>$subject['type'],'subject_id'=>$subject['id'],'id'=>(string)(app(\App\Services\Ppb\Evaluation\PublicAnalystIdentity::class)->id($subject)??''),'name'=>$subject['label'],'sort'=>$subject['sort'],
                 'month'=>$this->summary($regular->where('month',$selected)),'recent'=>$this->summary($regular->take(10),true),
                 'bonus'=>$this->summary($own->where('kind','bonus')->where('month',$selected))];
         }

@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-TW">
 <head>
-    @include('ppb.partials.favicon')
+
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>分析師戰績表</title>
@@ -275,7 +275,7 @@
         }
     </style>
 </head>
-<body data-months-url="{{ route('ppb.public.ranking.months') }}" data-analysts-url="{{ $analystsUrl }}">
+<body data-stats-links="{{ auth('ppb')->user()?->hasPpbPermission('evaluations.view') ? '1' : '0' }}" data-months-url="{{ route('ppb.public.ranking.months') }}" data-analysts-url="{{ $analystsUrl }}">
     <!-- Banner 圖片 -->
     <div class="banner">
         <img src="/Public/ui/images/analyst_performance.jpg" alt="Banner">

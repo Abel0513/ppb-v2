@@ -351,6 +351,7 @@ class ScheduleManager
     private function assertSubmissionRefs(array $subIds,?int $deletingGameId=null):void
     {
         if(!$subIds)return;
+        if(\App\Services\Ppb\Evaluation\AttendanceWaivers::references($subIds))$this->reject('稿件有評鑑豁免參照，刪除規則未確認，請先核對。');
         if(Schema::hasTable('ppb_evaluation_attendance')&&DB::table('ppb_evaluation_attendance')->whereIn('waived_submission_id',$subIds)
             ->when($deletingGameId!==null,fn($q)=>$q->where('game_id','!=',$deletingGameId))->exists())
             $this->reject('稿件有評鑑豁免參照，刪除規則未確認，請先核對。');

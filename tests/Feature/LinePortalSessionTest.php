@@ -53,4 +53,16 @@ class LinePortalSessionTest extends TestCase
         $this->getJson('https://v2.csdatw.xyz/liff/longtext/content/2?analyst_id=8&line_id=spoof')->assertNotFound();
         self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
     }
+
+    public function test_stats_redirect_uses_verified_session_unified_id_and_ignores_query_impersonation():void {
+        $this->lineDatabase();$this->withSession(['ppb_line_identity'=>$this->lineIdentity()]);
+        $subjects=\Mockery::mock(\App\Services\Ppb\Evaluation\EvaluationSubjects::class);$subjects->shouldReceive('forNative')->with(7)->andReturn(['type'=>'legacy','id'=>4]);$this->app->instance(\App\Services\Ppb\Evaluation\EvaluationSubjects::class,$subjects);
+        $this->get('https://v2.csdatw.xyz/liff/stats?id=999&month=2026-01')->assertRedirect('https://v2.csdatw.xyz/eveonline_AdminSchedule_analyststatsLiff.html?id=4');
+    }
+    public function test_native_verified_liff_session_uses_allocated_public_id():void {
+        $this->lineDatabase();$this->withSession(['ppb_line_identity'=>$this->lineIdentity()]);
+        DB::statement('CREATE TABLE ppb_public_analyst_ids (public_id INTEGER PRIMARY KEY,subject_type TEXT,subject_id INTEGER)');DB::table('ppb_public_analyst_ids')->insert(['public_id'=>88,'subject_type'=>'v2','subject_id'=>7]);
+        $subjects=\Mockery::mock(\App\Services\Ppb\Evaluation\EvaluationSubjects::class);$subjects->shouldReceive('forNative')->with(7)->andReturn(['type'=>'v2','id'=>7]);$this->app->instance(\App\Services\Ppb\Evaluation\EvaluationSubjects::class,$subjects);
+        $this->get('https://v2.csdatw.xyz/liff/stats')->assertRedirect('https://v2.csdatw.xyz/eveonline_AdminSchedule_analyststatsLiff.html?id=88');
+    }
 }

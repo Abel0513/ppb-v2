@@ -51,7 +51,7 @@ class RatingPagePresentationTest extends TestCase
             $dom=new \DOMDocument;@$dom->loadHTML($html);$x=new \DOMXPath($dom);self::assertSame(0,$x->query('//aside')->length);self::assertSame(1,$x->query('//a[@target="_top"]')->length);self::assertStringNotContainsString('月評鑑與薪酬',$html);self::assertStringNotContainsString('>作業<',$html);
             if($page!=='rating'){self::assertSame(1,$x->query('//tfoot')->length);self::assertStringContainsString('amount-negative',$html);if($page==='index')self::assertSame(6,$x->query('//tfoot//td[@class="total-empty"]')->length);}
             else self::assertSame(0,$x->query('//tfoot')->length);
-            if($page!=='salary'){self::assertSame(1,$x->query('//button[@id="updateLatestRatingBtn" and @disabled]')->length);self::assertSame(1,$x->query('//span[contains(@class,"score-low")]')->length);self::assertStringContainsString('change-up',$html);}
+            if($page!=='salary'){self::assertSame(1,$x->query('//button[@id="updateLatestRatingBtn" and not(@disabled)]')->length);self::assertSame(1,$x->query('//span[contains(@class,"score-low")]')->length);self::assertStringContainsString('change-up',$html);}
         }
     }
     public function test_initial_html_all_pending_cells_and_totals_match_progressive_states():void

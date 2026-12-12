@@ -111,7 +111,7 @@ class LinePortalMysql57Test extends TestCase
             self::assertSame(0,DB::table('ppb_submissions')->where('assignment_id',4)->count());self::assertSame(0,DB::transactionLevel());
             $sub=DB::table('ppb_submissions')->where('assignment_id',1)->first();DB::table('ppb_evaluation_ratings')->insert(['source_id'=>$sub->id,'source_type'=>'v2','result_state'=>2]);
             $stats=app(AnalystPortal::class)->stats(7,'2026-12');self::assertSame(0,$stats['month']['wins']);self::assertSame(1,$stats['month']['losses']);
-            $this->get(self::HOST.'/liff/stats?month=2026-12&id=8')->assertOk()->assertSee('V2 原生及已匯入的本人資料')->assertDontSee('Other private label');
+            $this->get(self::HOST.'/liff/stats?month=2026-12&id=8')->assertNotFound()->assertSee('找不到分析師'); // No public id allocated yet; never select caller-supplied id.
             self::assertSame($formal,DB::table('ppb_analysts')->orderBy('id')->get()->toJson());Http::assertNothingSent();
             config(['ppb_line.production_analyst_ids'=>[8]]);
             $this->get(self::HOST.'/analyst')->assertForbidden()->assertHeader('X-Ppb-Line-Reason','LINE_SESSION_CONTEXT');

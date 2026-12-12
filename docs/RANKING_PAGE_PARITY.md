@@ -1,10 +1,10 @@
 # 戰績表共用舊頁（2026-12-12）
 
-來源是業主提供、CRLF→LF 後603行的公開 `eveonline_AdminSchedule_analystperformance.html`。業主約15:20台北重新GET確認；本環境先前GET403，未登入或讀舊DB。本PR只用附件來源，不再探測舊站。無token／LINE ID；附錄真實名單不納入repo，測試只用合成資料。原603行存 tests/Fixtures/ranking/legacy-performance.html。
+來源以業主提供的伺服器 analystperformance.tpl（607 行，含登入分支）為準；tests/Fixtures/ranking/legacy-performance.html（603 行）是未登入的渲染結果，兩者不矛盾。批次 3a 補回登入姓名連結，guest fixture 與數字計算保留。
 
 ## 頁面
 
-公開 `/analysts/performance` 仍為無側欄的 `ppb.public.ranking`。依業主後續查證 Admin/View/Index/index.tpl:965,979，登入＋schedules.view 的 `/admin/performance` 改用原後台外框保留側欄，內容 iframe 指向此同一公開頁，等同舊 ManagesContentIfram 內容頁。CSS逐字相同，banner在container外、alt=Banner、原圖仍為 #183 已核實檔案；表頭、膠囊月份、三色、勝敗上色、字型／手機CSS全部照原文。保留 #191 favicon partial。JS移到唯一 public/assets/ppb/analyst-performance.js。
+公開 `/analysts/performance` 仍為無側欄的 `ppb.public.ranking`。依業主後續查證 Admin/View/Index/index.tpl:965,979，登入＋schedules.view 的 `/admin/performance` 改用原後台外框保留側欄，內容 iframe 指向此同一公開頁，等同舊 ManagesContentIfram 內容頁。CSS逐字相同，banner在container外、alt=Banner、原圖仍為 #183 已核實檔案；表頭、膠囊月份、三色、勝敗上色、字型／手機CSS全部照原文。批次 3a 依舊模板移除內頁 favicon（後台外殼不變）。JS移到唯一 public/assets/ppb/analyst-performance.js。
 
 只有必要整合差異：兩個XHR網址透過body data屬性指向V2 GET JSON，script改共用外部檔；分析師名稱額外以textContent跳脫，維持純文字與V2既有安全性，不恢復舊碼直接拼接名稱的HTML注入。原未使用的 analystStatsUrl 變數保留來源文字但沒有連結或請求。沒有新增姓名連結。
 

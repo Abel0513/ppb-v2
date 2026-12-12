@@ -19,6 +19,6 @@
 @section('legacy-content')
 {{-- Owner-verified Index/index.tpl: main-content > iframe-shell; admin-card reuses the ported white/rounded/bordered shell. --}}
 <div class="admin-card ppb-ranking-shell">
-    <iframe id="ppbRankingFrame" title="分析師戰績表" src="{{ route('ppb.public.ranking') }}"></iframe>
+    <iframe id="ppbRankingFrame" title="分析師戰績表" src="{{ route('ppb.performance.page') }}"></iframe>
 </div>
 @endsection

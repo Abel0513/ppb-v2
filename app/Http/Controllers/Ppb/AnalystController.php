@@ -54,8 +54,12 @@ class AnalystController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $data = $this->validated($request, null);
-        $analyst = $this->write(function () use ($request, $data) {
+        // Owner L1: allocate on explicit analyst creation, never on a public GET.
+        $identityReady=\Illuminate\Support\Facades\Schema::hasTable('ppb_public_analyst_ids');
+        $profiles=$identityReady?app(\App\Services\Ppb\Evaluation\LegacyReader::class)->profiles():[];
+        $analyst = $this->write(function () use ($request, $data,$identityReady,$profiles) {
             $analyst = PpbAnalyst::create($data);
+            if($identityReady)app(\App\Services\Ppb\Evaluation\PublicAnalystIdentity::class)->allocate($profiles);
             $this->audit($request, 'analyst.created#'.$analyst->id);
             return $analyst;
         });
