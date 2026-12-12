@@ -84,8 +84,7 @@ class LegacyAdminController extends Controller
         $roster = collect($data->roster());
         // ADM:537-567: a missing LOCAL mapping is not proof the old profile is absent.
         try{$legacyProfileIds=array_fill_keys(array_map(fn($p)=>(int)$p['id'],app(\App\Services\Ppb\Evaluation\LegacyReader::class)->profiles()),true);}catch(\RuntimeException $e){$legacyProfileIds=[];}
-        $native = $ready ? collect($inputs->attendanceRows($data->records(attendanceOnly: true), $data->corrections()))
-            ->filter(fn ($row) => $roster->has($row['subject_type'].':'.$row['subject_id'])) : collect();
+        $native = $ready ? collect($inputs->attendanceRows($data->records(attendanceOnly: true), $data->corrections())) : collect();
 
         $unavailable = false;
         try {

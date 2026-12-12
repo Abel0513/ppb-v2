@@ -1636,4 +1636,12 @@ class LegacyAdminUiTest extends TestCase
         $reader->shouldReceive('query')->once()->with(Mockery::on(fn($q)=>$q['table']==='pay.pay_analyst_monthly_rating'&&$q['columns']===['analyst_id','rating_month','rating_level']&&$q['filters'][0]['value']===4))->andReturn(['rows'=>[['analyst_id'=>4,'rating_month'=>'2026-08','rating_level'=>1],['analyst_id'=>4,'rating_month'=>'2026-11','rating_level'=>3]]]);
         $rows=$reader->ratingHistory(4);self::assertCount(2,$rows);self::assertSame(3,app(\App\Services\Ppb\Evaluation\CurrentRating::class)->resolve(['type'=>'legacy','id'=>4,'rating_level'=>1],$rows));
     }
+
+    public function test_batch3a_unknown_analyst_correction_is_visible_and_can_be_physically_deleted():void {
+        $this->actor(['schedules.view','evaluations.view','evaluations.manage']);DB::table('ppb_games')->insert(['id'=>7,'game_type'=>1,'game_number'=>99,'recommended_at'=>'2026-11-01 03:00:00']);
+        DB::table('ppb_evaluation_attendance')->insert(['subject_type'=>'legacy','subject_id'=>999,'game_id'=>7,'attendance_status'=>2]);
+        $this->get(self::ATTENDANCE)->assertOk()->assertSee('未知')->assertSee('G99')->assertSee('background:#e8f1ff;color:#1e4fa3',false);
+        $this->postJson(self::ATTENDANCE_DELETE,['source'=>'v2','subject_type'=>'legacy','subject_id'=>999,'game_id'=>7,'request_id'=>(string)Str::uuid()])->assertOk()->assertJsonPath('status',1);
+        $this->assertDatabaseCount('ppb_evaluation_attendance',0);$this->assertDatabaseCount('ppb_attendance_waivers',0);
+    }
 }

@@ -103,8 +103,8 @@ final class AttendanceDeleteController extends Controller
         $game = DB::table('ppb_games')->where('id', $gameId)->lockForUpdate()->first(['id']);
         abort_unless($game && Schema::hasTable('ppb_evaluation_attendance'), 404, '找不到出缺勤紀錄。');
 
-        $subject = $data->roster()[$type.':'.$id] ?? null;
-        abort_if($subject === null, 404, '找不到出缺勤紀錄。');
+        $subject = $data->roster()[$type.':'.$id] ?? ['type'=>$type,'id'=>$id,'native_id'=>null];
+        // ADM:565 / 614: an unknown analyst still has a real attendance row; find-pick may return nothing.
         $corrections = $data->corrections(gameId: $gameId);
         $rows = $inputs->attendanceRows($data->records(attendanceOnly: true, gameId: $gameId), $corrections);
         abort_unless(collect($rows)->contains(fn ($row) => $row['subject_type'] === $type && $row['subject_id'] === $id),
