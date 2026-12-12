@@ -23,7 +23,7 @@ class EvaluationController extends Controller
         abort_if(in_array($request->query('format'),['summary','csv'],true),404);
         $month=$this->month($request);
         $report=$this->service->load($this->subjects->get($type,$id),$month);
-        return response()->view('ppb.evaluations.show',app(\App\Services\Ppb\Evaluation\LegacyEvaluationPage::class)->data($report))->header('Cache-Control','private, no-store');
+        return response()->view('ppb.evaluations.show',app(\App\Services\Ppb\Evaluation\LegacyEvaluationPage::class)->data($report,app(\App\Services\Ppb\Evaluation\LegacyEvaluationLongRows::class)->read($report)))->header('Cache-Control','private, no-store');
     }
     public function scheduleRating(Request $request, PpbGame $game, PpbAssignment $assignment, LocalEvaluationData $data, LegacyScheduleCalculator $calculator)
     {

@@ -1380,6 +1380,9 @@
                     } else {
                         alert('保存失敗：' + res.msg);
                     }
+                } else if (xhr.status === 409) {
+                    var conflict = JSON.parse(xhr.responseText);
+                    alert(conflict.msg);
                 } else {
                     alert('保存失敗，請稍後再試');
                 }

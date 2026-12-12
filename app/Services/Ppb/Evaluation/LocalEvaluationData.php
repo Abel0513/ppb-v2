@@ -42,15 +42,18 @@ class LocalEvaluationData
             && Schema::hasTable('ppb_evaluation_videos') && Schema::hasTable('ppb_evaluation_ratings');
     }
 
-    public function records(?CarbonImmutable $start = null, ?CarbonImmutable $end = null, bool $attendanceOnly = false, ?int $gameId = null)
+    public function records(?CarbonImmutable $start = null, ?CarbonImmutable $end = null, bool $attendanceOnly = false, ?int $gameId = null, ?array $longSubject = null)
     {
         $range = fn ($query) => $query->when($gameId !== null, fn ($q) => $q->where('g.id', $gameId))
             ->when($start, fn ($q) => $q->where('g.recommended_at', '>=', $start->utc()->toDateTimeString()))
             ->when($end, fn ($q) => $q->where('g.recommended_at', '<', $end->utc()->toDateTimeString()));
+        // Page-only range scope; all existing callers retain the unchanged default selection.
+        $longNativeId=$longSubject['native_id']??(($longSubject['type']??null)==='v2'?$longSubject['id']:null);
         $lineMetadata = Schema::hasTable('ppb_line_manuscript_states');
         $native = $range(DB::table('ppb_submissions as p')->join('ppb_games as g', 'g.id', '=', 'p.game_id')
             ->join('ppb_assignments as a', 'a.id', '=', 'p.assignment_id')
             ->whereColumn('a.game_id', 'p.game_id')->whereColumn('a.kind', 'p.kind')
+            ->when($longSubject!==null,fn($q)=>$q->where('p.kind','long')->when($longNativeId!==null,fn($q)=>$q->where('p.submitted_analyst_id',$longNativeId),fn($q)=>$q->whereRaw('1 = 0')))
             ->whereIn('p.kind', ['pick', 'bonus', 'long'])->where(function ($q) use ($lineMetadata) {
                 $q->whereNull('p.legacy_source_pick_id');
                 if ($lineMetadata) $q->orWhereExists(fn ($q) => $q->selectRaw('1')->from('ppb_line_manuscript_states as lm')
@@ -64,6 +67,7 @@ class LocalEvaluationData
                 'a.original_analyst_id', 'g.recommended_at', 'g.game_type', 'g.game_number', 'g.market_type']);
         $removed=$attendanceOnly?[]:RemovedManuscripts::legacyIds();
         $legacy = $attendanceOnly ? collect() : $range(DB::table('ppb_legacy_pick_contents as p')
+            ->when($longSubject!==null,fn($q)=>$q->where('p.kind','long')->when(($longSubject['type']??null)==='legacy',fn($q)=>$q->where('p.legacy_analyst_id',$longSubject['id']),fn($q)=>$q->whereRaw('1 = 0')))
             ->when($removed,fn($q)=>$q->whereIntegerNotInRaw('p.source_pick_id',$removed))
             ->join('ppb_games as g', 'g.id', '=', 'p.game_id')
             ->when($lineMetadata, fn ($q) => $q->whereNotExists(fn ($q) => $q->selectRaw('1')->from('ppb_line_manuscript_states as lm')

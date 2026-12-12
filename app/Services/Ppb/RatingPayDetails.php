@@ -40,7 +40,7 @@ final class RatingPayDetails
         // AnalystRating:768/812 uses schedule.game_id, unlike the manuscript's stored pick.game_id.
         if(isset($schedule['game_id']))return (string)$schedule['game_id'];
         if(isset($schedule['_display_code']))return preg_replace('/^[GE]/','',$schedule['_display_code']);
-        $game=$this->game($row);return $game?(string)$game->game_number:'—';
+        $game=$this->game($row);return $game?(string)$game->game_number:'';
     }
     private function date(?string $value):string {return $value?CarbonImmutable::parse($value,'Asia/Taipei')->format('m/d'):'—';}
     private function matchup(array $row):string

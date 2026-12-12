@@ -10,6 +10,7 @@ class EvaluationInterfaceTest extends TestCase
 {
     private function actor(bool $manage=true,bool $view=true): void
     {
+        $longs=Mockery::mock(\App\Services\Ppb\Evaluation\LegacyEvaluationLongRows::class);$longs->shouldReceive('read')->andReturn([]);$this->app->instance(\App\Services\Ppb\Evaluation\LegacyEvaluationLongRows::class,$longs);
         config(['app.url'=>'https://v2.csdatw.xyz']);
         $actor=Mockery::mock(PpbAccount::class)->makePartial();$actor->forceFill(['id'=>71,'name'=>'UI fixture','username'=>'fixture','is_active'=>true]);
         $actor->shouldReceive('hasPpbPermission')->andReturnUsing(fn($p)=>$p==='evaluations.manage'?$manage:$view);
