@@ -14,6 +14,7 @@ class EvaluationService
     public function loadLocal(array $subject, string $month, ?array $context = null, bool $includePayDetails = false): array
     {
         $date = CarbonImmutable::createFromFormat('!Y-m', $month, 'Asia/Taipei');
+        $subject['current_rating_level']=app(CurrentRating::class)->resolve($subject,$subject['type']==='legacy'?$this->reader->ratingHistory((int)$subject['id']):[]);
         $context ??= app(LocalEvaluationData::class)->context($date);
         $key = $subject['type'].':'.$subject['id'];
         $ratings = $context['ratings']->get($key, collect())->keyBy(fn ($row) => $row->source_type.':'.$row->source_id);
@@ -62,7 +63,7 @@ class EvaluationService
                 (int) $current['rating']['total_score'], (int) $previous['rating']['total_score']);
         }
         return [
-            'current' => $current, 'history' => $history, 'manual' => $manuals[$month], 'inputs' => $inputs[$month],
+            'subject' => $subject, 'current' => $current, 'history' => $history, 'manual' => $manuals[$month], 'inputs' => $inputs[$month],
             'recorded_next_level' => $level($date->addMonth()->format('Y-m')), 'revision' => $local->get($month)?->revision ?? 0,
             'source_sha256' => hash('sha256', json_encode([$key, $month, $records->all(), $inputs, $history],
                 JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION)),

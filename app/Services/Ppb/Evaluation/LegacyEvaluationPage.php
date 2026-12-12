@@ -12,16 +12,18 @@ final class LegacyEvaluationPage
         $out=[];$today=CarbonImmutable::now('Asia/Taipei')->endOfDay()->format('Y-m-d H:i:s');$start=$report['month'];
         $start.='-01 00:00:00';$selected=$report['current']['selected'];
         $regular=array_values(array_filter($selected['records'],fn($p)=>$p['is_long']!==null&&(int)$p['is_long']===0&&in_array((int)$p['is_win'],[1,2],true)));
+        // ADM:2702–2729; MySQL5.7 rowid input order, independently for A/B/C.
+        $regular=LegacyFilesortOrder::sort($regular);
         $long=[];
         // The live selected-month snapshot wins duplicate source identities; later months use available V2/cutover rows.
         foreach(array_merge($selected['records'],$additionalLongRows) as $p){
             if((int)$p['is_long']!==1||$p['recommended_time']<$start||$p['recommended_time']>$today)continue;
             $key=$p['_source_type'].':'.$p['_source_id'];if(!isset($long[$key]))$long[$key]=$p;
         }
-        $long=array_values($long);usort($long,fn($a,$b)=>$a['recommended_time']<=>$b['recommended_time']);
-        $absences=array_map(fn($p)=>$p+['_page_absent'=>true],$selected['absences']);
-        // ADM:2738–2743: stable time sort after array_merge(regular,long,absences), including equal timestamps.
-        $rows=array_merge($regular,$long,$absences);usort($rows,fn($a,$b)=>$a['recommended_time']<=>$b['recommended_time']);
+        $long=LegacyFilesortOrder::sort(array_values($long));
+        $absences=LegacyFilesortOrder::sort(array_map(fn($p)=>$p+['_page_absent'=>true],$selected['absences']));
+        // ADM:2738–2743 / PHP-5.6.40 Zend/zend_qsort.c: intentionally UNSTABLE, no secondary key.
+        $rows=LegacyPhp56Sort::usort(array_merge($regular,$long,$absences),fn($a,$b)=>$a['recommended_time']<=>$b['recommended_time']);
         [$games,$legacyContents,$nativeContents]=$this->primeRows($rows);
         foreach($rows as $p){
             $game=$games[$p['_schedule_key']]??null;

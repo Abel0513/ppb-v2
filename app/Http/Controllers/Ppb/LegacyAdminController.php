@@ -127,11 +127,16 @@ class LegacyAdminController extends Controller
         $selected=$byMonth->get($month,collect())->sort(fn($a,$b)=>[(int)$a['gid'],(int)$a['subject_id']]<=>[(int)$b['gid'],(int)$b['subject_id']]);
         $actor = $request->user('ppb');
         $canCorrect = $actor->hasPpbPermission('evaluations.view') && $actor->hasPpbPermission('evaluations.manage');
-        $attendance = $selected->map(function ($row) use ($roster, $canCorrect, $month,$legacyProfileIds) {
+        // Cutover names come ONLY from V2, through the existing verified mapping.
+        // Legacy analyst_name remains PRIVATE_JOIN-only (DBA_ONCE:149); never request it.
+        $analystMap=app(EvaluationSubjects::class)->mappings();
+        $importedAnalysts=\App\Models\PpbAnalyst::whereIn('id',array_values($analystMap))->get(['id','name','display_name'])->keyBy('id');
+        $attendance = $selected->map(function ($row) use ($roster, $canCorrect, $month,$legacyProfileIds,$analystMap,$importedAnalysts) {
             $subject = $roster->get($row['subject_type'].':'.$row['subject_id']);
+            $imported=$row['subject_type']==='legacy'?$importedAnalysts->get($analystMap[$row['subject_id']]??0):null;
             return $row + [
-                'name' => $subject['label'] ?? ($row['subject_type']==='legacy'&&isset($legacyProfileIds[$row['subject_id']])?LegacyDisplayLabels::unmappedAnalyst($row['subject_id']):'未知'),
-                'native_id' => $subject['native_id'] ?? null,
+                'name' => $imported?($imported->display_name?:$imported->name):($subject['label'] ?? ($row['subject_type']==='legacy'&&isset($legacyProfileIds[$row['subject_id']])?LegacyDisplayLabels::unmappedAnalyst($row['subject_id']):'未知')),
+                'native_id' => $imported?->id ?? $subject['native_id'] ?? null,
             ];
         });
 
