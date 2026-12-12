@@ -11,7 +11,7 @@ use RuntimeException;
 /** Extracted from frozen migration 000015; no schema or external-service operations. */
 final class SnapshotImporter
 {
-    public function __construct(private ConnectionInterface $db, private bool $updateChangedVideos = false) {}
+    public function __construct(private ConnectionInterface $db, private bool $updateChangedVideos = false, private bool $importExpertIds = false) {}
     private const TABLES = [
         'ppb_games', 'ppb_assignments', 'ppb_submissions', 'ppb_legacy_pick_contents',
         'ppb_evaluation_videos', 'ppb_sport_fixtures', 'ppb_legacy_analyst_profiles', 'ppb_analysts', 'ppb_schedule_events',
@@ -23,6 +23,7 @@ final class SnapshotImporter
     private array $removed = [];
     private int $eventInserts = 0;
     private array $videoDifferences = [];
+    private array $expertReport = [];
 
     public function importSnapshot(string $directory): array
     {
@@ -62,7 +63,10 @@ final class SnapshotImporter
                 throw new RuntimeException('V2_SNAPSHOT_DATE_OUTSIDE_OWNER_SCOPE');
             }
         }
-        $counts = $this->db->transaction(function () use ($snapshot) {
+        $expertImporter=$this->importExpertIds?new SnapshotExpertIdentities($this->db):null;
+        $expertPlan=$expertImporter?->prepare($snapshot['games']);
+        $counts = $this->db->transaction(function () use ($snapshot,$expertImporter,$expertPlan) {
+            $gameIds=[];$this->expertReport=[];
             $this->conflicts = [];
             $this->videoDifferences = [];
             $this->eventInserts = 0;
@@ -104,6 +108,7 @@ final class SnapshotImporter
                     }
                     continue;
                 }
+                $gameIds[$game['id']]=$gameId;
                 foreach ($gamePicks as $pick) {
                     $this->importPick($pick, $game, $gameId, $mapping, $analystNames[$pick['analyst_id']], $counts);
                 }
@@ -112,6 +117,10 @@ final class SnapshotImporter
                 throw new RuntimeException('Legacy snapshot contains picks without a source game');
             }
 
+            if($expertImporter){
+                $this->expertReport=$expertImporter->import($expertPlan,$gameIds);
+                $counts['ppb_game_expert_publications']=$this->expertReport['counts'];
+            }
             $names = array_column($snapshot['analysts'], 'id', 'name');
             $legacyByNative = array_flip($mapping);
             foreach ($snapshot['videos'] as $video) {
@@ -125,7 +134,7 @@ final class SnapshotImporter
             return $counts;
         }, 3);
 
-        return ['tables' => $counts, 'conflicts' => array_map('count', $this->conflicts), 'video_differences' => $this->videoDifferences];
+        return ['tables' => $counts, 'conflicts' => array_map('count', $this->conflicts), 'video_differences' => $this->videoDifferences]+($this->importExpertIds?['expert_ids'=>$this->expertReport]:[]);
     }
 
     /** Conflicts that cannot corrupt data are reported and the source row is skipped. */

@@ -70,6 +70,7 @@ php scripts/legacy/export-cutover-snapshot.php /private/new-cutover-snapshot --v
 | 輸出欄位 | 舊表.欄位／規則 | 舊碼證據 |
 |---|---|---|
 | `games.id` | pay_schedule.id（來源主鍵） | ADM:800-808 |
+| `games.expert_id` | pay_schedule.expert_id，PDO數字字串→整數；空字串→null，0保留 | 業主2026-12-12唯讀核對499場／494有ID；僅供明確啟用的Expert身份步驟 |
 | `games.game_type` | pay_schedule.game_type | ADM:1290-1305 |
 | `games.game_number` | pay_schedule.game_id（展示編號） | ADM:1290-1305 |
 | `games.recommended_time` | pay_schedule.recommended_time 原值 | ADM:1290-1305 |
@@ -143,3 +144,44 @@ prediction 的正數讓分加號使用同組PHP `is_numeric(value)`、`value > 0
 記憶體小型 fixture：dry-run 的 V2 SQL 全程零寫入、apply 冪等、來源勝負更新、V2 原生稿保護、manifest 防竄改、備份閘門、explicit links／正式 LINE 綁定不變、已核實改派、July～December 公開月份、SELECT 匯出與匯入 round-trip、拒絕危險 SQL。測試不接正式端點或舊 DB。
 
 正式 cutover 尚需： 停止業務寫入 → 真實 V2 備份／還原驗證 → 私人匯出 → dry-run 審查衝突 → 人工 apply → 比對筆數與公開頁 → 切換。衝突不強制覆寫。apply 已提交後不提供自動反向刪資料；回復使用該次 V2 專用備份與既有核准復原程序。本 PR 不執行其中的正式操作。
+
+
+## 可選切換步驟：沿用舊 Expert ID（D8）
+
+業主 2026-12-12 唯讀確認：2026-07 起 499 場中，494 場有 `pay_schedule.expert_id`（28284–30847），沒有跨場重複。本 PR **沒有實際匯出或匯入正式資料**，上述是業主提供的來源現況，不是本次執行結果。匯出改為將此欄位納入既有 `games.json` 與 manifest SHA／筆數；SQL 仍僅固定 SELECT，輸出型別仍經 normalizeRows，沒有新查詢端點。
+
+```sh
+# 原切換匯出指令不變，新 games.json 會包含 expert_id
+php scripts/legacy/export-cutover-snapshot.php /private/new-cutover-snapshot
+
+# 預設 dry-run：預覽整份快照與可新增的舊 Expert ID；V2 正式連線沒有寫入
+php artisan ppb:import-legacy-snapshot /private/new-cutover-snapshot --import-expert-ids
+
+# 寫入同一套來源映射結果，兩道確認和原備份回條都不可缺
+php artisan ppb:import-legacy-snapshot /private/new-cutover-snapshot \
+  --apply --import-expert-ids --confirm-expert-ids \
+  --confirm-v2-backup --backup-receipt=/private/v2-backup/receipt.json
+```
+
+未帶 `--import-expert-ids` 時原流程完全不建立 Expert 紀錄；帶此選項且 `--apply` 時，缺 `--confirm-expert-ids` 先拒絕，再沿用原本備份真實檔 SHA／權限／一小時／資料庫及部署 commit 一致性閘門。不新增環境變數、不開任何發文旗標、不註冊排程、不自動執行。舊 snapshot 沒有 expert_id 時明列 `field_missing`，不從長文網址或其他ID推測。
+
+### 既有表／狀態證據
+
+| 寫入 | 現有程式證據 |
+|---|---|
+| 表 `ppb_game_expert_publications` | migration `2026_12_11_000024_create_ppb_game_expert_publications.php:10` |
+| `game_id` 唯一且 FK 指向 `ppb_games` | 同檔:12 |
+| `wp_site`／`wp_expert_id` | 同檔:13；同站同文章 unique 在:16 |
+| `status='published'` | `ExpertPublisher::publish` 成功後寫入的現有值，非新狀態 |
+| `wp_request_id`／`payload_sha256` 可 null | 同 migration:14-15，未做 HTTP 就不偽造請求或 payload 證明 |
+| 已有 `wp_expert_id` 走 PUT 原篇 | `ExpertPublisher::publish` 的 `$id!==null` 分支，不改該類別 |
+
+以 `SnapshotImporter::importGame` 回傳的 game ID 作為唯一目標（舊 schedule ID 在 notes.legacy_source_schedule_id），相同月份／類型／原編號／推薦時間與改派衝突檢查完全沿用原 cutover 流程；不直接把 source ID 當 V2 PK。映射衝突／刪除來源不會強接到其他賽事。
+
+只新增沒有任何既存列的目標：`wp_site=https://csdatw.com`、原 Expert ID、`status=published`、timestamps。**既有列一律不改**，包括 ID=null、pending、processing、uncertain、published、其他既存站點或不同ID；不補欄、不改狀態／SHA／request／時間。空／0略過。沒有聲稱本步驟曾向 WP 讀回驗證，不新增 `ppb_publications` 或 `wp_locked_at`，不影響 #177 長文補號與其鎖。
+
+`expert_ids.counts` 與 `tables.ppb_game_expert_publications` 會回報 inserted／updated（固定0）／skipped；`expert_ids.skipped_reasons` 累計 `existing_row`、`empty_or_zero`、`field_missing`、`game_mapping_conflict`。dry-run 的 inserted 是「若 apply 將新增」，實際只寫暫存的記憶體副本。副本包含現有 Expert 表的所有唯一索引，避免預覽少算衝突。
+
+整批先檢查同一 Expert ID 是否出現在多個來源 schedule，再檢查該ID是否已由站內其他 V2 game 持有；任一衝突即拒絕整批，不做部分套用，CLI exit1 的 JSON 列數值 Expert／來源 schedule／V2 game ID 與固定原因，`planned_writes=0`。不輸出分析師姓名、LINE ID、稿件、SQL或帳密。來源格式錯誤 fail closed。匯入取 game lock 再檢查既存列，與 ExpertPublisher claim 順序一致，unique 約束仍是競爭下的最後守門；重跑完全不覆蓋。
+
+此步驟完全不呼叫 WP、GPT、ExpertPublisher 或其他網路服務，不改任何發文旗標。必須已有原 000024 表，否則 `V2_EXPERT_ID_SCHEMA_REQUIRED`，工具不建立表、不跑 migration。`release.json` 的 migrate 維持 false。

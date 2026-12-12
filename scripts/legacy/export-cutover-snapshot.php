@@ -32,7 +32,7 @@ final class CutoverSnapshotExport
         self::validateMonth($videosFrom);
         return [
             // ADM:800-808 (EXISTS), 1722-1792 (physical deletion, no cancelled column).
-            'games' => 'SELECT s.id, s.game_type, s.game_id AS game_number, s.recommended_time, s.lottery_no, s.matchup, s.play_type, s.play_value, s.market_type, s.reviewer AS reviewer_id, s.fixture_snapshot, EXISTS (SELECT 1 FROM pay_analyst_pick l WHERE l.gid = s.id AND l.is_long = 1) AS has_long FROM pay_schedule s WHERE s.recommended_time >= :start ORDER BY s.id',
+            'games' => 'SELECT s.id, s.expert_id, s.game_type, s.game_id AS game_number, s.recommended_time, s.lottery_no, s.matchup, s.play_type, s.play_value, s.market_type, s.reviewer AS reviewer_id, s.fixture_snapshot, EXISTS (SELECT 1 FROM pay_analyst_pick l WHERE l.gid = s.id AND l.is_long = 1) AS has_long FROM pay_schedule s WHERE s.recommended_time >= :start ORDER BY s.id',
             // ADM shift:252/287/313-314, shiftPublic:1159/1189/1214; owner-verified explicit id order.
             'picks' => "SELECT p.id, p.gid AS game_id, p.analyst_name AS analyst_id, p.is_substitute, p.is_win, p.is_bonus, p.is_long, p.recommend_pick, p.short_analysis, CASE WHEN p.is_long = 1 THEN 'long' WHEN p.is_bonus = 1 THEN 'bonus' ELSE 'short' END AS kind FROM pay_analyst_pick p INNER JOIN pay_schedule s ON s.id = p.gid WHERE s.recommended_time >= :start ORDER BY p.game_id, p.id",
             // ADM:37-41 + 53-57; union of normal and bonus analyst cohorts.
@@ -194,9 +194,9 @@ final class CutoverSnapshotExport
     public static function normalizeRows(string $name, array $rows): array
     {
         $integers = ['id','legacy_analyst_id','game_id','game_type','game_number','play_type','market_type',
-            'reviewer_id','slot','analyst_id','is_substitute','is_win','is_bonus','is_long'];
+            'reviewer_id','expert_id','slot','analyst_id','is_substitute','is_win','is_bonus','is_long'];
         foreach ($rows as &$row) {
-            foreach (['market_type','play_value','lottery_no'] as $field) if (array_key_exists($field, $row) && $row[$field] === '') $row[$field] = null;
+            foreach (['market_type','play_value','lottery_no','expert_id'] as $field) if (array_key_exists($field, $row) && $row[$field] === '') $row[$field] = null;
             foreach ($integers as $field) {
                 if (!array_key_exists($field, $row) || $row[$field] === null) continue;
                 $value = $row[$field];
