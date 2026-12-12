@@ -63,7 +63,11 @@ try{
             $result=$manuscript->save($request(['mode'=>'submit','revision_token'=>$fresh,'recommend_pick'=>'Fixture choice','analysis_text'=>'Revised fixture body']),App\Models\PpbAssignment::findOrFail($aid));break;
         case 'substitute':$result=$assignments->substitute($request(['to_analyst_id'=>$spec['target']??10,'reason'=>'Fixture substitute','revision_token'=>$assignmentVersion]),$assignment);break;
         case 'status':$result=$assignments->status($request(['status'=>$spec['status']??'completed','revision_token'=>$assignmentVersion]),$assignment);break;
-        case 'cancel':$manager->cancel($game,'Fixture cancellation',$version);break;
+        case 'delete':$manager->delete($game,$version);break;
+        // Compatibility fixture only: no runtime application API can create this historical state.
+        case 'legacy_cancelled_fixture':$db->transaction(function()use($game){
+            App\Models\PpbGame::whereKey($game->id)->lockForUpdate()->firstOrFail()->update(['status'=>'cancelled']);
+        });break;
         case 'update':
             $slots=['short'=>[]];foreach($game->assignments()->where('kind','pick')->get() as $a)$slots['short'][$a->slot_no]=(int)$a->current_analyst_id;
             $manager->update($game,['month_key'=>$game->month_key,'game_type'=>$game->game_type,'notes'=>$spec['notes']??'Fixture update'],$slots,$version);break;

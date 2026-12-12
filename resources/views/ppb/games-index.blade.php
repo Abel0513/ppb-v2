@@ -104,11 +104,6 @@
                     <a class="ppb-open-game-modal" href="{{ route('ppb.games.edit',$game) }}"
                       data-create-url="{{ route('ppb.games.edit',[$game,'modal'=>'1']) }}"
                       data-dialog-title="編輯賽事" aria-haspopup="dialog">編輯／補齊人員</a>
-                    <button type="button" class="ppb-shift-cancel-open"
-                      data-cancel-url="{{ route('ppb.games.cancel',$game) }}"
-                      data-game-code="{{ $game->display_code }}"
-                      data-revision="{{ \App\Services\Ppb\ScheduleVersion::game($game) }}"
-                      data-wp-hold="{{ $locked ? '1' : '0' }}">取消賽事</button>
                     <a href="{{ route('ppb.games.show',$game) }}#delete-game">刪除賽事</a>
                   @endif
                   <a href="{{ route('ppb.games.show',$game) }}">歷史紀錄／進階管理</a>
@@ -183,23 +178,6 @@
       @empty
         <div class="ppb-shift-empty">目前查詢條件下沒有賽事。請確認賽事編號或日期。</div>
       @endforelse
-      @if($canManage)
-      {{-- PPB OP1 2026-11-05 | Submit to existing protected cancel route. No state mutation via JS. --}}
-      <dialog id="ppbCancelGameDialog" class="ppb-shift-cancel-dialog" aria-labelledby="ppbCancelTitle">
-        <form id="ppbCancelGameForm" method="post">
-          @csrf
-          <input type="hidden" name="revision_token" value="">
-          <h2 id="ppbCancelTitle">取消賽事 <span id="ppbCancelCode"></span></h2>
-          <p id="ppbCancelWpNote" class="ppb-shift-cancel-notice" hidden>此場有 WP 鎖定或待確認紀錄；系統將依既有後端規則審查，不能保證可以取消或釋出編號。</p>
-          <label for="ppbCancelReason">取消原因（必填）</label>
-          <textarea id="ppbCancelReason" name="reason" maxlength="255" rows="3" required placeholder="請說明取消原因"></textarea>
-          <div class="ppb-shift-cancel-buttons">
-            <button type="button" id="ppbCancelClose">返回</button>
-            <button type="submit" class="ppb-shift-cancel-confirm">確認取消</button>
-          </div>
-        </form>
-      </dialog>
-      @endif
       <div class="ppb-shift-pagination" role="navigation" aria-label="賽事分頁">
         <div class="ppb-shift-pagination-info">共 {{ $games->total() }} 筆 / 第 {{ $games->currentPage() }} 頁</div>
         @if($games->hasPages())
@@ -250,30 +228,8 @@
         <iframe class="ppb-shift-modal-frame" title="新增賽事表單" data-src="{{ route('ppb.games.create', ['modal'=>'1']) }}" referrerpolicy="same-origin"></iframe>
       </dialog>
       <script>
-      /* PPB OP1 2026-11-05 | Menu and secured cancel dialog; original submit route preserved. */
+      /* Keep management menu dismissal independent of the removed cancellation dialog. */
       (function () {
-        const dlg=document.getElementById('ppbCancelGameDialog');
-        const form=document.getElementById('ppbCancelGameForm');
-        if (!dlg || !form) return;
-        const code=dlg.querySelector('#ppbCancelCode');
-        const note=dlg.querySelector('#ppbCancelWpNote');
-        const reason=dlg.querySelector('#ppbCancelReason');
-        document.querySelectorAll('.ppb-shift-cancel-open').forEach(btn => {
-          btn.addEventListener('click', function () {
-            if (!btn.dataset.cancelUrl) return;
-            form.action=btn.dataset.cancelUrl;
-            form.reset();
-            form.elements.revision_token.value=btn.dataset.revision;
-            code.textContent=btn.dataset.gameCode || '';
-            note.hidden=btn.dataset.wpHold!=='1';
-            if (!dlg.open) dlg.showModal();
-            reason.focus();
-            btn.closest('details')?.removeAttribute('open');
-          });
-        });
-        dlg.querySelector('#ppbCancelClose').addEventListener('click',()=>dlg.close());
-        dlg.addEventListener('click',(event)=>{if(event.target===dlg)dlg.close();});
-        dlg.addEventListener('close',()=>{form.removeAttribute('action');form.reset();});
         document.addEventListener('click',(event)=>{
           document.querySelectorAll('.ppb-shift-manage[open]').forEach(menu=>{
             if(!menu.contains(event.target))menu.removeAttribute('open');

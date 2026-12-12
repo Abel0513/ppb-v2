@@ -132,6 +132,7 @@ class ScheduleManager
         return $number;
     }
     public function create(array $data,array $slots,string $position='append',?int $anchorId=null): PpbGame {
+        if (($data['status'] ?? null) === 'cancelled') $this->reject('不支援取消賽事，請使用刪除流程。');
         return DB::transaction(function () use ($data,$slots,$position,$anchorId) {
             $month=$data['month_key']; $type=$data['game_type'];
             $this->scope($month,$type);
@@ -406,27 +407,5 @@ class ScheduleManager
             if($g->status==='cancelled')$this->reject('已取消賽事保留歷史，不再刪除。');
             $this->assertGameRemoval($g);
         });
-    }
-    public function cancel(PpbGame $game,string $reason,?string $expectedVersion=null): void {
-        $expectedVersion ??= ScheduleVersion::game($game);
-        DB::transaction(function () use ($game,$reason,$expectedVersion) {
-            $this->scope((string)$game->month_key,(int)$game->game_type);
-            $locked=PpbGame::whereKey($game->id)->lockForUpdate()->firstOrFail();
-            $children=$locked->assignments()->orderBy('id')->lockForUpdate()->get();
-            ScheduleVersion::assert($expectedVersion,ScheduleVersion::game($locked,$children));
-            if ($locked->status==='cancelled') $this->reject('賽事已取消。');
-            $published=$this->verifiedWp($locked);
-            if (!$published && $this->unresolvedWp($locked)) $this->reject('WP 上傳結果待查，先確認發布狀態才能取消。');
-            $num=$locked->active_number;
-            // A published WP article permanently reserves the number.
-            $locked->update([
-                'status'=>'cancelled','cancel_reason'=>$reason,'cancelled_at'=>now(),
-                'active_number'=>$published?$num:null,
-            ]);
-            $this->event($locked->id,'game.cancelled',[
-                'old_number'=>$locked->display_code,'number_released'=>!$published,'reason'=>$reason,
-            ]);
-            if (!$published && $num) $this->compactAfter($locked->month_key,(int)$locked->game_type,(int)$num);
-        },3);
     }
 }

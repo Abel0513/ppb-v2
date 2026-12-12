@@ -433,4 +433,14 @@ class LegacySnapshotRefreshTest extends TestCase
         }
     }
 
+    public function test_legacy_import_cannot_create_cancelled_games_but_preserves_existing_cancelled_history(): void
+    {
+        $this->fixture['games'][0]['cancelled']=true;
+        $this->refresh(true);
+        $game=DB::table('ppb_games')->first();self::assertNotSame('cancelled',$game->status);self::assertNotNull($game->active_number);
+        DB::table('ppb_games')->where('id',$game->id)->update(['status'=>'cancelled']);
+        $this->refresh(true);
+        self::assertSame('cancelled',DB::table('ppb_games')->where('id',$game->id)->value('status'));
+    }
+
 }

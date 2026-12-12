@@ -166,4 +166,26 @@ class MatchFixtureParityTest extends TestCase
         $this->postJson(self::HOST.'/admin/games',$this->payload(['lottery_no'=>str_repeat('7',256)]))->assertUnprocessable()->assertJsonValidationErrors('lottery_no');
     }
 
+    public function test_game_form_status_injection_cannot_cancel_on_create_or_update(): void
+    {
+        $this->postJson(self::HOST.'/admin/games',$this->payload(['status'=>'cancelled','cancel_reason'=>'injected','cancelled_at'=>'2026-12-10']))->assertRedirect();
+        $game=PpbGame::firstOrFail();self::assertSame('scheduled',$game->status);self::assertNull($game->cancelled_at);
+        $this->edit($game,['status'=>'cancelled','cancel_reason'=>'injected'])->assertRedirect();
+        self::assertSame('scheduled',$game->fresh()->status);self::assertNull($game->fresh()->cancel_reason);
+        self::assertSame(0,DB::table('ppb_schedule_events')->where('event','game.cancelled')->count());
+        $this->expectException(\Illuminate\Validation\ValidationException::class);
+        app(\App\Services\Ppb\ScheduleManager::class)->create(['month_key'=>'2026-12','game_type'=>1,'status'=>'cancelled'],[]);
+    }
+
+    public function test_runtime_http_line_liff_and_console_code_have_no_literal_cancelled_status_writer(): void
+    {
+        foreach(new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(app_path())) as $file){
+            if(!$file->isFile()||$file->getExtension()!=='php')continue;
+            $source=file_get_contents($file->getPathname());
+            self::assertSame(0,preg_match('/[\'"]status[\'"]\s*=>\s*[\'"]cancelled[\'"]/',$source),$file->getFilename());
+            self::assertSame(0,preg_match('/->status\s*=(?!=)\s*[\'"]cancelled[\'"]/',$source),$file->getFilename());
+            self::assertFalse(str_contains($source,'->cancel('),$file->getFilename());
+        }
+    }
+
 }

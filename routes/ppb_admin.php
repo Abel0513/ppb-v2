@@ -124,7 +124,6 @@ Route::prefix('admin')->middleware([
     Route::put('/games/{game}', [GameController::class, 'update'])->middleware([PpbCan::class.':schedules.manage','throttle:20,1'])->name('ppb.games.update');
     // B1: Slot assignments are managed only through the validated game form.
     Route::delete('/games/{game}', [GameController::class, 'destroy'])->middleware([PpbCan::class.':schedules.manage','throttle:12,1'])->name('ppb.games.destroy');
-    Route::post('/games/{game}/cancel', [GameController::class, 'cancel'])->middleware([PpbCan::class.':schedules.manage','throttle:12,1'])->name('ppb.games.cancel');
     Route::post('/assignments/{assignment}/substitute', [AssignmentController::class, 'substitute'])->middleware([PpbCan::class.':schedules.manage','throttle:20,1'])->name('ppb.assignments.substitute');
     Route::post('/assignments/{assignment}/status', [AssignmentController::class, 'status'])->middleware([PpbCan::class.':schedules.manage','throttle:20,1'])->name('ppb.assignments.status');
 

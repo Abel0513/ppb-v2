@@ -1364,4 +1364,37 @@ class LegacyAdminUiTest extends TestCase
         $page->assertDontSee('name="short_analysis_long"',false);
     }
 
+    private function cancellationReadFixtureSchema(): void
+    {
+        Schema::create('ppb_substitutions',function(Blueprint $t){$t->id();$t->unsignedBigInteger('assignment_id');});
+        Schema::table('ppb_games',function(Blueprint $t){$t->string('cancel_reason')->nullable();$t->dateTime('cancelled_at')->nullable();});
+    }
+
+    public function test_game_management_has_delete_but_no_cancel_button_form_or_route_for_staff(): void
+    {
+        $this->cancellationReadFixtureSchema();
+        $this->actor(['schedules.view','schedules.manage']);
+        PpbGame::unguarded(fn()=>PpbGame::create(['id'=>700,'month_key'=>'2026-11','game_type'=>1,'game_number'=>1,'active_number'=>1,'status'=>'scheduled','recommended_at'=>'2026-11-01 03:00:00','matchup_text'=>'Synthetic Away@Home']));
+        foreach(['/admin/games','/admin/games/700'] as $path){
+            $page=$this->get(self::HOST.$path)->assertOk();
+            foreach(['取消賽事','ppbCancelGame','ppb-shift-cancel-open','data-cancel-url','/games/700/cancel'] as $gone)$page->assertDontSee($gone,false);
+            $page->assertSee('delete-game',false);
+        }
+        self::assertFalse(\Illuminate\Support\Facades\Route::has('ppb.games.cancel'));
+        $before=DB::table('ppb_games')->get()->toJson();$events=DB::table('ppb_schedule_events')->get()->toJson();
+        $this->postJson(self::HOST.'/admin/games/700/cancel',['reason'=>'removed entry','revision_token'=>\App\Services\Ppb\ScheduleVersion::game(PpbGame::find(700))])->assertNotFound();
+        self::assertSame($before,DB::table('ppb_games')->get()->toJson());self::assertSame($events,DB::table('ppb_schedule_events')->get()->toJson());
+        self::assertFalse(method_exists(\App\Http\Controllers\Ppb\GameController::class,'cancel'));
+        self::assertFalse(method_exists(\App\Services\Ppb\ScheduleManager::class,'cancel'));
+    }
+
+    public function test_historical_cancelled_game_still_renders_compatibility_fields_without_actions(): void
+    {
+        $this->cancellationReadFixtureSchema();
+        $this->actor(['schedules.view','schedules.manage']);
+        PpbGame::unguarded(fn()=>PpbGame::create(['id'=>701,'month_key'=>'2026-11','game_type'=>1,'game_number'=>2,'active_number'=>2,'status'=>'cancelled','recommended_at'=>'2026-11-01 03:00:00','matchup_text'=>'Historical Away@Home','cancel_reason'=>'Historical fixture reason']));
+        $this->get(self::HOST.'/admin/games/701')->assertOk()->assertSee('已取消')->assertSee('Historical fixture reason')->assertDontSee('取消賽事')->assertDontSee('action="'.self::HOST.'/admin/games/701/cancel"',false);
+        self::assertSame('cancelled',PpbGame::find(701)->status);
+    }
+
 }

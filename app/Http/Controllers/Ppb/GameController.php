@@ -741,9 +741,4 @@ class GameController extends Controller
         $manager->delete($game,$version);
         return redirect()->route('ppb.games.index')->with('status','賽事已刪除，可安全補位的編號已調整。');
     }
-    public function cancel(Request $request,PpbGame $game,ScheduleManager $manager): RedirectResponse {
-        $data=$request->validate(['reason'=>['required','string','max:255'],'revision_token'=>['required','regex:/^[a-f0-9]{64}$/D']]);
-        $manager->cancel($game,$data['reason'],$data['revision_token']);
-        return redirect()->route('ppb.games.show',$game)->with('status','賽事已取消，投稿與歷史紀錄保留。');
-    }
 }
