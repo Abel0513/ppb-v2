@@ -133,4 +133,12 @@ class AnalystWorkbenchTest extends TestCase
         self::assertStringContainsString('guards, no client identity PASS',$process->getOutput());
     }
 
+    public function test_workbench_and_both_modals_have_no_frontend_maxlength():void
+    {
+        $this->prepare();$html=$this->get('https://v2.csdatw.xyz/analyst')->assertOk()->getContent();
+        self::assertStringContainsString('name="recommend_pick"',$html);self::assertStringContainsString('name="short_analysis"',$html);
+        self::assertStringContainsString('id="modal-long-text"',$html);self::assertStringContainsString('id="lt-long-text"',$html);
+        self::assertDoesNotMatchRegularExpression('/maxlength\s*=/i',$html);Http::assertNothingSent();
+    }
+
 }

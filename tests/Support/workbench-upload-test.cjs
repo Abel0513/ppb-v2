@@ -1,11 +1,11 @@
 // dashboard.tpl modal flow against synthetic DOM/fetch; no network or LINE identity.
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
-const elements=new Map(),requests=[],alerts=[];
+const elements=new Map(),requests=[],alerts=[];let responseView='';
 function el(id){if(!elements.has(id))elements.set(id,{value:'',style:{},files:[],className:'',textContent:'',classList:{add(){},remove(){},toggle(){}},addEventListener(){}});return elements.get(id);}
 class Form {constructor(){this.values={};}append(k,v){this.values[k]=v;}}
 const context={FormData:Form,crypto:{randomUUID:()=> 'synthetic-uuid'},alert:m=>alerts.push(m),location:{reload(){}},
  document:{body:{dataset:{assignedUploadUrl:'/liff/longtext',standaloneUpload:'/liff/longtext/standalone'}},getElementById:el,querySelector:()=>({content:'synthetic-csrf'}),querySelectorAll:()=>[]},
- async fetch(url,o){requests.push({url,...o});return {ok:true,async json(){return {code:200,msg:'已保存 V2'};}}}};
+ async fetch(url,o){requests.push({url,...o});return {ok:true,async json(){return {code:200,msg:'已保存 V2',view:responseView};}}}};
 vm.createContext(context);vm.runInContext(fs.readFileSync('public/assets/ppb/workbench-legacy.js','utf8'),context);
 (async()=>{
  context.openUploadModal({dataset:{pickId:'11',revision:'synthetic-revision',matchup:'A@B'}});el('modal-long-text').value='原文\n\n保留段落';
@@ -14,6 +14,9 @@ vm.createContext(context);vm.runInContext(fs.readFileSync('public/assets/ppb/wor
  context.openLongTextModal();await context.submitLongText();assert.equal(alerts.at(-1),'請選擇文章分類');assert.equal(requests.length,2);
  el('lt-category').value='117';await context.submitLongText();assert.equal(alerts.at(-1),'請選擇作者');assert.equal(requests.length,2);
  el('lt-author').value='3';el('lt-long-text').value='獨立長文';await context.submitLongText();assert.equal(requests[2].url,'/liff/longtext/standalone');assert.equal(requests[2].body.values.author_analyst_id,'3');assert.equal(requests[2].body.values.category,'117');
+ assert.equal(alerts.at(-1),'上傳成功！');
+ responseView='https://csdatw.com/123';await context.submitLongText();assert.equal(alerts.at(-1),'上傳成功！\n\n文章連結：\nhttps://csdatw.com/123');
+ responseView='';await context.submitLongText();assert.equal(alerts.at(-1),'上傳成功！');
  for(const r of requests){for(const key of ['line_id','analyst_id','author_id','url'])assert.equal(r.body.values[key],undefined);}
  console.log('Workbench modals: text/file, revision/UUID/CSRF, category/author guards, no client identity PASS');
 })().catch(e=>{console.error(e);process.exitCode=1;});
