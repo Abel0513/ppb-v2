@@ -1,29 +1,168 @@
-<!doctype html><html lang="zh-Hant"><head>
-    @include('ppb.partials.favicon')<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>分析師輪值表</title><style>
-body{font-family:system-ui,sans-serif;background:#f4f6fa;color:#27354a;margin:0;padding:20px}main{max-width:1250px;margin:auto}.search{display:flex;gap:12px;align-items:end;margin:20px 0}.search label{display:grid;gap:5px}input,button{padding:9px;border:1px solid #cbd5e1;border-radius:5px}.card{background:white;border:1px solid #dce2ec;border-radius:10px;margin:18px 0;overflow:hidden}.header{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:14px;background:#f8fafc}.tag,.time,.badge,.label,.recommend{padding:7px 10px;border-radius:5px}.tag,.time,.label,.recommend{color:white}.legend{margin-left:auto;font-size:13px}.legend span{margin:0 5px}.play{padding:12px 16px;border-top:1px solid #ddd;background:#4f76ad;color:#fff;font-weight:bold}.slot{display:grid;grid-template-columns:120px 120px minmax(140px,1fr) 3fr;gap:12px;align-items:start;padding:12px;border-top:1px solid #e4e8ee}.label{background:#6f4dbd;text-align:center}.badge{text-align:center}.analysis{white-space:pre-wrap;overflow-wrap:anywhere}.recommend{white-space:pre-wrap;overflow-wrap:anywhere}.long{grid-column:3/5;overflow-wrap:anywhere}.mobile{display:none}footer{display:flex;gap:14px;align-items:center;margin:24px 0}a{color:#2859aa}@media(max-width:650px){body{padding:8px}.search{display:none}.slot{grid-template-columns:60px 90px 1fr;gap:7px;padding:9px}.analysis{grid-column:2/4}.label{font-size:12px;padding:7px 3px}.desktop{display:none}.mobile{display:inline}.long{grid-column:2/4}.legend{margin-left:0}.header{gap:7px;padding:10px}}
-</style></head><body><main><h1>分析師輪值表</h1><form class="search" method="get"><label>賽事編號<input name="match_no" placeholder="例如：G31" value="{{ $data['match_no']??'' }}"></label><label>日期<input name="match_date" placeholder="賽事推薦時間" value="{{ $data['match_date']??'' }}" onfocus="this.type='date'"></label><input type="hidden" name="r" value="{{ $size }}"><button>搜尋</button></form>
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta charset="utf-8" />
+<title>分析師輪值表</title>
+@include('ppb.partials.favicon')
+<style>{!! file_get_contents(resource_path('views/ppb/public/rotation-old.css')) !!}</style>
+</head>
+<body>
+<!-- 搜尋：shift.tpl:745-765, isAdmin=false -->
+<form class="card search-card" method="get" onsubmit="this.p.value=1;">
+    <input type="hidden" name="p" value="1">
+    <div class="search-row-horizontal">
+        <div class="search-field-horizontal">
+            <span class="search-label">賽事編號</span>
+            <input type="text" name="match_no" placeholder="例如：G31">
+        </div>
+        <div class="search-field-horizontal">
+            <span class="search-label">日期</span>
+            <input type="text" name="match_date"
+                   placeholder="賽事推薦時間"
+                   onfocus="this.type='date'"
+                   onblur="if(!this.value)this.type='text'">
+        </div>
+        <button type="submit" class="search-btn">搜尋</button>
+    </div>
+</form>
 @foreach($cards as $card)
 @php
-$g=$card['game'];$time=$g->recommended_at?->copy()->tz('Asia/Taipei');$bg=$time?->hour===11?'#e8a0a0':'#8080c0';
-$play=(string)$g->play_value;
+$g=$card['game'];$time=$g->recommended_at?->copy()->tz('Asia/Taipei');$timeClass=$time?->format('H')==='11'?'time-11':'time-16';
+$dateText=$time?$time->format('m/d').'('.['日','一','二','三','四','五','六'][$time->dayOfWeek].')':'';
+$number=$g->lotteryNumber();$number=empty($number)?'8888':$number;
+$play=(string)$g->play_value;$typeLabel=[0=>'',1=>'讓分',2=>'不讓分',3=>'大小分',4=>'特殊玩法'][$g->play_type??0]??'';
 if((int)$g->play_type===1&&is_numeric($play)&&(float)$play>0&&!str_contains($play,'+'))$play='+'.$play;
-$playText=match((int)$g->play_type){4=>'推 '.$play,5=>$play,default=>'推 '.([1=>'讓分',2=>'不讓分',3=>'大小分'][$g->play_type]??'特殊玩法').' '.$play};
+$playText=match((int)$g->play_type){4=>'推 '.$play,5=>$play,default=>'推 '.$typeLabel.' '.$play};
+$reviewer=$card['reviewer'];$reviewerName=$reviewer?($reviewer->display_name?:$reviewer->name):'';$rc=$reviewer?->scheduleColors();
+$gameInfo=($time?->format('Y/m/d H:i')??'').' ｜ '.$typeLabel.' '.$g->play_value;
 @endphp
-<section class="card" data-game-id="{{ $g->id }}"><header class="header"><b class="tag" style="background:{{ (int)$g->game_type===1?'#4A6EDB':'#E5533D' }}">{{ ((int)$g->game_type===1?'G':'E').$g->game_number }}</b><span class="time recommended-time" style="background:{{ $bg }}">{{ $time?$time->format('m/d').'('.['日','一','二','三','四','五','六'][$time->dayOfWeek].')'.($time->minute===0?'  '.$time->format('H').'點':' '.$time->format('H:i')):'' }}</span><span class="time" style="background:{{ $bg }}">{{ $g->lotteryNumber()??'8888' }}</span><strong>{{ $g->matchup_text }}</strong><div class="legend"><span style="color:#22c55e">勝</span><span style="color:#ef4444">敗</span><span style="color:#2f66c9">未結算</span></div>
-@if($card['reviewer'])@php($rc=$card['reviewer']->scheduleColors())<span>核稿:</span><span class="badge" style="background:{{ $rc['background']??'#f0f0f0' }};color:{{ $rc['color']??'#333' }}">{{ $card['reviewer']->display_name?:$card['reviewer']->name }}</span>@endif</header><div class="play">{{ $playText }}</div>
-@foreach($card['ordered'] as $index=>$slot)
-@php($long=$index===6)@php($bonus=$index===5)
-<div class="slot"><span class="label" @if($bonus||$long)style="background:{{ $long?'#795548':'#f59e0b' }}"@endif>@if($long)分析文@elseif($bonus)BONUS@else<span class="desktop">推薦＋短文</span><span class="mobile">短文</span>@endif</span><span class="badge" style="background:{{ $slot['colors']['background']??'#e8f1ff' }};color:{{ $slot['colors']['color']??'#1e4fa3' }}">{{ $slot['name']??'' }}</span>
-@if($long)<div class="long">@if(preg_match('~^https?://~i',(string)($slot['recommend']??'')))<a href="{{ $slot['recommend'] }}" target="_blank" rel="noopener noreferrer">{{ $slot['recommend'] }}</a>@else分析文網址…@endif</div>
-@else<div class="recommend" style="background:{{ [0=>'#2f66c9',1=>'#22c55e',2=>'#ef4444'][$slot['win']??0] }}">{{ ($slot['recommend']??'')!==''?$slot['recommend']:'尚未推薦' }}@if(!empty($slot['substitute_label'])){{ $bonus?'('.$slot['substitute_label'].'代)':'( 代'.$slot['substitute_label'].' )' }}@endif</div><div class="analysis">{{ ($slot['analysis']??'')!==''?$slot['analysis']:'分析內容…' }}</div>@endif</div>
-@endforeach</section>@endforeach
-@php($pagination=app(\App\Services\Ppb\PublicPages\ThinkPageWindow::class)->build($pages,$page,$total>0))
-<footer><span>共 {{ $total }} 筆 / 第 {{ $page }} 頁</span><nav aria-label="分頁">
-@if($pagination['first']!==null)<a aria-label="第一頁" href="{{ route('ppb.public.rotation',array_merge($data,['p'=>$pagination['first'],'r'=>$size])) }}">«</a>@endif
-@if($pagination['previous']!==null)<a aria-label="上一頁" href="{{ route('ppb.public.rotation',array_merge($data,['p'=>$pagination['previous'],'r'=>$size])) }}">‹</a>@endif
-@foreach($pagination['numbers'] as $number)
-@if($number===$pagination['current'])<strong aria-current="page">{{ $number }}</strong>@else<a class="num" href="{{ route('ppb.public.rotation',array_merge($data,['p'=>$number,'r'=>$size])) }}">{{ $number }}</a>@endif
+<div class="card" data-game-id="{{ $g->id }}">
+    <!-- 桌機版：shift.tpl:772-804 -->
+    <div class="desktop-header">
+        <div class="card-header">
+            <span class="tag {{ $g->game_type===1?'tag-g':'tag-e' }}">{{ $g->display_code }}</span>
+            <span class="date {{ $timeClass }}">{{ $dateText }}  {{ $time?->format('H') }}點</span>
+            <span class="date {{ $timeClass }}">{{ $number }}</span>
+            <span>{{ $g->matchup_text }}</span>
+            <div class="win-legend">
+                <span class="legend-item legend-win">&nbsp;勝&nbsp;</span>
+                <span class="legend-item legend-lose">&nbsp;敗&nbsp;</span>
+                <span class="legend-item legend-pending">未結算</span>
+            </div>
+            @if($reviewerName!=='')
+            <span style="font-size: 15px; font-weight: 800; color: #666; margin-right: 4px;">核稿:</span>
+            <span style="background: {{ $rc['background']??'#f0f0f0' }}; color: {{ $rc['color']??'#333' }}; padding: 4px 12px; border-radius: 4px; font-size: 14px; font-weight: 600; border: 1px solid #ddd;">
+                {{ $reviewerName }}
+            </span>
+            @endif
+        </div>
+    </div>
+    <!-- 手機版：shift.tpl:815-864 -->
+    <div class="mobile-header">
+        <div class="row1">
+            <span class="tag {{ $g->game_type===1?'tag-g':'tag-e' }}">{{ $g->display_code }}</span>
+            <span class="date {{ $timeClass }}">{{ $dateText }} {{ $time?->format('H') }}點</span>
+            <span class="date {{ $timeClass }}">{{ $number }}</span>
+        </div>
+        <div class="row2">
+            <div class="mobile-matchup">{{ $g->matchup_text }}</div>
+            <div class="win-legend">
+                <span class="legend-item legend-win">勝</span>
+                <span class="legend-item legend-lose">敗</span>
+                <span class="legend-item legend-pending">未結算</span>
+            </div>
+        </div>
+        @if($reviewerName!=='')
+        <div class="mobile-reviewer">
+            <span style="font-size: 15px; font-weight: 800; color: #666; margin-right: 4px;">核稿:</span>
+            <span style="background: {{ $rc['background']??'#f0f0f0' }}; color: {{ $rc['color']??'#333' }}; padding: 4px 12px; border-radius: 4px; font-size: 14px; font-weight: 600; border: 1px solid #ddd;">
+                {{ $reviewerName }}
+            </span>
+        </div>
+        @endif
+    </div>
+    <div class="prediction">{{ $playText }}</div>
+    @foreach(array_slice($card['ordered'],0,6) as $index=>$slot)
+    @php
+    $bonus=$index===5;$recommend=(string)($slot['recommend']??'');$sub=$slot['substitute_label']??'';
+    if(!empty($sub))$recommend.=$bonus?'('.$sub.'代)':'( 代'.$sub.' )';
+    @endphp
+    <div class="recommend-line">
+        <div class="recommend-line-row1">
+            <div class="label-box {{ $bonus?'label-bouns ':'' }}{{ !empty($sub)?'label-substitute':'' }}">{{ $bonus?'BONUS':'推薦＋短文' }}</div>
+            <div class="analyst-name" style="background: {{ $slot['colors']['background']??'#e8f1ff' }}; color: {{ $slot['colors']['color']??'#1e4fa3' }};"
+                 data-analyst-name="{{ $slot['name']??'' }}"
+                 data-recommend="{{ $recommend }}"
+                 data-game-id="{{ $g->display_code }}"
+                 data-matchup="{{ $g->matchup_text }}"
+                 data-game-info="{{ $gameInfo }}"
+                 data-type="{{ $bonus?'bonus':'short' }}">{{ $slot['name']??'' }}</div>
+        </div>
+        <div class="analyst-recommend is-win-{{ $slot['win']??0 }}">{{ empty($recommend)?'尚未推薦':$recommend }}</div>
+        <div class="note-inline">{{ empty($slot['analysis'])?'分析內容…':$slot['analysis'] }}</div>
+    </div>
+    @endforeach
+    @if(isset($card['ordered'][6]))
+    @php
+    $slot=$card['ordered'][6];
+    @endphp
+    <div class="recommend-line recommend-line-analysis">
+        <div class="recommend-line-row1">
+            <div class="label-box label-analysis">分析文</div>
+            <div class="analyst-name"
+                 data-analyst-name="{{ $slot['name'] }}"
+                 data-type="long"
+                 style="background: {{ $slot['colors']['background']??'#e8f1ff' }}; color: {{ $slot['colors']['color']??'#1e4fa3' }};">{{ $slot['name'] }}</div>
+        </div>
+        <div class="note-inline-full">
+            @if(preg_match('~^https?://~i',(string)$slot['recommend']))
+                <a href="{{ $slot['recommend'] }}" target="_blank" rel="noopener noreferrer">{{ $slot['recommend'] }}</a>
+            @else
+                分析文網址…
+            @endif
+        </div>
+    </div>
+    @endif
+</div>
 @endforeach
-@if($pagination['next']!==null)<a aria-label="下一頁" href="{{ route('ppb.public.rotation',array_merge($data,['p'=>$pagination['next'],'r'=>$size])) }}">›</a>@endif
-@if($pagination['last']!==null)<a aria-label="最後一頁" href="{{ route('ppb.public.rotation',array_merge($data,['p'=>$pagination['last'],'r'=>$size])) }}">»</a>@endif
-</nav></footer></main></body></html>
+@php
+$pagination=app(\App\Services\Ppb\PublicPages\ThinkPageWindow::class)->build($pages,$page,$total>0);
+$link=fn($class,$target,$text)=>'<a class="'.$class.'" href="'.e(route('ppb.public.rotation',array_merge($data,['p'=>$target,'r'=>$size]))).'">'.$text.'</a>';
+$numbers='';foreach($pagination['numbers'] as $n)$numbers.=$n===$pagination['current']?'<span class="current">'.$n.'</span>':$link('num',$n,$n);
+$parts=[$pagination['first']!==null?$link('first',$pagination['first'],'«'):'',$pagination['previous']!==null?$link('prev',$pagination['previous'],'‹'):'',$numbers,$pagination['next']!==null?$link('next',$pagination['next'],'›'):'',$pagination['last']!==null?$link('end',$pagination['last'],'»'):''];
+@endphp
+<div class="pagination-bar">
+    <div class="pagination-info">
+        共 {{ $total }} 筆 / 第 {{ $page }} 頁
+    </div>
+    <div class="pagination-wrap">{!! $total>0?'<div>'.implode(' ',$parts).'</div>':'' !!}</div>
+</div>
+<script>
+function adjustOverflowFontSize() {
+    document.querySelectorAll('.analyst-name').forEach(function(element) {
+        var text = element.textContent || element.innerText;
+        var textLength = text.length;
+
+        if (window.innerWidth <= 640) {
+            if (textLength <= 6) {
+                element.style.fontSize = '12px';
+            } else {
+                element.style.fontSize = '11px';
+            }
+        } else {
+            if (textLength <= 6) {
+                element.style.fontSize = '14px';
+            } else {
+                element.style.fontSize = '11px';
+            }
+        }
+    });
+}
+
+document.addEventListener('DOMContentLoaded', adjustOverflowFontSize);
+window.addEventListener('load', adjustOverflowFontSize);
+window.addEventListener('resize', adjustOverflowFontSize);
+</script>
+</body>
+</html>

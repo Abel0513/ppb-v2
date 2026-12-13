@@ -69,7 +69,7 @@ class PublicAnalystPagesTest extends TestCase
         $this->pick(22,'2026-12-10 11:00',1);$this->pick(23,'2026-12-09 11:00',1);$this->pick(24,'2026-12-08 11:00',1);
         $this->pick(25,'2026-12-11 00:00',1);$this->pick(26,'2026-12-07 11:00',1);DB::table('ppb_games')->where('id',26)->update(['game_type'=>2]);
         $before=$this->businessSnapshot();$page=$this->get('/analysts/rotation?r=2')->assertOk()->assertSee('分析師輪值表')->assertSee('G1')->assertSee('12/11(五)  11點')->assertSee('8888');
-        self::assertCount(14,$page->viewData('cards'));self::assertSame(3,$page->viewData('pages'));
+        self::assertCount(14,$page->viewData('cards'));self::assertSame(9,$page->viewData('pages'));
         $past=$this->get('/analysts/rotation?p=2&r=2')->assertOk();self::assertSame([23,22],$past->viewData('cards')->pluck('game.id')->all());
         $this->get('/analysts/rotation?match_no=G22')->assertOk()->assertSee('G22')->assertDontSee('data-game-id="1"',false);
         $this->get('/analysts/rotation?match_date=2026-12-10')->assertOk()->assertSee('G22')->assertDontSee('data-game-id="1"',false);
@@ -85,7 +85,7 @@ class PublicAnalystPagesTest extends TestCase
         DB::table('ppb_assignments')->where('id',3)->update(['original_analyst_id'=>8]);
         $page=$this->get('/analysts/rotation')->assertOk()->assertSee('G31')->assertSee('推 讓分 +2.5')->assertSee('#112233',false)->assertSee('( 代Synthetic 8 )')->assertSee('https://example.test/article')->assertSee('核稿:')->assertSee('&lt;script&gt;unsafe&lt;/script&gt;',false)->assertDontSee('<script>unsafe',false);
         self::assertCount(7,$page->viewData('cards')[0]['ordered']);
-        $this->get('/analysts/rotation?r=0')->assertSessionHasErrors('r');$this->get('/analysts/rotation?match_no=G1 OR 1=1')->assertSessionHasErrors('match_no');Http::assertNothingSent();
+        $this->get('/analysts/rotation?r=0')->assertNotFound();self::assertCount(0,$this->get('/analysts/rotation?match_no=G1 OR 1=1')->assertOk()->viewData('cards'));Http::assertNothingSent();
     }
     public function test_public_roster_failure_returns_generic_error_without_private_exception_details():void
     {
@@ -117,13 +117,13 @@ class PublicAnalystPagesTest extends TestCase
         self::assertSame(100,$page->viewData('analysts')[0]['month']['rate']);
     }
 
-    public static function reviewedTimes():array{return [['03:00:00','12/12(六)  11點'],['08:00:00','12/12(六)  16點'],['03:15:00','12/12(六) 11:15']];}
+    public static function reviewedTimes():array{return [['03:00:00','12/12(六)  11點'],['08:00:00','12/12(六)  16點'],['03:15:00','12/12(六)  11點']];}
     #[\PHPUnit\Framework\Attributes\DataProvider('reviewedTimes')]
-    public function test_review_time_uses_confirmed_hour_format_and_preserves_existing_nonzero_minutes_pending_source(string $utc,string $expected):void
+    public function test_review_time_uses_source_confirmed_hour_format_even_for_nonzero_minutes(string $utc,string $expected):void
     {
         $this->prepare();DB::table('ppb_games')->where('id',1)->update(['recommended_at'=>'2026-12-12 '.$utc]);
         $this->get('/analysts/rotation')->assertOk()->assertSee($expected)->assertDontSee('white-space:pre}',false)
-            ->assertSee('.label{background:#6f4dbd;',false)->assertSee('background:#4f76ad;color:#fff;font-weight:bold',false);
+            ->assertSee(file_get_contents(resource_path('views/ppb/public/rotation-old.css')),false);
     }
     public function test_review_regular_slots_keep_positions_one_to_five_independent_of_assignment_ids_and_gaps():void
     {
@@ -143,8 +143,8 @@ class PublicAnalystPagesTest extends TestCase
         $page=$this->get('/analysts/rotation')->assertOk()->assertSee('imported recommendation')->assertSee('imported manuscript');
         self::assertSame(2,$page->viewData('cards')[0]['ordered'][2]['win']);
         $dom=new \DOMDocument;@$dom->loadHTML($page->getContent());$x=new \DOMXPath($dom);
-        $rec=$x->query('//div[contains(@class,"recommend") and contains(.,"imported recommendation")]')->item(0);
-        self::assertStringContainsString('#ef4444',$rec->getAttribute('style'));self::assertNull(DB::table('ppb_submissions')->where('id',3)->value('assignment_id'));
+        $rec=$x->query('//div[contains(@class,"analyst-recommend") and contains(.,"imported recommendation")]')->item(0);
+        self::assertStringContainsString('is-win-2',$rec->getAttribute('class'));self::assertNull(DB::table('ppb_submissions')->where('id',3)->value('assignment_id'));
         Http::assertNothingSent();
     }
     public function test_review_pagination_has_numbered_pages_and_first_previous_next_last_preserving_r():void
@@ -152,8 +152,8 @@ class PublicAnalystPagesTest extends TestCase
         $this->prepare();foreach(range(10,34) as $id)$this->pick($id,now('Asia/Taipei')->subDays($id)->format('Y-m-d H:i:s'),1);
         $page=$this->get('/analysts/rotation?r=2&p=2')->assertOk()->assertDontSee('aria-label="第一頁"',false)->assertSee('‹')->assertSee('›')->assertSee('»')->assertDontSee('aria-disabled',false);
         $dom=new \DOMDocument;@$dom->loadHTML($page->getContent());$x=new \DOMXPath($dom);
-        self::assertSame('2',$x->query('//nav[@aria-label="分頁"]/*[@aria-current="page"]')->item(0)->textContent);
-        $last=$x->query('//a[@aria-label="最後一頁"]')->item(0);parse_str(parse_url(html_entity_decode($last->getAttribute('href')),PHP_URL_QUERY),$query);
+        self::assertSame('2',$x->query('//div[@class="pagination-wrap"]//span[@class="current"]')->item(0)->textContent);
+        $last=$x->query('//div[@class="pagination-wrap"]//a[@class="end"]')->item(0);parse_str(parse_url(html_entity_decode($last->getAttribute('href')),PHP_URL_QUERY),$query);
         self::assertSame('2',$query['r']);self::assertSame((string)$page->viewData('pages'),$query['p']);
         $this->get('/analysts/rotation?r=2&p=1000000')->assertOk();
     }
@@ -173,9 +173,9 @@ class PublicAnalystPagesTest extends TestCase
     {
         $this->prepare();foreach(range(10,34) as $id)$this->pick($id,now('Asia/Taipei')->subDays($id)->format('Y-m-d H:i:s'),1);
         $page=$this->get('/analysts/rotation?r=2')->assertOk();$doc=new \DOMDocument;@$doc->loadHTML($page->getContent());$x=new \DOMXPath($doc);
-        $tokens=[];foreach($x->query('//nav[@aria-label="分頁"]/*') as $node)$tokens[]=trim($node->textContent);
+        $tokens=[];foreach($x->query('//div[@class="pagination-wrap"]/div/*') as $node)$tokens[]=trim($node->textContent);
         self::assertSame([...array_map('strval',range(1,10)),'›','»'],$tokens);
-        self::assertSame(0,$x->query('//nav[@aria-label="分頁"]//*[@aria-disabled]')->length);
+        self::assertSame(0,$x->query('//div[@class="pagination-wrap"]//*[@aria-disabled]')->length);
     }
 
     public function test_ranking_json_roster_order_string_ids_null_semantics_and_public_readonly_access():void
