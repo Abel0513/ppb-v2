@@ -28,8 +28,12 @@ class PublicAnalystController
     }
     public function rotation(Request $request,AnalystRotation $service)
     {
-        $data=$request->validate(['r'=>['sometimes','integer','min:1','max:100'],'p'=>['sometimes','integer','min:1','max:1000000'],
-            'match_no'=>['nullable','regex:/^[GE][0-9]+$/D'],'match_date'=>['nullable','date_format:Y-m-d']]);
+        // shiftPublic:1000-1024: preserve raw search strings (including leading spaces), not TrimStrings output.
+        parse_str((string)$request->server('QUERY_STRING',''),$raw);
+        foreach(['p','r','match_no','match_date'] as $key)abort_if(isset($raw[$key])&&!is_scalar($raw[$key]),404);
+        $page=(int)($raw['p']??1);abort_if($page<1||$page>1000000,404);
+        $size=filter_var($raw['r']??10,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>100]]);abort_if($size===false,404);
+        $data=['p'=>$page,'r'=>$size,'match_no'=>(string)($raw['match_no']??''),'match_date'=>(string)($raw['match_date']??'')];
         return response()->view('ppb.public.rotation',$service->page($data))->header('Cache-Control','private, no-store');
     }
 }
