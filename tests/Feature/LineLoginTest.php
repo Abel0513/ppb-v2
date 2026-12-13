@@ -22,7 +22,7 @@ class LineLoginTest extends TestCase
         Http::swap((new Factory)->preventStrayRequests());
         // These are authentication-only fixtures; real workbench queries have separate feature tests.
         $this->mock(\App\Services\Ppb\Line\AnalystWorkbench::class)->shouldReceive('page')->andReturnUsing(fn($id,$page)=>[
-            'cards'=>collect(),'page'=>$page,'pages'=>1,'analyst'=>$id]);
+            'cards'=>collect(),'page'=>$page,'pages'=>1,'analyst'=>$id,'total'=>0,'virtualTotal'=>0,'pagination'=>app(\App\Services\Ppb\PublicPages\ThinkPageWindow::class)->build(1,$page,false)]);
     }
     private function analyst(): PpbAnalyst
     {

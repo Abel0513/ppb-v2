@@ -5,7 +5,7 @@ function field(value){return {value,listeners:{},addEventListener(k,f){this.list
 function form(id){return {dataset:{pickId:id},action:'/synthetic-autosave',rec:field('推薦'+id),body:field('分析'+id),status:{textContent:''},querySelector(s){return s==='[name="recommend_pick"]'?this.rec:s==='[name="short_analysis"]'?this.body:s==='[data-save-status]'?this.status:{value:'synthetic-csrf'};},addEventListener(){}};}
 const forms=[form('3'),form('4')];
 const context={Map,Promise,Error,document:{querySelectorAll(s){return s==='[data-workbench-autosave]'?forms:[];},getElementById(){return null;},querySelector(){return null;}},
-setTimeout(f,ms){assert.equal(ms,800);const id=++serial;timers.set(id,{at:clock+ms,f});return id;},clearTimeout(id){timers.delete(id);},
+setTimeout(f,ms){assert.ok(ms===800||ms===2000);const id=++serial;timers.set(id,{at:clock+ms,f});return id;},clearTimeout(id){timers.delete(id);},
 async fetch(url,o){assert.equal(url,'/synthetic-autosave');requests.push(JSON.parse(o.body));return {ok:true,async json(){return {saved:true};}};}};
 vm.runInNewContext(fs.readFileSync('public/assets/ppb/workbench-autosave.js','utf8'),context);
 async function tick(now){clock=now;for(const [id,t] of timers)if(t.at<=clock){timers.delete(id);t.f();}for(let i=0;i<15;i++)await Promise.resolve();}

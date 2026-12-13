@@ -1,35 +1,59 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="zh-Hant"><head>
-    @include('ppb.partials.favicon')<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>分析師工作台</title><link rel="stylesheet" href="{{ asset('assets/ppb/ppb-line-portal.css') }}"></head>
-<body><div class="page"><h1>分析師工作台</h1><p>已登入：{{ $label }}</p>
-<nav>@foreach(['schedule'=>'班表查詢','upload'=>'短文+推薦上傳','longtext'=>'分析文上傳','stats'=>'個人戰績'] as $key=>$title)<a href="{{ route('ppb.line.liff.'.$key) }}">{{ $title }}</a> @endforeach</nav>
-{{-- D18 / ULF:198-423,204,209-211,257-264,291-311; DSH:807-890 --}}
-@forelse($cards as $card)
-<article class="card" data-game-id="{{ $card['game']->id }}"><h2>{{ $card['game']->display_code }} {{ $card['game']->recommended_at?->timezone('Asia/Taipei')->format('n/j H:i') }}</h2><p class="matchup">{{ $card['game']->matchup_text }}</p>
-@foreach(['pick:1'=>'一般 1','pick:2'=>'一般 2','pick:3'=>'一般 3','pick:4'=>'一般 4','pick:5'=>'一般 5','bonus:1'=>'BONUS','long:1'=>'長文'] as $key=>$title)
-@php $slot=$card['slots'][$key]??null;$long=$key==='long:1';$mine=$slot&&$slot['analyst_id']===$analyst;$editable=$page===1&&$mine&&!$long; @endphp
-<section data-slot="{{ $key }}" @if($slot)data-assignment-id="{{ $slot['assignment_id'] }}"@endif><h3>{{ $title }}：{{ $slot['name']??'尚未指派' }}</h3>
-@if($editable)
-<form data-workbench-autosave data-pick-id="{{ $slot['assignment_id'] }}" action="{{ route('ppb.line.upload.autosave') }}" method="post">@csrf
-<label>推薦投注<input type="text" class="field" name="recommend_pick" maxlength="3000" value="{{ $slot['recommend'] }}"></label>
-@if($slot['substitute_label'])<span class="substitute-note">( 代{{ $slot['substitute_label'] }} )</span>@endif
-<label>分析短文<textarea name="short_analysis" maxlength="60000">{{ $slot['analysis'] }}</textarea></label><p data-save-status aria-live="polite"></p></form>
-@else
-<p class="pick-value preserve-text">{{ $slot['recommend']??'' }}@if($slot&&$slot['substitute_label']) ( 代{{ $slot['substitute_label'] }} )@endif</p><p class="pick-value preserve-text">{{ $slot['analysis']??'' }}</p>
-@endif
-@if($long&&$mine)<a href="{{ route('ppb.line.liff.longtext',['pick_id'=>$slot['assignment_id']]) }}" data-long-upload>上傳長文</a>@endif
-</section>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex,nofollow"><meta name="csrf-token" content="{{ csrf_token() }}">
+<title>CSDA 分析師工作台</title>@include('ppb.partials.favicon')
+<link rel="stylesheet" href="https://maxcdn.bootstrapcdn.com/font-awesome/4.7.0/css/font-awesome.min.css">
+<link rel="stylesheet" href="{{ asset('assets/ppb/workbench-legacy.css') }}?v=20261213">
+</head>
+<body data-assigned-upload-url="{{ route('ppb.line.longtext') }}" data-standalone-upload="{{ route('ppb.line.longtext.standalone') }}">
+{{-- dashboard.tpl:723-770; POST logout retains V2 CSRF/session boundary. --}}
+<nav class="top-navbar">
+    <div class="logo-section"><img src="{{ asset('Public/ui/images/LOGO3.png') }}" alt="Logo"><div class="logo-text"><div class="logo-title-zh">中華民國運動彩券發展協會</div><div class="logo-title-en">CHINESE SPORTS LOTTERY DEVELOPMENT ASSOCIATION</div></div></div>
+    <div class="user-section"><img src="{{ asset('Public/ui/images/user.png') }}" alt="User"><span class="user-name">{{ $label }}</span><form method="post" action="{{ route('ppb.line.logout') }}">@csrf<button class="logout-btn" type="submit" style="background:none;cursor:pointer"><i class="fa fa-sign-out"></i> 登出</button></form></div>
+</nav>
+<button class="sidebar-toggle" id="sidebarToggle" onclick="toggleSidebar()" aria-label="收合側欄"><i class="fa fa-chevron-left" id="toggleIcon"></i></button>
+<div class="sidebar" id="sidebar"><div class="sidebar-item active" id="nav-page1"><i class="fa fa-calendar si-icon"></i><span class="si-label">我的場次</span></div>@if($hasMultiPage)<div class="sidebar-item" id="nav-page3" onclick="openLongTextModal()" role="button" tabindex="0"><i class="fa fa-file-text si-icon"></i><span class="si-label">長文上傳</span></div>@endif</div>
+<div class="main-with-sidebar" id="mainContent"><div class="page-panel active" id="page1"><div class="content-wrap">
+@foreach($cards as $card)
+@php $game=$card['game'];$date=$game->recommended_at?->timezone('Asia/Taipei');$timeClass=$date?->format('H')==='11'?'time-11':'time-16'; @endphp
+<div class="card" id="card_{{ $game->id }}" data-game-id="{{ $game->id }}">
+    <div class="card-header"><span class="tag {{ $game->game_type===1?'tag-g':'tag-e' }}">{{ $game->display_code }}</span><span class="date {{ $timeClass }}">{{ $date?->format('m/d') }}({{ $date?['日','一','二','三','四','五','六'][(int)$date->format('w')]:'' }})  {{ $date?->format('H') }}點</span><span class="date {{ $timeClass }}">{{ $game->lotteryNumber() ?: '8888' }}</span><span>{{ $game->matchup_text }}</span>
+        <span class="header-recommend">@if($game->play_type===4)推 {{ $game->play_value }}@elseif($game->play_type===5){{ $game->play_value }}@else
+推 {{ [1=>'讓分',2=>'不讓分',3=>'大小分',4=>'特殊玩法'][$game->play_type]??'' }} {{ $game->play_type===1&&is_numeric($game->play_value)&&$game->play_value>0&&!str_contains((string)$game->play_value,'+')?'+'.$game->play_value:$game->play_value }}@endif</span>
+        @if($page===1)<span class="save-status" id="status_{{ $game->id }}" aria-live="polite"></span>@endif
+    </div>
+    <table class="pick-table"><thead><tr><th>類型</th><th>推薦投注</th><th>分析短文</th></tr></thead><tbody>
+    {{-- DSH:807-898: render only my rows; compare verified analyst ID, never display name. --}}
+    @foreach(['pick:1','pick:2','pick:3','pick:4','pick:5','bonus:1','long:1'] as $key)
+    @php $slot=$card['slots'][$key]??null;$long=$key==='long:1';$bonus=$key==='bonus:1'; @endphp
+    @if($slot&&$slot['analyst_id']===$analyst)
+    @php $formId='pick_form_'.$slot['assignment_id'];$suffix=$slot['substitute_label']?($bonus?'('.$slot['substitute_label'].'代)':'( 代'.$slot['substitute_label'].' )'):''; @endphp
+    <tr data-slot="{{ $key }}" data-assignment-id="{{ $slot['assignment_id'] }}"><td data-label="類型"><span class="type-badge {{ $long?'analysis':($bonus?'bonus':'') }}">{{ $long?'分析文':($bonus?'BONUS':'推薦＋短文') }}</span></td>
+    @if($long)
+        <td data-label="推薦投注">@if($page===1)<button class="upload-btn" data-long-upload data-pick-id="{{ $slot['assignment_id'] }}" data-revision="{{ $slot['revision_token'] }}" data-matchup="{{ $game->matchup_text }}"><i class="fa fa-upload"></i> 上傳分析文</button>@else—@endif</td>
+        <td data-label="分析短文">@if(preg_match('~^https?://~i',$slot['recommend']))<a class="analysis-link" href="{{ $slot['recommend'] }}" target="_blank" rel="noopener noreferrer">{{ $slot['recommend'] }}</a>@else—@endif</td>
+    @elseif($page===1)
+        <td data-label="推薦投注"><input class="input-field" type="text" name="recommend_pick" form="{{ $formId }}" data-pick="{{ $slot['assignment_id'] }}" data-card="{{ $game->id }}" data-field="recommend_pick" value="{{ $slot['recommend'] }}" maxlength="3000">@if($suffix)<span class="substitute-note">{{ $suffix }}</span>@endif</td>
+        <td data-label="分析短文"><form data-workbench-autosave id="{{ $formId }}" data-card="{{ $game->id }}" data-pick-id="{{ $slot['assignment_id'] }}" action="{{ route('ppb.line.upload.autosave') }}" method="post">@csrf<input class="input-field" type="text" name="short_analysis" data-pick="{{ $slot['assignment_id'] }}" data-card="{{ $game->id }}" data-field="short_analysis" value="{{ $slot['analysis'] }}" maxlength="60000"></form></td>
+    @else
+        <td data-label="推薦投注"><input class="input-readonly" type="text" readonly value="{{ $slot['recommend'].$suffix }}"></td><td data-label="分析短文"><input class="input-readonly" type="text" readonly value="{{ $slot['analysis'] }}"></td>
+    @endif
+    </tr>
+    @endif
+    @endforeach
+    </tbody></table>
+</div>
 @endforeach
-{{-- Additional retained long slots stay read-only too; no arbitrary choice among distinct assignments. --}}
-@foreach($card['slots'] as $extraKey=>$extra)
-@if(str_starts_with($extraKey,'long:')&&$extraKey!=='long:1')
-<section data-slot="{{ $extraKey }}" data-assignment-id="{{ $extra['assignment_id'] }}"><h3>長文：{{ $extra['name'] }}</h3><p class="preserve-text">{{ $extra['recommend'] }}</p><p class="preserve-text">{{ $extra['analysis'] }}</p>
-@if($extra['analyst_id']===$analyst)<a href="{{ route('ppb.line.liff.longtext',['pick_id'=>$extra['assignment_id']]) }}" data-long-upload>上傳長文</a>@endif</section>
-@endif
+<div class="pagination-bar"><div class="pagination-info">共 {{ $total }} 筆 / 第 {{ $page }} 頁</div><div class="pagination-wrap">
+@foreach(['first'=>'«','previous'=>'‹'] as $key=>$text)@if($pagination[$key]!==null)<a href="{{ route('ppb.line.home',['p'=>$pagination[$key]]) }}">{{ $text }}</a>@endif
 @endforeach
-</article>
-@empty<p class="empty">目前沒有安排您的班次。</p>@endforelse
-<nav aria-label="班表分頁">@if($page>1)<a href="{{ route('ppb.line.liff.analyst',['page'=>$page-1]) }}">上一頁</a>@endif <span>第 {{ $page }} / {{ $pages }} 頁</span> @if($page<$pages)<a href="{{ route('ppb.line.liff.analyst',['page'=>$page+1]) }}">下一頁</a>@endif</nav>
-<dialog id="long-upload-dialog"><button type="button" data-close-long>關閉</button><iframe title="長文上傳" style="width:85vw;height:80vh;border:0" src="about:blank"></iframe></dialog>
-<form method="post" action="{{ route('ppb.line.logout') }}">@csrf<button type="submit">登出</button></form>
-</div><script src="{{ asset('assets/ppb/workbench-autosave.js') }}" defer></script></body></html>
+@foreach($pagination['numbers'] as $number)@if($number===$pagination['current'])<span class="current">{{ $number }}</span>@else<a href="{{ route('ppb.line.home',['p'=>$number]) }}">{{ $number }}</a>@endif
+@endforeach
+@foreach(['next'=>'›','last'=>'»'] as $key=>$text)@if($pagination[$key]!==null)<a href="{{ route('ppb.line.home',['p'=>$pagination[$key]]) }}">{{ $text }}</a>@endif
+@endforeach
+</div></div>
+</div></div></div>
+@include('ppb.line.workbench-modals')
+<script src="{{ asset('assets/ppb/workbench-autosave.js') }}?v=20261213" defer></script><script src="{{ asset('assets/ppb/workbench-legacy.js') }}?v=20261213" defer></script>
+</body></html>
