@@ -430,9 +430,9 @@ Profile GET 只用簽章驗證過的來源 ID 與環境 token，無任意網址�
 
 production 清單可讀，但僅在 PPB_LINE_ADMIN_PRODUCTION_BIND_ENABLED=true、policy/realm 就緒、000030 歷史就緒時允許 owner 操作；bind/swap 另需 ppb_analysts_line_id_uq 唯一索引（000029 gated migration）。解除只移除現有值，不需唯一索引；仍要求旗標與稽核。旗標預設 false，不開啟 LINE、LIFF、webhook 或發送旗標。正式綁定由唯一寫入方法 bindProduction，以 DB::table 更新 line_id，line_name 只有原為空才自動補入。lookup 與登入仍只讀。
 
-解除把原 LINE 返回目前 realm 的 pending；換綁先軟解除原列、再綁另一筆待綁定。若歷史測試列只有不可逆 hash、沒有本 realm 的可還原 contact，返回清單顯示「資料無法讀取，請重新私訊官方帳號」，不捏造身分；下一次既有 webhook 私訊流程會補齊加密資料。原 LINE 的下一則私訊／session 不可沿用被解除綁定。
+解除把原 LINE 返回目前 realm 的 pending；換綁先軟解除原列、再綁另一筆待綁定。若歷史測試列只有不可逆 hash、沒有本 realm 的可還原 contact，不新增空待綁定列；flash 提示重新私訊，綁定歷史仍保留；下一次既有 webhook 私訊流程才建立加密資料，不捏造身分。原 LINE 的下一則私訊／session 不可沿用被解除綁定。
 
-主檔手貼欄位保留但不預填完整值，空白表示保留現況，解除走專用動作。非空寫入與本頁同樣要求 owner、production 旗標、policy/allowlist、唯一索引、重複檢查與歷史；既有 line_name 元資料編輯權限不擴大，手貼不新增分析師。CSRF／20/min 節流／版本／鎖／固定衝突代碼保留；稽核或任何步驟失敗全部回滾。舊綁定匯入本 PR 不做，cutover 另案核對 Provider。
+主檔手貼欄位保留但不預填完整值，空白表示保留現況，解除走專用動作。非空寫入與本頁同樣要求 owner、production 旗標、policy/allowlist、唯一索引、重複檢查與歷史；既有 line_name 元資料編輯權限不擴大，手貼不新增分析師。非 owner 無可送出的 LINE ID input；owner 閘門未就緒時 disabled。手貼失敗先唯讀預檢、302 回表單及中文欄位錯誤，其他輸入保留但不儲存，ID 不回填；交易內仍重驗並回滾競態衝突。CSRF／20/min 節流／版本／鎖／固定衝突代碼保留；稽核或任何步驟失敗全部回滾。舊綁定匯入本 PR 不做，cutover 另案核對 Provider。
 
 新 migration 只提交候選檔，release.json migrate=false，部署仍須原備份／migration gate，不自動執行。未更動舊系統、正式 OA 設定、LINE API、Cron、PPB_AUTO_DEPLOY 或任何正式資料。詳見 docs/LINE_ANALYST_ADMIN.md。
 

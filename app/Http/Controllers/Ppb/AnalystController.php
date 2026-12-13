@@ -11,6 +11,8 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
+use App\Services\Ppb\Line\LineBindingAdmin;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 /** PPB AN1 | 2026-11-04 | Preserve legacy analyst user_type=3 without granting schedule permissions. */
 /** PPB A3 | 2026-11-03 | Analyst roster, separate from A2 login accounts. */
@@ -43,29 +45,32 @@ class AnalystController extends Controller
             })->orderBy('name')->get(['id', 'name', 'email']);
         $canPrivate=Auth::guard('ppb')->user()->hasPpbPermission('accounts.manage');
         if($analyst&&!$canPrivate){$analyst=clone $analyst;$analyst->offsetUnset('line_id');$analyst->offsetUnset('line_name');$analyst->syncOriginal();}
-        return view('ppb.analysts-form', compact('analyst','accounts','canPrivate'));
+        $lineOwner=$this->lineOwner();$lineBlocked=$lineOwner?app(LineBindingAdmin::class)->manualBlocked():null;
+        return view('ppb.analysts-form', compact('analyst','accounts','canPrivate','lineOwner','lineBlocked'));
     }
 
     public function store(Request $request): RedirectResponse
     {
+        if($error=$this->linePreflight($request,null))return $error;
         $data = $this->validated($request, null);
         // Owner L1: allocate on explicit analyst creation, never on a public GET.
         $identityReady=\Illuminate\Support\Facades\Schema::hasTable('ppb_public_analyst_ids');
         $profiles=$identityReady?app(\App\Services\Ppb\Evaluation\LegacyReader::class)->profiles():[];
-        $analyst = $this->write(function () use ($request, $data,$identityReady,$profiles) {
+        try{$analyst = $this->write(function () use ($request, $data,$identityReady,$profiles) {
             $analyst = PpbAnalyst::create(\Illuminate\Support\Arr::except($data,['line_id']));
             $this->lineWrite($data,$analyst);
             if($identityReady)app(\App\Services\Ppb\Evaluation\PublicAnalystIdentity::class)->allocate($profiles);
             $this->audit($request, 'analyst.created#'.$analyst->id);
             return $analyst;
-        });
+        });}catch(HttpExceptionInterface $e){if($error=$this->lineFormError($request,$e->getMessage()))return $error;throw $e;}
         return redirect()->route('ppb.analysts.index')->with('status', '分析師資料已建立（ID '.$analyst->id.'）。');
     }
 
     public function update(Request $request, PpbAnalyst $analyst): RedirectResponse
     {
+        if($error=$this->linePreflight($request,$analyst))return $error;
         $data = $this->validated($request, $analyst);
-        $this->write(function () use ($request, $data, $analyst) {
+        try{$this->write(function () use ($request, $data, $analyst) {
             if ($data['status']==='inactive' && PpbAssignment::where('current_analyst_id',$analyst->id)
                 ->where('status','active')->exists()) {
                 abort(422,'這位分析師仍有進行中的排班；請先完成或重新指派後再停用。');
@@ -73,15 +78,34 @@ class AnalystController extends Controller
             $this->lineWrite($data,$analyst);
             $analyst->update(\Illuminate\Support\Arr::except($data,['line_id']));
             $this->audit($request, 'analyst.updated#'.$analyst->id);
-        });
+        });}catch(HttpExceptionInterface $e){if($error=$this->lineFormError($request,$e->getMessage()))return $error;throw $e;}
         return redirect()->route('ppb.analysts.index')->with('status', '分析師資料已更新。');
+    }
+
+    private function lineOwner():bool
+    {
+        $actor=Auth::guard('ppb')->user();return $actor&&$actor->is_active&&$actor->roles()->where('code','owner')->exists();
+    }
+    private function lineFormError(Request $request,?string $code):?RedirectResponse
+    {
+        if($code===null||!isset(LineBindingAdmin::MANUAL_ERRORS[$code]))return null;
+        // Never flash private LINE fields, including when JSON clients hit this HTML form action.
+        return back()->withErrors(['line_id'=>LineBindingAdmin::MANUAL_ERRORS[$code]])->withInput($request->except(['line_id','line_name','_token','_method']));
+    }
+    private function linePreflight(Request $request,?PpbAnalyst $analyst):?RedirectResponse
+    {
+        $value=$request->input('line_id');if($value===null||$value==='')return null;
+        if(!$this->lineOwner())return $this->lineFormError($request,'LINE_OWNER_REQUIRED');
+        $status=$request->input('status');
+        $code=app(LineBindingAdmin::class)->manualProblem($analyst,$value,is_string($status)?$status:'');
+        return $this->lineFormError($request,$code);
     }
 
     private function lineWrite(array $data,PpbAnalyst $analyst):void
     {
         // D3/D5: never prefill the full ID; blank hand-paste means keep. Explicit removal uses owner unbind.
         $value=$data['line_id']??null;if($value===null||$value==='')return;
-        $actor=Auth::guard('ppb')->user();abort_unless($actor&&$actor->is_active&&$actor->roles()->where('code','owner')->exists(),403);
+        $actor=Auth::guard('ppb')->user();abort_unless($this->lineOwner(),403,'LINE_OWNER_REQUIRED');
         app(\App\Services\Ppb\Line\LineBindingAdmin::class)->manual((int)$analyst->id,$value,$data['line_name']??null,(int)$actor->id);
     }
 

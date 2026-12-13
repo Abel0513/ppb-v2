@@ -23,7 +23,11 @@
 <label class="field-label" for="rating_level">主檔評級（不取代月份評級）</label><select class="field" id="rating_level" name="rating_level"><option value="">未提供</option>@foreach([0,1,2,3] as $level)<option value="{{ $level }}" @selected((string)old('rating_level',$analyst?->rating_level)===(string)$level)>{{ $level }}</option>@endforeach</select>
 <label class="field-label" for="analyst_level">主檔層級（舊欄位 analyst_level，僅 0 或 1；文案尚未從舊來源解遮蔽）</label><select class="field" id="analyst_level" name="analyst_level"><option value="">未提供</option>@foreach([0,1] as $level)<option value="{{ $level }}" @selected((string)old('analyst_level',$analyst?->analyst_level)===(string)$level)>{{ $level }}</option>@endforeach</select>
 @if($canPrivate)
-<label class="field-label" for="line_id">LINE 身分來源關聯（選填）</label><input class="field" id="line_id" name="line_id" maxlength="255" autocomplete="off" value="">
+<label class="field-label" for="line_id">LINE 身分來源關聯（選填）</label>
+@if($lineOwner)
+<input class="field" id="line_id" name="line_id" maxlength="255" autocomplete="off" value="" @disabled($lineBlocked)>
+@if($lineBlocked)<p class="small-note">{{ \App\Services\Ppb\Line\LineBindingAdmin::MANUAL_ERRORS[$lineBlocked]??'LINE 綁定暫未開放。' }}</p>@endif
+@else<p class="small-note">僅 owner 可修改</p>@endif
 <p class="small-note">目前 LINE ID：{{ \App\Support\Ppb\MaskedLineId::mask($analyst?->line_id??'') }}。留空保留既有綁定；請到「分析師 LINE 管理」處理解除或換綁。手貼新 ID 同樣需要 owner 與正式綁定閘門。</p>
 <label class="field-label" for="line_name">LINE 顯示名稱（選填）</label><input class="field" id="line_name" name="line_name" maxlength="255" autocomplete="off" value="{{ \App\Support\Ppb\MaskedLineId::redact($analyst?->line_name) }}">
 <p class="small-note">僅供受權管理者保存來源關聯，不等於已驗證 LINE 登入。</p>

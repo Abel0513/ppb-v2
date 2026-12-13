@@ -9,6 +9,27 @@ use Illuminate\Pagination\LengthAwarePaginator;
 class LineBindingAdmin
 {
     public function __construct(private LinePolicy $policy,private LineBindings $bindings,private LinePendingContacts $pending,private LineWebhook $webhook){}
+    public const MANUAL_ERRORS=[
+        'LINE_PROD_BIND_DISABLED'=>'目前不是正式模式或正式綁定尚未開放，這個欄位暫時不能使用；請到『分析師 LINE 管理』處理。',
+        'LINE_UNIQUE_INDEX_REQUIRED'=>'正式綁定需要先套用 line_id 唯一索引（gated migration）。',
+        'LINE_BINDING_HISTORY_REQUIRED'=>'綁定歷史 migration 尚未就緒。',
+        'LINE_PENDING_BIND_CONFLICT'=>'這個 LINE 已綁定給其他分析師。',
+        'LINE_PROD_BINDING_DENIED'=>'LINE ID 格式不正確。',
+        'LINE_PENDING_TARGET_DENIED'=>'這位分析師目前不能綁定（停用或不在正式名單）。',
+        'LINE_OWNER_REQUIRED'=>'僅 owner 可修改 LINE 綁定。',
+        'LINE_PENDING_REALM_REQUIRED'=>'LINE 頻道設定尚未就緒。',
+    ];
+    public function manualBlocked():?string{return config('ppb_line.mode')!=='production'?'LINE_PROD_BIND_DISABLED':$this->blocked();}
+    /** Read-only form preflight; transactional manual() still rechecks every write gate. */
+    public function manualProblem(?PpbAnalyst $analyst,mixed $user,string $status):?string
+    {
+        if($code=$this->manualBlocked())return $code;
+        if(!is_string($user)||!preg_match('/^U[0-9a-f]{32}$/D',$user))return 'LINE_PROD_BINDING_DENIED';
+        if($status!=='active'||($analyst&&($analyst->status!=='active'||!$this->policy->allowed((int)$analyst->id))))return 'LINE_PENDING_TARGET_DENIED';
+        try{if($this->bindings->productionQuery($user)->when($analyst,fn($q)=>$q->whereKeyNot($analyst->id))->exists())return 'LINE_PENDING_BIND_CONFLICT';}
+        catch(\Illuminate\Database\QueryException $e){throw new \RuntimeException('LINE_ADMIN_READ_FAILED');}
+        return null;
+    }
     public function blocked(bool $binding=true):?string
     {
         if(config('ppb_line.mode')==='production'){
@@ -80,7 +101,7 @@ class LineBindingAdmin
         $binding=config('ppb_line.mode')==='test'?(Schema::hasTable('ppb_line_bindings')?$this->bindings->testQuery()->where('analyst_id',$a->id)->get()->toArray():[]):$a->line_id;
         return hash_hmac('sha256',serialize([$a->getAttributes(),$binding,$this->policy->context(),$this->webhook->realm()]),(string)config('app.key'));
     }
-    private function release(PpbAnalyst $a):string
+    private function release(PpbAnalyst $a):array
     {
         $user=null;$name=null;$hash=null;
         if(config('ppb_line.mode')==='test'){
@@ -96,20 +117,22 @@ class LineBindingAdmin
         $key=['realm_hash'=>$this->webhook->realm(),'user_hash'=>$hash];
         $old=DB::table('ppb_line_pending_contacts')->where($key)->lockForUpdate()->first();
         $values=['status'=>'pending','updated_at'=>now()];
-        if(!$old)$values+=['created_at'=>now(),'line_user_id_encrypted'=>Crypt::encryptString($user??''),'line_display_name_encrypted'=>$name];
-        if($old)DB::table('ppb_line_pending_contacts')->where('id',$old->id)->update($values);else DB::table('ppb_line_pending_contacts')->insert($key+$values);
-        return $hash;
+        if(!$old&&$user!==null)$values+=['created_at'=>now(),'line_user_id_encrypted'=>Crypt::encryptString($user),'line_display_name_encrypted'=>$name];
+        if($old)DB::table('ppb_line_pending_contacts')->where('id',$old->id)->update($values);elseif($user!==null)DB::table('ppb_line_pending_contacts')->insert($key+$values);
+        return ['hash'=>$hash,'recoverable'=>$user!==null];
     }
-    public function change(int $id,string $revision,int $actor,?int $contact=null,?string $contactRevision=null,?string $formalName=null):void
+    public function change(int $id,string $revision,int $actor,?int $contact=null,?string $contactRevision=null,?string $formalName=null):bool
     {
-        $this->write(function()use($id,$revision,$actor,$contact,$contactRevision,$formalName){
+        $recoverable=true;
+        $this->write(function()use($id,$revision,$actor,$contact,$contactRevision,$formalName,&$recoverable){
             $a=PpbAnalyst::whereKey($id)->lockForUpdate()->first();abort_unless($a&&hash_equals($this->revision($a),$revision),409,'LINE_BINDING_STALE');
             $next=$contact!==null?$this->contact($contact,(string)$contactRevision):null;
             if($next)$this->target($id);
-            $old=$this->release($a);
+            $old=$this->release($a);$recoverable=$old['recoverable'];
             if($next){$a->refresh();$this->formalName($a,$formalName);$this->install($a,$next[0],$next[1]);}
-            $this->history($id,$actor,$next?'swap':'unbind',$old,$next?$next[0]->user_hash:null);
+            $this->history($id,$actor,$next?'swap':'unbind',$old['hash'],$next?$next[0]->user_hash:null);
         },$contact!==null);
+        return $recoverable;
     }
     /** D5 hand-paste remains possible, but cannot bypass owner/production/index/conflict/history gates. */
     public function manual(int $id,string $user,?string $name,int $actor):void
@@ -118,7 +141,7 @@ class LineBindingAdmin
         $this->write(function()use($id,$user,$name,$actor){
             $a=$this->target($id);if($a->line_id===$user)return;
             abort_unless(preg_match('/^U[0-9a-f]{32}$/D',$user),422,'LINE_PROD_BINDING_DENIED');
-            $old=$a->line_id!==null&&$a->line_id!==''?$this->release($a):null;
+            $old=$a->line_id!==null&&$a->line_id!==''?$this->release($a)['hash']:null;
             $this->bindings->bindProduction($id,$user,$name);
             $hash=$this->policy->userHash($user);
             DB::table('ppb_line_pending_contacts')->where('realm_hash',$this->webhook->realm())->where('user_hash',$hash)->update(['status'=>'resolved','updated_at'=>now()]);

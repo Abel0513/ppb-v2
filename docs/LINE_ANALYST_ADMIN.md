@@ -20,7 +20,7 @@
 
 每次綁定、解除、換綁及主檔手貼均在同一交易寫入 `ppb_line_binding_history` 與 `ppb_auth_audits`。歷史只有 analyst_id、actor_id、action、mode、realm_hash、old/new_user_hash、created_at；不存姓名、明文 ID、token、secret、IP或 user-agent。稽核失敗整筆回滾，SQL 例外不向外串接含參數的原始訊息。
 
-部分早期測試綁定只存 HMAC、沒有加密原始 ID，無法憑空還原。解除仍保留列並回待綁定，但頁面提示重新私訊；新 webhook 收到合法身分後才補齊加密資料。沒有猜 ID，也沒有以 hash 當成可綁定身分。
+部分早期測試綁定只存 HMAC、沒有加密原始 ID，無法憑空還原。解除仍保留原綁定列與歷史，但不新增空身分待綁定列；flash 提示重新私訊，新 webhook 收到合法身分後才建立可還原的加密待綁定資料。沒有猜 ID，也沒有以 hash 當成可綁定身分。
 
 ## 正式寫入閘門
 
@@ -32,18 +32,22 @@
 
 正式唯一寫入方法 `LineBindings::bindProduction()` 用 `DB::table` 寫 line_id；自動填 line_name 只在目前為 NULL／空字串時做。lookup 本身仍唯讀；test 不寫正式欄位，production 不新增測試綁定。
 
-主檔手貼 line_id 欄位保留但不預填明文；旁邊顯示遮罩。空白代表保留現況，解除走專用確認動作。非空手貼必須是 owner 且走相同正式旗標、唯一性、allowlist、歷史與稽核交易；測試模式不允許用這個欄位寫正式綁定。原 line_name 元資料編輯權限不擴大。
+主檔手貼 line_id 欄位保留但不預填明文；旁邊顯示遮罩。空白代表保留現況，解除走專用確認動作。非空手貼必須是 owner 且走相同正式旗標、唯一性、allowlist、歷史與稽核交易；測試模式不允許用這個欄位寫正式綁定。原 line_name 元資料編輯權限不擴大。非 owner 不輸出可送出的 line_id input，只顯示遮罩與「僅 owner 可修改」；owner 在模式／旗標／schema 閘門未就緒時 input disabled 並顯示中文原因。
+
+R1 手貼送出前先唯讀檢查 owner、模式、旗標、索引、歷史 schema、格式、名單、啟用狀態與重複；失敗以302回原表單及 errors.line_id 固定中文訊息，其他本次修改不儲存，但保留使用者輸入。line_id／line_name 不回填到 old input、session 或 log。交易內仍重驗，競態造成的固定拒絕同樣回表單並完整回滾，不用預檢取代鎖或唯一鍵。新增分析師尚無 ID 的 allowlist 檢查仍在交易中取得 ID 後重驗，失敗不留下新分析師。
 
 ## Candidate migrations／回復
 
-`release.json` migrate 維持 false；本 PR 不執行正式 migration。
+`release.json` migrate 維持 false；合併、部署後不會執行這兩份 gated migration，本 PR 不執行正式 migration。未來 migrate 改為 true 時，000029 與000030 會一起成為待執行項；執行前必須先確認正式 ppb_analysts.line_id 無空字串、無重複值。
 
 | 檔案 | 內容與閘門 |
 |---|---|
 | 000029 | 先 SELECT 檢查空字串與非 NULL 重複，發現就丟 `ANALYST_LINE_ID_DUPLICATES_PRESENT`，不清理資料；乾淨才建立正式 line_id unique。 |
 | 000030 | 新增歷史表；為測試綁定新增 revocation_key／revoked_at，將原兩個唯一索引改成含 revocation_key 的有效綁定唯一索引。沒有資料 UPDATE／DELETE／匯入／回填。 |
 
-000030 的既有表 schema/index 變更是 D2「可重新綁定且不可刪歷史」所需：原永久唯一鍵會讓已解除的 LINE 無法重新綁定。bindTest 保持 insert-only；只有明確解除動作退役舊列。舊 schema 尚未套用時登入 lookup 仍可讀；新管理寫入一律因歷史未就緒而拒絕。
+000030 的既有表 schema/index 變更是 D2「可重新綁定且不可刪歷史」所需：原永久唯一鍵會讓已解除的 LINE 無法重新綁定。bindTest 保持 insert-only；只有明確解除動作退役舊列。舊 schema 尚未套用時登入 lookup 仍可讀；本頁綁定、解除、換綁（含測試模式）全部停用，顯示「綁定歷史與軟解除 migration 尚未就緒」。
+
+R2 `ppb:line-bind-test`：000030 歷史表存在時，同一交易新增 test binding、history（action=cli_bind、actor_id=0 表示 CLI、mode=test、realm_hash、new_user_hash）及 audit（event=line-admin:cli_bind#分析師ID；account_id=NULL，避免指向不存在的後台帳號外鍵）。沒有明文 ID，稽核失敗連綁定與歷史回滾。000030 不存在時保留既有 CLI 行為，僅新增獨立測試綁定；不假設歷史表已可用。
 
 兩份 down() 均拒絕自動回復（`ANALYST_LINE_ID_UNIQUE_ROLLBACK_REQUIRES_REVIEW`／`LINE_BINDING_LIFECYCLE_ROLLBACK_REQUIRES_REVIEW`）。閘門需備份與人工審查；MySQL DDL 不是整體交易，若中途失敗須審核 schema 後恢復，不能盲目 down 或重跑。程式回退亦須考量已軟解除資料，不得直接讓舊版忽略 revocation_key。
 
@@ -65,6 +69,7 @@
 ## 可重跑驗證
 
 - `LinePendingContactsTest` 原案例移至新 owner 路由：realm、版本、HMAC、暫用名、無效身分、稽核失敗回滾、CSRF、不洩漏。
+- `LineAdminReviewFixTest`：R1 九種預檢失敗逐項驗302／errors.line_id／原表單內容／DB不變／response-session-log無ID，另驗新增表單、交易內競態回滾、非owner無input及owner disabled；R2 CLI歷史／稽核、失敗回滾與舊schema相容；S1 hash-only解除不新增空待綁定。
 - `LineAnalystAdminTest`：總覽／遮罩／角色／停用／正式旗標與索引／allowlist／模式隔離／綁定解除換綁歷史／session 撤銷／主檔手貼／節流。
 - `LineBindingsMysql57Test` 保留原正式唯讀與測試 realm 唯一性案例；`LineBindingAdminMysql57Test` 新增真實 MySQL5.7 utf8mb4 varchar255 unique、多 NULL、preflight、軟解除、兩個 session 唯一鍵等待與 1062 衝突。
 - `AnalystMasterMysql57Test` 保留既有主檔、薪資、權限、SQL／稽核失敗案例，改用 synthetic canonical ID 並經新 owner 閘門；`SidebarNavigationTest` 鎖住 owner 專用入口與 active。

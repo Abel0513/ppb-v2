@@ -90,7 +90,7 @@ class AnalystMasterMysql57Test extends TestCase
             foreach([['wp_photo'=>true],['author_id'=>false],['rating_level'=>true],['wp_photo'=>1.2],['wp_photo'=>0],['wp_photo'=>'https://example.invalid/photo'],['author_id'=>-1],['author_id'=>'9223372036854775808'],['rating_level'=>4],['color'=>'red;display:none'],['color'=>'#123'],['id'=>999],['background'=>'Biography'],['background'=>'#123'],['analyst_level'=>2],['analyst_level'=>true],['analyst_level'=>1.5],['name'=>str_repeat('n',101)]] as $invalid){
                 $old=DB::table('ppb_analysts')->where('id',$id)->first();$this->update($id,$invalid)->assertUnprocessable();self::assertEquals($old,DB::table('ppb_analysts')->where('id',$id)->first());
             }
-            $this->actor(true,true,true);foreach([['line_id'=>str_repeat('i',256)],['line_name'=>"bad\nname"]] as $bad)$this->update($id,$bad)->assertUnprocessable();
+            $this->actor(true,true,true);$this->update($id,['line_id'=>str_repeat('i',256)])->assertStatus(302)->assertSessionHasErrors(['line_id'=>\App\Services\Ppb\Line\LineBindingAdmin::MANUAL_ERRORS['LINE_PROD_BINDING_DENIED']]);$this->update($id,['line_name'=>"bad\nname"])->assertUnprocessable();
             // HTML validation failure must not flash private input into session.
             $this->travel(61)->seconds();$this->put(self::HOST.'/admin/analysts/'.$id,['name'=>'','status'=>'active','user_type'=>1,'line_id'=>'synthetic-never-flash','line_name'=>'Synthetic never flash'])->assertRedirect();
             self::assertNull(session('_old_input.line_id'));self::assertNull(session('_old_input.line_name'));

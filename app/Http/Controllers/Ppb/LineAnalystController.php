@@ -37,13 +37,13 @@ class LineAnalystController
     public function unbind(Request $request,string $analyst,LineBindingAdmin $admin)
     {
         $this->ownerOnly();$data=$this->input($request,['revision_token'=>$this->rules()['revision_token'],'confirm'=>['required','in:1']]);
-        $admin->change((int)$analyst,$data['revision_token'],(int)$request->user('ppb')->id);
-        return redirect()->route('ppb.line-analysts.index')->with('status','LINE 已解除綁定，原紀錄已保留並返回待綁定清單。');
+        $recoverable=$admin->change((int)$analyst,$data['revision_token'],(int)$request->user('ppb')->id);
+        return redirect()->route('ppb.line-analysts.index')->with('status',$recoverable?'LINE 已解除綁定，原紀錄已保留並返回待綁定清單。':'已解除。此 LINE 沒有可還原的資料，分析師重新私訊官方帳號後會出現在待綁定清單。');
     }
     public function swap(Request $request,string $analyst,LineBindingAdmin $admin)
     {
         $this->ownerOnly();$data=$this->input($request,['revision_token'=>$this->rules()['revision_token'],'contact_id'=>$this->positiveId(),'contact_revision'=>$this->rules()['revision_token'],'formal_name'=>$this->rules()['formal_name'],'confirm'=>['required','in:1']]);
-        $admin->change((int)$analyst,$data['revision_token'],(int)$request->user('ppb')->id,(int)$data['contact_id'],$data['contact_revision'],$data['formal_name']??null);
-        return redirect()->route('ppb.line-analysts.index')->with('status','LINE 已換綁，原綁定已保留歷史並返回待綁定清單。');
+        $recoverable=$admin->change((int)$analyst,$data['revision_token'],(int)$request->user('ppb')->id,(int)$data['contact_id'],$data['contact_revision'],$data['formal_name']??null);
+        return redirect()->route('ppb.line-analysts.index')->with('status',$recoverable?'LINE 已換綁，原綁定已保留歷史並返回待綁定清單。':'LINE 已換綁，歷史紀錄已保留。原 LINE 沒有可還原的資料，分析師重新私訊官方帳號後會出現在待綁定清單。');
     }
 }
