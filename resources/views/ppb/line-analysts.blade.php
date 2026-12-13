@@ -1,6 +1,7 @@
 @extends('ppb.layout')
 @section('title','分析師 LINE 管理')
 @push('styles')
+<link rel="stylesheet" href="{{ asset('assets/ppb/ppb-v2-lists.css') }}?v=20261126">
 <style>
 .line-admin .data-table{min-width:1150px}
 .line-admin .data-table td:not(:last-child){white-space:nowrap}
@@ -29,7 +30,7 @@
 @endif
 </td></tr>
 @endforeach
-</tbody></table></div><div class="pager">{{ $analysts->links() }}</div></section>
+</tbody></table></div>@include('ppb.legacy-admin.pager', ['paginator' => $analysts])</section>
 @include('ppb.partials.line-pending-contacts')
 </div></main></div></div>
 @endsection
