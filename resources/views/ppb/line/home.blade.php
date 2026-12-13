@@ -55,5 +55,5 @@
 </div></div>
 </div></div></div>
 @include('ppb.line.workbench-modals')
-<script src="{{ asset('assets/ppb/workbench-autosave.js') }}?v=20261213" defer></script><script src="{{ asset('assets/ppb/workbench-legacy.js') }}?v=20261213" defer></script>
+<script src="{{ asset('assets/ppb/workbench-autosave.js') }}?v=20261213" defer></script><script src="{{ asset('assets/ppb/workbench-legacy.js') }}?v=20261213b" defer></script>
 </body></html>
