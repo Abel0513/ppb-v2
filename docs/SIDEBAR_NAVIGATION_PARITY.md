@@ -7,7 +7,7 @@
 | 首頁 | AdminScheduleController::shift :18 起；:343 指派 isAdmin=true。AdminController :21 的 publicPages 包含 shiftPublic、不包含 shift | authenticated /admin/games → GameController::index → ppb.games-index；不是唯讀或公開總覽 |
 | 分析師輪值表 | AdminScheduleController::shiftPublic :999–1247，isAdmin=false，沿用 AdminSchedule:shift 模板 | routes/web.php /analysts/rotation → PublicAnalystController::rotation → PublicPages/AnalystRotation（既有 shiftPublic 對齊實作） |
 | 公開排班總覽的區別 | scheduleOverview 是另一個舊 action | routes/ppb_admin.php 的 /schedule-overview 已明註對應舊 scheduleOverview，因此不作為首頁或輪值表 |
-| 分析師工作台 | 本次附件明確指定 | 指定 LIFF URL，新分頁、noopener noreferrer；不調整 LINE 設定 |
+| 分析師工作台 | sidebar-workbench-fix.txt 修正 | 與 /help 第七顆共用 LinePolicy::liffId(analyst)，空字串隱藏；新分頁、noopener noreferrer；不新增設定或調整 LINE 設定 |
 
 舊碼行號引用先前提供的唯讀來源（AdminScheduleController、AdminController 及批次 3b 原碼附件），不將舊碼副本存入 repo。
 

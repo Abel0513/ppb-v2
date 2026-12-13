@@ -7,6 +7,8 @@
     $ppbIsOwner = $ppbUser && $ppbUser->is_active
         && $ppbUser->roles()->where('ppb_roles.code', 'owner')->exists();
     $ppbHome = route('ppb.games.index');
+    // Same LIFF source as the seventh /help button; no legacy URL fallback.
+    $ppbWorkbenchId = app(\App\Services\Ppb\Line\LinePolicy::class)->liffId('analyst');
 @endphp
 <aside class="admin-sidebar" id="adminSidebar" aria-label="後台主選單">
   <div class="admin-sidebar-brand">
@@ -60,8 +62,8 @@
       </div>
     </div>
     @endif
-    @if($ppbCanSchedules)
-    <a class="admin-menu-item" href="https://liff.line.me/2009944027-WUknN2yS" target="_blank" rel="noopener noreferrer">
+    @if($ppbCanSchedules && $ppbWorkbenchId !== '')
+    <a class="admin-menu-item" href="{{ 'https://liff.line.me/'.rawurlencode($ppbWorkbenchId) }}" target="_blank" rel="noopener noreferrer">
       <span class="admin-menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3"/><path d="M5 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2"/></svg></span><span>分析師工作台</span>
     </a>
     @endif
