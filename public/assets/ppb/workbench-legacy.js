@@ -67,7 +67,7 @@ async function submitUpload() {
     const body=uploadBody(currentTab,'modal-long-text','modal-file-input'); if (!body) return;
     body.append('pick_id',currentPick.pickId);body.append('revision_token',currentPick.revision);body.append('request_id',uploadRequest);
     await sendUpload(document.body.dataset.assignedUploadUrl,body,document.getElementById('modal-submit-btn'),data=>{
-        alert(data.msg || '上傳成功！');closeUploadModal();location.reload();
+        alert('上傳成功！');closeUploadModal();location.reload();
     });
 }
 async function submitLongText() {

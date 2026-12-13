@@ -69,8 +69,8 @@ class LinePortalController extends Controller
             $mode = $data['mode'] ?? 'text';
             abort_if(($mode === 'text' && $request->hasFile('file')) || ($mode === 'file' && trim((string) ($data['text'] ?? '')) !== ''), 422, 'LINE_CONTENT_MODE_CONFLICT');
             abort_if($mode === 'file' && !$request->hasFile('file'), 422, 'LINE_FILE_REQUIRED');
+            $text = $mode === 'file' ? $this->readLongFile($request->file('file'),$reader) : $reader->text((string) ($data['text'] ?? ''));
             if ($mode==='file') $rawFile=app(\App\Services\Ppb\Line\ManuscriptArchive::class)->fileMeta($request->file('file'));
-            $text = $mode === 'file' ? $reader->read($request->file('file')) : $reader->text((string) ($data['text'] ?? ''));
         } else {
             abort_if($request->hasFile('file'), 422);
             $text = $reader->text((string) ($data['short_analysis'] ?? ''));
@@ -104,8 +104,8 @@ class LinePortalController extends Controller
         $mode=$data['mode']??'text';$reader=app(LongTextReader::class);$raw=(string)$request->input('text','');$file=null;
         abort_if(($mode==='text'&&$request->hasFile('file'))||($mode==='file'&&trim($raw)!==''),422,'LINE_CONTENT_MODE_CONFLICT');
         if($mode==='file'){
-            abort_unless($request->hasFile('file'),422,'LINE_FILE_REQUIRED');$file=app(\App\Services\Ppb\Line\ManuscriptArchive::class)->fileMeta($request->file('file'));
-            $text=$reader->read($request->file('file'));$raw=$file['raw_file_ext']==='txt'?(string)file_get_contents($request->file('file')->getRealPath()):$text;
+            abort_unless($request->hasFile('file'),422,'LINE_FILE_REQUIRED');
+            $text=$this->readLongFile($request->file('file'),$reader);$file=app(\App\Services\Ppb\Line\ManuscriptArchive::class)->fileMeta($request->file('file'));$raw=$file['raw_file_ext']==='txt'?(string)file_get_contents($request->file('file')->getRealPath()):$text;
         }else$text=$reader->text($raw);
         $post=$service->submit($analyst->id,$data,$text,$raw,$file);$service->publish($post->id);
         $published=\Illuminate\Support\Facades\DB::table('ppb_standalone_posts')->where('id',$post->id)->where('submitted_analyst_id',$analyst->id)->firstOrFail();
@@ -116,6 +116,18 @@ class LinePortalController extends Controller
         if($request->expectsJson())return response()->json(['id'=>$post->id,'status'=>$published->status,'view'=>$view]);
         return redirect()->route('ppb.line.liff.longtext',['mode'=>'standalone'])->with('line_status','上傳成功，已保存獨立長文。');
     }
+    /** Legacy Line/LiffController::uploadLongArticleText: reject before archiving either upload path. */
+    private function readLongFile(\Illuminate\Http\UploadedFile $file, LongTextReader $reader): string
+    {
+        if (!in_array(strtolower($file->getClientOriginalExtension()), ['docx','odt','txt','pdf'], true)) {
+            throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['code'=>400,'msg'=>'只支援 docx / odt / txt / pdf'],400));
+        }
+        try { return $reader->read($file); }
+        catch (\App\Services\Ppb\Line\EmptyLongText $e) {
+            throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['code'=>500,'msg'=>'檔案解析失敗'],500));
+        }
+    }
+
     public function autosave(Request $request)
     {
         // D18 / ULF:716-753: both fields overwrite the official manuscript, never a draft.

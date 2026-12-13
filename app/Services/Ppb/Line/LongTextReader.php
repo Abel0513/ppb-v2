@@ -10,9 +10,10 @@ class LongTextReader
     public const MAX_BYTES = 5242880;
     public const MAX_CHARS = 60000;
 
-    private function reject(): never
+    private function reject(bool $empty = false): never
     {
-        throw ValidationException::withMessages(['file' => '檔案無法安全轉為純文字；請使用有效 docx／odt／UTF-8 txt／可擷取文字的 pdf（最多 5 MiB、60,000 字）。']);
+        $exception = $empty ? EmptyLongText::class : ValidationException::class;
+        throw $exception::withMessages(['file' => '檔案無法安全轉為純文字；請使用有效 docx／odt／UTF-8 txt／可擷取文字的 pdf（最多 5 MiB、60,000 字）。']);
     }
 
     public function text(string $text): string
@@ -20,7 +21,8 @@ class LongTextReader
         if (!mb_check_encoding($text, 'UTF-8') || preg_match('/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/', $text)) $this->reject();
         if(mb_strlen($text)>self::MAX_CHARS)$this->reject();
         $text = LongTextFormatter::normalize($text);
-        if (trim($text) === '' || !mb_check_encoding($text, 'UTF-8') || str_contains($text, "\0") || mb_strlen($text) > self::MAX_CHARS) $this->reject();
+        if (trim($text) === '') $this->reject(true);
+        if (!mb_check_encoding($text, 'UTF-8') || str_contains($text, "\0") || mb_strlen($text) > self::MAX_CHARS) $this->reject();
         return $text;
     }
 
@@ -29,6 +31,7 @@ class LongTextReader
         if (!$file->isValid() || $file->getSize() > self::MAX_BYTES) $this->reject();
         $extension = strtolower($file->getClientOriginalExtension());
         if (!in_array($extension, ['docx', 'odt', 'txt', 'pdf'], true)) $this->reject();
+        if ($file->getSize() === 0) $this->reject(true);
         $mime = (new \finfo(FILEINFO_MIME_TYPE))->file($file->getRealPath());
         if ($extension === 'txt') {
             if (!in_array($mime, ['text/plain', 'application/octet-stream'], true)) $this->reject();
