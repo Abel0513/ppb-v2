@@ -71,11 +71,14 @@ Route::prefix('admin')->middleware([
     Route::put('/roles/{role}', [RoleController::class, 'update'])->middleware([PpbCan::class.':roles.manage', 'throttle:20,1'])->name('ppb.roles.update');
 
 
+    // Owner-only LINE administration: no reveal or deletion route (D2/D3).
+    Route::get('/line-analysts',[\App\Http\Controllers\Ppb\LineAnalystController::class,'index'])->middleware('cache.headers:private;no_store')->name('ppb.line-analysts.index');
+    Route::post('/line-analysts/contacts/{contact}/bind',[\App\Http\Controllers\Ppb\LineAnalystController::class,'bind'])->whereNumber('contact')->middleware('throttle:20,1')->name('ppb.line-analysts.bind');
+    Route::post('/line-analysts/{analyst}/unbind',[\App\Http\Controllers\Ppb\LineAnalystController::class,'unbind'])->whereNumber('analyst')->middleware('throttle:20,1')->name('ppb.line-analysts.unbind');
+    Route::post('/line-analysts/{analyst}/swap',[\App\Http\Controllers\Ppb\LineAnalystController::class,'swap'])->whereNumber('analyst')->middleware('throttle:20,1')->name('ppb.line-analysts.swap');
+
     // A3 | 2026-11-03 | Operational modules: all actual data stays behind HTTPS + auth.
     Route::get('/analysts', [AnalystController::class, 'index'])->middleware([PpbCan::class.':schedules.view','cache.headers:private;no_store'])->name('ppb.analysts.index');
-    Route::post('/analysts/line-pending/{contact}/bind', \App\Http\Controllers\Ppb\LinePendingContactController::class)
-        ->whereNumber('contact')->middleware([PpbCan::class.':schedules.view',PpbCan::class.':schedules.manage',PpbCan::class.':accounts.manage','throttle:20,1'])
-        ->name('ppb.analysts.line-pending.bind');
     Route::get('/analysts/create', [AnalystController::class, 'create'])->middleware(PpbCan::class.':schedules.manage')->name('ppb.analysts.create');
     Route::post('/analysts', [AnalystController::class, 'store'])->middleware([PpbCan::class.':schedules.manage','throttle:20,1'])->name('ppb.analysts.store');
     Route::get('/analysts/{analyst}/edit', [AnalystController::class, 'edit'])->middleware(PpbCan::class.':schedules.manage')->name('ppb.analysts.edit');

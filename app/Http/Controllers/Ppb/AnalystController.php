@@ -24,12 +24,7 @@ class AnalystController extends Controller
                 $like = '%'.addcslashes($keyword, '%_\\').'%';
                 $s->where('name', 'like', $like)->orWhere('display_name', 'like', $like);
             }))->orderByDesc('id')->paginate(20)->withQueryString();
-        $linePending = null;
-        $actor = Auth::guard('ppb')->user();
-        if ($actor->hasPpbPermission('schedules.manage') && $actor->hasPpbPermission('accounts.manage')) {
-            $linePending = app(\App\Services\Ppb\Line\LinePendingContacts::class)->listing();
-        }
-        return view('ppb.analysts-index', compact('analysts','keyword','linePending'));
+        return view('ppb.analysts-index', compact('analysts','keyword'));
     }
 
     public function create(): View { return $this->form(null); }
@@ -58,7 +53,8 @@ class AnalystController extends Controller
         $identityReady=\Illuminate\Support\Facades\Schema::hasTable('ppb_public_analyst_ids');
         $profiles=$identityReady?app(\App\Services\Ppb\Evaluation\LegacyReader::class)->profiles():[];
         $analyst = $this->write(function () use ($request, $data,$identityReady,$profiles) {
-            $analyst = PpbAnalyst::create($data);
+            $analyst = PpbAnalyst::create(\Illuminate\Support\Arr::except($data,['line_id']));
+            $this->lineWrite($data,$analyst);
             if($identityReady)app(\App\Services\Ppb\Evaluation\PublicAnalystIdentity::class)->allocate($profiles);
             $this->audit($request, 'analyst.created#'.$analyst->id);
             return $analyst;
@@ -74,10 +70,19 @@ class AnalystController extends Controller
                 ->where('status','active')->exists()) {
                 abort(422,'這位分析師仍有進行中的排班；請先完成或重新指派後再停用。');
             }
-            $analyst->update($data);
+            $this->lineWrite($data,$analyst);
+            $analyst->update(\Illuminate\Support\Arr::except($data,['line_id']));
             $this->audit($request, 'analyst.updated#'.$analyst->id);
         });
         return redirect()->route('ppb.analysts.index')->with('status', '分析師資料已更新。');
+    }
+
+    private function lineWrite(array $data,PpbAnalyst $analyst):void
+    {
+        // D3/D5: never prefill the full ID; blank hand-paste means keep. Explicit removal uses owner unbind.
+        $value=$data['line_id']??null;if($value===null||$value==='')return;
+        $actor=Auth::guard('ppb')->user();abort_unless($actor&&$actor->is_active&&$actor->roles()->where('code','owner')->exists(),403);
+        app(\App\Services\Ppb\Line\LineBindingAdmin::class)->manual((int)$analyst->id,$value,$data['line_name']??null,(int)$actor->id);
     }
 
     private function validated(Request $request, ?PpbAnalyst $analyst): array

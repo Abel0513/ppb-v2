@@ -420,47 +420,21 @@ Profile GET 只用簽章驗證過的來源 ID 與環境 token，無任意網址�
 已有紀錄才可回；暫用／待綁定不得查班表；加密值可還原且庫內非明文、profile 身分不符／
 失敗不採用名稱並可重試；MySQL TEMPORARY fixtures 與更新後 000022 欄位一致。
 
-### 第 4 步：既有分析師資料管理中的待綁定清單
+### 第 4 步（D1–D5 更新）：owner 專用 LINE 分析師管理
 
-清單直接放在既有 `ppb.analysts.index`（實際路徑 `/admin/analysts`）下方，沒有新增分頁、
-分析師建立入口或第二位分析師。原有分析師目錄／搜尋／編輯流程維持；新清單使用獨立
-`pending_page` 分頁參數。僅同時有 schedules.view、schedules.manage、accounts.manage 的
-啟用後台帳號，在自有 HTTPS host 內可看明文 LINE 顯示名稱／LINE ID。名稱缺失時顯示
-「名稱未取得」並保留可辨識 ID；名稱一律 Blade 轉義。頁面 private/no-store，不輸出私人
-值到錯誤、flash 或稽核；不可解密或 ID 與 HMAC 不符者只顯示固定核對訊息，不提供綁定。
+待綁定清單已移至 `/admin/line-analysts`，位於系統設定。原 `/admin/analysts` 不再輸出清單，舊 bind 路由移除。每個新 action 都驗證 active owner，不能以 accounts.manage 代替；既有 owner seeder 授予全部權限。
 
-管理準備不用開啟登入／webhook／效果旗標；仍須 mode=test、既有 policy／測試 Messaging
-頻道隔離設定完成，且 000020／000022 表存在。未就緒時只顯示說明，不讀取待綁定資料；
-production mode 不列資料、不接受此綁定操作。不改任何 flag 預設值，不新增 migration。
+所有 LINE ID 永遠只顯示前4／後4字元，中間「…」；短於12字顯示「••••」。不提供 reveal 路由、按鈕或完整 ID。LINE 顯示名稱 Blade 跳脫，訊息／稽核不含 LINE 身分或姓名；頁面 private/no-store。表單只傳數字 contact／analyst ID、版本 token、必要正式姓名，不接收前端 LINE／realm 欄位。
 
-查詢只取目前 realm、status=pending，且目前 Provider／Login channel 的 ppb_line_bindings
-完全沒有相同 user_hash 的紀錄。這裡查的是「綁定存在」，不是 resolve 的啟用／名單結果，
-所以已綁定但停用、或不在試行名單者也不會出現在清單。GET 不修資料、不呼叫 LINE。
+測試模式寫目前 provider/channel 的 ppb_line_bindings，正式 line_id 不動。新 000030 migration 用 revocation_key=0 表示有效，解除時改為該列自己的 ID 並寫 revoked_at，原 hash／分析師保留；有效唯一鍵仍擋同 LINE 或同分析師重複綁定。沒有 migration 的舊表 lookup 繼續可讀，但新管理寫入會拒絕，不能繞過歷史紀錄。所有 bind/unbind/swap 與主檔手貼寫入皆在交易內記 ppb_line_binding_history，只有雜湊／數字／模式／動作／時間；無明文 ID。
 
-`POST /admin/analysts/line-pending/{contact}/bind` 沿用 HTTPS、auth:ppb、啟用、CSRF，
-加上三項上述權限與 20/min 節流。表單只提交既有 analyst_id、版本、必要時的正式姓名，
-不從前端接收 LINE ID／hash／realm／channel。後端重新解密並核對 ID-HMAC；僅可選啟用、
-在測試 allowlist 且目前測試 realm 尚未綁定的既有分析師。正常名稱不因綁定被改名；
-name 或 display_name 仍在既有 temporary_names 精確名單時，須填正式姓名，且不能仍為
-暫用名稱，僅更新那些暫用欄位。不把 LINE 顯示名稱自動當成分析師正式姓名。
+production 清單可讀，但僅在 PPB_LINE_ADMIN_PRODUCTION_BIND_ENABLED=true、policy/realm 就緒、000030 歷史就緒時允許 owner 操作；bind/swap 另需 ppb_analysts_line_id_uq 唯一索引（000029 gated migration）。解除只移除現有值，不需唯一索引；仍要求旗標與稽核。旗標預設 false，不開啟 LINE、LIFF、webhook 或發送旗標。正式綁定由唯一寫入方法 bindProduction，以 DB::table 更新 line_id，line_name 只有原為空才自動補入。lookup 與登入仍只讀。
 
-同一交易鎖定 analyst→contact，重驗 status／realm／版本、排除已存在的 user／analyst
-測試綁定，呼叫既有 insert-only bindTest，只寫 ppb_line_bindings；pending 標 resolved。
-稽核只寫 actor account ID、數字 contact／analyst ID（event line#<contact>:<analyst>），
-不寫 LINE 明文、姓名、request body／user-agent。稽核失敗連同改名／綁定／狀態全部回滾；
-重送／搶單／唯一鍵衝突拒絕，不覆蓋其他人的綁定。資料庫錯誤不串接含 bindings 的原始
-例外；驗證失敗只回固定代碼且不 flash 請求內容。
+解除把原 LINE 返回目前 realm 的 pending；換綁先軟解除原列、再綁另一筆待綁定。若歷史測試列只有不可逆 hash、沒有本 realm 的可還原 contact，返回清單顯示「資料無法讀取，請重新私訊官方帳號」，不捏造身分；下一次既有 webhook 私訊流程會補齊加密資料。原 LINE 的下一則私訊／session 不可沿用被解除綁定。
 
-不寫 analyst_profiles.line_id、ppb_analysts.line_id／line_name，不建立分析師，不改正式
-OA 綁定。處理後清單即不再列出，下一則有效私訊可照已審流程選場並存稿，不需人工清 pending。
-先前所有私訊、LIFF 規則、統計與 WP 保護不變。待綁定紀錄仍加密保存，僅此權限頁解密顯示。
+主檔手貼欄位保留但不預填完整值，空白表示保留現況，解除走專用動作。非空寫入與本頁同樣要求 owner、production 旗標、policy/allowlist、唯一索引、重複檢查與歷史；既有 line_name 元資料編輯權限不擴大，手貼不新增分析師。CSRF／20/min 節流／版本／鎖／固定衝突代碼保留；稽核或任何步驟失敗全部回滾。舊綁定匯入本 PR 不做，cutover 另案核對 Provider。
 
-回歸：LinePendingContactsTest 驗同頁清單／姓名缺失／XSS 轉義／no-store／權限／CSRF、
-停用與名單排除的既有綁定不列、旗標關閉仍可準備測試綁定、正式欄位與分析師數量不變、
-暫用名稱改名、綁定後下一則實際私訊存稿、過期／跨 realm／冒用／已處理／重複拒絕、
-稽核失敗回滾。LineWebhookMysql57Test 沿用 network=none/tmpfs 的 TEMPORARY fixtures，
-驗真 MySQL 的列表／測試綁定／改名／重複拒絕與交易回滾，沒有新測試 DB 或持久測試表。
-
+新 migration 只提交候選檔，release.json migrate=false，部署仍須原備份／migration gate，不自動執行。未更動舊系統、正式 OA 設定、LINE API、Cron、PPB_AUTO_DEPLOY 或任何正式資料。詳見 docs/LINE_ANALYST_ADMIN.md。
 
 ### 第 5 步準備：測試官方帳號傳訊閘門
 

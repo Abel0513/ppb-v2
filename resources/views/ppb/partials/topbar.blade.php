@@ -10,7 +10,7 @@
           request()->routeIs('ppb.evaluations.*') => [($report['subject']['label'] ?? '').' - 分析師個人戰績', 'doc'],
           request()->routeIs('ppb.rating.*') => ['薪資與評級', 'doc'],
           request()->routeIs('ppb.csda.*') => ['CSDA 用戶', 'user'],
-          request()->routeIs('ppb.accounts.*', 'ppb.roles.*') => ['系統設定', 'gear'],
+          request()->routeIs('ppb.accounts.*', 'ppb.roles.*', 'ppb.line-analysts.*') => ['系統設定', 'gear'],
           default => ['作業管理', 'calendar'],
       };
       $ppbIcons = [

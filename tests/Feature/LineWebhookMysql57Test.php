@@ -17,11 +17,13 @@ class LineWebhookMysql57Test extends TestCase
             DB::purge('dm_mysql');DB::setDefaultConnection('dm_mysql');DB::connection()->setPdo($pdo);
             foreach([
                 'ppb_analysts (id BIGINT PRIMARY KEY,name VARCHAR(100),display_name VARCHAR(100),status VARCHAR(16),line_id VARCHAR(255),line_name VARCHAR(255),created_at DATETIME NULL,updated_at DATETIME NULL)',
-                'ppb_line_bindings (provider_id VARCHAR(32),channel_id VARCHAR(32),user_hash CHAR(64),analyst_id BIGINT,created_at DATETIME NULL,updated_at DATETIME NULL,UNIQUE(provider_id,channel_id,user_hash),UNIQUE(provider_id,channel_id,analyst_id))',
+                'ppb_line_bindings (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,revocation_key BIGINT UNSIGNED NOT NULL DEFAULT 0,revoked_at DATETIME NULL,provider_id VARCHAR(32),channel_id VARCHAR(32),user_hash CHAR(64),analyst_id BIGINT,created_at DATETIME NULL,updated_at DATETIME NULL,UNIQUE(provider_id,channel_id,user_hash),UNIQUE(provider_id,channel_id,analyst_id))',
                 'ppb_line_pending_contacts (id BIGINT AUTO_INCREMENT PRIMARY KEY,realm_hash CHAR(64) COLLATE utf8mb4_bin,user_hash CHAR(64) COLLATE utf8mb4_bin,line_user_id_encrypted TEXT NOT NULL,line_display_name_encrypted TEXT NULL,status VARCHAR(16),created_at DATETIME,updated_at DATETIME,UNIQUE(realm_hash,user_hash))',
+                'ppb_line_binding_history (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,analyst_id BIGINT,actor_id BIGINT,action VARCHAR(24),mode VARCHAR(16),realm_hash CHAR(64),old_user_hash CHAR(64) NULL,new_user_hash CHAR(64) NULL,created_at DATETIME)',
                 'ppb_line_webhook_receipts (id BIGINT AUTO_INCREMENT PRIMARY KEY,realm_hash CHAR(64) COLLATE utf8mb4_bin,event_hash CHAR(64) COLLATE utf8mb4_bin,status VARCHAR(16),result_code VARCHAR(40),created_at DATETIME,updated_at DATETIME,UNIQUE(realm_hash,event_hash))',
             ] as $table)DB::statement('CREATE TEMPORARY TABLE '.$table.' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
-            Schema::partialMock()->shouldReceive('hasTable')->andReturnUsing(fn($t)=>in_array($t,['ppb_line_pending_contacts','ppb_line_webhook_receipts','ppb_line_bindings'],true));
+            Schema::partialMock()->shouldReceive('hasTable')->andReturnUsing(fn($t)=>in_array($t,['ppb_line_pending_contacts','ppb_line_webhook_receipts','ppb_line_bindings','ppb_line_binding_history'],true));
+            Schema::shouldReceive('hasColumn')->andReturnUsing(fn($t,$c)=>$t==='ppb_line_bindings'&&$c==='revocation_key');
             config(['app.url'=>'https://v2.csdatw.xyz','app.key'=>'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=','cache.default'=>'array',
                 'ppb_line'=>['enabled'=>true,'webhook_enabled'=>true,'mode'=>'test','provider_id'=>'100','channel_id'=>'101','channel_secret'=>'synthetic',
                 'production_provider_id'=>'200','production_channel_id'=>'201','test_analyst_ids'=>[7],'messaging_channel_id'=>'102','production_messaging_channel_id'=>'202',

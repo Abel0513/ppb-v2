@@ -1,0 +1,139 @@
+<?php
+namespace Tests\Feature;
+use App\Models\PpbAnalyst;
+use App\Services\Ppb\Line\{LineBindingAdmin,LineBindings,LinePendingContacts,LinePolicy};
+use App\Support\Ppb\MaskedLineId;
+use Illuminate\Support\Facades\{DB,Schema,Http,Route};
+use Tests\Support\LineAdminFixture;
+use Tests\TestCase;
+class LineAnalystAdminTest extends TestCase
+{
+    use LineAdminFixture;
+    private const URL='https://v2.csdatw.xyz/admin/line-analysts';
+    private function production(bool $index=true):void
+    {
+        config(['ppb_line.mode'=>'production','ppb_line.provider_id'=>'200','ppb_line.channel_id'=>'201','ppb_line.messaging_channel_id'=>'202','ppb_line.production_analyst_ids'=>[7,8],'ppb_line.admin_production_bind_enabled'=>true]);
+        DB::table('ppb_analysts')->update(['line_id'=>null,'line_name'=>null]);
+        if($index)(require database_path('migrations/2026_12_16_000029_add_unique_line_id_to_ppb_analysts.php'))->up();
+    }
+    private function revision(int $id=7):string{return app(LineBindingAdmin::class)->revision(PpbAnalyst::findOrFail($id));}
+    private function unbind(int $id=7,array $extra=[]){return $this->postJson(self::URL.'/'.$id.'/unbind',$extra+['revision_token'=>$this->revision($id),'confirm'=>'1']);}
+    public function test_owner_only_all_actions_and_no_reveal_or_obsolete_binding_routes():void
+    {
+        $this->database();$row=$this->contact();
+        foreach([false,true] as $manage){$this->staff(true,$manage,true,false);$this->get(self::URL)->assertForbidden();$this->bind($row)->assertForbidden();$this->unbind()->assertForbidden();$this->postJson(self::URL.'/7/swap',[])->assertForbidden();}
+        $this->staff(true,true,false);$this->get(self::URL)->assertForbidden();
+        self::assertFalse(Route::has('ppb.line-analysts.reveal'));self::assertFalse(Route::has('ppb.analysts.line-pending.bind'));
+        $this->get(self::URL.'/reveal')->assertNotFound();$this->postJson(self::URL.'/reveal',[])->assertNotFound();
+    }
+    public function test_mask_overview_filters_and_old_directory_no_longer_contains_pending():void
+    {
+        $this->database();$this->staff();$row=$this->contact();$this->contact(2,'e',null);
+        self::assertSame('••••',MaskedLineId::mask('12345678901'));self::assertSame('1234…9012',MaskedLineId::mask('123456789012'));
+        $res=$this->get(self::URL)->assertOk()->assertSee('未綁定')->assertSee('已綁定（測試）')->assertSee('正式 line_id：有');
+        self::assertDoesNotMatchRegularExpression('/U[0-9a-f]{32}/',$res->getContent());$res->assertDontSee('顯示完整');self::assertStringContainsString('no-store',$res->headers->get('Cache-Control'));
+        $this->get('https://v2.csdatw.xyz/admin/analysts')->assertOk()->assertDontSee('LINE 待綁定清單')->assertDontSee('Synthetic LINE contact');
+        DB::table('ppb_analysts')->where('id',8)->update(['status'=>'inactive']);$this->get(self::URL.'?filter=inactive')->assertOk()->assertSee('Synthetic 8')->assertDontSee('<td>7</td>',false);
+        $this->get(self::URL.'?q=7&filter=unbound')->assertOk()->assertSee('Synthetic 7');Http::assertNothingSent();
+    }
+    public function test_test_unbind_swap_and_rebind_retain_rows_and_history_and_revoke_sessions():void
+    {
+        $this->database();$this->staff();$d=$this->contact();$e=$this->contact(2,'e');$formal=DB::table('ppb_analysts')->get()->toJson();
+        $this->bind($d)->assertRedirect(self::URL);$bound=DB::table('ppb_line_bindings')->where('analyst_id',7)->first();
+        $this->postJson(self::URL.'/7/swap',['revision_token'=>$this->revision(),'contact_id'=>2,'contact_revision'=>app(LinePendingContacts::class)->version($e),'confirm'=>'1'])->assertRedirect(self::URL);
+        self::assertNotNull(DB::table('ppb_line_bindings')->where('id',$bound->id)->value('revoked_at'));self::assertSame('pending',DB::table('ppb_line_pending_contacts')->where('id',1)->value('status'));
+        self::assertSame('unbound',app(LineBindings::class)->lookup('U'.str_repeat('d',32))['state']);self::assertSame('bound',app(LineBindings::class)->lookup('U'.str_repeat('e',32))['state']);
+        $this->unbind()->assertRedirect(self::URL);self::assertNull(app(LineBindings::class)->sessionAnalyst(7,app(LinePolicy::class)->userHash('U'.str_repeat('e',32))));
+        $d=DB::table('ppb_line_pending_contacts')->where('id',1)->first();$this->bind($d)->assertRedirect();self::assertSame(3,DB::table('ppb_line_bindings')->where('analyst_id',7)->count());self::assertSame(4,DB::table('ppb_line_binding_history')->count());
+        self::assertSame($formal,DB::table('ppb_analysts')->get()->toJson());
+        foreach(['ppb_auth_audits','ppb_line_binding_history'] as $table){$json=DB::table($table)->get()->toJson();self::assertStringNotContainsString('U'.str_repeat('d',32),$json);self::assertStringNotContainsString('Synthetic LINE contact',$json);}Http::assertNothingSent();
+    }
+    public function test_production_flag_and_index_gate_then_atomic_binding_and_name_fill_only():void
+    {
+        $this->database();$this->staff();$this->production(false);$d=$this->contact();
+        config(['ppb_line.admin_production_bind_enabled'=>false]);$this->bind($d)->assertConflict()->assertJsonPath('message','LINE_PROD_BIND_DISABLED');self::assertNull(DB::table('ppb_analysts')->where('id',7)->value('line_id'));
+        config(['ppb_line.admin_production_bind_enabled'=>true]);$this->bind($d)->assertConflict()->assertJsonPath('message','LINE_UNIQUE_INDEX_REQUIRED');
+        (require database_path('migrations/2026_12_16_000029_add_unique_line_id_to_ppb_analysts.php'))->up();DB::table('ppb_analysts')->where('id',7)->update(['line_name'=>'Keep existing name']);
+        $before=DB::table('ppb_line_bindings')->get()->toJson();$this->bind($d)->assertRedirect();self::assertSame('U'.str_repeat('d',32),DB::table('ppb_analysts')->where('id',7)->value('line_id'));self::assertSame('Keep existing name',DB::table('ppb_analysts')->where('id',7)->value('line_name'));
+        self::assertSame('bound',app(LineBindings::class)->lookup('U'.str_repeat('d',32))['state']);self::assertSame($before,DB::table('ppb_line_bindings')->get()->toJson());
+        $e=$this->contact(2,'e');$this->bind($e)->assertConflict();$this->bind($d,['analyst_id'=>8])->assertConflict();
+        $this->get(self::URL)->assertOk()->assertSee('已綁定（正式）')->assertDontSee('U'.str_repeat('d',32));
+        $this->unbind()->assertRedirect();self::assertNull(DB::table('ppb_analysts')->where('id',7)->value('line_id'));$d=DB::table('ppb_line_pending_contacts')->where('id',1)->first();$this->bind($d,['analyst_id'=>8])->assertRedirect();self::assertSame('Synthetic LINE contact',DB::table('ppb_analysts')->where('id',8)->value('line_name'));Http::assertNothingSent();
+    }
+    public function test_production_duplicate_overview_and_realm_isolation():void
+    {
+        $this->database();$this->staff();$test=$this->contact();$this->production(false);$this->contact(2,'e','Production pending');
+        DB::table('ppb_analysts')->update(['line_id'=>'U'.str_repeat('f',32)]);
+        $this->get(self::URL.'?filter=anomaly')->assertOk()->assertSee('異常：重複')->assertSee('Production pending')->assertDontSee('Synthetic LINE contact')->assertDontSee('U'.str_repeat('f',32));
+        $this->bind($test)->assertConflict();Http::assertNothingSent();
+    }
+    public function test_stale_bound_version_confirmation_and_swapped_user_conflict_rollback():void
+    {
+        $this->database();$this->staff();$d=$this->contact();$this->bind($d)->assertRedirect();$before=DB::table('ppb_line_bindings')->get()->toJson();
+        $this->unbind(7,['revision_token'=>str_repeat('0',64)])->assertConflict();$this->unbind(7,['confirm'=>'0'])->assertUnprocessable();
+        $b=$this->contact(2,'b');$this->postJson(self::URL.'/7/swap',['revision_token'=>$this->revision(),'contact_id'=>2,'contact_revision'=>app(LinePendingContacts::class)->version($b),'confirm'=>'1'])->assertConflict();
+        self::assertSame($before,DB::table('ppb_line_bindings')->get()->toJson());self::assertSame('resolved',DB::table('ppb_line_pending_contacts')->where('id',1)->value('status'));self::assertSame(1,DB::table('ppb_line_binding_history')->count());
+    }
+    public function test_unique_candidate_refuses_empty_and_duplicate_values_without_modifying_data_and_down_refuses():void
+    {
+        $this->database();$migration=require database_path('migrations/2026_12_16_000029_add_unique_line_id_to_ppb_analysts.php');
+        foreach(['','U'.str_repeat('a',32)] as $v){DB::table('ppb_analysts')->update(['line_id'=>$v]);$before=DB::table('ppb_analysts')->get()->toJson();try{$migration->up();self::fail();}catch(\RuntimeException $e){self::assertSame('ANALYST_LINE_ID_DUPLICATES_PRESENT',$e->getMessage());}self::assertSame($before,DB::table('ppb_analysts')->get()->toJson());}
+        DB::table('ppb_analysts')->update(['line_id'=>null]);$migration->up();self::assertTrue(Schema::hasIndex('ppb_analysts','ppb_analysts_line_id_uq'));
+        try{$migration->down();self::fail();}catch(\LogicException $e){self::assertSame('ANALYST_LINE_ID_UNIQUE_ROLLBACK_REQUIRES_REVIEW',$e->getMessage());}
+    }
+    public function test_manual_master_field_is_masked_owner_gated_and_uses_same_conflict_history_rules():void
+    {
+        $this->database();$this->staff();$this->production();
+        DB::statement('CREATE TABLE ppb_accounts (id INTEGER PRIMARY KEY,name TEXT,username TEXT,email TEXT,is_active INT)');
+        DB::statement('CREATE TABLE ppb_roles (id INTEGER PRIMARY KEY,code TEXT)');DB::statement('CREATE TABLE ppb_account_roles (account_id INT,role_id INT)');
+        $put=fn($id,$user)=>$this->putJson('https://v2.csdatw.xyz/admin/analysts/'.$id,['name'=>'Synthetic '.$id,'status'=>'active','user_type'=>0,'line_id'=>$user]);
+        $d='U'.str_repeat('d',32);$e='U'.str_repeat('e',32);
+        $put(7,$d)->assertRedirect();self::assertSame(1,DB::table('ppb_line_binding_history')->count());
+        $put(8,$d)->assertConflict();self::assertNull(DB::table('ppb_analysts')->where('id',8)->value('line_id'));
+        $put(7,$e)->assertRedirect();self::assertSame('pending',DB::table('ppb_line_pending_contacts')->value('status'));self::assertSame(2,DB::table('ppb_line_binding_history')->count());
+        $this->get('https://v2.csdatw.xyz/admin/analysts/7/edit')->assertOk()->assertDontSee($e)->assertSee('Ueee…eeee')->assertSee('value=""',false);
+        $put(7,'')->assertRedirect();self::assertSame($e,DB::table('ppb_analysts')->where('id',7)->value('line_id'));self::assertSame(2,DB::table('ppb_line_binding_history')->count());
+        config(['ppb_line.admin_production_bind_enabled'=>false]);$put(7,$d)->assertConflict()->assertJsonPath('message','LINE_PROD_BIND_DISABLED');
+        $this->staff(true,true,true,false);$put(7,$d)->assertForbidden();Http::assertNothingSent();
+    }
+
+    public function test_strict_ids_throttle_and_sanitized_pagination_never_echo_complete_identity():void
+    {
+        $this->database();$this->staff();$d=$this->contact();
+        foreach([true,7.1,'7e0','07',[],0] as $bad)$this->bind($d,['analyst_id'=>$bad])->assertUnprocessable()->assertJsonPath('message','LINE_PENDING_INPUT');
+        $identity='U'.str_repeat('d',32);DB::table('ppb_analysts')->where('id',7)->update(['name'=>$identity,'display_name'=>$identity]);
+        $this->get(self::URL.'?q='.urlencode($identity).'&extra='.urlencode($identity))->assertOk()->assertDontSee($identity);
+        $this->get(self::URL)->assertOk()->assertDontSee($identity);
+        \Illuminate\Support\Facades\Cache::flush();
+        for($i=0;$i<20;$i++)$this->bind($d,['analyst_id'=>0])->assertUnprocessable();
+        $this->bind($d)->assertStatus(429);self::assertSame(0,DB::table('ppb_line_binding_history')->count());Http::assertNothingSent();
+    }
+    public function test_production_inactive_allowlist_and_unbind_swap_flag_are_enforced_without_writes():void
+    {
+        $this->database();$this->staff();$this->production();$d=$this->contact();
+        DB::table('ppb_analysts')->where('id',7)->update(['status'=>'inactive']);$this->bind($d)->assertUnprocessable()->assertJsonPath('message','LINE_PENDING_TARGET_DENIED');
+        DB::table('ppb_analysts')->where('id',7)->update(['status'=>'active']);config(['ppb_line.production_analyst_ids'=>[8]]);$this->bind($d)->assertUnprocessable()->assertJsonPath('message','LINE_PENDING_TARGET_DENIED');
+        config(['ppb_line.production_analyst_ids'=>[7,8]]);$this->bind($d)->assertRedirect();$e=$this->contact(2,'e');$before=DB::table('ppb_analysts')->get()->toJson();
+        config(['ppb_line.admin_production_bind_enabled'=>false]);$this->unbind()->assertConflict()->assertJsonPath('message','LINE_PROD_BIND_DISABLED');
+        $this->postJson(self::URL.'/7/swap',['revision_token'=>$this->revision(),'contact_id'=>2,'contact_revision'=>app(LinePendingContacts::class)->version($e),'confirm'=>'1'])->assertConflict()->assertJsonPath('message','LINE_PROD_BIND_DISABLED');
+        self::assertSame($before,DB::table('ppb_analysts')->get()->toJson());self::assertSame(1,DB::table('ppb_line_binding_history')->count());Http::assertNothingSent();
+    }
+
+    public function test_production_swap_preserves_line_name_and_history_and_returns_original_to_pending():void
+    {
+        $this->database();$this->staff();$this->production();$d=$this->contact();$e=$this->contact(2,'e','Next contact');
+        $this->bind($d)->assertRedirect();$oldHash=app(LinePolicy::class)->userHash('U'.str_repeat('d',32));
+        $this->postJson(self::URL.'/7/swap',['revision_token'=>$this->revision(),'contact_id'=>2,'contact_revision'=>app(LinePendingContacts::class)->version($e),'confirm'=>'1'])->assertRedirect();
+        self::assertSame('U'.str_repeat('e',32),PpbAnalyst::findOrFail(7)->line_id);self::assertSame('Synthetic LINE contact',PpbAnalyst::findOrFail(7)->line_name);
+        self::assertSame('pending',DB::table('ppb_line_pending_contacts')->where('id',1)->value('status'));self::assertSame('resolved',DB::table('ppb_line_pending_contacts')->where('id',2)->value('status'));
+        self::assertSame($oldHash,DB::table('ppb_line_binding_history')->where('action','swap')->value('old_user_hash'));self::assertNull(app(LineBindings::class)->sessionAnalyst(7,$oldHash));Http::assertNothingSent();
+    }
+
+    public function test_missing_lifecycle_schema_is_readable_but_cannot_write():void
+    {
+        $this->database();$this->staff();$d=$this->contact();Schema::drop('ppb_line_binding_history');
+        $this->get(self::URL)->assertOk()->assertSee('綁定歷史與軟解除 migration 尚未就緒');$this->bind($d)->assertConflict()->assertJsonPath('message','LINE_BINDING_HISTORY_REQUIRED');
+        Schema::drop('ppb_line_bindings');$this->get(self::URL)->assertOk()->assertSee('LINE 頻道設定或資料表尚未就緒。');Http::assertNothingSent();
+    }
+
+}
