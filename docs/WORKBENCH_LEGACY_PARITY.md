@@ -30,4 +30,4 @@ Chromium 1366×900／390×844，本機合成資料、攔截所有外部請求：
 
 ![手機內容區](screenshots/workbench-mobile.png)
 
-圖片原始檔目前待取得可下載 ZIP；對話內嵌圖片未提供下載 ID，不重編碼或以替代圖冒充。公開來源 GET 被 Cloud proxy 阻擋。
+頂欄圖片 `public/Public/ui/images/LOGO3.png`（123048 bytes、512×512）與 `user.png`（1440 bytes、30×30）為舊站原始檔位元組，原樣放入（未重編碼、未生成）；sha256 由 tests/Feature/WorkbenchLegacyImagesAssetTest.php 固定。

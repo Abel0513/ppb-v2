@@ -42,8 +42,8 @@ function closeLongTextModal() { document.getElementById('ltModal').classList.rem
 function uploadBody(tab, textId, fileId) {
     const form = new FormData(); form.append('mode', tab);
     if (tab === 'text') {
-        const text = document.getElementById(textId).value;
-        if (!text.trim()) { alert('請輸入分析文內容'); return null; }
+        const text = document.getElementById(textId).value.trim();
+        if (!text) { alert('請輸入分析文內容'); return null; }
         form.append('text', text);
     } else {
         const file = document.getElementById(fileId).files[0];
@@ -52,14 +52,14 @@ function uploadBody(tab, textId, fileId) {
     }
     return form;
 }
-async function sendUpload(url, body, button, success) {
+async function sendUpload(url, body, button, success, failPrefix = '上傳失敗：') {
     button.textContent = '上傳中...'; button.disabled = true;
     try {
         const res = await fetch(url, {method:'POST', credentials:'same-origin', headers:{Accept:'application/json','X-CSRF-TOKEN':document.querySelector('meta[name="csrf-token"]').content}, body});
         const data = await res.json();
         if (!res.ok) throw new Error(data.msg || data.message || '未知錯誤');
         success(data);
-    } catch (e) { alert('上傳失敗：'+e.message); }
+    } catch (e) { alert(failPrefix+e.message); }
     finally { button.textContent = '確認上傳'; button.disabled = false; }
 }
 async function submitUpload() {
@@ -80,6 +80,6 @@ async function submitLongText() {
     if (author) body.append('author_analyst_id',author.value);
     await sendUpload(document.body.dataset.standaloneUpload,body,document.getElementById('lt-submit-btn'),()=>{
         alert('上傳成功！');closeLongTextModal();
-    });
+    },'失敗：');
 }
 document.querySelectorAll('[data-long-upload]').forEach(button=>button.addEventListener('click',()=>openUploadModal(button)));
