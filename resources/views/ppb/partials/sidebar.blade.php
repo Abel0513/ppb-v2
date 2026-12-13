@@ -1,5 +1,5 @@
 @php
-    // PPB_UI3_20261104 | Actual authenticated V2 navigation (no public preview paths).
+    // Owner sidebar-spec: keep existing permissions, change navigation only.
     $ppbUser = auth('ppb')->user();
     $ppbCanSchedules = $ppbUser?->hasPpbPermission('schedules.view');
     $ppbCanEvaluate = $ppbUser?->hasPpbPermission('evaluations.view');
@@ -21,45 +21,48 @@
   <nav class="admin-sidebar-menu" aria-label="主選單">
     <p class="admin-sidebar-label">MAIN</p>
     @if($ppbCanSchedules)
+    {{-- Legacy ADM::shift (authenticated management); V2 ppb.games.index, not the public overview. --}}
+    <a class="admin-menu-item {{ request()->routeIs('ppb.games.*', 'ppb.dashboard') ? 'active' : '' }}" href="{{ $ppbHome }}">
+      <span class="admin-menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="16" rx="2"/><path d="M4 10h16M9 3v5M15 3v5M8 15h3M14 15h3"/></svg></span><span>首頁</span>
+    </a>
     <div class="admin-menu-group" data-admin-menu-group="operations">
       <button class="admin-menu-group-title" type="button" data-admin-menu-group-toggle="1" aria-expanded="true">
-        <span class="admin-menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="16" rx="2"/><path d="M4 10h16M9 3v5M15 3v5M8 15h3M14 15h3"/></svg></span><span>作業管理</span><span class="admin-menu-group-arrow">›</span>
+        <span class="admin-menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="16" rx="2"/><path d="M4 10h16M9 3v5M15 3v5M8 15h3M14 15h3"/></svg></span><span>排班管理</span><span class="admin-menu-group-arrow">›</span>
       </button>
       <div class="admin-submenu">
-        <a class="admin-submenu-item {{ request()->routeIs('ppb.games.index', 'ppb.games.show', 'ppb.games.create', 'ppb.games.edit', 'ppb.dashboard') ? 'active' : '' }}" href="{{ route('ppb.games.index') }}">排班管理</a>
-        <a class="admin-submenu-item {{ request()->routeIs('ppb.games.readonly') ? 'active' : '' }}" href="{{ route('ppb.games.readonly') }}">賽事排班（唯讀）</a>
-        <a class="admin-submenu-item {{ request()->routeIs('ppb.schedule.overview') ? 'active' : '' }}" href="{{ route('ppb.schedule.overview') }}">排班總覽</a>
-        <a class="admin-submenu-item {{ request()->routeIs('ppb.schedule.articles') ? 'active' : '' }}" href="{{ route('ppb.schedule.articles') }}">分析文排班</a>
-        <a class="admin-submenu-item {{ request()->routeIs('ppb.schedule.videos') ? 'active' : '' }}" href="{{ route('ppb.schedule.videos') }}">影音排班</a>
-        <a class="admin-submenu-item {{ request()->routeIs('ppb.schedule.attendance') ? 'active' : '' }}" href="{{ route('ppb.schedule.attendance') }}">出缺勤紀錄表</a>
-        <a class="admin-submenu-item {{ request()->routeIs('ppb.analyst-list', 'ppb.analysts.*') ? 'active' : '' }}" href="{{ route('ppb.analyst-list') }}">分析師列表</a>
-        <a class="admin-submenu-item {{ request()->routeIs('ppb.performance') ? 'active' : '' }}" href="{{ route('ppb.performance') }}">戰績排行榜</a>
+        <a class="admin-submenu-item {{ request()->routeIs('ppb.schedule.overview') ? 'active' : '' }}" href="{{ route('ppb.schedule.overview') }}">賽事排班總覽</a>
+        <a class="admin-submenu-item {{ request()->routeIs('ppb.schedule.articles') ? 'active' : '' }}" href="{{ route('ppb.schedule.articles') }}">分析文排班總覽</a>
+        <a class="admin-submenu-item {{ request()->routeIs('ppb.schedule.videos*') ? 'active' : '' }}" href="{{ route('ppb.schedule.videos') }}">影音排班</a>
+        <a class="admin-submenu-item {{ request()->routeIs('ppb.schedule.attendance*') ? 'active' : '' }}" href="{{ route('ppb.schedule.attendance') }}">出缺勤紀錄表</a>
+        <a class="admin-submenu-item {{ request()->routeIs('ppb.analyst-list*', 'ppb.analysts.*') ? 'active' : '' }}" href="{{ route('ppb.analyst-list') }}">分析師列表</a>
+        <a class="admin-submenu-item {{ request()->routeIs('ppb.performance*') ? 'active' : '' }}" href="{{ route('ppb.performance') }}">戰績排行榜</a>
       </div>
     </div>
-    <div class="admin-menu-group" data-admin-menu-group="reports">
+    <div class="admin-menu-group" data-admin-menu-group="analyst-pages">
       <button class="admin-menu-group-title" type="button" data-admin-menu-group-toggle="1" aria-expanded="true">
-        <span class="admin-menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 4v16h16M8 16v-4m5 4V8m5 8V5"/></svg></span><span>報表</span><span class="admin-menu-group-arrow">›</span>
+        <span class="admin-menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 4v16h16M8 16v-4m5 4V8m5 8V5"/></svg></span><span>分析師頁面</span><span class="admin-menu-group-arrow">›</span>
       </button>
       <div class="admin-submenu">
-        <a class="admin-submenu-item {{ request()->routeIs('ppb.performance') ? 'active' : '' }}" href="{{ route('ppb.performance') }}">戰績排行榜</a>
+        <a class="admin-submenu-item {{ request()->routeIs('ppb.public.rotation') ? 'active' : '' }}" href="{{ route('ppb.public.rotation') }}">分析師輪值表</a>
+        <a class="admin-submenu-item {{ request()->routeIs('ppb.performance*') ? 'active' : '' }}" href="{{ route('ppb.performance') }}">戰績排行榜</a>
       </div>
     </div>
     @endif
     @if($ppbCanEvaluate)
     <div class="admin-menu-group" data-admin-menu-group="rating">
       <button class="admin-menu-group-title" type="button" data-admin-menu-group-toggle="1" aria-expanded="true">
-        <span class="admin-menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7h6m-6 5h6m-6 5h4"/></svg></span><span>薪資與評級</span><span class="admin-menu-group-arrow">›</span>
+        <span class="admin-menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7h6m-6 5h6m-6 5h4"/></svg></span><span>薪資評級</span><span class="admin-menu-group-arrow">›</span>
       </button>
       <div class="admin-submenu">
-        <a class="admin-submenu-item {{ request()->routeIs('ppb.rating.index') ? 'active' : '' }}" href="{{ route('ppb.rating.index') }}">薪資／評級異動</a>
-        <a class="admin-submenu-item {{ request()->routeIs('ppb.rating.salary') ? 'active' : '' }}" href="{{ route('ppb.rating.salary') }}">分析師薪資</a>
-        <a class="admin-submenu-item {{ request()->routeIs('ppb.rating.change') ? 'active' : '' }}" href="{{ route('ppb.rating.change') }}">分析師評級異動</a>
+        <a class="admin-submenu-item {{ request()->routeIs('ppb.rating.index*') ? 'active' : '' }}" href="{{ route('ppb.rating.index') }}">薪資/評級異動</a>
+        <a class="admin-submenu-item {{ request()->routeIs('ppb.rating.salary*') ? 'active' : '' }}" href="{{ route('ppb.rating.salary') }}">分析師薪資</a>
+        <a class="admin-submenu-item {{ request()->routeIs('ppb.rating.change*') ? 'active' : '' }}" href="{{ route('ppb.rating.change') }}">分析師評級異動</a>
       </div>
     </div>
     @endif
     @if($ppbCanSchedules)
-    <a class="admin-menu-item {{ request()->routeIs('ppb.csda.users') ? 'active' : '' }}" href="{{ route('ppb.csda.users') }}">
-      <span class="admin-menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3"/><path d="M5 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2"/></svg></span><span>CSDA 用戶（唯讀）</span>
+    <a class="admin-menu-item" href="https://liff.line.me/2009944027-WUknN2yS" target="_blank" rel="noopener noreferrer">
+      <span class="admin-menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3"/><path d="M5 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2"/></svg></span><span>分析師工作台</span>
     </a>
     @endif
     {{-- PPB_UI3_20261104 | Owner-only menu; AccountController/RoleController also enforce owner server-side. --}}

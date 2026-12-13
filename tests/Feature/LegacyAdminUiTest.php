@@ -316,9 +316,12 @@ class LegacyAdminUiTest extends TestCase
         foreach (self::PAGES as $path => $label) {
             if(in_array($path,['/admin/schedule/videos','/admin/analyst-list'],true)){$this->get(self::HOST.$path)->assertOk()->assertSee('admin-sidebar')->assertSee('<iframe',false)->assertDontSee('<main><h1',false);continue;}
             if($path==='/admin/performance'){$this->get(self::HOST.$path)->assertOk()->assertSee('ppbRankingFrame');continue;}
-            $this->get(self::HOST.$path)->assertOk()
-                ->assertSee('<h1 class="admin-page-title">'.$label.'</h1>', false)
-                ->assertSee('active" href="'.self::HOST.$path.'"', false);
+            $response = $this->get(self::HOST.$path)->assertOk()
+                ->assertSee('<h1 class="admin-page-title">'.$label.'</h1>', false);
+            // Removed navigation entries retain their existing page and permission checks.
+            if (!in_array($path, ['/admin/games/readonly', '/admin/csda/users'], true)) {
+                $response->assertSee('active" href="'.self::HOST.$path.'"', false);
+            }
         }
         $reader=$this->bindReportReader();$reader->shouldReceive('snapshot')->andReturn($this->reportSnapshot('2026-11'));
         $list = $this->get(self::HOST.'/admin/analyst-list/page')->assertOk()
