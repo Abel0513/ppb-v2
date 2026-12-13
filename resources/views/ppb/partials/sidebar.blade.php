@@ -76,6 +76,7 @@
       <div class="admin-submenu">
         <a class="admin-submenu-item {{ request()->routeIs('ppb.accounts.*') ? 'active' : '' }}" href="{{ route('ppb.accounts.index') }}">帳號管理</a>
         <a class="admin-submenu-item {{ request()->routeIs('ppb.roles.*') ? 'active' : '' }}" href="{{ route('ppb.roles.index') }}">角色與權限</a>
+        <a class="admin-submenu-item {{ request()->routeIs('ppb.line-analysts.*') ? 'active' : '' }}" href="{{ route('ppb.line-analysts.index') }}">分析師 LINE 管理</a>
       </div>
     </div>
     @endif

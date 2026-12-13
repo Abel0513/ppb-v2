@@ -12,38 +12,8 @@ use Tests\TestCase;
 
 class LinePendingContactsTest extends TestCase
 {
-    use LineBusinessFixture;
-    private const URL='https://v2.csdatw.xyz/admin/analysts';
-    private function database(): void
-    {
-        $this->businessDatabase();Cache::flush();config(['ppb_line.enabled'=>false,'ppb_line.webhook_enabled'=>false,'ppb_line.messaging_channel_id'=>'102',
-            'ppb_line.production_messaging_channel_id'=>'202','ppb_line.webhook_destination'=>'U'.str_repeat('c',32),'ppb_line.messaging_channel_secret'=>'synthetic']);
-        Schema::table('ppb_analysts',function(Blueprint $t){foreach(['user_type','rating_level','analyst_level'] as $f)$t->integer($f)->nullable();foreach(['color','background'] as $f)$t->string($f)->nullable();$t->timestamps();});
-        Schema::table('ppb_line_bindings',fn(Blueprint $t)=>$t->timestamps());
-        DB::statement('CREATE TABLE ppb_auth_audits (id INTEGER PRIMARY KEY,account_id INT,event TEXT,ip TEXT,user_agent TEXT,created_at DATETIME)');
-        DB::statement('CREATE TABLE ppb_line_pending_contacts (id INTEGER PRIMARY KEY,realm_hash TEXT,user_hash TEXT,line_user_id_encrypted TEXT NOT NULL,line_display_name_encrypted TEXT,status TEXT,created_at DATETIME,updated_at DATETIME,UNIQUE(realm_hash,user_hash))');
-        DB::statement('CREATE TABLE ppb_line_webhook_receipts (id INTEGER PRIMARY KEY,realm_hash TEXT,event_hash TEXT,status TEXT,result_code TEXT,created_at DATETIME,updated_at DATETIME,UNIQUE(realm_hash,event_hash))');
-        DB::statement('CREATE UNIQUE INDEX line_user_unique ON ppb_line_bindings(provider_id,channel_id,user_hash)');
-        DB::statement('CREATE UNIQUE INDEX line_actor_unique ON ppb_line_bindings(provider_id,channel_id,analyst_id)');
-        DB::table('ppb_line_bindings')->where('analyst_id',7)->delete();
-    }
-    private function staff(bool $private=true,bool $manage=true,bool $active=true): void
-    {
-        $u=Mockery::mock(PpbAccount::class)->makePartial();$u->forceFill(['id'=>71,'name'=>'Synthetic staff','username'=>'synthetic','is_active'=>$active]);
-        $u->shouldReceive('hasPpbPermission')->andReturnUsing(fn($p)=>$p==='schedules.view'||($p==='schedules.manage'&&$manage)||($p==='accounts.manage'&&$private));
-        $roles=Mockery::mock(\Illuminate\Database\Eloquent\Relations\BelongsToMany::class);$roles->shouldReceive('where')->andReturnSelf();$roles->shouldReceive('exists')->andReturn(false);$u->shouldReceive('roles')->andReturn($roles);$this->actingAs($u,'ppb');
-    }
-    private function contact(int $id=1,string $char='d',?string $name='Synthetic LINE contact',string $status='pending'): object
-    {
-        $user='U'.str_repeat($char,32);
-        DB::table('ppb_line_pending_contacts')->insert(['id'=>$id,'realm_hash'=>app(LineWebhook::class)->realm(),'user_hash'=>app(LinePolicy::class)->userHash($user),
-            'line_user_id_encrypted'=>Crypt::encryptString($user),'line_display_name_encrypted'=>$name!==null?Crypt::encryptString($name):null,'status'=>$status,'created_at'=>now(),'updated_at'=>now()]);
-        return DB::table('ppb_line_pending_contacts')->where('id',$id)->first();
-    }
-    private function bind(object $row,array $extra=[])
-    {
-        return $this->postJson(self::URL.'/line-pending/'.$row->id.'/bind',$extra+['analyst_id'=>7,'revision_token'=>app(LinePendingContacts::class)->version($row)]);
-    }
+    use \Tests\Support\LineAdminFixture;
+    private const URL='https://v2.csdatw.xyz/admin/line-analysts';
     public function test_existing_directory_renders_only_current_pending_unbound_identities_with_escape_and_no_store(): void
     {
         $this->database();$this->staff();$this->contact(1,'d','<script>LINE</script>');$this->contact(2,'e',null);
@@ -51,7 +21,7 @@ class LinePendingContactsTest extends TestCase
         $this->contact(5,'0','Other realm');DB::table('ppb_line_pending_contacts')->where('id',5)->update(['realm_hash'=>str_repeat('f',64)]);
         $before=DB::table('ppb_line_pending_contacts')->get()->toJson();
         $res=$this->get(self::URL)->assertOk()->assertSee('LINE 待綁定清單')->assertSee('&lt;script&gt;LINE&lt;/script&gt;',false)->assertDontSee('<script>LINE</script>',false)
-            ->assertSee('U'.str_repeat('d',32))->assertSee('U'.str_repeat('e',32))->assertSee('名稱未取得')->assertDontSee('Processed')->assertDontSee('Bound inactive')->assertDontSee('Other realm');
+            ->assertSee('Uddd…dddd')->assertSee('Ueee…eeee')->assertDontSee('U'.str_repeat('d',32))->assertDontSee('U'.str_repeat('e',32))->assertSee('名稱未取得')->assertDontSee('Processed')->assertDontSee('Other realm');
         self::assertStringContainsString('no-store',$res->headers->get('Cache-Control'));self::assertSame($before,DB::table('ppb_line_pending_contacts')->get()->toJson());
         Http::assertNothingSent();
     }
@@ -64,11 +34,11 @@ class LinePendingContactsTest extends TestCase
         self::assertSame(0,app(LinePendingContacts::class)->listing()['contacts']->total());
         $this->get(self::URL)->assertOk()->assertDontSee('Already bound')->assertDontSee('U'.str_repeat('b',32));
     }
-    public function test_directory_and_binding_require_login_active_account_and_both_master_permissions(): void
+    public function test_directory_and_binding_require_login_active_owner_even_with_master_permissions(): void
     {
         $this->database();$row=$this->contact();$this->getJson(self::URL)->assertUnauthorized();$this->bind($row)->assertUnauthorized();
         foreach([[false,true],[true,false]] as [$private,$manage]){
-            $this->staff($private,$manage);$this->get(self::URL)->assertOk()->assertDontSee('U'.str_repeat('d',32))->assertDontSee('Synthetic LINE contact');$this->bind($row)->assertForbidden();
+            $this->staff($private,$manage,true,false);$this->get(self::URL)->assertForbidden();$this->bind($row)->assertForbidden();
         }
         $this->staff(true,true,false);$this->bind($row)->assertForbidden();self::assertSame('pending',DB::table('ppb_line_pending_contacts')->value('status'));
     }
