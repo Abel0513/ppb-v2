@@ -85,7 +85,7 @@ class PublicAnalystPagesTest extends TestCase
         DB::table('ppb_assignments')->where('id',3)->update(['original_analyst_id'=>8]);
         $page=$this->get('/analysts/rotation')->assertOk()->assertSee('G31')->assertSee('推 讓分 +2.5')->assertSee('#112233',false)->assertSee('( 代Synthetic 8 )')->assertSee('https://example.test/article')->assertSee('核稿:')->assertSee('&lt;script&gt;unsafe&lt;/script&gt;',false)->assertDontSee('<script>unsafe',false);
         self::assertCount(7,$page->viewData('cards')[0]['ordered']);
-        $this->get('/analysts/rotation?r=0')->assertNotFound();self::assertCount(0,$this->get('/analysts/rotation?match_no=G1 OR 1=1')->assertOk()->viewData('cards'));Http::assertNothingSent();
+        $this->get('/analysts/rotation?r=0')->assertOk();self::assertCount(0,$this->get('/analysts/rotation?match_no=G1 OR 1=1')->assertOk()->viewData('cards'));Http::assertNothingSent();
     }
     public function test_public_roster_failure_returns_generic_error_without_private_exception_details():void
     {

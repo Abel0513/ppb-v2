@@ -30,10 +30,13 @@ class PublicAnalystController
     {
         // shiftPublic:1000-1024: preserve raw search strings (including leading spaces), not TrimStrings output.
         parse_str((string)$request->server('QUERY_STRING',''),$raw);
-        foreach(['p','r','match_no','match_date'] as $key)abort_if(isset($raw[$key])&&!is_scalar($raw[$key]),404);
-        $page=(int)($raw['p']??1);abort_if($page<1||$page>1000000,404);
-        $size=filter_var($raw['r']??10,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>100]]);abort_if($size===false,404);
-        $data=['p'=>$page,'r'=>$size,'match_no'=>(string)($raw['match_no']??''),'match_date'=>(string)($raw['match_date']??'')];
+        $notFound=fn()=>response(file_get_contents(resource_path('views/ppb/public/rotation-old-404.html')),404,['Content-Type'=>'text/html','Cache-Control'=>'private, no-store']);
+        foreach(['p','r','match_no','match_date'] as $key)if(isset($raw[$key])&&!is_scalar($raw[$key]))return $notFound();
+        // CTRL:1000-1001,1078-1117; owner-confirmed negative LIMIT probes, no artificial upper bound.
+        $page=(int)($raw['p']??1);$size=(int)($raw['r']??10);
+        if($page!==1&&($size<0||($page-2)*$size<0))return $notFound();
+        // Keep the original r string in links (abc, 1.5); only the query size is cast to int.
+        $data=['p'=>$page,'r'=>$raw['r']??10,'match_no'=>(string)($raw['match_no']??''),'match_date'=>(string)($raw['match_date']??'')];
         return response()->view('ppb.public.rotation',$service->page($data))->header('Cache-Control','private, no-store');
     }
 }
