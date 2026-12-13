@@ -34,7 +34,10 @@ $number=$g->lotteryNumber();$number=empty($number)?'8888':$number;
 $play=(string)$g->play_value;$typeLabel=[0=>'',1=>'讓分',2=>'不讓分',3=>'大小分',4=>'特殊玩法'][$g->play_type??0]??'';
 if((int)$g->play_type===1&&is_numeric($play)&&(float)$play>0&&!str_contains($play,'+'))$play='+'.$play;
 $playText=match((int)$g->play_type){4=>'推 '.$play,5=>$play,default=>'推 '.$typeLabel.' '.$play};
-$reviewer=$card['reviewer'];$reviewerName=$reviewer?($reviewer->display_name?:$reviewer->name):'';$rc=$reviewer?->scheduleColors();
+// E: existing legacyPrediction contract, only when no supported play type; never repair data.
+$legacyPrediction=$g->legacyPrediction();
+if(!in_array((int)$g->play_type,[1,2,3,4,5],true)&&$legacyPrediction!==null&&$legacyPrediction!=='')$playText=$legacyPrediction;
+$reviewer=$card['reviewer'];$reviewerName=$reviewer?($reviewer->display_name?:$reviewer->name):'';$rc=$card['reviewerColors'];
 $gameInfo=($time?->format('Y/m/d H:i')??'').' ｜ '.$typeLabel.' '.$g->play_value;
 @endphp
 <div class="card" data-game-id="{{ $g->id }}">
@@ -86,7 +89,7 @@ $gameInfo=($time?->format('Y/m/d H:i')??'').' ｜ '.$typeLabel.' '.$g->play_valu
     @foreach(array_slice($card['ordered'],0,6) as $index=>$slot)
     @php
     $bonus=$index===5;$recommend=(string)($slot['recommend']??'');$sub=$slot['substitute_label']??'';
-    if(!empty($sub))$recommend.=$bonus?'('.$sub.'代)':'( 代'.$sub.' )';
+    $recommend=\App\Services\Ppb\PublicPages\AnalystRotation::recommendation($recommend,$sub,$bonus);
     @endphp
     <div class="recommend-line">
         <div class="recommend-line-row1">
@@ -128,9 +131,11 @@ $gameInfo=($time?->format('Y/m/d H:i')??'').' ｜ '.$typeLabel.' '.$g->play_valu
 @endforeach
 @php
 $pagination=app(\App\Services\Ppb\PublicPages\ThinkPageWindow::class)->build($pages,$page,$total>0);
-$link=fn($class,$target,$text)=>'<a class="'.$class.'" href="'.e(route('ppb.public.rotation',array_merge($data,['p'=>$target,'r'=>$size]))).'">'.$text.'</a>';
+$link=fn($class,$target,$text)=>'<a class="'.$class.'" href="'.e(route('ppb.public.rotation',array_merge($data,['p'=>$target]))).'">'.$text.'</a>';
 $numbers='';foreach($pagination['numbers'] as $n)$numbers.=$n===$pagination['current']?'<span class="current">'.$n.'</span>':$link('num',$n,$n);
 $parts=[$pagination['first']!==null?$link('first',$pagination['first'],'«'):'',$pagination['previous']!==null?$link('prev',$pagination['previous'],'‹'):'',$numbers,$pagination['next']!==null?$link('next',$pagination['next'],'›'):'',$pagination['last']!==null?$link('end',$pagination['last'],'»'):''];
+// D: owner GET probes for r<=0. Think\Page constructor clamps only pagination's nowPage to 1.
+if($size<=0){$parts=[];if($size===0)$parts=[max(1,$page)===1?'<span class="current">1</span>':$link('prev',$page-1,'‹')];}
 @endphp
 <div class="pagination-bar">
     <div class="pagination-info">

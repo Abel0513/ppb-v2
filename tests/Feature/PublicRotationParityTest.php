@@ -3,31 +3,11 @@ namespace Tests\Feature;
 use App\Services\Ppb\PublicPages\AnalystRotation;
 use Illuminate\Support\Facades\{DB,Http,Schema};
 use PHPUnit\Framework\Attributes\DataProvider;
-use Tests\Support\LineBusinessFixture;
 use Tests\TestCase;
 
 class PublicRotationParityTest extends TestCase
 {
-    use LineBusinessFixture;
-    private function prepare():void
-    {
-        $this->businessDatabase();$this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-13 12:00','Asia/Taipei'));
-        Schema::table('ppb_games',fn($t)=>$t->unsignedBigInteger('reviewer_analyst_id')->nullable());
-        Schema::table('ppb_analysts',function($t){$t->string('background')->nullable();$t->string('color')->nullable();});
-        Schema::create('ppb_evaluation_ratings',function($t){$t->id();$t->string('source_type');$t->integer('source_id');$t->integer('result_state')->nullable();});
-        DB::table('ppb_submissions')->delete();DB::table('ppb_assignments')->delete();DB::table('ppb_games')->delete();
-    }
-    private function game(int $id,string $day='2026-12-13 11:15',int $type=1,?int $number=null,array $extra=[]):void
-    {
-        DB::table('ppb_games')->insert($extra+['id'=>$id,'game_type'=>$type,'game_number'=>$number??$id,'recommended_at'=>\Carbon\CarbonImmutable::parse($day,'Asia/Taipei')->utc(),'matchup_text'=>'A @ H']);
-    }
-    private function x(string $html):\DOMXPath{$d=new \DOMDocument;@$d->loadHTML('<?xml encoding="UTF-8">'.$html);return new \DOMXPath($d);}
-    private function ids($response):array{return $response->viewData('cards')->pluck('game.id')->all();}
-    private function seat(int $id,string $kind,int $slot,string $recommend='',string $analysis='',bool $sub=false):void
-    {
-        DB::table('ppb_assignments')->insert(['id'=>$id,'game_id'=>1,'kind'=>$kind,'slot_no'=>$slot,'current_analyst_id'=>7,'original_analyst_id'=>$sub?8:7,'status'=>'active']);
-        DB::table('ppb_submissions')->insert(['id'=>$id,'assignment_id'=>$id,'game_id'=>1,'submitted_analyst_id'=>7,'kind'=>$kind,'recommend_pick'=>$recommend,'analysis_text'=>$analysis]);
-    }
+    use \Tests\Support\RotationFixture;
     public function test_t1_t2_t3_t13_source_css_exact_hash_markup_labels_and_unretained_search_form():void
     {
         $this->prepare();$this->game(1);$this->seat(1,'long',1,'https://example.test/article');
@@ -50,12 +30,12 @@ class PublicRotationParityTest extends TestCase
         $x=$this->x($this->get('/analysts/rotation')->assertOk()->getContent());
         foreach(['desktop-header'=>'  ','mobile-header'=>' '] as $header=>$space){$dates=$x->query('//div[@class="'.$header.'"]//span[contains(@class,"date ")]');self::assertSame('12/13(日)'.$space.$hour.'點',trim($dates->item(0)->textContent));self::assertStringContainsString($class,$dates->item(0)->getAttribute('class'));self::assertSame($expected,trim($dates->item(1)->textContent));}
     }
-    public static function plays():array{return [[1,'2.5','推 讓分 +2.5'],[1,'+2.5','推 讓分 +2.5'],[1,'abc','推 讓分 abc'],[2,'主','推 不讓分 主'],[3,'小2.5','推 大小分 小2.5'],[4,'特殊玩法','推 特殊玩法'],[5,'自由文字','自由文字'],[null,'','推  '],[0,'1','推  1'],[99,'x','推  x']];}
+    public static function plays():array{return [[1,'2.5','推 讓分 +2.5'],[1,'+2.5','推 讓分 +2.5'],[1,'abc','推 讓分 abc'],[2,'主','推 不讓分 主'],[3,'小2.5','推 大小分 小2.5'],[4,'特殊玩法','推 特殊玩法'],[5,'自由文字','自由文字'],[null,'','NO_FALLBACK'],[0,'1','NO_FALLBACK'],[99,'x','NO_FALLBACK']];}
     #[DataProvider('plays')]
-    public function test_t5_no_prediction_fallback_and_exact_play_branches(?int $type,string $value,string $expected):void
+    public function test_t5_legacy_prediction_only_without_supported_play_type_and_exact_play_branches(?int $type,string $value,string $expected):void
     {
         $this->prepare();$this->game(1,extra:['play_type'=>$type,'play_value'=>$value,'notes'=>json_encode(['_ppb_legacy_game_v1'=>true,'legacy_prediction'=>'NO_FALLBACK'])]);
-        $html=$this->get('/analysts/rotation')->assertOk()->getContent();self::assertSame($expected,$this->x($html)->query('//div[@class="prediction"]')->item(0)->textContent);self::assertStringNotContainsString('NO_FALLBACK',$html);
+        $html=$this->get('/analysts/rotation')->assertOk()->getContent();self::assertSame($expected,$this->x($html)->query('//div[@class="prediction"]')->item(0)->textContent);if(in_array($type,[1,2,3,4,5],true))self::assertStringNotContainsString('NO_FALLBACK',$html);
     }
     public function test_t6_suffix_before_empty_placeholder_and_safe_long_link_visibility_and_escaping():void
     {
@@ -78,9 +58,9 @@ class PublicRotationParityTest extends TestCase
         foreach(['2026-12-13'=>[1,2],'2026/12/13'=>[1,2],'20261213'=>[1,2],'2026.12.13'=>[1,2],'2026-12-3'=>[3],'2026-12-14'=>[4],'abc'=>[],'2026-12-13 11:00:00'=>[],'2026-02-30'=>[],'2026:12:13'=>[]] as $query=>$ids){$r=$this->get('/analysts/rotation?'.http_build_query(['match_date'=>$query]))->assertOk();self::assertSame($ids,$this->ids($r),$query);if(!$ids){self::assertSame(0,$r->viewData('pages'));self::assertSame(0,$this->x($r->getContent())->query('//div[@class="pagination-wrap"]/*')->length);}}
         self::assertSame([1],$this->ids($this->get('/analysts/rotation?match_date=2026-12-13&match_no=G37')->assertOk()));
     }
-    public static function invalidPages():array{return array_map(fn($q)=>[$q],[['p'=>'0'],['p'=>'0','match_no'=>'G37'],['p'=>'-1'],['p'=>'abc'],['p'=>'1000001'],['r'=>'0'],['r'=>'-5'],['r'=>'abc'],['r'=>'1.5'],['r'=>'101']]);}
+    public static function invalidPages():array{return array_map(fn($q)=>[$q],[['p'=>'0'],['p'=>'0','match_no'=>'G37'],['p'=>'-1'],['p'=>'abc'],['p'=>''],['p'=>' '],['r'=>'-5','p'=>'2'],['r'=>'-1','p'=>'3'],['p'=>['1']],['r'=>['10']]]);}
     #[DataProvider('invalidPages')]
-    public function test_t10_invalid_p_or_r_returns_404_not_a_redirect(array $query):void{$this->prepare();$this->get('/analysts/rotation?'.http_build_query($query))->assertNotFound();}
+    public function test_t10_invalid_p_or_r_returns_404_not_a_redirect(array $query):void{$this->prepare();$r=$this->get('/analysts/rotation?'.http_build_query($query))->assertNotFound();self::assertSame(479,strlen($r->getContent()));self::assertSame('c870990950ca5802e260be6786d1e6a148b1acdfeed4fa9bb6acce744488c0b5',hash('sha256',$r->getContent()));}
     public function test_t9_t11_virtual_totals_p_intval_search_pages_and_full_tie_ordering():void
     {
         $this->prepare();foreach(range(1,684) as $id)$this->game($id,$id<=4?'2026-12-13 11:00':'2026-12-12 11:00',1,$id);
