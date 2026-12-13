@@ -267,6 +267,12 @@ class EvaluationMysql57Test extends TestCase
                 'Recent outcomes must use the same proven rating subject as monthly selection.');
             self::assertSame(['outcome'=>1,'count'=>1],$realService->load($origin,'2026-05')['current']['performance']['streak']);
 
+            // New single-pick read must match full load on real 5.7, without MySQL-only report SQL.
+            $lookup=new \App\Services\Ppb\Evaluation\EvaluationRatingLookup($reader,$subjects);
+            foreach([[$origin,1],[$substitute,6]] as [$who,$pickId]){
+                $report=$realService->load($who,'2026-05');$pick=collect($report['current']['selected']['records'])->first(fn($p)=>$p['_source_type']==='v2'&&$p['_source_id']===$pickId);
+                self::assertSame($pick?array_intersect_key($pick,array_flip(LegacyScheduleCalculator::RATING_FIELDS)):null,$lookup->find($who,'2026-05','v2:'.$pickId));
+            }
             self::assertSame(0,(int)DB::selectOne("SELECT COUNT(*) n FROM information_schema.TABLES WHERE TABLE_SCHEMA='mysql' AND TABLE_NAME LIKE 'ppb_%'")->n);
             DB::disconnect('mysql');
         }finally{

@@ -1770,4 +1770,112 @@ class LegacyAdminUiTest extends TestCase
         $p=new \Symfony\Component\Process\Process(['node',base_path('tests/Support/batch3b-ui-test.cjs')],base_path());$p->setTimeout(20);$p->run();self::assertTrue($p->isSuccessful(),$p->getErrorOutput().$p->getOutput());
         self::assertStringNotContainsString('openRating',file_get_contents(resource_path('views/ppb/public/rotation.blade.php')));
     }
+    /** Fake only the existing readonly bridge; all V2 queries and load() reference calculations are real. */
+    private function fastRatingReader():LegacyReader {
+        $reader=$this->bindReportReader();
+        $reader->shouldReceive('snapshot')->andReturnUsing(fn($id,$month)=>$this->reportSnapshot($month))->byDefault();
+        $reader->shouldReceive('query')->andReturnUsing(function($q){
+            self::assertSame('select',$q['operation']);self::assertSame('pay.pay_analyst_pick',$q['table']);self::assertSame(1,$q['limit']);
+            self::assertSame(['id','analyst_name','recommended_time',...LegacyScheduleCalculator::RATING_FIELDS],$q['columns']);self::assertCount(12,$q['columns']);
+            self::assertSame(['id','analyst_name','recommended_time','recommended_time'],array_column($q['filters'],'column'));
+            $snap=$this->reportSnapshot('2026-11');$rows=array_map(fn($v)=>array_combine($snap['pick_columns'],$v),$snap['picks']);
+            foreach($q['filters'] as $f)$rows=array_values(array_filter($rows,fn($p)=>match($f['op']){'='=>$p[$f['column']]==$f['value'],'>='=>$p[$f['column']]>=$f['value'],'<='=>$p[$f['column']]<=$f['value']}));
+            return ['rows'=>array_map(fn($p)=>array_intersect_key($p,array_flip($q['columns'])),array_slice($rows,0,1))];
+        })->byDefault();
+        return $reader;
+    }
+    private function fastRatingNativeFixtures():void {
+        DB::table('ppb_analysts')->insert([['id'=>51,'name'=>'Synthetic one','user_type'=>0,'rating_level'=>1],['id'=>52,'name'=>'Synthetic two','user_type'=>1,'rating_level'=>1]]);
+        foreach([[111,51,'2026-11-01 03:00:00','pick','submitted'],[501,51,'2026-11-01 03:00:00','pick','submitted'],[502,51,'2026-11-02 03:00:00','bonus','approved'],[503,51,'2026-10-31 15:59:59','long','submitted'],[504,52,'2026-11-03 03:00:00','pick','submitted'],[505,51,'2026-11-04 03:00:00','pick','draft'],[506,51,'2026-11-30 15:59:59','long','changes_requested'],[507,51,'2026-11-30 16:00:00','pick','submitted']] as [$id,$analyst,$time,$kind,$status]){
+            DB::table('ppb_games')->insert(['id'=>$id,'recommended_at'=>$time,'game_type'=>1,'game_number'=>$id,'market_type'=>1]);
+            DB::table('ppb_assignments')->insert(['id'=>$id,'game_id'=>$id,'current_analyst_id'=>$analyst,'original_analyst_id'=>$analyst,'kind'=>$kind,'slot_no'=>1]);
+            DB::table('ppb_submissions')->insert(['id'=>$id,'game_id'=>$id,'assignment_id'=>$id,'submitted_analyst_id'=>$analyst,'kind'=>$kind,'status'=>$status,'submitted_at'=>$time]);
+        }
+        DB::table('ppb_evaluation_ratings')->insert(array_fill_keys(LegacyScheduleCalculator::RATING_FIELDS,0)+['source_type'=>'v2','source_id'=>502,'subject_type'=>'v2','subject_id'=>51,'month'=>'2026-10','result_state'=>1,'revision'=>1,'source_sha256'=>str_repeat('a',64),'actor_id'=>71]);
+        DB::table('ppb_evaluation_ratings')->where('source_id',502)->update(['score_delivery_time'=>60,'score_typos'=>10,'score_professional_bonus'=>-10]);
+        DB::table('ppb_assignments')->where('id',504)->update(['original_analyst_id'=>51]);
+        DB::table('ppb_evaluation_ratings')->insert(array_fill_keys(LegacyScheduleCalculator::RATING_FIELDS,99)+['source_type'=>'v2','source_id'=>501,'subject_type'=>'v2','subject_id'=>52,'month'=>'2026-11','result_state'=>1,'revision'=>1,'source_sha256'=>str_repeat('a',64),'actor_id'=>71]);
+    }
+    private function fastReference(array $subject,string $month,string $key):array {
+        $report=app(EvaluationService::class)->load($subject,$month);
+        $pick=collect($report['current']['selected']['records'])->first(fn($p)=>$p['_source_type'].':'.$p['_source_id']===$key);
+        if(!$pick)return ['code'=>0,'msg'=>'找不到該資料'];$scores=array_intersect_key($pick,array_flip(LegacyScheduleCalculator::RATING_FIELDS));
+        return array_filter($scores,fn($v)=>(float)$v!==0.0)?['code'=>1,'msg'=>'取得成功','data'=>$scores]:['code'=>0,'msg'=>'尚無評鑑資料'];
+    }
+    public function test_fast_rating_every_fixture_pick_equals_load_and_preserves_overrides_ownership_and_month():void {
+        $this->actor(['evaluations.view']);$this->fastRatingReader();$this->fastRatingNativeFixtures();
+        DB::table('ppb_evaluation_ratings')->insert(array_fill_keys(LegacyScheduleCalculator::RATING_FIELDS,0)+['source_type'=>'legacy','source_id'=>111,'subject_type'=>'legacy','subject_id'=>4,'month'=>'2026-10','revision'=>1,'source_sha256'=>str_repeat('a',64),'actor_id'=>71]);
+        DB::table('ppb_evaluation_ratings')->where('source_type','legacy')->update(['score_professional_bonus'=>-10,'score_typos'=>0]);
+        DB::table('ppb_evaluation_ratings')->insert(array_fill_keys(LegacyScheduleCalculator::RATING_FIELDS,0)+['source_type'=>'legacy','source_id'=>112,'subject_type'=>'legacy','subject_id'=>4,'month'=>'2026-11','revision'=>1,'source_sha256'=>str_repeat('a',64),'actor_id'=>71]);
+        $subjects=app(EvaluationSubjects::class);$legacy=$subjects->get('legacy',4);$native=$subjects->get('v2',51);
+        $source=$this->reportSnapshot('2026-11');$ids=array_column(array_map(fn($v)=>array_combine($source['pick_columns'],$v),$source['picks']),'id');
+        $cases=[];foreach($ids as $id)$cases[]=[$legacy,'2026-11','legacy:'.$id];
+        foreach([111,501,502,503,504,505,506,507,999] as $id)$cases[]=[$native,'2026-11','v2:'.$id];
+        $cases[]=[$native,'2026-11','legacy:111'];$cases[]=[$subjects->get('v2',52),'2026-11','v2:502'];$cases[]=[$legacy,'2026-12','legacy:111'];$cases[]=[$native,'2026-10','v2:503'];
+        foreach($cases as [$subject,$month,$key]){
+            $expected=$this->fastReference($subject,$month,$key);
+            $response=$this->getJson(self::HOST.'/admin/evaluations/'.$subject['type'].'/'.$subject['id'].'/rating?month='.$month.'&pick_id='.$key)->assertOk()->assertExactJson($expected);
+            if(isset($expected['data']))self::assertSame($expected['data'],$response->json('data'),'Score values and scalar types must remain identical');
+        }
+        DB::table('ppb_schedule_events')->insert(['game_id'=>0,'event'=>'manuscript.legacy_removed','detail_json'=>json_encode(['source_pick_ids'=>[113]])]);
+        $expected=$this->fastReference($legacy,'2026-11','legacy:113');
+        $this->getJson(self::HOST.'/admin/evaluations/legacy/4/rating?month=2026-11&pick_id=legacy:113')->assertExactJson($expected)->assertJsonPath('msg','找不到該資料');
+        $this->assertDatabaseCount('ppb_evaluations',0);$this->assertDatabaseCount('ppb_evaluation_events',0);
+    }
+    public function test_fast_rating_does_not_call_any_monthly_service_and_keeps_all_error_envelopes():void {
+        $this->actor(['evaluations.view']);$reader=$this->fastRatingReader();$reader->shouldNotReceive('snapshot');$reader->shouldNotReceive('ratingHistory');
+        $service=Mockery::mock(EvaluationService::class);$service->shouldNotReceive('load');$service->shouldNotReceive('loadLocal');$this->app->instance(EvaluationService::class,$service);
+        $base=self::HOST.'/admin/evaluations/legacy/4/rating';
+        $this->getJson($base.'?month=2026-11&pick_id=legacy:111')->assertOk()->assertJsonPath('code',1);
+        $this->getJson($base)->assertExactJson(['code'=>0,'msg'=>'缺少 pick_id']);
+        foreach(['bad','v2:999','legacy:0','legacy:9223372036854775808','legacy:999','legacy:0111'] as $key)$this->getJson($base.'?month=2026-11&pick_id='.$key)->assertExactJson(['code'=>0,'msg'=>'找不到該資料']);
+        $this->getJson($base.'?month=2026-13&pick_id=legacy:111')->assertExactJson(['code'=>0,'msg'=>'讀取失敗']);
+        $this->getJson(self::HOST.'/admin/evaluations/legacy/999/rating?month=2026-11&pick_id=legacy:111')->assertExactJson(['code'=>0,'msg'=>'讀取失敗']);
+        $reader->shouldReceive('query')->andThrow(new \RuntimeException('synthetic failure'));
+        $this->getJson($base.'?month=2026-11&pick_id=legacy:111')->assertExactJson(['code'=>0,'msg'=>'讀取失敗']);
+        $this->actor([]);$this->getJson($base.'?pick_id=legacy:111')->assertForbidden();$this->app['auth']->forgetGuards();$this->getJson($base.'?pick_id=legacy:111')->assertUnauthorized();
+    }
+    public function test_fast_months_equal_the_old_month_by_month_selector_including_overflow_and_line_replacements():void {
+        $this->fastRatingReader();$this->fastRatingNativeFixtures();$this->actor(['evaluations.view']);
+        Schema::create('ppb_line_manuscript_states',function(Blueprint $t){$t->integer('assignment_id');$t->integer('legacy_source_pick_id');$t->integer('source_analyst_id')->nullable();$t->string('content_sha256')->nullable();$t->integer('score_typos')->nullable();$t->integer('score_tone')->nullable();});
+        DB::table('ppb_submissions')->where('id',507)->update(['legacy_source_pick_id'=>900,'analysis_text'=>'replacement']);
+        DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>507,'legacy_source_pick_id'=>900,'content_sha256'=>hash('sha256','replacement')]);
+        $this->travelTo(CarbonImmutable::parse('2026-12-12','Asia/Taipei'));$service=app(EvaluationService::class);$subjects=app(EvaluationSubjects::class);
+        foreach([['legacy',4],['v2',51],['v2',52]] as [$type,$id]){
+            $subject=$subjects->get($type,$id);$now=now('Asia/Taipei')->startOfMonth();$start=now('Asia/Taipei')->subMonthsWithOverflow(6)->startOfMonth();$months=$type==='legacy'?['2026-11','2026-09']:[];
+            for($i=0;$now->copy()->subMonths($i)>=$start;$i++){$m=$now->copy()->subMonths($i)->format('Y-m');$r=$service->loadLocal($subject,$m);if(collect($r['current']['selected']['records'])->contains(fn($p)=>$p['_source_type']==='v2'))$months[]=$m;}
+            $months=array_unique($months);rsort($months);$months=array_slice($months,0,6);
+            $this->getJson(self::HOST.'/admin/evaluations/'.$type.'/'.$id.'/months')->assertOk()->assertExactJson(['code'=>$months?1:0,'msg'=>$months?'成功':'無可用月份','data'=>array_map(fn($m)=>['value'=>$m,'label'=>CarbonImmutable::parse($m.'-01')->format('Y/n').'月'],$months)]);
+        }
+        // Aug31's old overflow window starts March1 (not February1).
+        foreach([[800,'2026-02-28 15:59:59'],[801,'2026-02-28 16:00:00']] as [$gid,$at]){
+            DB::table('ppb_games')->insert(['id'=>$gid,'recommended_at'=>$at,'game_type'=>1,'game_number'=>$gid,'market_type'=>1]);
+            DB::table('ppb_assignments')->insert(['id'=>$gid,'game_id'=>$gid,'current_analyst_id'=>51,'original_analyst_id'=>51,'kind'=>'pick','slot_no'=>1]);
+            DB::table('ppb_submissions')->insert(['id'=>$gid,'game_id'=>$gid,'assignment_id'=>$gid,'submitted_analyst_id'=>51,'kind'=>'pick','status'=>'submitted','submitted_at'=>$at]);
+        }
+        $this->travelTo(CarbonImmutable::parse('2026-08-31','Asia/Taipei'));
+        $oldMonths=[];foreach(['2026-03','2026-04','2026-05','2026-06','2026-07','2026-08'] as $m){$r=$service->loadLocal($subjects->get('v2',51),$m);if(collect($r['current']['selected']['records'])->contains(fn($p)=>$p['_source_type']==='v2'))$oldMonths[]=$m;}
+        self::assertSame(['2026-03'],$oldMonths);$this->getJson(self::HOST.'/admin/evaluations/v2/51/months')->assertExactJson(['code'=>1,'msg'=>'成功','data'=>[['value'=>'2026-03','label'=>'2026/3月']]]);
+        $this->travelTo(CarbonImmutable::parse('2026-12-12','Asia/Taipei'));
+        Schema::create('ppb_legacy_analyst_links',function(Blueprint $t){$t->integer('legacy_analyst_id');$t->integer('analyst_id');});DB::table('ppb_legacy_analyst_links')->insert(['legacy_analyst_id'=>4,'analyst_id'=>51]);
+        $mapped=$subjects->get('legacy',4);$oldMonths=['2026-11','2026-09'];
+        foreach(['2026-06','2026-07','2026-08','2026-09','2026-10','2026-11','2026-12'] as $m){$r=$service->loadLocal($mapped,$m);if(collect($r['current']['selected']['records'])->contains(fn($p)=>$p['_source_type']==='v2'))$oldMonths[]=$m;}
+        $oldMonths=array_unique($oldMonths);rsort($oldMonths);$oldMonths=array_slice($oldMonths,0,6);
+        $this->getJson(self::HOST.'/admin/evaluations/legacy/4/months')->assertExactJson(['code'=>1,'msg'=>'成功','data'=>array_map(fn($m)=>['value'=>$m,'label'=>CarbonImmutable::parse($m.'-01')->format('Y/n').'月'],$oldMonths)]);
+        $service=Mockery::mock(EvaluationService::class);$service->shouldNotReceive('load');$service->shouldNotReceive('loadLocal');$this->app->instance(EvaluationService::class,$service);foreach(app('router')->getRoutes() as $route)$route->flushController();
+        $this->getJson(self::HOST.'/admin/evaluations/legacy/4/months')->assertJsonPath('code',1)->assertJsonPath('data.0.value','2026-12');
+    }
+    public function test_fast_rating_local_request_benchmark_preserves_the_exact_json():void {
+        $this->actor(['evaluations.view']);$this->fastRatingReader();
+        $real=app(\App\Services\Ppb\Evaluation\EvaluationRatingLookup::class);$baseline=Mockery::mock(\App\Services\Ppb\Evaluation\EvaluationRatingLookup::class);
+        $baseline->shouldReceive('find')->andReturnUsing(function($subject,$month,$key){$r=app(EvaluationService::class)->load($subject,$month);$p=collect($r['current']['selected']['records'])->first(fn($p)=>$p['_source_type'].':'.$p['_source_id']===$key);return $p?array_intersect_key($p,array_flip(LegacyScheduleCalculator::RATING_FIELDS)):null;});
+        $times=[];$queries=[];$mode='';DB::listen(function($event)use(&$queries,&$mode){$queries[$mode]=($queries[$mode]??0)+1;});$expected=null;
+        foreach(['old'=>$baseline,'new'=>$real] as $mode=>$lookup){
+            $this->app->instance(\App\Services\Ppb\Evaluation\EvaluationRatingLookup::class,$lookup);foreach(app('router')->getRoutes() as $route)$route->flushController();
+            $this->getJson(self::HOST.'/admin/evaluations/legacy/4/rating?month=2026-11&pick_id=legacy:111')->assertOk();$queries[$mode]=0;
+            foreach(range(1,25) as $i){$start=hrtime(true);$r=$this->getJson(self::HOST.'/admin/evaluations/legacy/4/rating?month=2026-11&pick_id=legacy:111')->assertOk()->json();$times[$mode][]=(hrtime(true)-$start)/1e6;$expected??=$r;self::assertSame($expected,$r);}
+        }
+        self::assertLessThan($queries['old'],$queries['new']);$out=[];foreach($times as $mode=>$samples){sort($samples);$out[$mode]=['median_ms'=>round($samples[12],3),'p95_ms'=>round($samples[23],3),'v2_sql_per_request'=>$queries[$mode]/25];}
+        fwrite(STDOUT,"\nRATING_LOCAL_BENCHMARK ".json_encode($out)."\n");
+    }
 }
