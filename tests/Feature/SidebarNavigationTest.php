@@ -1,0 +1,49 @@
+<?php
+namespace Tests\Feature;
+use App\Models\PpbAccount;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\{Auth,Route};
+use Mockery;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\TestCase;
+
+/** sidebar-spec: navigation only; render with synthetic auth and no database access. */
+class SidebarNavigationTest extends TestCase {
+ private function sidebar(array $permissions=['schedules.view','evaluations.view'],bool $owner=true,bool $active=true,string $route='ppb.games.index'):array {
+  $user=Mockery::mock(PpbAccount::class)->makePartial();$user->forceFill(['id'=>71,'name'=>'Synthetic admin','is_active'=>$active]);
+  $user->shouldReceive('hasPpbPermission')->andReturnUsing(fn($p)=>in_array($p,$permissions,true));
+  $roles=Mockery::mock(BelongsToMany::class);$roles->shouldReceive('where')->with('ppb_roles.code','owner')->andReturnSelf();$roles->shouldReceive('exists')->andReturn($owner);$user->shouldReceive('roles')->andReturn($roles);Auth::guard('ppb')->setUser($user);
+  $r=Route::getRoutes()->getByName($route);self::assertNotNull($r);
+  $request=Request::create('https://v2.csdatw.xyz/'.$r->uri());$request->setRouteResolver(fn()=>$r);$this->app->instance('request',$request);$this->app['url']->setRequest($request);
+  $html=view('ppb.partials.sidebar')->render();$dom=new \DOMDocument;@$dom->loadHTML('<?xml encoding="UTF-8">'.$html);return [new \DOMXPath($dom),$html];
+ }
+ private function text($nodes):array{return array_map(fn($n)=>trim($n->textContent),iterator_to_array($nodes));}
+ public function test_exact_groups_labels_order_destinations_and_the_only_new_tab_link():void {
+  [$x,$html]=$this->sidebar();$groups=[];
+  foreach($x->query('//nav/*[self::a or self::div]') as $item)$groups[]=$item->nodeName==='a'?trim($item->lastElementChild->textContent):trim($x->query('./button/span[not(@class)]',$item)->item(0)->textContent);
+  self::assertSame(['首頁','排班管理','分析師頁面','薪資評級','分析師工作台','系統設定'],$groups);
+  $expected=[['首頁','/admin/games'],['賽事排班總覽','/admin/schedule/overview'],['分析文排班總覽','/admin/schedule/articles'],['影音排班','/admin/schedule/videos'],['出缺勤紀錄表','/admin/schedule/attendance'],['分析師列表','/admin/analyst-list'],['戰績排行榜','/admin/performance'],['分析師輪值表','/analysts/rotation'],['戰績排行榜','/admin/performance'],['薪資/評級異動','/admin/rating/index'],['分析師薪資','/admin/rating/salary'],['分析師評級異動','/admin/rating/change'],['分析師工作台','https://liff.line.me/2009944027-WUknN2yS'],['帳號管理','/admin/accounts'],['角色與權限','/admin/roles']];
+  $actual=[];foreach($x->query('//nav//a') as $a){$href=$a->getAttribute('href');$actual[]=[trim($a->textContent),str_starts_with($href,'https://liff.line.me/')?$href:parse_url($href,PHP_URL_PATH)];}
+  self::assertSame($expected,$actual);$tabs=$x->query('//nav//a[@target="_blank"]');self::assertSame(1,$tabs->length);self::assertSame('分析師工作台',trim($tabs->item(0)->textContent));self::assertSame('noopener noreferrer',$tabs->item(0)->getAttribute('rel'));
+  self::assertSame(0,$x->query('//nav//a[contains(@href,"/admin/games/readonly") or contains(@href,"/admin/csda/users")]')->length);
+  foreach(['作業管理','報表','CSDA 用戶（唯讀）','賽事排班（唯讀）','薪資與評級','首页'] as $removed)self::assertStringNotContainsString($removed,$html);
+  self::assertTrue(Route::has('ppb.games.readonly'));self::assertTrue(Route::has('ppb.csda.users'));
+  self::assertSame('App\\Http\\Controllers\\Ppb\\GameController@index',Route::getRoutes()->getByName('ppb.games.index')->getActionName());
+  self::assertSame('App\\Http\\Controllers\\Ppb\\PublicAnalystController@rotation',Route::getRoutes()->getByName('ppb.public.rotation')->getActionName());
+ }
+ public function test_existing_permission_gates_and_active_owner_only_settings_are_preserved():void {
+  foreach([[[],false,true,[]],[['schedules.view'],false,true,['首頁','排班管理','分析師頁面','分析師工作台']],[['evaluations.view'],false,true,['薪資評級']],[['accounts.view','accounts.manage'],false,true,[]],[[],true,true,['系統設定']],[[],true,false,[]]] as [$permissions,$owner,$active,$expected]){
+   [$x]=$this->sidebar($permissions,$owner,$active);$labels=[];
+   foreach($x->query('//nav/*[self::a or self::div]') as $item)$labels[]=$item->nodeName==='a'?trim($item->lastElementChild->textContent):trim($x->query('./button/span[not(@class)]',$item)->item(0)->textContent);
+   self::assertSame($expected,$labels);
+  }
+ }
+ public static function activeRoutes():array {
+  return [['ppb.games.index',['首頁']],['ppb.dashboard',['首頁']],['ppb.games.show',['首頁']],['ppb.games.readonly',['首頁']],['ppb.schedule.overview',['賽事排班總覽']],['ppb.schedule.articles',['分析文排班總覽']],['ppb.schedule.videos',['影音排班']],['ppb.schedule.videos.page',['影音排班']],['ppb.schedule.attendance.page',['出缺勤紀錄表']],['ppb.analyst-list.page',['分析師列表']],['ppb.analysts.index',['分析師列表']],['ppb.performance',['戰績排行榜','戰績排行榜']],['ppb.public.rotation',['分析師輪值表']],['ppb.rating.index',['薪資/評級異動']],['ppb.rating.salary.page',['分析師薪資']],['ppb.rating.change.page',['分析師評級異動']],['ppb.accounts.edit',['帳號管理']],['ppb.roles.index',['角色與權限']]];
+ }
+ #[DataProvider('activeRoutes')]
+ public function test_active_links_follow_the_current_named_route(string $route,array $expected):void {
+  [$x]=$this->sidebar(route:$route);self::assertSame($expected,$this->text($x->query('//nav//a[contains(concat(" ",normalize-space(@class)," ")," active ")]')));
+ }
+}
