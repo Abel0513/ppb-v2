@@ -2,6 +2,9 @@
 {{-- PPB AN2 | 2026-11-04 | Legacy analyst type labels from column COMMENT; status distinct from role. --}}
 @extends('ppb.layout')
 @section('title','分析師資料管理')
+@push('styles')
+<link rel="stylesheet" href="{{ asset('assets/ppb/ppb-v2-lists.css') }}?v=20261126">
+@endpush
 @section('body')
 <div class="admin-layout">@include('ppb.partials.sidebar')
 <div class="admin-main">@include('ppb.partials.topbar')<main class="admin-content"><div class="admin-content-inner">
@@ -13,7 +16,7 @@
 @forelse($analysts as $analyst)
 <tr><td>#{{ $analyst->id }}</td><td><strong>{{ $analyst->name }}</strong></td><td>{{ $analyst->display_name ?: '—' }}</td><td>{{ $analyst->account?->username ?: '未綁定' }}</td><td>{{ [0=>'分析師',1=>'核稿＋分析師',2=>'核稿',3=>'主持人'][(int)$analyst->user_type] ?? '未定義' }}</td><td><span class="status {{ $analyst->status === 'active' ? 'enabled' : 'disabled' }}">{{ $analyst->status === 'active' ? '啟用' : '停用' }}</span></td><td>@if(auth('ppb')->user()->hasPpbPermission('schedules.manage'))<a class="link" href="{{ route('ppb.analysts.edit',$analyst) }}">編輯</a>@endif</td></tr>
 @empty<tr><td colspan="7" class="empty">目前尚無分析師資料。等待正式建立或經核對後遷入。</td></tr>@endforelse
-</tbody></table></div><div class="pager">{{ $analysts->links() }}</div></div>
+</tbody></table></div>@include('ppb.legacy-admin.pager', ['paginator' => $analysts])</div>
 
 </div></main></div></div>
 @endsection

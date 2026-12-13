@@ -9,6 +9,6 @@
 @elseif(!$contact['bound']&&$contact['version'])<span>目前沒有可選的啟用試行分析師。</span>@endif
 </td></tr>
 @empty<tr><td colspan="5">目前沒有待綁定紀錄。</td></tr>@endforelse
-</tbody></table></div><div class="pager">{{ $linePending['contacts']->links() }}</div>
+</tbody></table></div>@include('ppb.legacy-admin.pager', ['paginator' => $linePending['contacts']])
 @endif
 </section>

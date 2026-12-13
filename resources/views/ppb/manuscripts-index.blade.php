@@ -1,6 +1,9 @@
 {{-- PPB W2 2026-11-06 | Authenticated manuscript work list. --}}
 @extends('ppb.layout')
 @section('title','稿件管理')
+@push('styles')
+<link rel="stylesheet" href="{{ asset('assets/ppb/ppb-v2-lists.css') }}?v=20261126">
+@endpush
 @section('body')
 <div class="admin-layout">@include('ppb.partials.sidebar')
 <div class="admin-main">@include('ppb.partials.topbar')
@@ -16,7 +19,7 @@
 <td><a class="link" href="{{ route('ppb.manuscripts.game',$game) }}">開啟稿件</a></td></tr>
 @empty<tr><td colspan="5" class="empty">目前沒有可存取的稿件賽事。</td></tr>@endforelse
 </tbody></table></div>
-<div style="margin-top:12px">{{ $games->links() }}</div>
+@include('ppb.legacy-admin.pager', ['paginator' => $games])
 </div>
 @if($admin)<p class="small-note"><a class="link" href="{{ route('ppb.games.index') }}">返回排班管理</a></p>@endif
 </div></main></div></div>

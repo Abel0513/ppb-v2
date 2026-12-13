@@ -1,6 +1,9 @@
 {{-- PPB U2 2026-11-03 | structural-only conversion to CSDA actual admin shell. --}}
 @extends('ppb.layout')
 @section('title', '帳號管理')
+@push('styles')
+<link rel="stylesheet" href="{{ asset('assets/ppb/ppb-v2-lists.css') }}?v=20261126">
+@endpush
 @section('body')
 <div class="admin-layout">
     @include('ppb.partials.sidebar')
@@ -40,7 +43,7 @@
                     @empty<tr><td colspan="5" class="empty">尚無符合條件的帳號。</td></tr>@endforelse
                     </tbody>
                 </table></div>
-                <div class="pager">{{ $accounts->links() }}</div>
+                @include('ppb.legacy-admin.pager', ['paginator' => $accounts])
             </div>
         </div></main>
     </div>
