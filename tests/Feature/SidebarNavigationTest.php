@@ -10,6 +10,31 @@ use Tests\TestCase;
 
 /** sidebar-spec: navigation only; render with synthetic auth and no database access. */
 class SidebarNavigationTest extends TestCase {
+ protected function setUp():void {
+  parent::setUp();
+  config(['ppb_line.liff_ids.analyst'=>'synthetic-workbench']);
+ }
+ public function test_workbench_uses_the_same_configured_liff_as_the_seventh_help_button():void {
+  foreach(['synthetic-workbench','another-workbench'] as $id){
+   config(['ppb_line.liff_ids'=>array_fill_keys(['analyst','schedule','upload','longtext','stats'],$id)]);
+   [$x,$html]=$this->sidebar();
+   $link=$x->query('//nav//a[span="分析師工作台"]');self::assertSame(1,$link->length);
+   $message=app(\App\Services\Ppb\Line\LineHelpMenu::class)->message();
+   self::assertSame('https://liff.line.me/'.rawurlencode($id),$link->item(0)->getAttribute('href'));
+   self::assertSame($message['contents']['body']['contents'][7]['action']['uri'],$link->item(0)->getAttribute('href'));
+   self::assertStringNotContainsString('2009944027-WUknN2yS',$html);
+  }
+ }
+ public function test_empty_workbench_liff_hides_only_workbench_without_legacy_fallback():void {
+  [$configured]=$this->sidebar();$before=$this->text($configured->query('//nav//a'));
+  config(['ppb_line.liff_ids.analyst'=>'','ppb_line.liff_id'=>'synthetic-legacy-fallback']);
+  [$x,$html]=$this->sidebar();
+  self::assertSame(array_values(array_filter($before,fn($label)=>$label!=='分析師工作台')),$this->text($x->query('//nav//a')));
+  self::assertSame(0,$x->query('//nav//a[@target="_blank"]')->length);
+  self::assertStringNotContainsString('2009944027-WUknN2yS',$html);
+  self::assertStringNotContainsString('synthetic-legacy-fallback',$html);
+ }
+
  private function sidebar(array $permissions=['schedules.view','evaluations.view'],bool $owner=true,bool $active=true,string $route='ppb.games.index'):array {
   $user=Mockery::mock(PpbAccount::class)->makePartial();$user->forceFill(['id'=>71,'name'=>'Synthetic admin','is_active'=>$active]);
   $user->shouldReceive('hasPpbPermission')->andReturnUsing(fn($p)=>in_array($p,$permissions,true));
@@ -23,7 +48,7 @@ class SidebarNavigationTest extends TestCase {
   [$x,$html]=$this->sidebar();$groups=[];
   foreach($x->query('//nav/*[self::a or self::div]') as $item)$groups[]=$item->nodeName==='a'?trim($item->lastElementChild->textContent):trim($x->query('./button/span[not(@class)]',$item)->item(0)->textContent);
   self::assertSame(['首頁','排班管理','分析師頁面','薪資評級','分析師工作台','系統設定'],$groups);
-  $expected=[['首頁','/admin/games'],['賽事排班總覽','/admin/schedule/overview'],['分析文排班總覽','/admin/schedule/articles'],['影音排班','/admin/schedule/videos'],['出缺勤紀錄表','/admin/schedule/attendance'],['分析師列表','/admin/analyst-list'],['戰績排行榜','/admin/performance'],['分析師輪值表','/analysts/rotation'],['戰績排行榜','/admin/performance'],['薪資/評級異動','/admin/rating/index'],['分析師薪資','/admin/rating/salary'],['分析師評級異動','/admin/rating/change'],['分析師工作台','https://liff.line.me/2009944027-WUknN2yS'],['帳號管理','/admin/accounts'],['角色與權限','/admin/roles']];
+  $expected=[['首頁','/admin/games'],['賽事排班總覽','/admin/schedule/overview'],['分析文排班總覽','/admin/schedule/articles'],['影音排班','/admin/schedule/videos'],['出缺勤紀錄表','/admin/schedule/attendance'],['分析師列表','/admin/analyst-list'],['戰績排行榜','/admin/performance'],['分析師輪值表','/analysts/rotation'],['戰績排行榜','/admin/performance'],['薪資/評級異動','/admin/rating/index'],['分析師薪資','/admin/rating/salary'],['分析師評級異動','/admin/rating/change'],['分析師工作台','https://liff.line.me/synthetic-workbench'],['帳號管理','/admin/accounts'],['角色與權限','/admin/roles']];
   $actual=[];foreach($x->query('//nav//a') as $a){$href=$a->getAttribute('href');$actual[]=[trim($a->textContent),str_starts_with($href,'https://liff.line.me/')?$href:parse_url($href,PHP_URL_PATH)];}
   self::assertSame($expected,$actual);$tabs=$x->query('//nav//a[@target="_blank"]');self::assertSame(1,$tabs->length);self::assertSame('分析師工作台',trim($tabs->item(0)->textContent));self::assertSame('noopener noreferrer',$tabs->item(0)->getAttribute('rel'));
   self::assertSame(0,$x->query('//nav//a[contains(@href,"/admin/games/readonly") or contains(@href,"/admin/csda/users")]')->length);
