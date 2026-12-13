@@ -108,8 +108,12 @@ class LinePortalController extends Controller
             $text=$reader->read($request->file('file'));$raw=$file['raw_file_ext']==='txt'?(string)file_get_contents($request->file('file')->getRealPath()):$text;
         }else$text=$reader->text($raw);
         $post=$service->submit($analyst->id,$data,$text,$raw,$file);$service->publish($post->id);
-        $status=\Illuminate\Support\Facades\DB::table('ppb_standalone_posts')->where('id',$post->id)->value('status');
-        if($request->expectsJson())return response()->json(['id'=>$post->id,'status'=>$status]);
+        $published=\Illuminate\Support\Facades\DB::table('ppb_standalone_posts')->where('id',$post->id)->where('submitted_analyst_id',$analyst->id)->firstOrFail();
+        // StandalonePosts::publish stores only the verified WP readback link. No new external call.
+        $view=$published->status==='published' && $published->wp_site==='https://csdatw.com' && (int)$published->wp_post_id>0
+            && is_string($published->wp_url) && strlen($published->wp_url)<=500 && preg_match('~^https://csdatw\\.com/[^\\s]*$~D',$published->wp_url)
+            ? $published->wp_url : '';
+        if($request->expectsJson())return response()->json(['id'=>$post->id,'status'=>$published->status,'view'=>$view]);
         return redirect()->route('ppb.line.liff.longtext',['mode'=>'standalone'])->with('line_status','上傳成功，已保存獨立長文。');
     }
     public function autosave(Request $request)

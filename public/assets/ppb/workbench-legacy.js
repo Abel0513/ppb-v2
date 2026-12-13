@@ -78,8 +78,11 @@ async function submitLongText() {
     const body=uploadBody(ltTab,'lt-long-text','lt-file-input');if (!body) return;
     body.append('category',category);body.append('request_id',standaloneRequest);
     if (author) body.append('author_analyst_id',author.value);
-    await sendUpload(document.body.dataset.standaloneUpload,body,document.getElementById('lt-submit-btn'),()=>{
-        alert('上傳成功！');closeLongTextModal();
+    await sendUpload(document.body.dataset.standaloneUpload,body,document.getElementById('lt-submit-btn'),data=>{
+        // dashboard.tpl:1253-1258: only the server-verified article URL, never a fabricated link.
+        let message='上傳成功！';
+        if(data.view) message+='\n\n文章連結：\n'+data.view;
+        alert(message);closeLongTextModal();
     },'失敗：');
 }
 document.querySelectorAll('[data-long-upload]').forEach(button=>button.addEventListener('click',()=>openUploadModal(button)));

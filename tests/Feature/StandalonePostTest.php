@@ -89,4 +89,29 @@ class StandalonePostTest extends TestCase
         $this->submitPost(['author_analyst_id'=>8])->assertUnprocessable()->assertJsonPath('message','LINE_AUTHOR_PICKER_DENIED');
         self::assertSame(0,DB::table('ppb_standalone_posts')->count());Http::assertNothingSent();
     }
+    public static function articleLinks():array
+    {
+        return [['https://csdatw.com/123','https://csdatw.com/123'],['',''],['https://other.invalid/123',''],['http://csdatw.com/123',''],['https://csdatw.com.evil.invalid/123','']];
+    }
+    #[\PHPUnit\Framework\Attributes\DataProvider('articleLinks')]
+    public function test_response_returns_only_the_saved_verified_article_link_without_another_wp_call(string $link,string $expected):void
+    {
+        $this->businessDatabase();$request=(string)Str::uuid();$id=$this->submitPost(['request_id'=>$request])->assertOk()->assertJsonPath('view','')->json('id');
+        $this->production();Http::swap((new Factory)->preventStrayRequests()->fake(fn($r)=>Http::response($r->method()==='POST'?['post_id'=>123]:['id'=>123,'status'=>'publish','author'=>17,'content'=>['raw'=>'','rendered'=>'<p>Verified</p>'],'link'=>$link])));
+        app(StandalonePosts::class)->publish($id);
+        config(['ppb_line.mode'=>'test','ppb_line.provider_id'=>'100','ppb_line.channel_id'=>'101']);$this->withSession(['ppb_line_identity'=>$this->lineIdentity()]);
+        $this->submitPost(['request_id'=>$request])->assertOk()->assertJsonPath('id',$id)->assertJsonPath('status','published')->assertJsonPath('view',$expected);
+        Http::assertSentCount(2);self::assertSame(1,DB::table('ppb_standalone_posts')->count());
+    }
+    public function test_unpublished_or_uncertain_standalone_never_exposes_a_link_and_server_limits_remain():void
+    {
+        $this->businessDatabase();$request=(string)Str::uuid();$id=$this->submitPost(['request_id'=>$request])->assertOk()->assertJsonPath('view','')->json('id');
+        DB::table('ppb_standalone_posts')->where('id',$id)->update(['status'=>'uncertain','wp_site'=>'https://csdatw.com','wp_post_id'=>123,'wp_url'=>'https://csdatw.com/123']);
+        $this->submitPost(['request_id'=>$request])->assertOk()->assertJsonPath('view','');
+        $this->submitPost(['text'=>str_repeat('文',60001)])->assertUnprocessable()->assertJsonValidationErrors('text');
+        $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',['pick_id'=>3,'recommend_pick'=>str_repeat('推',3001),'short_analysis'=>'短文'])->assertUnprocessable()->assertJsonValidationErrors('recommend_pick');
+        $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',['pick_id'=>3,'recommend_pick'=>'推薦','short_analysis'=>str_repeat('文',60001)])->assertUnprocessable()->assertJsonValidationErrors('short_analysis');
+        Http::assertNothingSent();
+    }
+
 }
