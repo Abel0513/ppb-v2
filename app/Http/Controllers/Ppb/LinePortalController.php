@@ -20,9 +20,13 @@ class LinePortalController extends Controller
     public function page(Request $request, PpbAnalyst $analyst, string $page)
     {
         if ($page === 'analyst') {
-            $v=$request->validate(['page'=>['nullable','integer','min:1']]);
-            return response()->view('ppb.line.home',app(\App\Services\Ppb\Line\AnalystWorkbench::class)->page($analyst->id,(int)($v['page']??1))
-                +['label'=>$analyst->display_name?:$analyst->name]);
+            $v=$request->validate(['p'=>['nullable','integer','min:1'],'page'=>['nullable','integer','min:1']]);
+            $canChooseAuthor=app(\App\Services\Ppb\Line\StandalonePosts::class)->mayChooseAuthor($analyst->id);
+            $authors=$canChooseAuthor?PpbAnalyst::where('status','active')->where('author_id','>',0)->whereIn('user_type',[0,1])->orderBy('id')->get():collect();
+            // ULF:10,213 / DSH:750-762: standalone sidebar entry is separate from the four-ID author picker.
+            $hasMultiPage=$canChooseAuthor && \Illuminate\Support\Facades\DB::table('ppb_legacy_analyst_links')->where('analyst_id',$analyst->id)->whereIn('legacy_analyst_id',[3,5,49])->exists();
+            return response()->view('ppb.line.home',app(\App\Services\Ppb\Line\AnalystWorkbench::class)->page($analyst->id,(int)($v['p']??$v['page']??1))
+                +['label'=>$analyst->display_name?:$analyst->name,'canChooseAuthor'=>$canChooseAuthor,'authors'=>$authors,'hasMultiPage'=>$hasMultiPage]);
         }
         if($page==='stats'){
             $subject=app(\App\Services\Ppb\Evaluation\EvaluationSubjects::class)->forNative((int)$analyst->id);
