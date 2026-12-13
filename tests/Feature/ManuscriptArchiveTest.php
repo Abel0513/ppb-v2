@@ -30,7 +30,7 @@ class ManuscriptArchiveTest extends TestCase
     #[\PHPUnit\Framework\Attributes\DataProvider('invalidFiles')]
     public function test_invalid_original_files_are_never_accepted(string $ext,int $bytes):void
     {
-        $this->businessDatabase();Storage::fake('local');$before=$this->businessSnapshot();$response=$this->sendManuscript(1,true,['mode'=>'file','text'=>null,'file'=>UploadedFile::fake()->createWithContent('invalid.'.$ext,str_repeat('x',$bytes))]);self::assertContains($response->status(),[422,503]);self::assertSame($before,$this->businessSnapshot());self::assertSame(0,DB::table('ppb_manuscript_versions')->count());self::assertCount(0,Storage::disk('local')->allFiles());Http::assertNothingSent();
+        $this->businessDatabase();Storage::fake('local');$before=$this->businessSnapshot();$response=$this->sendManuscript(1,true,['mode'=>'file','text'=>null,'file'=>UploadedFile::fake()->createWithContent('invalid.'.$ext,str_repeat('x',$bytes))]);$response->assertStatus($ext==='php'?400:422);if($ext==='php')$response->assertExactJson(['code'=>400,'msg'=>'只支援 docx / odt / txt / pdf']);self::assertSame($before,$this->businessSnapshot());self::assertSame(0,DB::table('ppb_manuscript_versions')->count());self::assertCount(0,Storage::disk('local')->allFiles());Http::assertNothingSent();
     }
     public function test_failed_private_storage_refuses_submission_without_leaking_raw_text():void
     {
