@@ -442,6 +442,12 @@ class GameController extends Controller
         $deletionBlock=$canSeeManuscripts?app(ScheduleManager::class)->deletionBlockReason($game):null;
         return view('ppb.games-show',compact('deletionBlock','game','analysts','events','legacyPicks','archivedPickIds','canSeeManuscripts','wpVerifiedByPick'));
     }
+    // Owner 2026-12-14 §2: distinguish an unchecked box from omitted disabled controls.
+    private function longVisibility(Request $request,?PpbGame $game):bool {
+        if($request->has('has_long_article'))return $request->boolean('has_long_article');
+        if($request->has('has_long_article_present'))return false;
+        return (bool)$game?->has_long_article;
+    }
     private function validateInputs(Request $request,?PpbGame $game=null): array {
         $v=$request->validate([
             'game_type'=>['required',Rule::in(['1','2',1,2])],
@@ -484,7 +490,7 @@ class GameController extends Controller
         if(count($ids)!==count(array_unique($ids))) {
             throw ValidationException::withMessages(['short'=>'同一場的短文五個名額不得重複指派同一位分析師。']);
         }
-        $hasLong=$request->boolean('has_long_article');
+        $hasLong=$this->longVisibility($request,$game);
         $slots=['short'=>$short,'bonus'=>!empty($v['bonus_id'])?(int)$v['bonus_id']:null,
             'long'=>$hasLong && !empty($v['long_id'])?(int)$v['long_id']:null];
         $mode=$v['matchup_mode'];
@@ -547,6 +553,7 @@ class GameController extends Controller
             'reviewer_analyst_id'=>!empty($v['reviewer_analyst_id'])?(int)$v['reviewer_analyst_id']:null,
             'has_long_article'=>$hasLong,'notes'=>$this->scheduleNotes($v, $game),
         ];
+        if($game&&!$game->assignments()->where('kind','long')->exists()&&Schema::hasTable('ppb_legacy_pick_contents')&&DB::table('ppb_legacy_pick_contents')->where('game_id',$game->id)->where('kind','long')->exists())$slots['_preserve_legacy_long']=true;
         return [$fields,$slots,$v];
     }
     private function scheduleNotes(array $data, ?PpbGame $game): ?string
@@ -646,19 +653,43 @@ class GameController extends Controller
             if(array_key_exists('short_analysis'.$slot,$textFields))$content[$slot]['analysis']=(string)$textFields['short_analysis'.$slot];
         }
         $oldLotteryNumber = $game->lotteryNumber();
+        $visibility=$this->longVisibility($request,$game);
+        $sync=app(\App\Services\Ppb\Line\LongNumberSync::class);
+        if(array_key_exists('lottery_no',$request->all())&&$request->input('lottery_no')!==$oldLotteryNumber&&$sync->hasPublication($game)){
+            $source=$sync->source($game);
+            $combined=$visibility&&$request->has('long_id')&&(int)$request->input('long_id')!==$source['analyst_id'];
+            if(array_intersect(['fixture_id','manual_league','manual_matchup'],array_keys($request->all()))&&$this->submittedMatchupText($request,$game)!==$game->matchup_text)$combined=true;
+            if($combined)throw ValidationException::withMessages(['lottery_no'=>'長文已發布：請分開處理賽事／作者變更與編號同步']);
+            // ADM:1446-1452 and owner decision: both V2 and imported legacy publications, no LINE flags.
+            $validateBeforeSave=null;
+            if($request->has('matchup_mode')&&$request->has('match_date')&&$request->has('game_type')){
+                [$data,$slots]=$this->validateInputs($request,$game);
+                // Preserve the existing fixture→scope→game lock order and revalidate after remote I/O.
+                $validateBeforeSave=function()use($request,$game,$data){
+                    $this->lockChosenFixture($request);[$current]=$this->validateInputs($request,$game);
+                    if(json_encode($current,JSON_THROW_ON_ERROR)!==json_encode($data,JSON_THROW_ON_ERROR))
+                        throw new \App\Services\Ppb\Line\LongNumberException('SWAP_PREWRITE_CHANGED');
+                };
+            }
+            else{
+                $analystRule=Rule::exists('ppb_analysts','id')->where('status','active')->whereIn('user_type',[0,1]);
+                $data=$request->validate(['lottery_no'=>['nullable','string','max:255'],'play_type'=>['required','integer','between:1,5'],'play_value'=>['nullable','string','max:160'],'market_type'=>['nullable','integer','in:1,2'],'short'=>['nullable','array:1,2,3,4,5'],'short.*'=>['nullable','integer',$analystRule],'bonus_id'=>['nullable','integer',$analystRule],'long_id'=>['nullable','integer',$analystRule]]);
+                $existing=$game->assignments()->where('status','active')->get();
+                $slots=['short'=>array_map('intval',$data['short']??$existing->where('kind','pick')->pluck('current_analyst_id','slot_no')->all()),'bonus'=>(int)($data['bonus_id']??$existing->where('kind','bonus')->first()?->current_analyst_id??0),'long'=>0];
+                $fieldsToKeep=['month_key','game_type','recommended_at','starts_at','matchup_mode','matchup_text','fixture_id','league','sport','home_team','away_team','reviewer_analyst_id','notes'];
+                $data=array_replace(array_intersect_key($game->getRawOriginal(),array_flip($fieldsToKeep)),$this->playFields($data),['has_long_article'=>$visibility]);
+            }
+            if($source['assignment_id']===null)$slots['_preserve_legacy_long']=true;
+            $slots['_content']=$content;
+            $sync->change($game,$request->input('lottery_no'),$data,$slots,$version,$validateBeforeSave);
+            app(\App\Services\Ppb\Line\ExpertPublisher::class)->republishExisting($game->fresh());
+            return redirect()->route('ppb.games.show',$game)->with('status','賽事編號已更新並核對，原文章與發布日期保留。');
+        }
+
         if ($game->hasVerifiedWp() || $game->hasUnresolvedWp()) {
             $publishedLong=Schema::hasTable('ppb_line_manuscript_states') ? DB::table('ppb_assignments as a')
                 ->join('ppb_line_manuscript_states as s','s.assignment_id','=','a.id')->where('a.game_id',$game->id)
                 ->where('a.kind','long')->where('a.status','active')->whereNotNull('s.wp_post_id')->first(['a.current_analyst_id']) : null;
-            $syncingNumber=$publishedLong&&array_key_exists('lottery_no',$request->all())&&$request->input('lottery_no')!==$oldLotteryNumber;
-            if($syncingNumber){
-                // Legacy AdminScheduleController.class.php:1449-1450 compares only the long analyst
-                // and assembled matchup (:1290-1305); use the same composition as V2 storage.
-                $combined=$request->has('long_id')&&(int)$request->input('long_id')!==(int)$publishedLong->current_analyst_id;
-                if(array_intersect(['fixture_id','manual_league','manual_matchup'],array_keys($request->all()))
-                    &&$this->submittedMatchupText($request,$game)!==$game->matchup_text)$combined=true;
-                if($combined)throw ValidationException::withMessages(['lottery_no'=>'長文已發布：請分開處理賽事／作者變更與編號同步']);
-            }
             $analystRule = Rule::exists('ppb_analysts', 'id')->where('status', 'active')->whereIn('user_type', [0, 1]);
             $fields = $request->validate([
                 'lottery_no' => ['sometimes', 'nullable', 'string', 'max:255'],
@@ -679,22 +710,13 @@ class GameController extends Controller
             $slots['_clear']=[];
             foreach($fields['short']??[] as $slot=>$id)if(!$id)$slots['_clear'][]='pick:'.$slot;
             foreach(['bonus_id'=>'bonus','long_id'=>'long'] as $field=>$kind)
-                if(array_key_exists($field,$fields)&&!$fields[$field])$slots['_clear'][]=$kind.':1';
-            // Reposting the existing long analyst is not a request to fill/replace its locked slot.
-            if($syncingNumber&&$slots['long']===(int)$publishedLong->current_analyst_id)$slots['long']=0;
+                if(($kind!=='long'||$visibility)&&array_key_exists($field,$fields)&&!$fields[$field])$slots['_clear'][]=$kind.':1';
             if ($publishedLong && config('ppb_line.long_number_swap_enabled') && array_key_exists('lottery_no',$fields) && $fields['lottery_no']===$oldLotteryNumber) {
                 $samePlay=true;foreach($this->playFields($fields)as$key=>$value)if($game->getAttribute($key)!==$value)$samePlay=false;
-                if($samePlay&&empty($content)&&empty($slots['_clear'])&&!array_filter([...$slots['short'],$slots['bonus'],$slots['long']])){
+                if($samePlay&&$visibility===(bool)$game->has_long_article&&empty($content)&&empty($slots['_clear'])&&!array_filter([...$slots['short'],$slots['bonus'],$slots['long']])){
                     ScheduleVersion::assert($version,ScheduleVersion::game($game));
                     return redirect()->route('ppb.games.show',$game)->with('status','編號與賽事資料未變更，未重新發布。');
                 }
-            }
-            if ($publishedLong && config('ppb_line.long_number_swap_enabled') && array_key_exists('lottery_no', $fields) && $fields['lottery_no'] !== $oldLotteryNumber) {
-                app(\App\Services\Ppb\Line\LongNumberSwap::class)->change($game, $fields['lottery_no'], $this->playFields($fields), $slots, $version);
-                // ADM:1446-1453 then :1482-1485: number sync does not skip the existing Expert update.
-                // change() has finished its transactions; publish with the freshly persisted number.
-                app(\App\Services\Ppb\Line\ExpertPublisher::class)->republishExisting($game->fresh());
-                return redirect()->route('ppb.games.show', $game)->with('status', '賽事編號已更新並核對，原文章與發布日期保留。');
             }
             $removing=$game->assignments()->get()->filter(fn($a)=>in_array($a->kind.':'.$a->slot_no,$slots['_clear'],true)
                 ||($a->kind==='long'&&in_array('long:1',$slots['_clear'],true)));
@@ -702,7 +724,7 @@ class GameController extends Controller
                 $manager->assertAssignmentsRemovable($removing->pluck('id')->all());
                 if($removing->contains('kind','long'))app(\App\Services\Ppb\Line\LongPostDeletion::class)->attempt($game,$version);
             }
-            if(!$syncingNumber && $request->has('matchup_mode')){
+            if($request->has('matchup_mode')){
                 // ADM:1365-1485: published metadata uses the same validated composition as ordinary saving.
                 DB::transaction(function()use($request,$game,$manager,$version,$slots){
                     $this->lockChosenFixture($request);[$data,$normalSlots]=$this->validateInputs($request,$game);
@@ -710,13 +732,13 @@ class GameController extends Controller
                     $normalSlots['_content']=$slots['_content'];
                     $manager->update($game,$data,$normalSlots,$version,wpMetadataOnly:true);
                 });
-            }else $manager->update($game, $this->playFields($fields) + array_intersect_key($fields, ['lottery_no' => true]), $slots, $version, wpMetadataOnly: true);
+            }else $manager->update($game, $this->playFields($fields) + array_intersect_key($fields, ['lottery_no' => true])+['has_long_article'=>$visibility], $slots, $version, wpMetadataOnly: true);
         } else {
             // D19: validate the form and references before best-effort long deletion, outside SQL.
             [$previewData,$previewSlots]=$this->validateInputs($request,$game);
             $removing=$game->assignments()->get()->filter(fn($a)=>match($a->kind){
                 'pick'=>empty($previewSlots['short'][$a->slot_no]),'bonus'=>empty($previewSlots['bonus']),
-                'long'=>empty($previewSlots['long'])||empty($previewData['has_long_article']),default=>false});
+                'long'=>!empty($previewData['has_long_article'])&&empty($previewSlots['long']),default=>false});
             if($removing->isNotEmpty()){
                 $manager->assertAssignmentsRemovable($removing->pluck('id')->all());
                 if($removing->contains('kind','long'))app(\App\Services\Ppb\Line\LongPostDeletion::class)->attempt($game,$version);

@@ -1,5 +1,7 @@
 # 長文只換編號（預設關閉）
 
+> 後台手動改號已由 [LONG_NUMBER_SYNC.md](LONG_NUMBER_SYNC.md) 的固定同步路徑取代：支援無基準檔的原生與舊匯入文章。本文件的可選旗標／基準檔限制仍適用上傳 JBOT 與隔離草稿測試，不再限制後台手動改號。
+
 `PPB_LONG_NUMBER_SWAP_ENABLED` 預設 false。關閉時保留既有補填後完整 render／
 clone-from-template 流程；本批沒有開啟任何旗標、修改環境、migration 或正式 WP。
 開啟後仍須 LINE enabled、production、policy ready、wp_publish_enabled 全部成立。

@@ -17,6 +17,12 @@ class HttpLongNumberWp implements LongNumberWp
             throw new LongNumberException('SWAP_UNAVAILABLE');
         }
 
+        if (app()->environment('testing')) {
+            Http::preventStrayRequests();
+        } elseif (config('ppb_line.mode') !== 'production') {
+            throw new LongNumberException('SWAP_UNAVAILABLE');
+        }
+
         return Http::withBasicAuth(config('ppb_line.wp_user'), config('ppb_line.wp_app_password'))->withoutRedirecting()->timeout(15);
     }
 
@@ -42,6 +48,23 @@ class HttpLongNumberWp implements LongNumberWp
         return $this->get('posts/'.$id);
     }
 
+    public function publishedBySlug(string $slug): array
+    {
+        try {
+            $r = $this->client()->get('https://csdatw.com/wp-json/wp/v2/posts', ['slug' => $slug, 'context' => 'edit', 'status' => 'publish']);
+            $rows = $r->json();
+            if (! $r->successful() || ! is_array($rows) || ! array_is_list($rows) || count($rows) !== 1 || (! is_int($rows[0]['id'] ?? null) || $rows[0]['id'] <= 0)) {
+                throw new LongNumberException('SWAP_SLUG_LOOKUP');
+            }
+
+return $rows[0];
+        } catch (LongNumberException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            throw new LongNumberException('SWAP_SLUG_LOOKUP');
+        }
+    }
+
     public function template(): array
     {
         return $this->get('elementor_library/20855');
@@ -52,6 +75,7 @@ class HttpLongNumberWp implements LongNumberWp
         try {
             $r = $this->client()->post('https://csdatw.com/wp-json/yl/v1/clone-from-template', [
                 'template_id' => 20855, 'post_type' => 'post', 'post_status' => $before['status'], 'post_author' => $before['author'],
+                'categories' => $before['categories'] ?? [], 'tags' => $before['tags'] ?? [],
                 'target_post_id' => $id, 'slug' => $before['slug'], 'post_title' => $title, 'replacements' => ['{{content}}' => $content],
             ]);
             $got = $r->json('post_id');

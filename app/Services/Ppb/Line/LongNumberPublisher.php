@@ -33,14 +33,33 @@ class LongNumberPublisher
         return compact('before', 'after', 'base', 'template', 'number', 'noop', 'desired');
     }
 
+    /** WPF:828-844 / LNR:26-48: current verified document, not a V2-only baseline. */
+    public function prepareCurrent(int $id, int $author, ?string $link, ?string $oldNumber, ?string $number): array
+    {
+        $before = $this->doc->snapshot($this->wp->post($id));
+        if ($before['id'] !== $id || $before['author'] !== $author || ($link !== null && rtrim($before['link'], '/') !== rtrim($link, '/'))) {
+            throw new LongNumberException('SWAP_POST_IDENTITY');
+        }
+        $this->doc->clean($before);
+        $template = $this->doc->template($this->wp->template());
+        $this->doc->content($before, $template);
+        $desired = $this->doc->number($number ?? '');
+        $after = $this->doc->replace($before, $oldNumber ?? '', $desired, true);
+        $this->doc->verifyNumber($after, $desired);
+        $noop = $this->doc->matches($before, $after);
+        $base = ['post' => $before, 'template' => $template, 'number' => $this->doc->number($oldNumber ?? '')];
+
+        return compact('before', 'after', 'template', 'desired', 'noop', 'base');
+    }
+
     public function backup(array $prepared): string
     {
         $path = 'long-number-backups/'.now()->format('Ymd-His-u').'-'.Str::uuid().'.json';
         $this->privateFile($path, json_encode(['before' => $prepared['before'], 'base' => $prepared['base']], JSON_THROW_ON_ERROR));
         $disk = Storage::disk('local');
-        $files = $disk->files('long-number-backups');
+        $files = array_values(array_diff($disk->files('long-number-backups'), [$path]));
         sort($files, SORT_STRING);
-        foreach (array_slice($files, 0, max(0, count($files) - 30)) as $file) {
+        foreach (array_slice($files, 0, max(0, count($files) - 29)) as $file) {
             if (! $disk->delete($file)) {
                 throw new LongNumberException('SWAP_BACKUP_FAILED');
             }

@@ -12,7 +12,7 @@ final class LongNumberDocument
                 throw new LongNumberException('SWAP_POST_SHAPE');
             }
         }
-        if (! is_int($p['id']) || ! is_int($p['author']) || $p['author'] <= 0 || ! in_array($expectedStatus, ['publish', 'draft'], true) || $p['status'] !== $expectedStatus) {
+        if (! is_int($p['id']) || $p['id'] <= 0 || ! is_int($p['author']) || $p['author'] <= 0 || ! in_array($expectedStatus, ['publish', 'draft'], true) || $p['status'] !== $expectedStatus) {
             throw new LongNumberException('SWAP_POST_IDENTITY');
         }
         foreach (['slug', 'link', 'date', 'date_gmt'] as $k) {
@@ -20,7 +20,7 @@ final class LongNumberDocument
                 throw new LongNumberException('SWAP_POST_SHAPE');
             }
         }
-        if (! preg_match('~^https://csdatw\.com/[^\s]*$~D', $p['link'])) {
+        if (! preg_match('~^https://(?:www\.)?csdatw\.com/[^\s]*$~D', $p['link'])) {
             throw new LongNumberException('SWAP_POST_IDENTITY');
         }
         if (! is_string($p['title']['raw'] ?? null) || ! is_string($p['content']['raw'] ?? null) || ! is_string($p['content']['rendered'] ?? null)) {
@@ -43,10 +43,15 @@ final class LongNumberDocument
         if (! in_array($settings, [null, '', []], true)) {
             throw new LongNumberException('SWAP_PAGE_SETTINGS');
         }
+        foreach (['categories', 'tags'] as $taxonomy) {
+            if (isset($p[$taxonomy]) && (! is_array($p[$taxonomy]) || array_filter($p[$taxonomy], fn ($id) => ! is_int($id) || $id <= 0))) {
+                throw new LongNumberException('SWAP_POST_SHAPE');
+            }
+        }
         $this->tree($meta);
 
         return ['id' => $p['id'], 'author' => $p['author'], 'status' => $p['status'], 'slug' => $p['slug'], 'link' => $p['link'],
-            'date' => $p['date'], 'date_gmt' => $p['date_gmt'], 'title' => $p['title']['raw'], 'raw' => '', 'rendered' => $p['content']['rendered'], 'elementor' => $meta, 'page_settings' => []];
+            'date' => $p['date'], 'date_gmt' => $p['date_gmt'], 'title' => $p['title']['raw'], 'raw' => '', 'rendered' => $p['content']['rendered'], 'elementor' => $meta, 'page_settings' => [], 'categories' => $p['categories'] ?? [], 'tags' => $p['tags'] ?? []];
     }
 
     public function tree(string $raw): array
@@ -216,7 +221,7 @@ final class LongNumberDocument
         throw new LongNumberException('SWAP_META_ENCODING');
     }
 
-    public function replace(array $before, mixed $old, mixed $new): array
+    public function replace(array $before, mixed $old, mixed $new, bool $preserveTitle = false): array
     {
         $old = $this->number($old);
         $new = $this->number($new);
@@ -261,7 +266,7 @@ final class LongNumberDocument
         $next = $before;
         $next['elementor'] = substr_replace($raw, substr_replace($token, $new, $from, $to - $from), $start, strlen($token));
         $next['rendered'] = str_replace($editor, $nextEditor, $before['rendered']);
-        if (str_contains($before['title'], '運彩編號')) {
+        if (! $preserveTitle && str_contains($before['title'], '運彩編號')) {
             $title = $this->header($before['title'], 'SWAP_TITLE_MISMATCH');
             if (! in_array($title['number'], [$old, $new], true)) {
                 throw new LongNumberException('SWAP_TITLE_MISMATCH');

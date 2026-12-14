@@ -1,0 +1,374 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\PpbAccount;
+use App\Models\PpbGame;
+use App\Services\Ppb\PublicPages\AnalystRotation;
+use App\Services\Ppb\ScheduleVersion;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\ViewErrorBag;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\LineBusinessFixture;
+use Tests\TestCase;
+
+class LongNumberSyncLegacyParityTest extends TestCase
+{
+    use LineBusinessFixture;
+
+    private array $post;
+
+    private array $template;
+
+    private int $pushes = 0;
+
+    private int $postReads = 0;
+
+    private string $failure = '';
+
+    private function prepare(bool $legacy = false, bool $published = true, ?string $old = '335'): void
+    {
+        $this->businessDatabase();
+        Storage::fake('local');
+        DB::table('ppb_analysts')->update(['name' => '', 'display_name' => '']);
+        foreach (['has_long_article' => 'INTEGER DEFAULT 1', 'matchup_mode' => 'TEXT', 'fixture_id' => 'INT', 'sport' => 'TEXT', 'league' => 'TEXT', 'reviewer_analyst_id' => 'INT'] as $c => $type) {
+            DB::statement('ALTER TABLE ppb_games ADD COLUMN '.$c.' '.$type);
+        }
+        DB::statement('ALTER TABLE ppb_analysts ADD COLUMN user_type INT DEFAULT 0');
+        DB::statement('CREATE TABLE ppb_sport_fixtures (id INT)');
+        DB::statement('CREATE TABLE ppb_legacy_analyst_links (legacy_analyst_id INT,analyst_id INT)');
+        DB::table('ppb_legacy_analyst_links')->insert(['legacy_analyst_id' => 107, 'analyst_id' => 7]);
+        DB::statement('CREATE TABLE ppb_evaluation_ratings (id INTEGER PRIMARY KEY,source_type TEXT,source_id INT,result_state INT)');
+        DB::table('ppb_assignments')->where('id', 2)->delete();
+        DB::table('ppb_submissions')->where('id', 2)->delete();
+        DB::table('ppb_games')->where('id', 1)->update(['notes' => json_encode(['lottery_no' => $old]), 'matchup_mode' => 'manual', 'month_key' => '2026-12', 'has_long_article' => 1, 'play_type' => 1, 'play_value' => '2.5', 'recommended_at' => '2026-12-31 08:00:00']);
+        if ($legacy) {
+            DB::table('ppb_assignments')->where('kind', 'long')->delete();
+            DB::table('ppb_submissions')->where('id', 1)->update(['assignment_id' => null, 'status' => 'legacy_imported', 'legacy_source_pick_id' => 101]);
+            DB::table('ppb_legacy_pick_contents')->insert(['source_pick_id' => 101, 'game_id' => 1, 'legacy_analyst_id' => 107, 'kind' => 'long', 'recommend_pick' => 'https://csdatw.com/synthetic-long/', 'short_analysis' => 'retained']);
+        } else {
+            if ($published) {
+                DB::table('ppb_submissions')->where('id', 1)->update(['recommend_pick' => 'https://csdatw.com/synthetic-long/']);
+            }DB::table('ppb_line_manuscript_states')->insert(['assignment_id' => 1, 'wp_status' => $published ? 'published' : 'pending', 'wp_post_id' => $published ? 301 : null, 'wp_site' => 'https://csdatw.com']);
+            if ($published) {
+                DB::table('ppb_games')->where('id', 1)->update(['wp_locked_at' => now()]);
+                DB::table('ppb_publications')->insert(['game_id' => 1, 'wp_site' => 'https://csdatw.com', 'wp_post_id' => '301', 'status' => 'published', 'verified_at' => now()]);
+            }
+        }
+        config(['ppb_line.mode' => 'production', 'ppb_line.enabled' => false, 'ppb_line.wp_publish_enabled' => false, 'ppb_line.long_number_swap_enabled' => false, 'ppb_line.wp_site' => 'https://csdatw.com', 'ppb_line.wp_user' => 'synthetic', 'ppb_line.wp_app_password' => 'synthetic']);
+        $u = \Mockery::mock(PpbAccount::class)->makePartial();
+        $u->forceFill(['id' => 71, 'name' => 'Operator', 'is_active' => true]);
+        $u->shouldReceive('hasPpbPermission')->andReturn(true);
+        $roles = \Mockery::mock(BelongsToMany::class);
+        $roles->shouldReceive('where')->andReturnSelf();
+        $roles->shouldReceive('exists')->andReturn(true);
+        $u->shouldReceive('roles')->andReturn($roles);
+        $this->actingAs($u, 'ppb');
+        $tree = [['id' => 'a', 'elType' => 'section', 'settings' => [], 'elements' => []], ['id' => 'b', 'elType' => 'section', 'settings' => [], 'elements' => [['id' => 'c', 'elType' => 'widget', 'settings' => []], ['id' => '2fbce247', 'elType' => 'widget', 'widgetType' => 'text-editor', 'settings' => ['editor' => '<div>{{content}}</div>']]]]];
+        $this->template = ['id' => 20855, 'meta' => ['_elementor_data' => json_encode($tree)]];
+        $editor = '<div><p>運彩編號'.($old === null ? '8888' : $old).'｜ A@B</p><p>Body &lt; safe</p></div>';
+        $tree[1]['elements'][1]['settings']['editor'] = $editor;
+        $this->post = ['id' => 301, 'author' => 17, 'status' => 'publish', 'slug' => 'synthetic-long', 'link' => 'https://csdatw.com/synthetic-long/', 'date' => '2026-12-01T11:00:00', 'date_gmt' => '2026-12-01T03:00:00', 'title' => ['raw' => '運彩編號335｜ unchanged title'], 'content' => ['raw' => '', 'rendered' => $editor], 'meta' => ['_elementor_data' => json_encode($tree)], 'categories' => [117], 'tags' => [9]];
+        Http::fake(function ($r) {
+            self::assertSame(0, DB::transactionLevel(), 'No remote requests inside SQL transaction');
+            if ($r->method() === 'GET' && str_contains($r->url(), '/posts?')) {
+                if ($this->failure === 'zero') {
+                    return Http::response([]);
+                }if ($this->failure === 'multiple') {
+                    return Http::response([$this->post, $this->post]);
+                }$p = $this->post;
+                if ($this->failure === 'link') {
+                    $p['link'] = 'https://csdatw.com/wrong/';
+                }
+
+return Http::response([$p]);
+            }
+            if ($r->method() === 'GET' && str_contains($r->url(), 'elementor_library')) {
+                return Http::response($this->template);
+            }
+            if ($r->method() === 'GET' && str_contains($r->url(), '/posts/301')) {
+                $this->postReads++;
+                if ($this->postReads === 2 && $this->failure === 'prewrite') {
+                    $this->post['title']['raw'] = 'concurrent edit';
+                }
+                if ($this->postReads === 2 && $this->failure === 'author_changed') {
+                    DB::table('ppb_analysts')->where('id', 7)->update(['author_id' => 18]);
+                }
+
+                return Http::response($this->post);
+            }
+            if ($r->method() === 'POST' && str_ends_with($r->url(), '/posts/301')) {
+                if ($this->failure === 'date_failed') {
+                    return Http::response([], 500);
+                }
+                $this->post['date'] = $r['date'];
+                $this->post['date_gmt'] = $r['date_gmt'];
+
+                return Http::response($this->post);
+            }
+            if ($r->method() === 'POST' && str_ends_with($r->url(), 'clone-from-template')) {
+                $this->pushes++;
+                if ($this->failure === 'push') {
+                    return Http::response([], 500);
+                }if ($this->failure === 'timeout') {
+                    throw new ConnectionException('synthetic timeout');
+                }
+                self::assertSame(301, $r['target_post_id']);
+                self::assertSame($this->post['title']['raw'], $r['post_title']);
+                self::assertSame([117], $r['categories']);
+                self::assertSame([9], $r['tags']);
+                $content = '<div>'.$r['replacements']['{{content}}'].'</div>';
+                $tree = json_decode($this->post['meta']['_elementor_data'], true);
+                $tree[1]['elements'][1]['settings']['editor'] = $content;
+                $this->post['meta']['_elementor_data'] = json_encode($tree);
+                $this->post['content']['rendered'] = $content;
+                if (in_array($this->failure, ['date_changed', 'date_failed'])) {
+                    $this->post['date'] = '2026-12-01T11:00:06';
+                    $this->post['date_gmt'] = '2026-12-01T03:00:06';
+                }
+                if ($this->failure === 'claim_changed') {
+                    DB::table('ppb_line_manuscript_states')->where('assignment_id', 1)->update(['wp_request_id' => 'different-worker']);
+                }
+
+                return Http::response(['post_id' => 301]);
+            }
+            if ($r->method() === 'PUT' && str_contains($r->url(), '/expert/')) {
+                return Http::response(['id' => 501]);
+            }
+            if ($r->method() === 'POST' && str_contains($r->url(), '/acf/v3/expert/')) {
+                return Http::response([]);
+            }
+            self::fail('Unexpected remote endpoint');
+        });
+    }
+
+    private function save(?string $n = '336', array $extra = [])
+    {
+        return $this->putJson('https://v2.csdatw.xyz/admin/games/1', $extra + ['revision_token' => ScheduleVersion::game(PpbGame::findOrFail(1)), 'lottery_no' => $n, 'play_type' => 1, 'play_value' => '2.5', 'market_type' => 1]);
+    }
+
+    public static function sources(): array
+    {
+        return [[false, '335'], [true, '335'], [false, null], [true, '8888']];
+    }
+
+    #[DataProvider('sources')]
+    public function test_t1_t2_t3_t4_t11_v2_and_legacy_sync_without_flags_or_baseline_only_change_body_number(bool $legacy, ?string $old): void
+    {
+        $this->prepare($legacy, old: $old);
+        $before = $this->post;
+        $this->save()->assertRedirect();
+        self::assertSame(1, $this->pushes);
+        self::assertSame('336', PpbGame::find(1)->lotteryNumber());
+        foreach (['title', 'slug', 'link', 'date', 'date_gmt', 'author', 'status', 'categories', 'tags'] as $key) {
+            self::assertSame($before[$key], $this->post[$key]);
+        }self::assertStringContainsString('運彩編號336｜', $this->post['content']['rendered']);
+        if (! $legacy) {
+            self::assertSame('published', DB::table('ppb_line_manuscript_states')->where('assignment_id', 1)->value('wp_status'));
+        } else {
+            self::assertSame(0, DB::table('ppb_line_manuscript_states')->count());
+        }
+        Http::assertNotSent(fn ($r) => str_contains($r->url(), 'delete-post') || str_contains($r->url(), 'openai'));
+        Storage::disk('local')->assertMissing('long-number-baselines/301.json');
+    }
+
+    public static function rejects(): array
+    {
+        return [['zero'], ['multiple'], ['link'], ['number'], ['push'], ['timeout'], ['prewrite'], ['author_changed']];
+    }
+
+    #[DataProvider('rejects')]
+    public function test_t7_t8_t9_failed_checks_or_writes_never_save_local_fields(string $failure): void
+    {
+        $this->prepare(true);
+        $this->failure = $failure;
+        if ($failure === 'number') {
+            $this->post['meta']['_elementor_data'] = str_replace('335', '999', $this->post['meta']['_elementor_data']);
+            $this->post['content']['rendered'] = str_replace('335', '999', $this->post['content']['rendered']);
+        }
+        $before = DB::table('ppb_games')->get()->toJson();
+        $r = $this->save(extra: ['play_value' => 'changed'])->assertUnprocessable();
+        self::assertSame($before, DB::table('ppb_games')->get()->toJson());
+        if (! in_array($failure, ['push', 'timeout'])) {
+            self::assertSame(0, $this->pushes);
+        }
+        if (in_array($failure, ['push', 'timeout'])) {
+            self::assertStringContainsString('遠端可能已寫入，請勿盲目重試', $r->json('errors.lottery_no.0'));
+        }
+    }
+
+    public function test_t5_t6_legacy_author_or_matchup_change_is_rejected_before_writes(): void
+    {
+        $this->prepare(true);
+        foreach ([['long_id' => 8], ['manual_matchup' => 'changed']] as $extra) {
+            $this->save(extra: $extra)->assertUnprocessable()->assertJsonPath('errors.lottery_no.0', '長文已發布：請分開處理賽事／作者變更與編號同步');
+        }self::assertSame(0, $this->pushes);
+        self::assertSame('335', PpbGame::find(1)->lotteryNumber());
+        Http::assertNothingSent();
+    }
+
+    public static function hiddenSources(): array
+    {
+        return [[false, true], [false, false], [true, true]];
+    }
+
+    #[DataProvider('hiddenSources')]
+    public function test_t12_t13_t14_t15_t16_hide_preserves_all_long_data_and_show_restores_same_rows(bool $legacy, bool $published): void
+    {
+        $this->prepare($legacy, $published);
+        $snapshot = fn () => [DB::table('ppb_assignments')->get()->toJson(), DB::table('ppb_submissions')->get()->toJson(), DB::table('ppb_legacy_pick_contents')->get()->toJson(), DB::table('ppb_manuscript_drafts')->get()->toJson()];
+        $before = $snapshot();
+        $state = DB::table('ppb_line_manuscript_states')->get()->toJson();
+        if (! $legacy) {
+            DB::table('ppb_manuscript_drafts')->insert(['assignment_id' => 1, 'analyst_id' => 7, 'recommend_pick' => 'draft', 'body' => 'retained draft', 'base_revision' => str_repeat('a', 64), 'draft_seq' => 1]);
+        }$before = $snapshot();
+        $extra = ['has_long_article_present' => 1, 'long_id' => null, 'short' => [3 => 7]];
+        if (! $published || $legacy) {
+            $extra += ['game_type' => 1, 'match_date' => '2026-12-31', 'match_time' => '16:00', 'matchup_mode' => 'manual', 'manual_matchup' => 'A @ H'];
+            $extra['match_time'] = '16:00';
+        }
+        $this->save('335', $extra)->assertRedirect();
+        self::assertSame($state, DB::table('ppb_line_manuscript_states')->get()->toJson());
+        self::assertFalse(PpbGame::find(1)->has_long_article);
+        self::assertSame($before, $snapshot());
+        self::assertSame(0, $this->pushes);
+        $this->save('336', $extra)->assertRedirect();
+        self::assertSame($before, $snapshot());
+        self::assertFalse(PpbGame::find(1)->has_long_article);
+        $this->save('336', array_replace($extra, ['has_long_article' => 1,'long_id'=>7]))->assertRedirect();
+        self::assertTrue(PpbGame::find(1)->has_long_article);
+        self::assertSame($before, $snapshot());
+        Http::assertNotSent(fn ($r) => str_contains($r->url(), 'delete-post'));
+    }
+
+    public function test_t10_successful_sync_republishes_existing_expert_after_commit(): void
+    {
+        $this->prepare();
+        config(['ppb_line.enabled' => true, 'ppb_line.wp_publish_enabled' => true, 'ppb_line.wp_expert_publish_enabled' => true, 'ppb_line.wp_expert_rest_base' => 'expert',
+            'ppb_line.provider_id' => '200', 'ppb_line.production_provider_id' => '200', 'ppb_line.channel_id' => '201', 'ppb_line.production_channel_id' => '201', 'ppb_line.channel_secret' => 'synthetic']);
+        DB::table('ppb_game_expert_publications')->insert(['game_id' => 1, 'wp_site' => 'https://csdatw.com', 'wp_expert_id' => 501, 'status' => 'published']);
+        $this->save()->assertRedirect();
+        self::assertSame(1, $this->pushes);
+        Http::assertSent(fn ($r) => $r->method() === 'PUT' && str_ends_with($r->url(), '/wp/v2/expert/501') && $r['title'] === '20261231_336');
+        Http::assertSent(fn ($r) => $r->method() === 'POST' && str_ends_with($r->url(), '/acf/v3/expert/501') && $r['fields']['賽事編號'] === '336');
+        self::assertSame('published', DB::table('ppb_game_expert_publications')->value('status'));
+    }
+
+    public function test_t17_disabled_checkbox_omission_preserves_visibility_and_never_deletes(): void
+    {
+        $this->prepare();
+        DB::table('ppb_publications')->insert(['game_id' => 1, 'wp_site' => 'https://csdatw.com', 'wp_post_id' => 'line-unknown', 'status' => 'uploading']);
+        $html = view('ppb.games-form', ['game' => PpbGame::find(1), 'analysts' => collect(), 'reviewers' => collect(), 'fixtures' => collect(), 'selected' => [], 'slotContent' => [], 'absences' => [], 'errors' => new ViewErrorBag])->render();
+        self::assertMatchesRegularExpression('/name="has_long_article"[^>]*disabled/', $html);
+        self::assertStringNotContainsString('name="has_long_article_present"', $html);
+        // Disabled controls are omitted by browsers. A blocked save must keep the old value.
+        $this->save('335')->assertUnprocessable();
+        self::assertTrue(PpbGame::find(1)->has_long_article);
+        self::assertSame(1, DB::table('ppb_assignments')->where('kind', 'long')->count());
+        Http::assertNothingSent();
+        // Also lock down omission when the control becomes enabled again (no explicit toggle).
+        DB::table('ppb_publications')->where('wp_post_id', 'line-unknown')->delete();
+        $this->save('335')->assertRedirect();
+        self::assertTrue(PpbGame::find(1)->has_long_article);
+    }
+
+    public function test_native_visibility_controls_rotation_without_removing_its_manuscript(): void
+    {
+        $this->prepare();
+        DB::table('ppb_analysts')->where('id', 7)->update(['name' => 'Synthetic', 'display_name' => 'Synthetic']);
+        $cards = fn () => app(AnalystRotation::class)->page([])['cards'][0]['ordered'];
+        self::assertCount(7, $cards());
+        $this->save('335', ['has_long_article_present' => 1])->assertRedirect();
+        self::assertCount(6, $cards());
+        $this->save('335', ['has_long_article' => 1])->assertRedirect();
+        self::assertCount(7, $cards());
+        self::assertSame('https://csdatw.com/synthetic-long/', DB::table('ppb_submissions')->where('id', 1)->value('recommend_pick'));
+        Http::assertNothingSent();
+    }
+
+    public function test_manual_sync_restores_clone_date_and_verifies_it_without_touching_other_metadata(): void
+    {
+        $this->prepare();
+        $this->failure = 'date_changed';
+        $before = $this->post;
+        $this->save()->assertRedirect();
+        self::assertSame($before['date'], $this->post['date']);
+        self::assertSame($before['date_gmt'], $this->post['date_gmt']);
+        Http::assertSent(fn ($r) => $r->method() === 'POST' && str_ends_with($r->url(), '/posts/301') && array_keys($r->data()) === ['date', 'date_gmt']);
+        self::assertSame(1, $this->pushes);
+        self::assertCount(1, Storage::disk('local')->files('long-number-backups'));
+    }
+
+    public function test_unverifiable_restore_is_uncertain_and_cannot_be_retried(): void
+    {
+        $this->prepare();
+        $this->failure = 'date_failed';
+        $this->save()->assertUnprocessable();
+        $count = count(Http::recorded());
+        self::assertSame('335', PpbGame::find(1)->lotteryNumber());
+        self::assertSame('uncertain', DB::table('ppb_line_manuscript_states')->value('wp_status'));
+        self::assertNotNull(DB::table('ppb_line_manuscript_states')->value('wp_request_id'));
+        $this->save()->assertUnprocessable();
+        self::assertCount($count, Http::recorded());
+    }
+
+    public function test_stolen_claim_is_not_compensated_over_a_new_worker(): void
+    {
+        $this->prepare();
+        $this->failure = 'claim_changed';
+        $this->save()->assertUnprocessable();
+        self::assertSame(1, $this->pushes);
+        self::assertSame('different-worker', DB::table('ppb_line_manuscript_states')->value('wp_request_id'));
+        self::assertSame('335', PpbGame::find(1)->lotteryNumber());
+    }
+
+    public function test_legacy_multiple_urls_or_ambiguous_author_are_refused_without_http(): void
+    {
+        $this->prepare(true);
+        DB::table('ppb_legacy_pick_contents')->insert(['source_pick_id' => 102, 'game_id' => 1, 'legacy_analyst_id' => 107, 'kind' => 'long', 'recommend_pick' => 'https://csdatw.com/other/']);
+        $this->save()->assertUnprocessable();
+        DB::table('ppb_legacy_pick_contents')->where('source_pick_id', 102)->update(['recommend_pick' => 'https://csdatw.com/synthetic-long/', 'legacy_analyst_id' => 108]);
+        $this->save()->assertUnprocessable();
+        Http::assertNothingSent();
+        self::assertSame('335', PpbGame::find(1)->lotteryNumber());
+    }
+
+    public function test_nonproduction_manual_sync_is_refused_without_any_request(): void
+    {
+        $this->prepare();
+        config(['ppb_line.mode' => 'test']);
+        $this->save()->assertUnprocessable();
+        Http::assertNothingSent();
+        self::assertSame('335', PpbGame::find(1)->lotteryNumber());
+    }
+
+    public function test_hide_still_saves_when_optional_swap_flag_is_enabled_and_number_unchanged(): void
+    {
+        $this->prepare();
+        config(['ppb_line.long_number_swap_enabled' => true]);
+        $this->save('335',['has_long_article_present' => 1])->assertRedirect();
+        self::assertFalse(PpbGame::find(1)->has_long_article);
+        self::assertSame(1,DB::table('ppb_assignments')->where('kind','long')->count());
+        Http::assertNothingSent();
+    }
+    public function test_remote_already_new_number_is_read_only_noop_and_saves_verified_local_number():void
+    {
+        $this->prepare(true);
+        $this->post['meta']['_elementor_data']=str_replace('335','336',$this->post['meta']['_elementor_data']);
+        $this->post['content']['rendered']=str_replace('335','336',$this->post['content']['rendered']);
+        $this->save()->assertRedirect();self::assertSame('336',PpbGame::find(1)->lotteryNumber());self::assertSame(0,$this->pushes);
+        self::assertCount(0,Storage::disk('local')->files('long-number-backups'));Http::assertNotSent(fn($r)=>$r->method()!=='GET');
+    }
+
+    public function test_backup_pruning_never_removes_current_backup_when_timestamps_tie():void
+    {
+        $this->prepare();$publisher=app(\App\Services\Ppb\Line\LongNumberPublisher::class);
+        for($i=0;$i<35;$i++){$path=$publisher->backup(['before'=>['synthetic'=>$i],'base'=>[]]);Storage::disk('local')->assertExists($path);}
+        self::assertCount(30,Storage::disk('local')->files('long-number-backups'));
+    }
+
+}
