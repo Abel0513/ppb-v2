@@ -211,6 +211,63 @@ return Http::response([$p]);
         Http::assertNothingSent();
     }
 
+    private function legacyEditForm(array $overrides = []): array
+    {
+        return array_replace([
+            'has_long_article_present' => 1, 'has_long_article' => 1, 'long_id' => '',
+            'game_type' => 1, 'match_date' => '2026-12-31', 'match_time' => '16:00',
+            'matchup_mode' => 'manual', 'manual_league' => '', 'manual_matchup' => 'A @ H',
+            'short' => [3 => 7],
+        ], $overrides);
+    }
+
+    public static function emptyLegacyAuthors(): array
+    {
+        return [[''], [null]];
+    }
+
+    #[DataProvider('emptyLegacyAuthors')]
+    public function test_review_a_legacy_full_form_empty_author_only_changes_number_successfully(?string $author): void
+    {
+        $this->prepare(true);
+        $beforePost = $this->post;
+        $beforeLegacy = DB::table('ppb_legacy_pick_contents')->get()->toJson();
+        $this->save(extra: $this->legacyEditForm(['long_id' => $author]))->assertRedirect()->assertSessionHasNoErrors();
+        self::assertSame(1, $this->pushes);
+        self::assertSame('336', PpbGame::find(1)->lotteryNumber());
+        self::assertTrue(PpbGame::find(1)->has_long_article);
+        self::assertSame(0, DB::table('ppb_assignments')->where('kind', 'long')->count());
+        self::assertSame($beforeLegacy, DB::table('ppb_legacy_pick_contents')->get()->toJson());
+        foreach (['title', 'slug', 'link', 'date', 'date_gmt'] as $key) {
+            self::assertSame($beforePost[$key], $this->post[$key]);
+        }
+        self::assertStringContainsString('運彩編號336｜', $this->post['content']['rendered']);
+        Http::assertSent(fn ($r) => $r->method() === 'GET' && str_contains($r->url(), '/posts?') && str_contains($r->url(), 'slug=synthetic-long'));
+        Http::assertSent(fn ($r) => $r->method() === 'POST' && str_ends_with($r->url(), '/clone-from-template') && $r['target_post_id'] === 301);
+    }
+
+    public function test_review_b_legacy_full_form_different_author_is_rejected_without_wp_writes(): void
+    {
+        $this->prepare(true);
+        $before = DB::table('ppb_games')->get()->toJson();
+        $this->save(extra: $this->legacyEditForm(['long_id' => 8]))->assertUnprocessable()
+            ->assertJsonPath('errors.lottery_no.0', '長文已發布：請分開處理賽事／作者變更與編號同步');
+        self::assertSame($before, DB::table('ppb_games')->get()->toJson());
+        self::assertSame(0, $this->pushes);
+        Http::assertNothingSent();
+    }
+
+    public function test_review_c_legacy_full_form_changed_matchup_is_rejected_without_wp_writes(): void
+    {
+        $this->prepare(true);
+        $before = DB::table('ppb_games')->get()->toJson();
+        $this->save(extra: $this->legacyEditForm(['manual_matchup' => 'B @ C']))->assertUnprocessable()
+            ->assertJsonPath('errors.lottery_no.0', '長文已發布：請分開處理賽事／作者變更與編號同步');
+        self::assertSame($before, DB::table('ppb_games')->get()->toJson());
+        self::assertSame(0, $this->pushes);
+        Http::assertNothingSent();
+    }
+
     public static function hiddenSources(): array
     {
         return [[false, true], [false, false], [true, true]];

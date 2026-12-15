@@ -657,7 +657,8 @@ class GameController extends Controller
         $sync=app(\App\Services\Ppb\Line\LongNumberSync::class);
         if(array_key_exists('lottery_no',$request->all())&&$request->input('lottery_no')!==$oldLotteryNumber&&$sync->hasPublication($game)){
             $source=$sync->source($game);
-            $combined=$visibility&&$request->has('long_id')&&(int)$request->input('long_id')!==$source['analyst_id'];
+            // ADM:1430: an empty legacy form author is not a request to replace the published author.
+            $combined=$visibility&&filled($request->input('long_id'))&&(int)$request->input('long_id')!==$source['analyst_id'];
             if(array_intersect(['fixture_id','manual_league','manual_matchup'],array_keys($request->all()))&&$this->submittedMatchupText($request,$game)!==$game->matchup_text)$combined=true;
             if($combined)throw ValidationException::withMessages(['lottery_no'=>'長文已發布：請分開處理賽事／作者變更與編號同步']);
             // ADM:1446-1452 and owner decision: both V2 and imported legacy publications, no LINE flags.
