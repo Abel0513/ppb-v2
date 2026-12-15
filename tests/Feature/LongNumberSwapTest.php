@@ -39,6 +39,7 @@ class LongNumberSwapTest extends TestCase
     {
         $this->businessDatabase();
         Storage::fake('local');
+        Schema::table('ppb_games',fn(Blueprint $t)=>$t->boolean('has_long_article')->default(true));
         // Only one active long publication is eligible; historical other assignments stay untouched.
         DB::table('ppb_assignments')->where('id', 2)->update(['status' => 'cancelled']);
         DB::table('ppb_line_manuscript_states')->insert(['assignment_id' => 1, 'wp_status' => 'published', 'wp_post_id' => 301, 'wp_site' => 'https://csdatw.com', 'created_at' => now(), 'updated_at' => now()]);
@@ -47,6 +48,7 @@ class LongNumberSwapTest extends TestCase
         DB::table('ppb_schedule_events')->insert(['game_id' => 1, 'event' => 'line.publish_verified', 'detail_json' => json_encode(['assignment_id' => 1, 'post_id' => 301, 'placeholder_number' => true]), 'created_at' => now()]);
         config(['ppb_line.long_number_swap_enabled' => true, 'ppb_line.mode' => 'production', 'ppb_line.provider_id' => '200', 'ppb_line.channel_id' => '201', 'ppb_line.wp_publish_enabled' => true]);
         $this->wp = new FakeLongNumberWp;
+        DB::table('ppb_submissions')->where('assignment_id',1)->update(['recommend_pick'=>$this->wp->p['link']]);
         $this->app->instance(LongNumberWp::class, $this->wp);
         $this->originalMeta = $this->wp->p['meta']['_elementor_data'];
         if ($baseline) {
@@ -638,16 +640,11 @@ class LongNumberSwapTest extends TestCase
         $this->wp->t = $originalTemplate;
     }
 
-    public function test_l03_admin_form_missing_baseline_has_clear_chinese_error_without_lazy_or_fallback(): void
+    public function test_l03_admin_form_without_baseline_uses_current_verified_document(): void
     {
-        $this->prepare(false);
-        $before = DB::table('ppb_games')->get()->toJson();
-        $this->form('335')->assertSessionHasErrors(['lottery_no' => '此文章為舊版發布，不支援自動補號。 [SWAP_BASELINE_MISSING]']);
-        self::assertSame(0, $this->wp->reads);
-        self::assertSame(0, $this->wp->pushes);
-        Storage::disk('local')->assertMissing('long-number-baselines/301.json');
-        self::assertSame($before, DB::table('ppb_games')->get()->toJson());
-        Http::assertNothingSent();
+        $this->prepare(false);$this->form('335')->assertRedirect();
+        self::assertSame(1,$this->wp->pushes);self::assertSame('335',PpbGame::find(1)->lotteryNumber());
+        Storage::disk('local')->assertMissing('long-number-baselines/301.json');Http::assertNothingSent();
     }
 
     public function test_l12_admin_form_post_uses_guarded_swap_owned_change_noop_and_clear(): void
@@ -816,7 +813,7 @@ class LongNumberSwapTest extends TestCase
     public function test_l09_http_format_error_uses_owner_confirmed_chinese_message(): void
     {
         $this->prepare();
-        $this->form('12345678901')->assertSessionHasErrors(['lottery_no' => '編號格式錯誤：只能填 1–10 位數字，留空或填 0 代表清空（8888）']);
+        $this->form('12345678901')->assertSessionHasErrors(['lottery_no' => '長文編號同步：編號格式錯誤：只能填 1–10 位數字，留空或填 0 代表清空（8888） [SWAP_NUMBER_INVALID]']);
         self::assertSame(0, $this->wp->pushes);
         Http::assertNothingSent();
     }
@@ -868,7 +865,8 @@ class LongNumberSwapTest extends TestCase
         self::assertSame($assignments, DB::table('ppb_assignments')->get()->toJson());
         self::assertSame('335', PpbGame::find(1)->lotteryNumber());
         self::assertSame(1, $this->wp->pushes);
-        self::assertSame(str_replace('8888', '335', json_encode($post)), json_encode($this->wp->p));
+        $expected=json_decode(str_replace('8888','335',json_encode($post)),true);$expected['title']=$post['title'];
+        self::assertSame(json_encode($expected),json_encode($this->wp->p));
         Http::assertNothingSent();
     }
 
@@ -943,13 +941,13 @@ class LongNumberSwapTest extends TestCase
 
     public static function expertSwapBlocks(): array
     {
-        return [['format'],['baseline'],['uncertain']];
+        return [['format'],['layout'],['uncertain']];
     }
     #[DataProvider('expertSwapBlocks')]
     public function test_blocked_swap_never_republishes_existing_expert(string $case): void
     {
         $this->publishedMatchupFixture();$this->expertAfterSwap();
-        if($case==='baseline')Storage::disk('local')->delete('long-number-baselines/301.json');
+        if($case==='layout')$this->wp->p['content']['raw']='manual raw content';
         if($case==='uncertain')DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->update(['wp_status'=>'uncertain']);
         $this->form($case==='format'?'12A':'335')->assertSessionHasErrors('lottery_no');
         self::assertSame(0,$this->wp->pushes);Http::assertNothingSent();

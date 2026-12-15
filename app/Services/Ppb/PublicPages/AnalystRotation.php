@@ -35,7 +35,7 @@ class AnalystRotation
             $slots=app(AssignmentManuscripts::class)->forGame($game->id);$ordered=[];
             foreach(range(1,5) as $slotNo)$ordered[]=$slots['pick:'.$slotNo]??null;
             $ordered[]=$slots['bonus:1']??null;
-            if(!empty($slots['long:1']['name']))$ordered[]=$slots['long:1'];
+            if($game->has_long_article&&!empty($slots['long:1']['name']))$ordered[]=$slots['long:1'];
             foreach($ordered as &$slot){if(!$slot)continue;
                 $a=PpbAnalyst::find($slot['analyst_id']);$slot['colors']=$colors($a);$assignment=PpbAssignment::findOrFail($slot['assignment_id']);$s=app(AssignmentManuscripts::class)->row($assignment);
                 $legacy=$s&&$s->status==='legacy_imported'?$s->legacy_source_pick_id:null;

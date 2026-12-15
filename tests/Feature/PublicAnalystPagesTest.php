@@ -9,7 +9,7 @@ class PublicAnalystPagesTest extends TestCase
     use LineBusinessFixture;
     private function prepare():void
     {
-        $this->businessDatabase();$this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-11 12:00','Asia/Taipei'));
+        $this->businessDatabase();DB::statement('ALTER TABLE ppb_games ADD COLUMN has_long_article INTEGER DEFAULT 1');$this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-11 12:00','Asia/Taipei'));
         Schema::table('ppb_analysts',function($t){$t->integer('user_type')->default(0);$t->string('color')->nullable();$t->string('background')->nullable();});
         Schema::table('ppb_legacy_pick_contents',fn($t)=>$t->dateTime('legacy_recommended_time')->nullable());
         Schema::table('ppb_games',fn($t)=>$t->unsignedBigInteger('reviewer_analyst_id')->nullable());

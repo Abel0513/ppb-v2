@@ -24,7 +24,8 @@ class ScheduleManager
     private function reject(string $message): never {
         throw ValidationException::withMessages(['schedule'=>$message]);
     }
-    private function scope(string $month, int $type): void {
+    /** Shared lock order for admin WP number coordination; must be inside a transaction. */
+    public function scope(string $month, int $type): void {
         DB::table('ppb_schedule_scopes')->insertOrIgnore(['month_key'=>$month,'game_type'=>$type]);
         DB::table('ppb_schedule_scopes')->where('month_key',$month)
             ->where('game_type',$type)->lockForUpdate()->first();
@@ -143,9 +144,9 @@ class ScheduleManager
             return $game;
         },3);
     }
-    public function update(PpbGame $game,array $data,array $slots,?string $expectedVersion=null,bool $wpMetadataOnly=false): PpbGame {
+    public function update(PpbGame $game,array $data,array $slots,?string $expectedVersion=null,bool $wpMetadataOnly=false,bool $numberSynchronized=false): PpbGame {
         $expectedVersion ??= ScheduleVersion::game($game);
-        return DB::transaction(function () use ($game,$data,$slots,$expectedVersion,$wpMetadataOnly) {
+        return DB::transaction(function () use ($game,$data,$slots,$expectedVersion,$wpMetadataOnly,$numberSynchronized) {
             // Scope lock precedes game lock (consistent with insert/delete/cancel).
             $this->scope((string)$game->month_key,(int)$game->game_type);
             $locked=PpbGame::whereKey($game->id)->lockForUpdate()->firstOrFail();
@@ -165,6 +166,7 @@ class ScheduleManager
                 if (!$verified) $this->reject('WP 狀態已變更，請重新讀取賽事。');
                 $numberChanged = array_key_exists('lottery_no', $data) && $data['lottery_no'] !== $locked->lotteryNumber();
                 if ($numberChanged) {
+                    if(!$numberSynchronized){
                     $ownedClear = config('ppb_line.long_number_swap_enabled')
                         && app(\App\Services\Ppb\Line\LongNumberSwap::class)->canClear($locked);
                     if($ownedClear){
@@ -176,12 +178,13 @@ class ScheduleManager
                         || !app(\App\Services\Ppb\Line\LineOperations::class)->canFillLotteryNumber($locked))) {
                         $this->reject('僅可補填已確認以 8888 佔位發布的長文編號。');
                     }
+                    }
                     $notes = json_decode((string) $locked->notes, true);
                     if (!is_array($notes)) $notes = ['notes' => $locked->notes];
                     if ($data['lottery_no'] === null) unset($notes['lottery_no']);
                     else $notes['lottery_no'] = $data['lottery_no'];
                     $locked->notes = json_encode($notes, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
-                    DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $children->where('kind', 'long')->pluck('id'))
+                    if(!$numberSynchronized)DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $children->where('kind', 'long')->pluck('id'))
                         ->where('wp_status', 'published')->update(['wp_status' => 'pending', 'updated_at' => now()]);
                     $this->event($locked->id, 'line.number_corrected', ['assignment_ids' => $children->where('kind', 'long')->pluck('id')->all()]);
                 }
@@ -195,9 +198,10 @@ class ScheduleManager
                 // ADM:1365-1426: submitted short/BONUS attribution is editable; long content is not.
                 foreach($children as $child){
                     // D19 / ADM:1391-1395,1422-1425,1462-1468: explicit empty slots remove manuscripts.
-                    if(in_array($child->kind.':'.$child->slot_no,$slots['_clear']??[],true)||($child->kind==='long'&&in_array('long:1',$slots['_clear']??[],true))){
+                    if(($child->kind!=='long'||$locked->has_long_article)&&in_array($child->kind.':'.$child->slot_no,$slots['_clear']??[],true)||($child->kind==='long'&&$locked->has_long_article&&in_array('long:1',$slots['_clear']??[],true))){
                         $this->removeAssignments([$child->id]);continue;
                     }
+                    if($child->kind==='long'&&!$locked->has_long_article)continue;
                     $next=$child->kind==='pick'?($slots['short'][$child->slot_no]??null):($child->kind==='bonus'?($slots['bonus']??null):($child->kind==='long'?($slots['long']??null):null));
                     if($next && (int)$next!==(int)$child->current_analyst_id){
                         $this->preserveImportedAuthor($child);
@@ -219,8 +223,10 @@ class ScheduleManager
                 $this->reject('既有賽事不可直接跨月份或 G/E 類型搬移，請使用取消與重新建立。');
             }
             // ADM:1446-1452: an existing long post retains #177's number-only synchronization gate.
-            if($verified && array_key_exists('lottery_no',$data) && $data['lottery_no']!==$locked->lotteryNumber())
+            if(!$numberSynchronized && $verified && array_key_exists('lottery_no',$data) && $data['lottery_no']!==$locked->lotteryNumber())
                 $this->reject('已發布長文的編號請使用編號同步流程。');
+            if($numberSynchronized){$notes=json_decode((string)($data['notes']??$locked->notes),true);if(!is_array($notes))$notes=['notes'=>$locked->notes];
+                if(($data['lottery_no']??null)===null)unset($notes['lottery_no']);else $notes['lottery_no']=$data['lottery_no'];$data['notes']=json_encode($notes,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);unset($data['lottery_no']);}
             unset($data['game_number'],$data['active_number'],$data['status']);
             $locked->update($data);
             $this->syncSlots($locked,$slots);
@@ -287,7 +293,7 @@ class ScheduleManager
             if (!empty($slots['short'][$n])) $wanted['pick:'.$n]=['kind'=>'pick','slot_no'=>$n,'analyst'=>(int)$slots['short'][$n]];
         }
         if (!empty($slots['bonus'])) $wanted['bonus:1']=['kind'=>'bonus','slot_no'=>1,'analyst'=>(int)$slots['bonus']];
-        if ($game->has_long_article && !empty($slots['long'])) {
+        if ($game->has_long_article && !empty($slots['long']) && empty($slots['_preserve_legacy_long'])) {
             $wanted['long:1']=['kind'=>'long','slot_no'=>1,'analyst'=>(int)$slots['long']];
         }
         $existing=PpbAssignment::where('game_id',$game->id)->whereIn('kind',['pick','bonus','long'])->lockForUpdate()->get();
@@ -295,6 +301,8 @@ class ScheduleManager
         foreach ($existing as $assignment) {
             $key=$assignment->kind.':'.$assignment->slot_no;
             $new=$wanted[$key] ?? null;
+            // Owner §2-4: unchecked means hidden, never removal/reassignment of the retained long slot.
+            if($assignment->kind==='long'&&!$game->has_long_article)continue;
             if ($new && (int)$assignment->current_analyst_id===$new['analyst'] && $assignment->status==='active') {
                 $keep[$key]=true; continue;
             }

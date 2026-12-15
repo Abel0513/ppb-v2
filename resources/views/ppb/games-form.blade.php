@@ -56,7 +56,7 @@
 @if($errors->any())<div class="error" style="margin-bottom:16px"><strong>請修正以下資料：</strong><ul style="margin:5px 0">@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>@endif
 @php
   $wpHeld = $game && ($game->hasVerifiedWp() || $game->hasUnresolvedWp());
-  $canFillLottery = $game && (app(\App\Services\Ppb\Line\LineOperations::class)->canFillLotteryNumber($game) || (config('ppb_line.long_number_swap_enabled') && app(\App\Services\Ppb\Line\LongNumberSwap::class)->canClear($game)));
+  $canFillLottery = $game && !$game->hasUnresolvedWp() && (app(\App\Services\Ppb\Line\LongNumberSync::class)->hasPublication($game) || app(\App\Services\Ppb\Line\LineOperations::class)->canFillLotteryNumber($game) || (config('ppb_line.long_number_swap_enabled') && app(\App\Services\Ppb\Line\LongNumberSwap::class)->canClear($game)));
   // ADM:1365-1485: only unresolved WP blocks metadata; #177 still guards lottery_no.
   $metadataHeld = $game && $game->hasUnresolvedWp();
   $holdSlots = $metadataHeld;
@@ -158,6 +158,7 @@
 <label class="field-label">BONUS 分析短文<textarea class="field" name="short_analysisb" maxlength="60000" @disabled($holdSlots)>{{ "\n".(string)old('short_analysisb',$bonusText['analysis']??'') }}</textarea></label>
 @endif
 </div>
+@unless($metadataHeld)<input type="hidden" name="has_long_article_present" value="1">@endunless
 <label class="field-label" style="display:flex;gap:8px;align-items:center;margin-top:18px"><input type="checkbox" name="has_long_article" id="hasLong" @disabled($metadataHeld) value="1" @checked((bool)old('has_long_article',$game?->has_long_article ?? false))> 本場有長文</label>
 <label class="field-label" id="longField">長文分析師<select class="field" name="long_id" @disabled($holdSlots || ($wpHeld && isset($selected['long']) && !config('ppb_line.wp_delete_enabled')))><option value="">尚未指派</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)old('long_id',$selected['long']??'')===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
 @unless($metadataHeld)

@@ -7,7 +7,7 @@ trait RotationFixture
     protected function prepare():void
     {
         $this->businessDatabase();$this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-13 12:00','Asia/Taipei'));
-        Schema::table('ppb_games',fn($t)=>$t->unsignedBigInteger('reviewer_analyst_id')->nullable());
+        Schema::table('ppb_games',function($t){$t->unsignedBigInteger('reviewer_analyst_id')->nullable();$t->boolean('has_long_article')->default(true);});
         Schema::table('ppb_analysts',function($t){$t->string('background')->nullable();$t->string('color')->nullable();});
         Schema::create('ppb_evaluation_ratings',function($t){$t->id();$t->string('source_type');$t->integer('source_id');$t->integer('result_state')->nullable();});
         DB::table('ppb_submissions')->delete();DB::table('ppb_assignments')->delete();DB::table('ppb_games')->delete();

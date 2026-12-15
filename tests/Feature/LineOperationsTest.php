@@ -111,7 +111,7 @@ class LineOperationsTest extends TestCase
     }
     public function test_management_page_renders_offer_and_reconcile_controls_only_for_authorized_enabled_staff(): void
     {
-        $this->businessDatabase();DB::table('ppb_submissions')->delete();$this->staff();
+        $this->businessDatabase();DB::statement('ALTER TABLE ppb_games ADD COLUMN has_long_article INT DEFAULT 1');DB::table('ppb_submissions')->delete();$this->staff();
         DB::table('ppb_line_manuscript_states')->insert([['assignment_id'=>3,'open_substitute'=>1,'wp_status'=>'pending'],['assignment_id'=>1,'open_substitute'=>0,'wp_status'=>'uncertain']]);
         $args=['deletionBlock'=>app(\App\Services\Ppb\ScheduleManager::class)->deletionBlockReason(PpbGame::findOrFail(1)),'errors'=>new \Illuminate\Support\ViewErrorBag,'game'=>PpbGame::find(1),'analysts'=>collect(),'events'=>collect(),'legacyPicks'=>collect(),'archivedPickIds'=>[],'canSeeManuscripts'=>false,'wpVerifiedByPick'=>collect()];
         $html=view('ppb.games-show',$args)->render();self::assertStringContainsString('開放代班',$html);self::assertStringContainsString('取消開放',$html);self::assertStringContainsString('核對並重設',$html);
@@ -121,7 +121,7 @@ class LineOperationsTest extends TestCase
     }
     public function test_closed_empty_pending_metadata_is_removed_before_slot_delete(): void
     {
-        $this->businessDatabase();DB::table('ppb_submissions')->delete();
+        $this->businessDatabase();DB::statement('ALTER TABLE ppb_games ADD COLUMN has_long_article INT DEFAULT 1');DB::table('ppb_submissions')->delete();
         DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>3,'open_substitute'=>0,'wp_status'=>'pending']);
         app(ScheduleManager::class)->update(PpbGame::find(1),['month_key'=>'2026-12','game_type'=>1],[]);
         self::assertSame(0,DB::table('ppb_assignments')->count());self::assertSame(0,DB::table('ppb_line_manuscript_states')->count());
