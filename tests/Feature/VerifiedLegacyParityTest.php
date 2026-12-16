@@ -41,13 +41,15 @@ class VerifiedLegacyParityTest extends TestCase
         Http::assertSent(fn($r)=>$r['model']==='gpt-5.4'&&$r['messages'][0]['content']==='你是一位專業的運動彩券分析文編輯。請嚴格依照用戶提供的規則處理文章。只輸出處理後的文章內容，不加任何說明、備註或前言。'&&$r['messages'][1]['content']===json_encode($userPrompt,JSON_UNESCAPED_UNICODE));
         self::assertSame([120],$timeouts);
     }
-    public function test_llf_short_has_no_24_hour_ceiling_and_excludes_foreign_open_offers():void
+    public function test_llf_upload_has_24_hour_ceiling_while_message_foreign_offers_remain_unbounded():void
     {
         $this->businessDatabase();DB::table('ppb_games')->where('id',1)->update(['recommended_at'=>now('UTC')->addHours(30)]);
-        $p=app(\App\Services\Ppb\Line\AnalystPortal::class);self::assertContains(3,array_column($p->picks(7,'2026-12','upload'),'pick_id'));self::assertNotContains(3,array_column($p->messagePicks(7,'short'),'id'));
+        $p=app(\App\Services\Ppb\Line\AnalystPortal::class);self::assertNotContains(3,array_column($p->picks(7,'2026-12','upload'),'pick_id'));self::assertNotContains(3,array_column($p->messagePicks(7,'short'),'id'));
         DB::table('ppb_assignments')->where('id',3)->update(['current_analyst_id'=>8,'original_analyst_id'=>8]);DB::table('ppb_submissions')->where('assignment_id',3)->update(['submitted_analyst_id'=>8]);
         DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>3,'open_substitute'=>true]);
-        self::assertNotContains(3,array_column($p->picks(7,'2026-12','upload'),'pick_id'));self::assertContains(3,array_column($p->messagePicks(7,'short'),'id'));Http::assertNothingSent();
+        self::assertNotContains(3,array_column($p->picks(7,'2026-12','upload'),'pick_id'));self::assertContains(3,array_column($p->messagePicks(7,'short'),'id'));
+        DB::table('ppb_games')->where('id',1)->update(['recommended_at'=>now('UTC')->addHour()]);
+        self::assertContains(3,array_column($p->picks(7,'2026-12','upload'),'pick_id'));Http::assertNothingSent();
     }
     public function test_standalone_category_select_has_only_owner_confirmed_options_and_empty_is_rejected():void
     {

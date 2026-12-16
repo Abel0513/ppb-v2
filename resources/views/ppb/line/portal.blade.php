@@ -44,7 +44,7 @@
 @if($page==='upload')<p id="draft-status" aria-live="polite"></p>@endif
 <div class="char-count"><span id="char-num">0</span> 字</div></div>
 <div class="btn-row"><button type="reset" class="btn btn-cancel">取消</button><button type="submit" class="btn btn-submit" id="submit-button">確認上傳</button></div>
-<p class="notice">{{ ($standalone??false)?'獨立長文不綁賽事。':($page==='upload'?'可上傳推薦時間前 24 小時至推薦時間後 1 小時的本人或開放代班場次；期限內可覆寫重送。':'本人長文可上傳至推薦時間後 1 小時，未來場次無上限；期限內可覆寫重送。') }} GPT／WP 開關關閉時只存 V2，標示待發布。</p>
+<p class="notice">{{ ($standalone??false)?'獨立長文不綁賽事。':($page==='upload'?'上傳後將由系統自動發佈，請確認內容無誤':'本人長文可上傳至推薦時間後 1 小時，未來場次無上限；期限內可覆寫重送。') }} GPT／WP 開關關閉時只存 V2，標示待發布。</p>
 </form>
 <script>
 (() => {

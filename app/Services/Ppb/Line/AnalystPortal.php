@@ -41,13 +41,13 @@ class AnalystPortal
 
     public function accessible(PpbAssignment $a, int $id, string $kind): bool
     {
-        // LLF:173-179,225-235: LIFF lists the current analyst's assignments only.
-        if ($a->status !== 'active' || (int)$a->current_analyst_id !== $id) return false;
-        if($kind==='long')return $a->kind==='long';
-        if(!in_array($a->kind,['pick','bonus'],true)||$this->open($a)||(int)$a->original_analyst_id!==(int)$a->current_analyst_id)return false;
-        // LLF:173-179: is_substitute=0 also excludes completed imported substitutions (>1).
-        return !DB::table('ppb_submissions as s')->join('ppb_legacy_pick_contents as l','l.source_pick_id','=','s.legacy_source_pick_id')
-            ->where('s.assignment_id',$a->id)->whereColumn('s.game_id','l.game_id')->whereColumn('s.kind','l.kind')->where('l.legacy_is_substitute','>',0)->exists();
+        if ($a->status !== 'active') return false;
+        // LLF:225-235: long uploads remain current-analyst only.
+        if($kind==='long')return $a->kind==='long' && (int)$a->current_analyst_id===$id;
+        // LLF:53 (getAnalystData, not getScheduleList): own picks/BONUS, including
+        // completed substitutions, plus every open pick/BONUS (including one's own).
+        return in_array($a->kind,['pick','bonus'],true)
+            && ((int)$a->current_analyst_id===$id || $this->open($a));
     }
 
     public function editable(PpbAssignment $assignment, PpbGame $game, ?object $row, ?string $uploadKind = null): bool
@@ -55,7 +55,7 @@ class AnalystPortal
         $now = CarbonImmutable::now('UTC');
         return !app(GameStartTime::class)->hasStarted($game) && $assignment->status === 'active' && $game->status === 'scheduled' && $game->recommended_at
             && $game->recommended_at->gte($now->subHour())
-            ; // LLF:173-179,225-235: no upper bound for LIFF uploads.
+            && ($uploadKind !== 'short' || $game->recommended_at->lte($now->addDay())); // LLF:53; long keeps only its lower bound.
     }
 
     public function picks(int $id, string $month, string $page = 'schedule'): array
@@ -65,8 +65,9 @@ class AnalystPortal
             ->when(in_array($page, ['upload', 'longtext'], true), fn ($q) => $q->leftJoin('ppb_line_manuscript_states as m', 'm.assignment_id', '=', 'ppb_assignments.id'))
             ->where('ppb_assignments.status', 'active')
             ->whereIn('kind', $page === 'longtext' ? ['long'] : ($page === 'upload' ? ['pick', 'bonus'] : ['pick', 'bonus', 'long']))
-            ->where('current_analyst_id', $id)
-            ->whereHas('game', fn ($q) => $q->where('recommended_at', '>=', $now->subHour()))
+            ->when($page !== 'upload', fn ($q) => $q->where('current_analyst_id', $id))
+            ->whereHas('game', fn ($q) => $q->where('recommended_at', '>=', $now->subHour())
+                ->when($page === 'upload', fn ($q) => $q->where('status','scheduled')->where('recommended_at','<=',$now->addDay())))
             ->orderBy('game_id')->orderBy('kind')->orderBy('slot_no')->get();
         $out = [];
         foreach ($assignments as $a) {
