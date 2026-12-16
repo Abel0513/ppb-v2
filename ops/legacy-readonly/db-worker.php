@@ -59,18 +59,41 @@ function videoPlan(array $q,array $catalog,array $seen):array {
   return [$query,[$id,$start,$end]];
 }
 require_once __DIR__.'/evaluation-snapshot.php';
+function readerFailure(Throwable $error,string $stage):string {
+ if($error instanceof PDOException){
+  $number=(int)($error->errorInfo[1]??$error->getCode());
+  $reason='READONLY_DB_'.$stage.'_'.(in_array($number,[1226,1045,2002,1203,1040,3024],true)?$number:'PDO');
+  if($number===1226 && preg_match("/'([a-z_]+)' resource/i",$error->getMessage(),$match)
+     && in_array($match[1],['max_questions','max_user_connections','max_connections_per_hour'],true)){
+   $reason.='_'.strtoupper($match[1]);
+  }
+  return $reason;
+ }
+ if(get_class($error)===RuntimeException::class && preg_match('/^[A-Z0-9_]{1,100}$/D',$error->getMessage()))return $error->getMessage();
+ return 'READONLY_DB_'.$stage.'_FAILED';
+}
+$stage='CONFIG';
 if(realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__){try{
  must(posix_geteuid()>0,'NONROOT_DB_REQUIRED');$q=json_decode(stream_get_contents(STDIN,12000),true,512,JSON_THROW_ON_ERROR);
  must(is_array($q)&&!array_diff(array_keys($q),['operation','table','columns','filters','limit','offset','analyst_id','start','end','month','summary_only']),'DB_REQUEST_SCHEMA');
  $config=privateData('credentials.json');$catalog=privateData('catalog.json');
  must(array_keys($config)===['user','password','socket']&&$config['user']==='ppb_legacy_ro'&&is_string($config['password']),'DEDICATED_READONLY_ACCOUNT_REQUIRED');
+ $stage='CONNECT';
  $pdo=new PDO('mysql:unix_socket=/run/ppb-legacy-ro/mysql.sock;charset=utf8mb4',$config['user'],$config['password'],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false,PDO::ATTR_TIMEOUT=>5,PDO::MYSQL_ATTR_MULTI_STATEMENTS=>false,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
- $actor=$pdo->query('SELECT CURRENT_USER()')->fetchColumn();must($actor==='ppb_legacy_ro@localhost','WRONG_READONLY_DB_ACTOR');
- must(str_starts_with((string)$pdo->query('SELECT VERSION()')->fetchColumn(),'5.7.'),'MYSQL_VERSION_NOT_REVIEWED');
+ $stage='IDENTITY';
+ [$actor,$version]=$pdo->query('SELECT CURRENT_USER(), VERSION()')->fetch(PDO::FETCH_NUM);
+ must($actor==='ppb_legacy_ro@localhost','WRONG_READONLY_DB_ACTOR');
+ must(str_starts_with((string)$version,'5.7.'),'MYSQL_VERSION_NOT_REVIEWED');
+ $stage='GRANTS';
  $seen=checkedGrants($pdo->query('SHOW GRANTS')->fetchAll(PDO::FETCH_COLUMN),$catalog);
- $pdo->exec('SET SESSION MAX_EXECUTION_TIME=1000');$pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');$pdo->exec('SET SESSION TRANSACTION READ ONLY');$pdo->beginTransaction();
- must((int)$pdo->query('SELECT @@session.tx_read_only')->fetchColumn()===1,'READONLY_TRANSACTION_NOT_ENFORCED');
- must($pdo->query('SELECT @@session.tx_isolation')->fetchColumn()==='REPEATABLE-READ','CONSISTENT_READ_NOT_ENFORCED');
+ $stage='TRANSACTION';
+ $pdo->exec('SET SESSION MAX_EXECUTION_TIME=1000');
+ $pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+ $pdo->beginTransaction();
+ [$readonly,$isolation]=$pdo->query('SELECT @@session.tx_read_only, @@session.tx_isolation')->fetch(PDO::FETCH_NUM);
+ must((int)$readonly===1,'READONLY_TRANSACTION_NOT_ENFORCED');
+ must($isolation==='REPEATABLE-READ','CONSISTENT_READ_NOT_ENFORCED');
+ $stage='QUERY';
  $op=$q['operation']??'';must(in_array($op,['db_permissions','schema','select','video_count','evaluation_snapshot'],true),'DB_OPERATION_DENIED');
  $out=['db_actor'=>$actor,'old_db_write_grants'=>false,'global_privileges'=>false,'transaction_readonly'=>true,'transaction_isolation'=>'REPEATABLE-READ','database_writes'=>0];
  if($op==='db_permissions'){
@@ -110,7 +133,6 @@ if(realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__){try{
    $out['table']=$key;$out['rows']=$rows;$out['limit']=$limit;$out['offset']=$offset;
   }
  }
- $pdo->rollBack();echo json_encode(['result'=>'PASS','data'=>$out],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
-}catch(Throwable $e){$code=$e->getMessage();echo json_encode(['result'=>'STOP','reason'=>preg_match('/^[A-Z0-9_]{1,100}$/D',$code)?$code:'READONLY_DB_NOT_AVAILABLE']);exit(2);}
-
+ $stage='ROLLBACK';$pdo->rollBack();$stage='OUTPUT';echo json_encode(['result'=>'PASS','data'=>$out],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+}catch(Throwable $e){echo json_encode(['result'=>'STOP','reason'=>readerFailure($e,$stage)]);exit(2);}
 }
