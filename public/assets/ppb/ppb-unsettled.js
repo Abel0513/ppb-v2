@@ -56,7 +56,7 @@
 
     list.replaceChildren(rows);
     status.hidden = games.length > 0;
-    if (!status.hidden) status.textContent = count === 0 ? '目前沒有未結算場次' : unavailable;
+    if (!status.hidden) status.textContent = count === 0 ? '目前無未結算場次' : unavailable;
   };
 
   const load = async attempt => {

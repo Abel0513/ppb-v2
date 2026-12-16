@@ -51,7 +51,7 @@
 <div class="admin-layout">@include('ppb.partials.sidebar')
 <div class="admin-main">@include('ppb.partials.topbar')<main class="admin-content"><div class="admin-content-inner">
 <div class="eyebrow">SCHEDULE EDITOR</div><h1 class="heading">{{ $isEdit ? '編輯賽事 '.$game->display_code : '建立賽事' }}</h1>
-<p class="sub">建立時可以先不選分析師；補齊 5 位短文、1 位 BONUS、核稿人及選用的長文人員後，才符合 WP 上傳條件。</p>
+<p class="sub">5 位短文、1 位 BONUS 與核稿人為必填；本場有長文時也要選長文人員。</p>
 <div class="card form-panel" style="max-width:1000px">
 @if($errors->any())<div class="error" style="margin-bottom:16px"><strong>請修正以下資料：</strong><ul style="margin:5px 0">@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>@endif
 @php
@@ -78,7 +78,7 @@
 <select class="field" name="game_type" id="gameType" @disabled($isEdit || $isInsert)><option value="1" @selected((string)old('game_type',$game?->game_type ?? ($isInsert ? $insertType : '1'))==='1')>G 日常賽事</option><option value="2" @selected((string)old('game_type',$game?->game_type ?? ($isInsert ? $insertType : '1'))==='2')>E 額外加場</option></select></label>
 <label class="field-label">推薦日期 <input class="field" type="date" name="match_date" id="matchDate" value="{{ $dateValue }}" @unless($isEdit) min="{{ now('Asia/Taipei')->toDateString() }}" @endunless @readonly($metadataHeld) required></label>
 <label class="field-label">推薦時段 @if($metadataHeld)<input type="hidden" name="match_time" value="{{ $timeValue }}">@endif<select class="field" name="match_time" @disabled($metadataHeld) required><option value="">請選擇</option><option value="11:00" @selected($timeValue==='11:00')>11:00</option><option value="16:00" @selected($timeValue==='16:00')>16:00</option></select></label>
-<label class="field-label">核稿人員（建立時可後補）<select class="field" name="reviewer_analyst_id" @disabled($metadataHeld)><option value="">尚未指派</option>@foreach($reviewers as $reviewer)<option data-analyst-label="{{ $reviewer->display_name ?: $reviewer->name }}" data-absence-style="reviewer" value="{{ $reviewer->id }}" @selected((string)old('reviewer_analyst_id',$game?->reviewer_analyst_id)===(string)$reviewer->id)>{{ $reviewer->display_name ?: $reviewer->name }}{{ isset($absences[$reviewer->id]) ? ' ( 當月曠職 '.$absences[$reviewer->id].' 場 )' : '' }}</option>@endforeach</select></label>
+<label class="field-label">核稿人員<select class="field" name="reviewer_analyst_id" @disabled($metadataHeld) required><option value="">尚未指派</option>@foreach($reviewers as $reviewer)<option data-analyst-label="{{ $reviewer->display_name ?: $reviewer->name }}" data-absence-style="reviewer" value="{{ $reviewer->id }}" @selected((string)old('reviewer_analyst_id',$game?->reviewer_analyst_id)===(string)$reviewer->id)>{{ $reviewer->display_name ?: $reviewer->name }}{{ isset($absences[$reviewer->id]) ? ' ( 當月曠職 '.$absences[$reviewer->id].' 場 )' : '' }}</option>@endforeach</select></label>
 @unless($metadataHeld)
 <label class="field-label">實際開賽時間（選填；既有賽程留空時沿用賽程時間）<input class="field" type="datetime-local" name="starts_local" value="{{ old('starts_local',$game?->starts_at?->timezone('Asia/Taipei')->format('Y-m-d\TH:i')) }}"></label>
 @endunless
@@ -140,10 +140,10 @@
 <label class="field-label ppb-play" data-play="5">手動填寫玩法<input class="field" name="manual_play" maxlength="160" value="{{ $manualPlay }}" placeholder="例如看盤決定"></label>
 </div>
 <hr class="ppb-hr"><h2 class="card-title" style="margin:0 0 16px">4. 分析師指派</h2>
-<p class="small-note">可留空稍後補齊；短文 5 位互不重複。BONUS、長文可以與短文兼任。</p>
+<p class="small-note">短文 5 位互不重複。BONUS、長文可以與短文兼任。</p>
 <div class="ppb-sched-grid">
 @for($n=1;$n<=5;$n++)
-<label class="field-label">短文分析師 {{ $n }}<select class="field" name="short[{{ $n }}]" data-short-slot @disabled($holdSlots)><option value="">尚未指派</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)old('short.'.$n,$selected['short'][$n]??'')===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
+<label class="field-label">短文分析師 {{ $n }}<select class="field" name="short[{{ $n }}]" data-short-slot @disabled($holdSlots) required><option value="">尚未指派</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)old('short.'.$n,$selected['short'][$n]??'')===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
 @if($isEdit)
 {{-- D19 / shift_edit_modal.tpl:8,539; ADM:1521-1546,1377-1378: raw prefilled text travels with the same form. --}}
 @php $slotText=$slotContent['pick:'.$n]??[]; @endphp
@@ -151,7 +151,7 @@
 <label class="field-label">分析短文 {{ $n }}<textarea class="field" name="short_analysis{{ $n }}" maxlength="60000" @disabled($holdSlots)>{{ "\n".(string)old('short_analysis'.$n,$slotText['analysis']??'') }}</textarea></label>
 @endif
 @endfor
-<label class="field-label">BONUS 分析師<select class="field" name="bonus_id" @disabled($holdSlots)><option value="">尚未指派</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)old('bonus_id',$selected['bonus']??'')===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
+<label class="field-label">BONUS 分析師<select class="field" name="bonus_id" @disabled($holdSlots) required><option value="">尚未指派</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)old('bonus_id',$selected['bonus']??'')===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
 @if($isEdit)
 @php $bonusText=$slotContent['bonus:1']??[]; @endphp
 <label class="field-label">BONUS 推薦投注<input class="field" name="recommend_pickb" maxlength="3000" value="{{ old('recommend_pickb',$bonusText['recommend']??'') }}" @disabled($holdSlots)></label>
@@ -160,7 +160,7 @@
 </div>
 @unless($metadataHeld)<input type="hidden" name="has_long_article_present" value="1">@endunless
 <label class="field-label" style="display:flex;gap:8px;align-items:center;margin-top:18px"><input type="checkbox" name="has_long_article" id="hasLong" @disabled($metadataHeld) value="1" @checked((bool)old('has_long_article',$game?->has_long_article ?? false))> 本場有長文</label>
-<label class="field-label" id="longField">長文分析師<select class="field" name="long_id" @disabled($holdSlots || ($wpHeld && isset($selected['long']) && !config('ppb_line.wp_delete_enabled')))><option value="">尚未指派</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)old('long_id',$selected['long']??'')===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
+<label class="field-label" id="longField">長文分析師<select class="field" name="long_id" @disabled($holdSlots || ($wpHeld && isset($selected['long']) && !config('ppb_line.wp_delete_enabled'))) @required((bool)old('has_long_article',$game?->has_long_article ?? false))><option value="">尚未指派</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)old('long_id',$selected['long']??'')===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
 @unless($metadataHeld)
 @php
   $storedNotes = json_decode((string) $game?->notes, true);
@@ -180,7 +180,7 @@ const mode=q('#matchMode'),sport=q('#fixtureSport'),fixture=q('#fixtureSelect');
 function fixtureFilter(){if(!fixture||!sport)return;Array.from(fixture.options).forEach((o,i)=>{if(i===0)return;o.hidden=!!sport.value&&o.dataset.sport!==sport.value});const selected=fixture.selectedOptions[0];if(selected&&selected.hidden)fixture.value='';}
 function matchupMode(){if(!mode||!sport)return;const manual=sport.value==='manual';mode.value=manual?'manual':'fixture';q('#manualSection').hidden=!manual;q('#fixtureSection').hidden=manual||!sport.value;if(fixture)fixture.required=!manual&&!!sport.value;}
 function playMode(){const value=q('#playType')?.value||'';document.querySelectorAll('.ppb-play').forEach(x=>x.hidden=!x.dataset.play.split(',').includes(value));}
-function longMode(){const x=q('#longField');if(x)x.hidden=!q('#hasLong').checked;}
+function longMode(){const x=q('#longField');if(x)x.hidden=!q('#hasLong').checked;const l=q('[name=long_id]');if(l)l.required=!!q('#hasLong')?.checked;}
 if(sport)sport.addEventListener('change',()=>{fixtureFilter();matchupMode()});if(q('#playType'))q('#playType').addEventListener('change',playMode);
 if(q('#hasLong'))q('#hasLong').addEventListener('change',longMode);
 

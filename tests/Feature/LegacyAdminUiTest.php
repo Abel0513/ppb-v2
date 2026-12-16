@@ -1086,6 +1086,8 @@ class LegacyAdminUiTest extends TestCase
     {
         $this->actor(['schedules.view', 'schedules.manage']);
         $this->seedArchive();
+        foreach ([31, 32, 33, 34, 35] as $id) { DB::table('ppb_analysts')->insert(['id' => $id, 'name' => 'Fixture analyst '.$id, 'status' => 'active', 'user_type' => 0]); }
+        DB::table('ppb_analysts')->insert(['id' => 36, 'name' => 'Fixture reviewer', 'status' => 'active', 'user_type' => 1]);
         $game = PpbGame::findOrFail(15);
         $revision = \App\Services\Ppb\ScheduleVersion::game($game);
         $manager = Mockery::mock(\App\Services\Ppb\ScheduleManager::class);
@@ -1105,7 +1107,8 @@ class LegacyAdminUiTest extends TestCase
             'revision_token' => $revision, 'lottery_no' => '0042', 'notes' => '賽事備註',
             'game_type' => 1, 'match_date' => '2026-11-05', 'match_time' => '16:00',
             'matchup_mode' => 'manual', 'manual_matchup' => 'Away@Home', 'play_type' => 2, 'market_type' => 1,
-            'short' => [1 => 11],
+            // Old edit modal requires analyst_name1-5, analyst_nameb and reviewer (edit 95-343).
+            'short' => [1 => 11, 2 => 31, 3 => 32, 4 => 33, 5 => 34], 'bonus_id' => 35, 'reviewer_analyst_id' => 36,
         ])->assertRedirect(self::HOST.'/admin/games/15')->assertSessionHasNoErrors();
     }
 

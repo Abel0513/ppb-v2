@@ -39,6 +39,9 @@ class LongNumberSyncLegacyParityTest extends TestCase
             DB::statement('ALTER TABLE ppb_games ADD COLUMN '.$c.' '.$type);
         }
         DB::statement('ALTER TABLE ppb_analysts ADD COLUMN user_type INT DEFAULT 0');
+        // Old edit modal requires analyst_name1-5, analyst_nameb and reviewer (edit 95-343).
+        foreach ([11, 12, 13, 14] as $id) { DB::table('ppb_analysts')->insert(['id' => $id, 'name' => 'Fixture analyst '.$id, 'status' => 'active', 'user_type' => 0]); }
+        DB::table('ppb_analysts')->insert(['id' => 21, 'name' => 'Fixture reviewer', 'status' => 'active', 'user_type' => 1]);
         DB::statement('CREATE TABLE ppb_sport_fixtures (id INT)');
         DB::statement('CREATE TABLE ppb_legacy_analyst_links (legacy_analyst_id INT,analyst_id INT)');
         DB::table('ppb_legacy_analyst_links')->insert(['legacy_analyst_id' => 107, 'analyst_id' => 7]);
@@ -217,7 +220,7 @@ return Http::response([$p]);
             'has_long_article_present' => 1, 'has_long_article' => 1, 'long_id' => '',
             'game_type' => 1, 'match_date' => '2026-12-31', 'match_time' => '16:00',
             'matchup_mode' => 'manual', 'manual_league' => '', 'manual_matchup' => 'A @ H',
-            'short' => [3 => 7],
+            'short' => [1 => 11, 2 => 12, 3 => 7, 4 => 13, 5 => 14], 'bonus_id' => 8, 'reviewer_analyst_id' => 21,
         ], $overrides);
     }
 
@@ -282,8 +285,15 @@ return Http::response([$p]);
         $state = DB::table('ppb_line_manuscript_states')->get()->toJson();
         if (! $legacy) {
             DB::table('ppb_manuscript_drafts')->insert(['assignment_id' => 1, 'analyst_id' => 7, 'recommend_pick' => 'draft', 'body' => 'retained draft', 'base_revision' => str_repeat('a', 64), 'draft_seq' => 1]);
-        }$before = $snapshot();
-        $extra = ['has_long_article_present' => 1, 'long_id' => null, 'short' => [3 => 7]];
+        }
+        // Old edit modal requires all five short slots, BONUS and reviewer (edit 95-343): give the game those slots first.
+        foreach ([[11, 11, 1], [12, 12, 2], [14, 13, 4], [15, 14, 5]] as [$id, $analyst, $slot]) {
+            DB::table('ppb_assignments')->insert(['id' => $id, 'game_id' => 1, 'current_analyst_id' => $analyst, 'original_analyst_id' => $analyst, 'kind' => 'pick', 'status' => 'active', 'slot_no' => $slot]);
+        }
+        DB::table('ppb_assignments')->insert(['id' => 16, 'game_id' => 1, 'current_analyst_id' => 8, 'original_analyst_id' => 8, 'kind' => 'bonus', 'status' => 'active', 'slot_no' => 1]);
+        DB::table('ppb_games')->where('id', 1)->update(['reviewer_analyst_id' => 21]);
+        $before = $snapshot();
+        $extra = ['has_long_article_present' => 1, 'long_id' => null, 'short' => [1 => 11, 2 => 12, 3 => 7, 4 => 13, 5 => 14], 'bonus_id' => 8, 'reviewer_analyst_id' => 21];
         if (! $published || $legacy) {
             $extra += ['game_type' => 1, 'match_date' => '2026-12-31', 'match_time' => '16:00', 'matchup_mode' => 'manual', 'manual_matchup' => 'A @ H'];
             $extra['match_time'] = '16:00';

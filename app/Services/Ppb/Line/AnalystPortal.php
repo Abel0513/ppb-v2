@@ -66,8 +66,10 @@ class AnalystPortal
             ->where('ppb_assignments.status', 'active')
             ->whereIn('kind', $page === 'longtext' ? ['long'] : ($page === 'upload' ? ['pick', 'bonus'] : ['pick', 'bonus', 'long']))
             ->when($page !== 'upload', fn ($q) => $q->where('current_analyst_id', $id))
-            ->whereHas('game', fn ($q) => $q->where('recommended_at', '>=', $now->subHour())
+            // PIP:619-627 querySchedule: recommended_time > now-1h (strict), ORDER BY recommended_time ASC.
+            ->whereHas('game', fn ($q) => $q->where('recommended_at', $page === 'schedule' ? '>' : '>=', $now->subHour())
                 ->when($page === 'upload', fn ($q) => $q->where('status','scheduled')->where('recommended_at','<=',$now->addDay())))
+            ->when($page === 'schedule', fn ($q) => $q->orderBy(PpbGame::select('recommended_at')->whereColumn('ppb_games.id', 'ppb_assignments.game_id')))
             ->orderBy('game_id')->orderBy('kind')->orderBy('slot_no')->get();
         $out = [];
         foreach ($assignments as $a) {
