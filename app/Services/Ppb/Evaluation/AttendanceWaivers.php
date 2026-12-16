@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\{DB,Schema};
  *  so a waived submission is no longer shown or counted as a substitution. */
 final class AttendanceWaivers {
  public static function rows(?array $games=null){
-  if(!Schema::hasTable('ppb_attendance_waivers'))return collect();
+  if(!\App\Support\Ppb\RequestMemo::hasTable('ppb_attendance_waivers'))return collect();
   return DB::table('ppb_attendance_waivers')->when($games!==null,fn($q)=>$q->whereIn('game_id',$games))->get()->map(function($r){$r->waived_submission_id=$r->submission_id;return $r;});
  }
  /** Submission ids whose substitute marker was cleared by an attendance delete (ADM:626-633). */
@@ -16,7 +16,7 @@ final class AttendanceWaivers {
   *  The record is void once the assignment's substitution history changes again. */
  public const CLEARED_EVENT='attendance.substitute_cleared';
  public static function clearedAssignments(?array $games=null):array {
-  if(!Schema::hasTable('ppb_schedule_events'))return [];
+  if(!\App\Support\Ppb\RequestMemo::hasTable('ppb_schedule_events'))return [];
   $events=DB::table('ppb_schedule_events')->where('event',self::CLEARED_EVENT)->when($games!==null,fn($q)=>$q->whereIn('game_id',$games))->orderBy('id')->get(['detail_json']);
   if($events->isEmpty())return [];
   $marks=[];
@@ -29,5 +29,5 @@ final class AttendanceWaivers {
   return $out;
  }
  public static function substitutionMark(int $assignment):int {return Schema::hasTable('ppb_substitutions')?(int)DB::table('ppb_substitutions')->where('assignment_id',$assignment)->max('id'):0;}
- public static function references(iterable $ids):bool {return Schema::hasTable('ppb_attendance_waivers')&&DB::table('ppb_attendance_waivers')->whereIn('submission_id',collect($ids)->all())->exists();}
+ public static function references(iterable $ids):bool {return \App\Support\Ppb\RequestMemo::hasTable('ppb_attendance_waivers')&&DB::table('ppb_attendance_waivers')->whereIn('submission_id',collect($ids)->all())->exists();}
 }

@@ -13,7 +13,7 @@ final class AttendanceDeletions
 
     public function deletedLegacyIds(?int $subjectId = null): array
     {
-        if (!Schema::hasTable(self::TABLE)) {
+        if (!\App\Support\Ppb\RequestMemo::hasTable(self::TABLE)) {
             return [];
         }
 
