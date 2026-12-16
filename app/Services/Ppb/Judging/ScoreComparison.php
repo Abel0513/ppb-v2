@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Ppb\Judging;
 
 /**
- * Arithmetic for normalized, full-game picks only. No free-text inference.
+ * Arithmetic for normalized picks with the applicable scores only. No free-text inference.
  * A null state is an abstention, never an instruction to clear a result.
  */
 final class ScoreComparison

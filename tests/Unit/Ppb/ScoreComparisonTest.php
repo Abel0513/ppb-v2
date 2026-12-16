@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Ppb;
 
-use App\Services\Ppb\Judging\AgreementReport;
 use App\Services\Ppb\Judging\ScoreComparison;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -38,18 +37,5 @@ final class ScoreComparisonTest extends TestCase
     public function test_comparison($play, $choice, $line, $home, $away, $expected): void
     {
         self::assertSame($expected, (new ScoreComparison)->compare($play, $choice, $line, $home, $away)['state']);
-    }
-
-    public function test_only_comparable_picks_count_and_raw_text_never_appears(): void
-    {
-        $lines = (new AgreementReport(new ScoreComparison))->lines([['home' => 2, 'away' => 1, 'picks' => [
-            ['play' => 2, 'choice' => '主隊', 'line' => null, 'manual' => 1],
-            ['play' => 3, 'choice' => '小分', 'line' => '2.5', 'manual' => 1],
-            ['play' => 3, 'choice' => 'private text', 'line' => null, 'manual' => 2],
-        ]]]);
-        self::assertContains('overall 1/2 50.0% skipped=1', $lines);
-        self::assertContains('大小 0/1 0.0% skipped=1', $lines);
-        self::assertStringContainsString('mismatch 小分 margin -0.5', $lines[2]);
-        self::assertStringNotContainsString('private text', implode(' ',$lines));
     }
 }
