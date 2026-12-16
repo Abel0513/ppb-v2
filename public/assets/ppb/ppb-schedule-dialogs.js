@@ -71,7 +71,9 @@ function loadRatingData(pickId) {
     xhr.onload = function() {
         if(generation!==ratingGeneration)return;
         var result=JSON.parse(xhr.responseText);ratingReceipt=result;
-        var res={code:result.pick?1:0,data:result.pick};
+        // 舊 getRating：pick 不存在或所有分數皆為 0 時回「尚無評鑑資料」，Modal 改用預設值（resetRating）。
+        // 伺服器以 sections=null 表示同一條件（pick 為 null 或 hasLegacyRating 為 false）。
+        var res={code:(result.pick && result.sections!=null)?1:0,data:result.pick};
         if (res.code == 1 && res.data) {
             // 有已存的評鑑資料
             var d = res.data;

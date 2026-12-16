@@ -8,7 +8,21 @@ function classes(){return {v:new Set,add(...s){s.forEach(x=>this.v.add(x))},remo
  const trigger={getAttribute:k=>({'data-pick-id':'7','data-game-id':'G21','data-matchup':'Away@Home','data-game-info':'2026/12/01 11:00 ｜ 讓分 -5','data-analyst-name':'Synthetic','data-recommend':'<script>unsafe</script>','data-type':'bonus','data-rating-url':'/rating'}[k])};
  context.openRating({getAttribute:()=>0});assert.equal(alerts.pop(),'此分析師尚未指派');
  context.openRating(trigger);assert(node('ratingMask').classList.contains('show'));assert.equal(node('ratingGameBadge').textContent,'G21');assert.equal(node('ratingAnalystMeta').textContent,'推薦：<script>unsafe</script> ');assert(node('ratingAnalystMeta').tag.includes('BONUS'));assert(!node('ratingAnalystMeta').tag.includes('unsafe'));
- let xhr=requests.at(-1);xhr.responseText=JSON.stringify({pick:{_source_type:'v2',_source_id:20,score_delivery_time:0,score_typos:0},save_url:'/save',revision:2,month:'2026-12',source_sha256:'a'.repeat(64)});xhr.onload();assert.equal(context.ratingData.submitTime,0);assert.equal(context.ratingData.typo,0);assert.equal(context.ratingData.wordCount,60);
+ let xhr=requests.at(-1);xhr.responseText=JSON.stringify({sections:{delivery:0,compliance:30,professional:0},average:10,pick:{_source_type:'v2',_source_id:20,score_delivery_time:0,score_word_count:60,score_typos:0},save_url:'/save',revision:2,month:'2026-12',source_sha256:'a'.repeat(64)});xhr.onload();assert.equal(context.ratingData.submitTime,0);assert.equal(context.ratingData.typo,0);assert.equal(context.ratingData.wordCount,60);
+ // Old getRating (ADM:2173-2206): no pick, or every score 0, means 尚無評鑑資料 -> resetRating defaults 60/60/90 = 70.
+ const zeroPick={_source_type:'v2',_source_id:21,score_delivery_time:0,score_word_count:0,score_format:0,score_typos:0,score_semantic_clarity:0,score_reference_accuracy:0,score_logic_consistency:0,score_language_appropriateness:0,score_professional_bonus:0};
+ for(const unrated of [{sections:null,average:null,pick:zeroPick,save_url:'/save'},{sections:null,average:null,pick:null,save_url:null},{pick:null}]){
+   context.ratingData.typo=5;xhr.responseText=JSON.stringify(unrated);xhr.onload();
+   assert.equal(node('section1-score').textContent,60);assert.equal(node('section2-score').textContent,60);assert.equal(node('section3-score').textContent,90);assert.equal(node('ratingTotal').textContent,70);
+   assert.equal(context.ratingData.submitTime,60);assert.equal(context.ratingData.wordCount,60);assert.equal(context.ratingData.typo,20);
+ }
+ // Saved rating with some zeros keeps those zeros (sections non-null).
+ xhr.responseText=JSON.stringify({sections:{delivery:0,compliance:20,professional:10},pick:{_source_type:'v2',_source_id:22,score_delivery_time:0,score_word_count:40,score_format:0,score_typos:10,score_semantic_clarity:0,score_reference_accuracy:0,score_logic_consistency:0,score_language_appropriateness:0,score_professional_bonus:0}});xhr.onload();
+ assert.equal(context.ratingData.submitTime,0);assert.equal(context.ratingData.formatRule,0);assert.equal(node('section2-score').textContent,20);assert.equal(node('ratingTotal').textContent,10);
+ // Bonus-only negative rating counts as rated.
+ xhr.responseText=JSON.stringify({sections:{delivery:0,compliance:0,professional:-3},pick:{...zeroPick,score_professional_bonus:-3}});xhr.onload();assert.equal(context.ratingData.bonus,-3);assert.equal(context.ratingData.submitTime,0);
+ // Restore the rated receipt used by the save checks below.
+ xhr.responseText=JSON.stringify({sections:{delivery:0,compliance:30,professional:0},pick:{_source_type:'v2',_source_id:20,score_delivery_time:0,score_word_count:60,score_typos:0},save_url:'/save',revision:2,month:'2026-12',source_sha256:'a'.repeat(64)});xhr.onload();
  for(let i=0;i<30;i++)context.adjustBonus(-1);assert.equal(context.ratingData.bonus,-10);assert(node('rating-bonus').classList.contains('negative'));for(let i=0;i<30;i++)context.adjustBonus(1);assert.equal(context.ratingData.bonus,10);
  context.resetRating();assert.equal(node('section2-score').textContent,60);assert.equal(node('section3-score').textContent,90);assert.equal(node('ratingTotal').textContent,70);
  for(const [total,color] of [[80,'#16a34a'],[79,'#3b82f6'],[60,'#3b82f6'],[59,'#dc2626']]){context.ratingData={submitTime:total*3,wordCount:0,formatRule:0,typo:0,clarity:0,reference:0,logic:0,wording:0,bonus:0};context.updateAllScores();assert.equal(node('ratingTotal').style.color,color)}
