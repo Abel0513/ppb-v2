@@ -64,7 +64,7 @@ class ExpertPublishTest extends TestCase
         $this->fake(json_encode($json,JSON_UNESCAPED_UNICODE));app(ExpertPublisher::class)->publish(PpbGame::find(1));
         $gameInfo=['matchup'=>'A @ H','play_type'=>1,'market_type'=>1,'play_value'=>null];$normalPicks=[['recommend_pick'=>'推大分']];$expected=include base_path('tests/Fixtures/legacy/expert-recommend-prompt.php');
         Http::assertSent(fn($r)=>str_contains($r->url(),'api.openai.com')&&$r['model']==='gpt-5.4'&&$r['max_completion_tokens']===300&&$r['response_format']===['type'=>'json_object']&&str_starts_with($r['messages'][1]['content'],substr($expected,0,strpos($expected,"【合盤推薦規則】")))&&str_contains($r['messages'][1]['content'],"【輸入正規化規則")&&str_ends_with($r['messages'][1]['content'],substr($expected,strpos($expected,"【合盤推薦規則】")))&&$r['messages'][0]['content']==='你是運動彩券分析助手，只輸出 JSON，不輸出任何說明。');
-        Http::assertSent(fn($r)=>str_contains($r->url(),'/acf/v3/')&&$r['fields']['合盤推薦']==='特殊玩法'&&$r['fields']['分析師1推薦']==='大分'&&$r['fields']['分析師1推薦投注']==='推薦投注'&&$r['fields']['分析師1照片']==='77');
+        Http::assertSent(fn($r)=>str_contains($r->url(),'/acf/v3/')&&$r['fields']['合盤推薦']==='特殊玩法'&&$r['fields']['分析師1推薦']==='特殊玩法'&&$r['fields']['分析師1推薦投注']==='特殊玩法'&&$r['fields']['分析師1照片']==='77');
     }
     public function test_failed_gpt_uses_d15_for_assigned_seats_and_d17_for_empty_slots():void
     {

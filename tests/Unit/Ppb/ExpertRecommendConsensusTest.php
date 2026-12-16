@@ -121,21 +121,75 @@ class ExpertRecommendConsensusTest extends TestCase
         self::assertSame('推 總分大小 231.5 大分', $out['majority']);
     }
 
-    public function test_parser_fullwidth_and_variants(): void
+    public function test_parser_accepts_only_exact_allowed_recommend_values(): void
     {
         $g = $this->game(1, '-3.5');
-        self::assertSame('home', C::side($g, ['recommend'=>'主', 'recommend_pick'=>'']));
+        self::assertSame('home', C::side($g, ['recommend'=>'主隊', 'recommend_pick'=>'']));
         self::assertSame('away', C::side($g, ['recommend'=>'客隊', 'recommend_pick'=>'']));
-        self::assertSame('away', C::side($g, ['recommend'=>'', 'recommend_pick'=>'推 讓分 湖人+3.5']));
-        self::assertSame('home', C::side($g, ['recommend'=>'', 'recommend_pick'=>'推 讓分 勇士－３.５']));
-        self::assertNull(C::side($g, ['recommend'=>'和局', 'recommend_pick'=>'']));
+        self::assertSame('home', C::side($g, ['recommend'=>' 主隊 ', 'recommend_pick'=>'']));
+        // aliases and pick-text fallbacks are no longer accepted
+        self::assertNull(C::side($g, ['recommend'=>'主', 'recommend_pick'=>'']));
+        self::assertNull(C::side($g, ['recommend'=>'客', 'recommend_pick'=>'']));
+        self::assertNull(C::side($g, ['recommend'=>'', 'recommend_pick'=>'推 讓分 湖人+3.5']));
+        self::assertNull(C::side($g, ['recommend'=>'和局', 'recommend_pick'=>'']));   // 和局 not allowed for 讓分
         self::assertNull(C::side($g, ['recommend'=>'??', 'recommend_pick'=>'??']));
         self::assertNull(C::side($g, 'garbage'));
-        self::assertSame('', C::side($g, ['recommend'=>'', 'recommend_pick'=>'']));
-        self::assertSame('draw', C::side($this->game(2, ''), ['recommend'=>'平手', 'recommend_pick'=>'']));
-        self::assertSame('over', C::side($this->game(3, '231.5'), ['recommend'=>'OVER', 'recommend_pick'=>'']));
-        self::assertSame('under', C::side($this->game(3, '231.5'), ['recommend'=>'', 'recommend_pick'=>'推 231.5 小分']));
+        self::assertNull(C::side($g, ['recommend'=>'', 'recommend_pick'=>'']));
+        self::assertNull(C::side($g, ['recommend'=>['主隊'], 'recommend_pick'=>'']));
+        self::assertSame('draw', C::side($this->game(2, ''), ['recommend'=>'和局', 'recommend_pick'=>'']));
+        self::assertNull(C::side($this->game(2, ''), ['recommend'=>'平手', 'recommend_pick'=>'']));
+        self::assertSame('over', C::side($this->game(3, '231.5'), ['recommend'=>'大分', 'recommend_pick'=>'']));
+        self::assertSame('under', C::side($this->game(3, '231.5'), ['recommend'=>'小分', 'recommend_pick'=>'']));
+        self::assertNull(C::side($this->game(3, '231.5'), ['recommend'=>'OVER', 'recommend_pick'=>'']));
+        self::assertNull(C::side($this->game(3, '231.5'), ['recommend'=>'', 'recommend_pick'=>'推 231.5 小分']));
+        self::assertNull(C::side($this->game(3, '231.5'), ['recommend'=>'主隊', 'recommend_pick'=>'']));
         self::assertSame('+5.5', C::halfWidth('＋５.５'));
+    }
+
+    public static function malformed(): array
+    {
+        return [
+            'N3 emoji-only seat: GPT 特殊玩法 + special-format pick' => [1, '-2.5', ['recommend'=>'特殊玩法','recommend_pick'=>'推 -2.5']],
+            'N9 gibberish seat: GPT 特殊玩法 + line-only pick' => [1, '-3.5', ['recommend'=>'特殊玩法','recommend_pick'=>'推 -3.5']],
+            'empty recommend, line-only pick' => [1, '-3.5', ['recommend'=>'','recommend_pick'=>'推 -3.5']],
+            'empty recommend, pick with team' => [1, '-3.5', ['recommend'=>'','recommend_pick'=>'推 讓分 勇士-3.5']],
+            'line-only recommend' => [1, '-3.5', ['recommend'=>'推 -3.5','recommend_pick'=>'推 -3.5']],
+            'missing recommend key' => [1, '-3.5', ['recommend_pick'=>'推 讓分 勇士-3.5']],
+            'unknown text' => [1, '-3.5', ['recommend'=>'無法判斷','recommend_pick'=>'推 -3.5']],
+            'alias 主' => [1, '-3.5', ['recommend'=>'主','recommend_pick'=>'推 讓分 勇士-3.5']],
+            'both empty but input non-empty' => [1, '-3.5', ['recommend'=>'','recommend_pick'=>'']],
+            'wrong play type value 大分 on 讓分' => [1, '-3.5', ['recommend'=>'大分','recommend_pick'=>'']],
+            '不讓分: line-only' => [2, '', ['recommend'=>'','recommend_pick'=>'推 不讓分 ']],
+            '大小分: empty recommend' => [3, '231.5', ['recommend'=>'','recommend_pick'=>'推 231.5 大分']],
+            '大小分: 特殊玩法' => [3, '231.5', ['recommend'=>'特殊玩法','recommend_pick'=>'推 231.5']],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('malformed')]
+    public function test_malformed_gpt_seat_becomes_special_and_is_not_counted(int $pt, string $pv, array $bad): void
+    {
+        $ok = $pt === 3 ? ['recommend'=>'大分','recommend_pick'=>'x'] : ['recommend'=>'主隊','recommend_pick'=>'x'];
+        $d = ['majority'=>'GPT', 'analyst1'=>$ok, 'analyst2'=>$bad, 'analyst3'=>$ok];
+        $out = C::apply($this->game($pt, $pv), ['主','???','主'], $d);
+        self::assertSame(['recommend'=>'特殊玩法','recommend_pick'=>'特殊玩法'], $out['analyst2']);
+        self::assertSame($pt === 3 ? '推 '.$pv.' 大分' : ($pt === 2 ? '推 不讓分 勇士' : '推 讓分 勇士'.$pv), $out['majority']);
+    }
+
+    public function test_malformed_seat_does_not_break_tie_detection(): void
+    {
+        // 2 home, 2 away, plus a malformed seat that must not count as a vote
+        $d = ['majority'=>'GPT','analyst1'=>['recommend'=>'主隊'],'analyst2'=>['recommend'=>'客隊'],'analyst3'=>['recommend'=>'主隊'],
+              'analyst4'=>['recommend'=>'客隊'],'analyst5'=>['recommend'=>'特殊玩法','recommend_pick'=>'推 -3.5']];
+        $out = C::apply($this->game(1, '-3.5'), ['主','客','主','客','asdf'], $d);
+        self::assertSame('意見分歧', $out['majority']);
+        self::assertSame(['recommend'=>'特殊玩法','recommend_pick'=>'特殊玩法'], $out['analyst5']);
+    }
+
+    public function test_empty_submission_stays_empty_even_if_gpt_returns_malformed(): void
+    {
+        $d = ['majority'=>'GPT','analyst1'=>['recommend'=>'主隊'],'analyst2'=>['recommend'=>'特殊玩法','recommend_pick'=>'推 -3.5']];
+        $out = C::apply($this->game(1, '-3.5'), ['主',''], $d);
+        self::assertSame(['recommend'=>'','recommend_pick'=>''], $out['analyst2']);
     }
 
     public function test_teams_parsing(): void

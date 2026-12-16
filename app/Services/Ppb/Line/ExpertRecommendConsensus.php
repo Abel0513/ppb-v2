@@ -35,33 +35,21 @@ final class ExpertRecommendConsensus
         return [trim(end($parts)), trim(preg_replace('/.*\s/', '', trim($parts[0])))];
     }
 
-    /** Side of one GPT answer: home|away|draw|over|under|special|'' (empty) or null (unrecognized). */
+    /**
+     * Side of one GPT answer, decided ONLY by recommend being exactly an allowed value for the play type:
+     * 讓分: 主隊|客隊; 不讓分: 主隊|客隊|和局; 大小分: 大分|小分.
+     * Returns home|away|draw|over|under, or null for anything else (特殊玩法, empty, line-only, unknown text).
+     * recommend_pick is never used to guess a side.
+     */
     public static function side(array $game, $rec): ?string
     {
-        if (!is_array($rec)) return null;
-        $r = self::halfWidth(trim((string)($rec['recommend'] ?? '')));
-        $p = self::halfWidth(trim((string)($rec['recommend_pick'] ?? '')));
-        if ($r === '' && $p === '') return '';
+        if (!is_array($rec) || !isset($rec['recommend']) || !is_string($rec['recommend'])) return null;
+        $r = trim($rec['recommend']);
         $pt = (int)$game['play_type'];
-        [$home, $away] = self::teams((string)$game['matchup']);
-        if ($r === self::SPECIAL) return 'special';
-        if ($pt === 3) {
-            if (in_array($r, ['大分','大','OVER','Over','over'], true)) return 'over';
-            if (in_array($r, ['小分','小','UNDER','Under','under'], true)) return 'under';
-            if ($r === '') { // fall back to the pick text
-                $big = str_contains($p, '大'); $small = str_contains($p, '小');
-                if ($big !== $small) return $big ? 'over' : 'under';
-            }
-            return null;
-        }
-        if (in_array($r, ['主隊','主'], true)) return 'home';
-        if (in_array($r, ['客隊','客'], true)) return 'away';
-        if (in_array($r, ['和局','和','平手','平局'], true)) return $pt === 2 ? 'draw' : null;
-        if ($r === '' && $p !== '') {
-            if ($pt === 2 && str_contains($p, '和局')) return 'draw';
-            $h = $home !== '' && str_contains($p, $home); $a = $away !== '' && str_contains($p, $away);
-            if ($h !== $a) return $h ? 'home' : 'away';
-        }
+        if ($pt === 3) return ['大分' => 'over', '小分' => 'under'][$r] ?? null;
+        if ($r === '主隊') return 'home';
+        if ($r === '客隊') return 'away';
+        if ($r === '和局' && $pt === 2) return 'draw';
         return null;
     }
 
@@ -102,8 +90,9 @@ final class ExpertRecommendConsensus
             $rec = $data[$k] ?? null;
             $side = self::side($game, $rec);
             if ($pt === 4) { $sides[$i] = 'special'; continue; }
-            if ($side === null || $side === '' || $side === 'special') {
-                // Non-empty input that GPT could not classify: keep GPT text, do not count it.
+            if ($side === null) {
+                // Non-empty input whose GPT recommend is not an allowed value: 特殊玩法, not counted.
+                $data[$k] = ['recommend' => self::SPECIAL, 'recommend_pick' => self::SPECIAL];
                 $sides[$i] = null; continue;
             }
             $sides[$i] = $side;
