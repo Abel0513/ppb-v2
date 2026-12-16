@@ -40,7 +40,12 @@
      && substr($requestedInsertDate, 0, 7) === $insertMonth
      && checkdate((int)substr($requestedInsertDate, 5, 2), (int)substr($requestedInsertDate, 8, 2), (int)substr($requestedInsertDate, 0, 4))
          ? $requestedInsertDate : now('Asia/Taipei')->format('Y-m-d');
- $dateValue = old('match_date',$game?->recommended_at?->timezone('Asia/Taipei')->format('Y-m-d') ?? ($isInsert ? $insertDate : now('Asia/Taipei')->format('Y-m-d')));
+ // Follow-up 2026-12-16: ordinary add opens with an empty 賽事日期 like the old dialog.
+ // 「＋ 在此插入」 and explicit ?match_date= links keep the date they pass, because an insert must stay in the anchor's month.
+ $requestedAddDate = (string) request()->query('match_date', '');
+ $addDate = preg_match('/^20[0-9]{2}-(0[1-9]|1[0-2])-([0-3][0-9])$/D', $requestedAddDate) === 1
+     && checkdate((int)substr($requestedAddDate, 5, 2), (int)substr($requestedAddDate, 8, 2), (int)substr($requestedAddDate, 0, 4)) ? $requestedAddDate : '';
+ $dateValue = old('match_date',$game?->recommended_at?->timezone('Asia/Taipei')->format('Y-m-d') ?? ($isInsert ? $insertDate : $addDate));
  $timeValue = old('match_time',$game?->recommended_at?->timezone('Asia/Taipei')->format('H:i') ?? '');
  $isManual = old('matchup_mode',$game?->matchup_mode ?? 'manual') === 'manual';
  $playType = (string)old('play_type',$game?->play_type ?? '');
@@ -72,9 +77,10 @@
     @endphp
     <label class="field-label">台彩賽事編號<input class="field" name="lottery_no"  maxlength="255" value="{{ $lotteryValue }}" @readonly($wpHeld && !$canFillLottery)></label>
     @if($wpHeld)<label class="field-label">賽事編號<input class="field" value="{{ $game->display_code }}" readonly></label>@endif
+{{-- Follow-up 2026-12-16: the owner approved same-month date moves from the edit screen; keep 賽事日期 right after 台彩賽事編號. --}}
+<label class="field-label">賽事日期 <input class="field" type="date" name="match_date" id="matchDate" value="{{ $dateValue }}" @readonly($metadataHeld) required></label>
 @if($isEdit)
-{{-- M2: the old 修改賽事 dialog has no type/date/slot/start-time fields; submit the stored values so an edit never moves the game. --}}
-<input type="hidden" name="match_date" id="matchDate" value="{{ $dateValue }}">
+{{-- M2: the old 修改賽事 dialog has no type/slot/start-time fields; submit the stored values. --}}
 <input type="hidden" name="match_time" value="{{ $timeValue }}">
 @unless($metadataHeld)<input type="hidden" name="starts_local" value="{{ old('starts_local',$game?->starts_at?->timezone('Asia/Taipei')->format('Y-m-d\TH:i')) }}">@endunless
 @endif

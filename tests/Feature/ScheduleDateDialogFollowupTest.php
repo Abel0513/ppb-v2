@@ -1,0 +1,65 @@
+<?php
+namespace Tests\Feature;
+use App\Models\PpbGame;
+use App\Services\Ppb\ScheduleVersion;
+use Illuminate\Support\Facades\DB;
+use Tests\Support\ScheduleSyncFixture;
+use Tests\TestCase;
+
+/** Owner follow-up 2026-12-16: edit keeps 賽事日期 (same-month move), add opens with an empty date. */
+class ScheduleDateDialogFollowupTest extends TestCase
+{
+    use ScheduleSyncFixture;
+    private const HOST='https://v2.csdatw.xyz';
+    private function manual(array $more=[]):array
+    {
+        return $more+['short'=>[1=>11,2=>12,3=>13,4=>14,5=>15],'bonus_id'=>16,'reviewer_analyst_id'=>21,'game_type'=>1,'match_date'=>'2026-12-15','match_time'=>'11:00','matchup_mode'=>'manual','manual_league'=>'測試聯賽','manual_matchup'=>'測試客@測試主','play_type'=>5,'manual_play'=>'看盤'];
+    }
+    private function dateInput(string $html):?\DOMElement
+    {
+        $dom=new \DOMDocument;@$dom->loadHTML('<?xml encoding="UTF-8">'.$html);
+        return (new \DOMXPath($dom))->query('//input[@name="match_date"]')->item(0);
+    }
+    public function test_edit_form_shows_date_right_after_lottery_number_with_revision_token():void
+    {
+        $this->scheduleDatabase();$this->staff();
+        $this->postJson(self::HOST.'/admin/games',$this->manual())->assertRedirect();$game=PpbGame::firstOrFail();
+        $html=$this->get(self::HOST.'/admin/games/'.$game->id.'/edit?modal=1')->assertOk()->getContent();
+        $date=$this->dateInput($html);self::assertNotNull($date);self::assertSame('date',$date->getAttribute('type'));
+        self::assertSame('2026-12-15',$date->getAttribute('value'));self::assertTrue($date->hasAttribute('required'));
+        $dom=new \DOMDocument;@$dom->loadHTML('<?xml encoding="UTF-8">'.$html);$x=new \DOMXPath($dom);
+        $labels=[];foreach($x->query('//form[@id="ppbScheduleForm"]//label[contains(@class,"field-label")]') as $l)$labels[]=trim(preg_replace('/\s+/u',' ',$l->childNodes->item(0)->textContent));
+        $i=array_search('台彩賽事編號',$labels,true);self::assertNotFalse($i);self::assertSame('賽事日期',$labels[$i+1]);
+        self::assertSame(1,$x->query('//input[@name="revision_token"]')->length);
+    }
+    public function test_edit_moves_date_within_same_month():void
+    {
+        $this->scheduleDatabase();$this->staff();
+        $this->postJson(self::HOST.'/admin/games',$this->manual())->assertRedirect();$game=PpbGame::firstOrFail();
+        $token=ScheduleVersion::game($game);
+        $this->putJson(self::HOST.'/admin/games/'.$game->id,$this->manual(['match_date'=>'2026-12-16','revision_token'=>$token]))->assertRedirect();
+        $fresh=$game->fresh();
+        self::assertSame('2026-12-16 03:00:00',$fresh->recommended_at->format('Y-m-d H:i:s'));self::assertSame('2026-12',$fresh->month_key);
+    }
+    public function test_edit_cross_month_move_is_still_blocked():void
+    {
+        $this->scheduleDatabase();$this->staff();
+        $this->postJson(self::HOST.'/admin/games',$this->manual())->assertRedirect();$game=PpbGame::firstOrFail();
+        $before=$game->fresh()->recommended_at->format('Y-m-d H:i:s');
+        $r=$this->putJson(self::HOST.'/admin/games/'.$game->id,$this->manual(['match_date'=>'2027-01-05','revision_token'=>ScheduleVersion::game($game)]))->assertUnprocessable();
+        $r->assertJsonValidationErrors(['schedule'=>'既有賽事不可直接跨月份或 G/E 類型搬移，請使用取消與重新建立。']);
+        self::assertSame($before,$game->fresh()->recommended_at->format('Y-m-d H:i:s'));
+    }
+    public function test_add_form_opens_with_empty_date_but_insert_and_explicit_date_keep_theirs():void
+    {
+        $this->scheduleDatabase();$this->staff();
+        foreach(['/admin/games/create','/admin/games/create?modal=1'] as $url){
+            $date=$this->dateInput($this->get(self::HOST.$url)->assertOk()->getContent());
+            self::assertNotNull($date);self::assertSame('',$date->getAttribute('value'),$url);self::assertTrue($date->hasAttribute('required'));
+        }
+        $date=$this->dateInput($this->get(self::HOST.'/admin/games/create?modal=1&match_date=2026-12-20')->assertOk()->getContent());
+        self::assertSame('2026-12-20',$date->getAttribute('value'));
+        $this->postJson(self::HOST.'/admin/games',$this->manual(['match_date'=>'']))->assertUnprocessable()->assertJsonValidationErrors('match_date');
+        self::assertSame(0,DB::table('ppb_games')->count());
+    }
+}
