@@ -148,9 +148,27 @@ class LiffUploadParityTest extends TestCase
         DB::table('ppb_games')->where('id',1)->update(['status'=>'scheduled']);DB::table('ppb_assignments')->where('id',3)->update(['status'=>'cancelled']);self::assertSame([],$this->listed());Http::assertNothingSent();
     }
 
-    public function test_upload_notice_matches_legacy_while_long_notice_is_unchanged(): void
+    public function test_upload_and_long_notices_match_legacy_text(): void
     {
         $this->prepare();$this->get('https://v2.csdatw.xyz/liff/upload')->assertOk()->assertSee('上傳後將由系統自動發佈，請確認內容無誤')->assertSee('GPT／WP 開關關閉時只存 V2，標示待發布。')->assertDontSee('可上傳推薦時間前 24 小時');
-        $this->get('https://v2.csdatw.xyz/liff/longtext')->assertOk()->assertSee('本人長文可上傳至推薦時間後 1 小時，未來場次無上限；期限內可覆寫重送。');Http::assertNothingSent();
+        $this->get('https://v2.csdatw.xyz/liff/longtext')->assertOk()->assertSee('上傳後將由系統自動發佈，請確認內容無誤')->assertSee('GPT／WP 開關關閉時只存 V2，標示待發布。')->assertDontSee('本人長文可上傳至推薦時間後 1 小時');Http::assertNothingSent();
+    }
+
+    public function test_liff_success_message_starts_with_legacy_alert_and_keeps_publication_state(): void
+    {
+        $this->prepare();
+        // Switches off: stored as pending, so the legacy alert is followed by the V2 state.
+        $this->sendManuscript(3)->assertOk()->assertJsonPath('msg','上傳成功！（待發布）')->assertJsonPath('publication_status','pending');
+        $this->sendManuscript(1,true)->assertOk()->assertJsonPath('msg','上傳成功！（待發布）');
+        $this->post('https://v2.csdatw.xyz/liff/longtext',[
+            'pick_id'=>1,'revision_token'=>$this->token(1),'request_id'=>(string)\Illuminate\Support\Str::uuid(),'mode'=>'text','text'=>'長文表單送出',
+        ])->assertRedirect('https://v2.csdatw.xyz/liff/longtext')->assertSessionHas('line_status','上傳成功！（待發布）');
+        $this->get('https://v2.csdatw.xyz/liff/longtext')->assertOk()->assertSee('上傳成功！（待發布）');
+        $this->post('https://v2.csdatw.xyz/liff/upload',[
+            'pick_id'=>3,'revision_token'=>$this->token(3),'request_id'=>(string)\Illuminate\Support\Str::uuid(),
+            'recommend_pick'=>'推大分','short_analysis'=>'本人短文二版',
+        ])->assertRedirect('https://v2.csdatw.xyz/liff/upload')->assertSessionHas('line_status','上傳成功！（待發布）');
+        $this->get('https://v2.csdatw.xyz/liff/upload')->assertOk()->assertSee('上傳成功！（待發布）')->assertDontSee('上傳成功，已存 V2');
+        Http::assertNothingSent();
     }
 }
