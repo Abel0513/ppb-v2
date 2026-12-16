@@ -42,7 +42,7 @@ class UploadKickoffTest extends TestCase
     {
         $this->setupGame($fixture);if($sub)$this->substitute($id);
         $page=$long?'longtext':'upload';$portal=app(AnalystPortal::class);
-        if($sub){self::assertFalse(collect($portal->picks(7,'2026-12',$page))->contains('pick_id',$id));$before=$this->snapshot();$this->sendManuscript($id,$long)->assertNotFound();self::assertSame($before,$this->snapshot());Http::assertNothingSent();return;}
+        if($sub&&$long){self::assertFalse(collect($portal->picks(7,'2026-12',$page))->contains('pick_id',$id));$before=$this->snapshot();$this->sendManuscript($id,$long)->assertNotFound();self::assertSame($before,$this->snapshot());Http::assertNothingSent();return;}
         self::assertTrue(collect($portal->picks(7,'2026-12',$page))->contains('pick_id',$id));
         $this->get('https://v2.csdatw.xyz/liff/'.$page)->assertOk()->assertSee('A @ H');
         $effects=Mockery::mock(LineManuscriptEffects::class);$effects->shouldReceive('run')->once()->with($id,$long?'long':'short')->andReturn(null);$this->app->instance(LineManuscriptEffects::class,$effects);

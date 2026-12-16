@@ -12,15 +12,16 @@ use Tests\TestCase;
 class LineParityCorrectionsTest extends TestCase
 {
     use LineBusinessFixture;
-    public function test_liff_excludes_own_open_short_but_message_menu_keeps_it_and_long_is_own_only(): void
+    public function test_liff_and_message_include_own_open_short_while_long_remains_own_only(): void
     {
         $this->businessDatabase();$portal=app(AnalystPortal::class);
         foreach([1,3] as $id)DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>$id,'open_substitute'=>1]);
-        self::assertFalse(collect($portal->picks(7,'2026-12','upload'))->contains('pick_id',3));
+        self::assertTrue(collect($portal->picks(7,'2026-12','upload'))->contains('pick_id',3));
         self::assertContains(3,array_column($portal->messagePicks(7,'short'),'id'));
         self::assertContains(1,array_column($portal->messagePicks(7,'long'),'id'));
-        $this->sendManuscript(3)->assertNotFound();$this->sendManuscript(1,true)->assertOk();
-        self::assertSame(0,DB::table('ppb_evaluation_attendance')->count());
+        $this->sendManuscript(3)->assertOk();$this->sendManuscript(1,true)->assertOk();
+        self::assertSame(1,DB::table('ppb_evaluation_attendance')->count());
+        self::assertSame(2,DB::table('ppb_evaluation_attendance')->where('subject_id',7)->value('attendance_status'));
     }
     public function test_claim_overwrites_existing_late_or_manual_attendance_with_absence(): void
     {
