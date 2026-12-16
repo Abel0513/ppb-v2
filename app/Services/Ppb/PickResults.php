@@ -44,6 +44,31 @@ final class PickResults
         return $out;
     }
 
+    /**
+     * M3: sorted [type, id, revision] of stored results behind evaluation records. Empty when none are stored,
+     * so hashes of data without V2 toggles keep their previous value.
+     */
+    public function revisionFingerprint(iterable $records): array
+    {
+        if (!$this->available()) return [];
+        $legacy = $slots = [];
+        foreach ($records as $row) {
+            if (($row['_source_type'] ?? null) === 'legacy') $legacy[] = $row['_source_id'] ?? null;
+            elseif (($row['_source_type'] ?? null) === 'v2') $slots[] = $row['_assignment_id'] ?? null;
+        }
+        $out = [];
+        foreach ([self::LEGACY => $legacy, self::SLOT => $slots] as $type => $ids) {
+            $ids = array_values(array_unique(array_filter(array_map('intval', array_filter($ids, fn ($id) => $id !== null)), fn ($id) => $id > 0)));
+            foreach (array_chunk($ids, 500) as $chunk) {
+                foreach (DB::table('ppb_pick_results')->where('source_type', $type)->whereIntegerInRaw('source_id', $chunk)->get(['source_id', 'revision']) as $row) {
+                    $out[] = [$type, (int) $row->source_id, (int) $row->revision];
+                }
+            }
+        }
+        sort($out);
+        return $out;
+    }
+
     public function state(string $type, ?int $id): ?int
     {
         return $id === null ? null : ($this->states($type, [$id])[$id] ?? null);

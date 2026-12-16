@@ -121,6 +121,25 @@ final class AttendanceDeleteController extends Controller
                 ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('ppb_attendance_waivers as w')->whereColumn('w.submission_id','p.id'))
                 ->orderBy('p.id')->lockForUpdate()->value('p.id');
             if($submission)DB::table('ppb_attendance_waivers')->insert(['submission_id'=>$submission,'subject_type'=>$type,'subject_id'=>$id,'game_id'=>$gameId,'source_status'=>2,'actor_id'=>$actor,'request_id'=>$requestId,'created_at'=>now()]);
+            // C2 gap / ADM:626-633: the old delete clears is_substitute on the pick even when the substitute has no content.
+            // Without a submission row there is nothing to waive, so record the cleared assignment itself.
+            if(!$submission && (int)($subject['native_id']??0)>0 && Schema::hasTable('ppb_schedule_events')){
+                $waivers=\App\Services\Ppb\Evaluation\AttendanceWaivers::class;
+                $cleared=$waivers::clearedAssignments([$gameId]);
+                $waivedSubmissions=$waivers::clearedSubmissions([$gameId]);
+                $candidates=DB::table('ppb_assignments')->where('game_id',$gameId)->where('status','active')->whereIn('kind',['pick','bonus','long'])
+                    ->where('original_analyst_id',(int)$subject['native_id'])->whereColumn('current_analyst_id','!=','original_analyst_id')->orderBy('id')->lockForUpdate()->pluck('id');
+                foreach($candidates as $assignmentId){
+                    $assignmentId=(int)$assignmentId;
+                    if(isset($cleared[$assignmentId]))continue;
+                    $rows=DB::table('ppb_submissions')->where('assignment_id',$assignmentId)->pluck('id');
+                    if($rows->contains(fn($sid)=>!isset($waivedSubmissions[(int)$sid])))continue; // a manuscript row exists: the waiver path above owns it
+                    DB::table('ppb_schedule_events')->insert(['game_id'=>$gameId,'actor_id'=>$actor,'event'=>$waivers::CLEARED_EVENT,
+                        'detail_json'=>json_encode(['assignment_id'=>$assignmentId,'substitution_id'=>$waivers::substitutionMark($assignmentId),'subject_type'=>$type,'subject_id'=>$id,'request_id'=>$requestId],JSON_THROW_ON_ERROR),
+                        'created_at'=>now()]);
+                    break; // old find() clears one pick
+                }
+            }
         }
         DB::table('ppb_evaluation_attendance')->where('subject_type',$type)->where('subject_id',$id)->where('game_id',$gameId)->delete();
         DB::table('ppb_schedule_events')->insert([

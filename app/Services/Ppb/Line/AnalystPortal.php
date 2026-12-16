@@ -92,7 +92,7 @@ class AnalystPortal
                 // liff_upload.html:157: the upload page labels only open offers (is_substitute==1); completed takeovers are not labeled.
                 // C2 / ADM:626-633: a cleared substitute marker no longer labels the slot.
                 'is_substitute' => (int) ($page==='upload' ? $open : ($open || ((int) $a->original_analyst_id !== (int) $a->current_analyst_id
-                    && !($row && isset(\App\Services\Ppb\Evaluation\AttendanceWaivers::clearedSubmissions([(int) $game->id])[(int) $row->id]))))),
+                    && !(($row && isset(\App\Services\Ppb\Evaluation\AttendanceWaivers::clearedSubmissions([(int) $game->id])[(int) $row->id])) || isset(\App\Services\Ppb\Evaluation\AttendanceWaivers::clearedAssignments([(int) $game->id])[(int) $a->id]))))),
                 'recommend_pick' => $own ? ($archive?->recommend_pick ?? $row?->recommend_pick ?? '') : '',
                 'short_analysis' => $own ? ($archive?->short_analysis ?? $row?->analysis_text ?? '') : '',
                 // Same confirmed labels as the existing V2 game form, not a raw numeric code.

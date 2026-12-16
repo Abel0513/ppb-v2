@@ -31,7 +31,7 @@ final class AssignmentManuscripts
             $body=$s?->status==='legacy_imported'&&$legacy?(string)$legacy->short_analysis:(string)($s?->analysis_text??'');
             $analyst=PpbAnalyst::find($a->current_analyst_id);$sub=null;
             // C2 / ADM:626-633: an attendance delete cleared this pick's is_substitute; keep A as original for history only.
-            $cleared=$s&&isset(\App\Services\Ppb\Evaluation\AttendanceWaivers::clearedSubmissions([(int)$game])[(int)$s->id]);
+            $cleared=(($s&&isset(\App\Services\Ppb\Evaluation\AttendanceWaivers::clearedSubmissions([(int)$game])[(int)$s->id])||isset(\App\Services\Ppb\Evaluation\AttendanceWaivers::clearedAssignments([(int)$game])[(int)$a->id])));
             // ULF:363-367: display-only substitution suffix; never append it to editable values.
             if($cleared)$sub=null;
             elseif((int)$a->current_analyst_id!==(int)$a->original_analyst_id)$sub=PpbAnalyst::find($a->original_analyst_id)?->name;

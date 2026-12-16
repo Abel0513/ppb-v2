@@ -67,7 +67,8 @@ class EvaluationService
         return [
             'has_monthly_evaluation'=>$local->has($month), 'subject' => $subject, 'current' => $current, 'history' => $history, 'manual' => $manuals[$month], 'inputs' => $inputs[$month],
             'recorded_next_level' => $level($date->addMonth()->format('Y-m')), 'revision' => $local->get($month)?->revision ?? 0,
-            'source_sha256' => hash('sha256', json_encode([$key, $month, $records->all(), $inputs, $history],
+            'source_sha256' => hash('sha256', json_encode([$key, $month, $records->all(), $inputs, $history,
+                ...(($revisions = app(\App\Services\Ppb\PickResults::class)->revisionFingerprint($records->all())) !== [] ? [$revisions] : [])],
                 JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION)),
         ] + ($includePayDetails?['_pay_details'=>['schedules'=>$schedules,'attendance'=>array_map(fn($a)=>$a+['_detail_schedule_key'=>isset($a['gid'])?'v2:'.$a['gid']:'missing'],$inputs[$month]['attendance']),'videos'=>$inputs[$month]['videos'],'legacy_video_count'=>0]]:[]);
     }
@@ -127,6 +128,9 @@ class EvaluationService
         // writing an otherwise unchanged snapshot must not invalidate itself.
         $dependencies=array_map(static fn($r)=>array_intersect_key($r,array_flip(['view','rating','salary','level'])),$reports);
         $sourceHash=hash('sha256',json_encode([$sourceHash,$inputs,$dependencies],JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));
+        // M3: bind stored V2 勝負 revisions, so a save from a window opened before a toggle is rejected (409).
+        // Pay only distinguishes 勝 from the rest, so 敗 <-> 未結算 toggles would otherwise leave the hash unchanged.
+        if(($revisions=app(\App\Services\Ppb\PickResults::class)->revisionFingerprint($rows))!==[])$sourceHash=hash('sha256',$sourceHash.':'.json_encode($revisions,JSON_THROW_ON_ERROR));
         $current=$reports[$month];$previous=$reports[$prior];
         $base=$current['level']??($subject['type']==='v2'?($subject['rating_level']??2):(int)($snapshot['profile']['rating_level']??2));
         if(!in_array($base,[0,1,2,3],true))throw new \RuntimeException('UNVERIFIED_PROFILE_RATING_LEVEL');

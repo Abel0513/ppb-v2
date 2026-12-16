@@ -23,6 +23,9 @@ final class PickResultToggle
         return $this->run($gameId, function (PpbGame $game) use ($assignmentId) {
             $assignment = PpbAssignment::whereKey($assignmentId)->where('game_id', $game->id)->lockForUpdate()->first();
             abort_unless($assignment && $assignment->status === 'active' && in_array($assignment->kind, ['pick', 'bonus'], true), 422, '資料不存在');
+            // M5: only the slots the card renders can toggle (games-index: short slots 1-5, BONUS slot 1; shift.tpl:894-896, 1014-1016).
+            $slot = (int) $assignment->slot_no;
+            abort_unless($assignment->kind === 'pick' ? ($slot >= 1 && $slot <= 5) : $slot === 1, 422, '資料不存在');
             $game->setRelation('assignments', $game->assignments()->get());
             $pick = $this->display->load(collect([$game]), false)['assigned'][$assignment->id] ?? [];
             [$type, $id] = $pick['_result_key'] ?? [PickResults::SLOT, (int) $assignment->id];
@@ -37,12 +40,33 @@ final class PickResultToggle
             $row = DB::table('ppb_legacy_pick_contents')->where('game_id', $game->id)->where('source_pick_id', $sourcePickId)
                 ->whereIn('kind', ['pick', 'bonus'])->first();
             abort_unless($row !== null, 422, '資料不存在');
-            $game->setRelation('assignments', $game->assignments()->get());
+            $assignments = $game->assignments()->get();
+            $game->setRelation('assignments', $assignments);
             $display = $this->display->load(collect([$game]), false);
-            $current = $row->legacy_is_win;
-            foreach ([...array_values($display['archived'][$game->id] ?? []), ...array_values($display['unlinked'][$game->id][$row->kind] ?? [])] as $slot) {
-                if ((int) ($slot['preview']['_result_key'][1] ?? 0) === $sourcePickId) $current = $slot['preview']['is_win'] ?? $current;
+            // M5: the legacy route is only offered for archived / unlinked slots the card renders without an
+            // active assignment (games-index:142-169): archived pick slots 1-5, unlinked pick slots 1-5, unlinked BONUS slot 1.
+            $active = $assignments->where('status', 'active');
+            $shown = null;
+            if ($row->kind === 'pick') {
+                foreach ($display['archived'][$game->id] ?? [] as $slotNo => $slot) {
+                    if ((int) $slotNo < 1 || (int) $slotNo > 5) continue;
+                    if ($active->first(fn ($a) => $a->kind === 'pick' && (int) $a->slot_no === (int) $slotNo)) continue;
+                    if ((int) ($slot['preview']['_result_key'][1] ?? 0) === $sourcePickId) $shown = $slot['preview'];
+                }
             }
+            if ($shown === null) {
+                $bonusTaken = $active->first(fn ($a) => $a->kind === 'bonus') !== null;
+                foreach ($display['unlinked'][$game->id][$row->kind] ?? [] as $slotNo => $slot) {
+                    $visible = $row->kind === 'pick'
+                        ? ((int) $slotNo >= 1 && (int) $slotNo <= 5
+                            && !$active->first(fn ($a) => $a->kind === 'pick' && (int) $a->slot_no === (int) $slotNo)
+                            && !isset($display['archived'][$game->id][(int) $slotNo]))
+                        : ((int) $slotNo === 1 && !$bonusTaken);
+                    if ($visible && (int) ($slot['preview']['_result_key'][1] ?? 0) === $sourcePickId) $shown = $slot['preview'];
+                }
+            }
+            abort_unless($shown !== null, 422, '資料不存在');
+            $current = $shown['is_win'] ?? $row->legacy_is_win;
             return [PickResults::LEGACY, $sourcePickId, $current, ['kind' => $row->kind, 'legacy_slot' => true]];
         });
     }

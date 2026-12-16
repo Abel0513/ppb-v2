@@ -57,11 +57,7 @@ class PickResultsTest extends TestCase
         $this->prepare();
         DB::table('ppb_pick_results')->insert(['source_type' => 'assignment', 'source_id' => 10, 'game_id' => 1, 'result_state' => 1, 'revision' => 1]);
         $method = new \ReflectionMethod(\App\Services\Ppb\ScheduleManager::class, 'removeAssignments');
-        try {
-            $method->invoke(app(\App\Services\Ppb\ScheduleManager::class), [10]);
-        } catch (\Throwable $e) {
-            self::markTestSkipped('removeAssignments guard: '.$e->getMessage());
-        }
+        $method->invoke(app(\App\Services\Ppb\ScheduleManager::class), [10]);
         self::assertSame(0, DB::table('ppb_pick_results')->count());
     }
 }
