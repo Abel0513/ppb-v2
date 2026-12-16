@@ -1604,6 +1604,9 @@ class LegacyAdminUiTest extends TestCase
     }
     public function test_batch3a_complete_readonly_rating_history_is_not_truncated_by_selected_month():void {
         $reader=Mockery::mock(LegacyReader::class)->makePartial();
+        // Explicitly exercise the narrower fallback without touching a real reader socket.
+        $reader->shouldReceive('query')->once()->withArgs(fn($q)=>$q['filters'][0]['column']==='rating_month')
+            ->andThrow(new \RuntimeException('SELECT_COLUMNS_DENIED'));
         $reader->shouldReceive('query')->once()->with(Mockery::on(fn($q)=>$q['table']==='pay.pay_analyst_monthly_rating'&&$q['columns']===['analyst_id','rating_month','rating_level']&&$q['filters'][0]['value']===4))->andReturn(['rows'=>[['analyst_id'=>4,'rating_month'=>'2026-08','rating_level'=>1],['analyst_id'=>4,'rating_month'=>'2026-11','rating_level'=>3]]]);
         $rows=$reader->ratingHistory(4);self::assertCount(2,$rows);self::assertSame(3,app(\App\Services\Ppb\Evaluation\CurrentRating::class)->resolve(['type'=>'legacy','id'=>4,'rating_level'=>1],$rows));
     }
