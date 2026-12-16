@@ -28,7 +28,7 @@
 <input class="field" id="line_id" name="line_id" maxlength="255" autocomplete="off" value="" @disabled($lineBlocked)>
 @if($lineBlocked)<p class="small-note">{{ \App\Services\Ppb\Line\LineBindingAdmin::MANUAL_ERRORS[$lineBlocked]??'LINE 綁定暫未開放。' }}</p>@endif
 @else<p class="small-note">僅 owner 可修改</p>@endif
-<p class="small-note">目前 LINE ID：{{ \App\Support\Ppb\MaskedLineId::mask($analyst?->line_id??'') }}。留空保留既有綁定；請到「分析師 LINE 管理」處理解除或換綁。手貼新 ID 同樣需要 owner 與正式綁定閘門。</p>
+<p class="small-note">目前 LINE ID：{{ \App\Support\Ppb\MaskedLineId::mask($analyst?->line_id??'') }}。留空保留既有綁定；請到「分析師資料管理」處理解除或換綁。手貼新 ID 同樣需要 owner 與正式綁定閘門。</p>
 <label class="field-label" for="line_name">LINE 顯示名稱（選填）</label><input class="field" id="line_name" name="line_name" maxlength="255" autocomplete="off" value="{{ \App\Support\Ppb\MaskedLineId::redact($analyst?->line_name) }}">
 <p class="small-note">僅供受權管理者保存來源關聯，不等於已驗證 LINE 登入。</p>
 @endif

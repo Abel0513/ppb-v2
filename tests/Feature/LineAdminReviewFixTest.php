@@ -106,7 +106,7 @@ class LineAdminReviewFixTest extends TestCase
     public function test_s1_hash_only_unbind_does_not_create_empty_pending_and_still_keeps_history():void
     {
         $this->database();$this->staff();$before=DB::table('ppb_line_bindings')->count();
-        $this->post(self::HOST.'/admin/line-analysts/8/unbind',['revision_token'=>app(LineBindingAdmin::class)->revision(PpbAnalyst::findOrFail(8)),'confirm'=>'1'])->assertRedirect(self::HOST.'/admin/line-analysts')->assertSessionHas('status','已解除。此 LINE 沒有可還原的資料，分析師重新私訊官方帳號後會出現在待綁定清單。');
+        $this->post(self::HOST.'/admin/line-analysts/8/unbind',['revision_token'=>app(LineBindingAdmin::class)->revision(PpbAnalyst::findOrFail(8)),'confirm'=>'1'])->assertRedirect(self::HOST.'/admin/analysts')->assertSessionHas('status','已解除。此 LINE 沒有可還原的資料，分析師重新私訊官方帳號後會出現在待綁定清單。');
         self::assertSame(0,DB::table('ppb_line_pending_contacts')->count());self::assertSame($before,DB::table('ppb_line_bindings')->count());self::assertNotNull(DB::table('ppb_line_bindings')->where('analyst_id',8)->value('revoked_at'));self::assertSame('unbind',DB::table('ppb_line_binding_history')->sole()->action);self::assertSame('unbound',app(LineBindings::class)->lookup('U'.str_repeat('b',32))['state']);Http::assertNothingSent();
     }
 }

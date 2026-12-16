@@ -13,6 +13,7 @@ use Tests\TestCase;
 class LinePendingContactsTest extends TestCase
 {
     use \Tests\Support\LineAdminFixture;
+    private const INDEX='https://v2.csdatw.xyz/admin/analysts';
     private const URL='https://v2.csdatw.xyz/admin/line-analysts';
     public function test_existing_directory_renders_only_current_pending_unbound_identities_with_escape_and_no_store(): void
     {
@@ -20,7 +21,7 @@ class LinePendingContactsTest extends TestCase
         $this->contact(3,'f','Processed','resolved');$this->contact(4,'b','Bound inactive');DB::table('ppb_analysts')->where('id',8)->update(['status'=>'inactive']);config(['ppb_line.test_analyst_ids'=>[7]]);
         $this->contact(5,'0','Other realm');DB::table('ppb_line_pending_contacts')->where('id',5)->update(['realm_hash'=>str_repeat('f',64)]);
         $before=DB::table('ppb_line_pending_contacts')->get()->toJson();
-        $res=$this->get(self::URL)->assertOk()->assertSee('LINE 待綁定清單')->assertSee('&lt;script&gt;LINE&lt;/script&gt;',false)->assertDontSee('<script>LINE</script>',false)
+        $res=$this->get(self::INDEX)->assertOk()->assertSee('LINE 待綁定清單')->assertSee('&lt;script&gt;LINE&lt;/script&gt;',false)->assertDontSee('<script>LINE</script>',false)
             ->assertSee('Uddd…dddd')->assertSee('Ueee…eeee')->assertDontSee('U'.str_repeat('d',32))->assertDontSee('U'.str_repeat('e',32))->assertSee('名稱未取得')->assertDontSee('Processed')->assertDontSee('Other realm');
         self::assertStringContainsString('no-store',$res->headers->get('Cache-Control'));self::assertSame($before,DB::table('ppb_line_pending_contacts')->get()->toJson());
         Http::assertNothingSent();
@@ -32,7 +33,7 @@ class LinePendingContactsTest extends TestCase
         $this->database();$this->staff();$this->contact(1,'b','Already bound');
         if($reason==='inactive')DB::table('ppb_analysts')->where('id',8)->update(['status'=>'inactive']);else config(['ppb_line.test_analyst_ids'=>[7]]);
         self::assertSame(0,app(LinePendingContacts::class)->listing()['contacts']->total());
-        $this->get(self::URL)->assertOk()->assertDontSee('Already bound')->assertDontSee('U'.str_repeat('b',32));
+        $this->get(self::INDEX)->assertOk()->assertDontSee('Already bound')->assertDontSee('U'.str_repeat('b',32));
     }
     public function test_directory_and_binding_require_login_active_owner_even_with_master_permissions(): void
     {
@@ -45,10 +46,10 @@ class LinePendingContactsTest extends TestCase
     public function test_binding_works_with_all_feature_flags_off_and_never_creates_analyst_or_updates_formal_binding(): void
     {
         $this->database();$this->staff();$row=$this->contact();$formal=DB::table('ppb_analysts')->get()->toJson();$business=$this->businessSnapshot();
-        $this->bind($row)->assertRedirect(self::URL);self::assertSame('resolved',DB::table('ppb_line_pending_contacts')->value('status'));
+        $this->bind($row)->assertRedirect(self::INDEX);self::assertSame('resolved',DB::table('ppb_line_pending_contacts')->value('status'));
         self::assertSame(7,(int)DB::table('ppb_line_bindings')->where('user_hash',$row->user_hash)->value('analyst_id'));self::assertSame($formal,DB::table('ppb_analysts')->get()->toJson());self::assertSame($business,$this->businessSnapshot());
         $audit=DB::table('ppb_auth_audits')->value('event');self::assertSame('line#1:7',$audit);self::assertStringNotContainsString('U'.str_repeat('d',32),$audit);
-        $this->get(self::URL)->assertOk()->assertDontSee('Synthetic LINE contact');$this->bind($row)->assertConflict();Http::assertNothingSent();
+        $this->get(self::INDEX)->assertOk()->assertDontSee('Synthetic LINE contact');$this->bind($row)->assertConflict();Http::assertNothingSent();
         // The very next signed DM from this identity can select and save, without clearing anything else.
         config(['ppb_line.enabled'=>true,'ppb_line.webhook_enabled'=>true]);$seq=0;
         $send=function(array $fields=[])use(&$seq){$event=array_replace_recursive(['type'=>'message','webhookEventId'=>'synthetic-ui-'.++$seq,'replyToken'=>'synthetic','source'=>['type'=>'user','userId'=>'U'.str_repeat('d',32)],'message'=>['type'=>'text','text'=>"推薦\n".str_repeat('文',30)]],$fields);$body=json_encode(['destination'=>config('ppb_line.webhook_destination'),'events'=>[$event]]);$sig=base64_encode(hash_hmac('sha256',$body,'synthetic',true));return $this->call('POST','https://v2.csdatw.xyz/api/line/webhook',[],[],[],['CONTENT_TYPE'=>'application/json','HTTP_ACCEPT'=>'application/json','HTTP_X_LINE_SIGNATURE'=>$sig],$body);};

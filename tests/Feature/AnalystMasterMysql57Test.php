@@ -106,7 +106,7 @@ class AnalystMasterMysql57Test extends TestCase
             DB::listen(function($q)use(&$failAudit){if($failAudit&&str_starts_with($q->sql,'insert into `ppb_auth_audits`'))throw new \RuntimeException('ANALYST_AUDIT_FAILURE');});
             $this->update($id,['color'=>'#123456','line_id'=>'U'.str_repeat('f',32)])->assertStatus(500)->assertDontSee('U'.str_repeat('f',32));$failAudit=false;
             self::assertEquals($beforeFailed,DB::table('ppb_analysts')->where('id',$id)->first());self::assertSame($auditCount,DB::table('ppb_auth_audits')->count());self::assertSame(0,DB::connection()->transactionLevel());
-            $this->postJson(self::HOST.'/admin/line-analysts/'.$id.'/unbind',['revision_token'=>app(\App\Services\Ppb\Line\LineBindingAdmin::class)->revision(PpbAnalyst::findOrFail($id)),'confirm'=>'1'])->assertRedirect();
+            $this->postJson(self::HOST.'/admin/line-analysts/'.$id.'/unbind',['revision_token'=>app(\App\Services\Ppb\Line\LineBindingAdmin::class)->revision(PpbAnalyst::findOrFail($id)),'confirm'=>'1'])->assertRedirect(self::HOST.'/admin/analysts');
             $this->update($id,['line_id'=>null,'line_name'=>'','color'=>null,'background'=>null,'wp_photo'=>null,'author_id'=>null,'rating_level'=>null,'analyst_level'=>null,'account_id'=>null])->assertRedirect();$cleared=PpbAnalyst::findOrFail($id);
             foreach(['line_id','line_name','color','background','wp_photo','author_id','rating_level','analyst_level','account_id'] as $field)self::assertNull($cleared->$field);
             $audits=DB::table('ppb_auth_audits')->get()->toJson();foreach([$privateLine,'Synthetic private display','U'.str_repeat('b',32),'synthetic-never-flash'] as $secret)self::assertStringNotContainsString($secret,$audits);
