@@ -105,6 +105,20 @@ class ManuscriptController extends Controller
         return view('ppb.manuscripts-index', compact('games', 'admin'));
     }
 
+    /** Revision tokens per active assignment, as the removed per-game page computed them (used by the concurrency test worker). */
+    public function tokens(PpbGame $game): array
+    {
+        $this->identity();
+        $assignments = $game->assignments()->where('status', 'active')->get();
+        $rows = DB::table('ppb_submissions')->where('game_id', $game->id)->orderBy('id')->get()->groupBy('assignment_id');
+        $tokens = [];
+        foreach ($assignments as $assignment) {
+            $records = $rows->get($assignment->id, collect());
+            $tokens[$assignment->id] = $records->count() <= 1 ? $this->revision($records->count() === 1 ? $records->first() : null, $assignment) : 'conflict';
+        }
+        return $tokens;
+    }
+
     public function save(Request $request, PpbAssignment $assignment): RedirectResponse
     {
         $accountId = $this->identity();

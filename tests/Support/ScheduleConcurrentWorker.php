@@ -28,7 +28,7 @@ try{
     $manager=new App\Services\Ppb\ScheduleManager;$manuscript=new App\Http\Controllers\Ppb\ManuscriptController;$assignments=new App\Http\Controllers\Ppb\AssignmentController;
     $version=App\Services\Ppb\ScheduleVersion::game($game);
     $assignmentVersion=$assignment?App\Services\Ppb\ScheduleVersion::assignment($assignment):null;
-    $view=$manuscript->show($game);$tokens=$view->getData()['tokens'];
+    $tokens=$manuscript->tokens($game);
     $token=$tokens[$aid]??null;$submission=(int)($spec['submission']??1);
     $pause=static function(string $stage)use(&$paused,$spec,$server):void{
         if(!$paused&&($spec['pause']??'')===$stage){$paused=true;send(['type'=>'barrier','stage'=>$stage,'session'=>(int)$server->id]);if((command()['command']??'')!=='continue')throw new RuntimeException('TEST_BARRIER_COMMAND_INVALID');}
@@ -59,7 +59,7 @@ try{
         case 'review':$result=$manuscript->review($request(['decision'=>$spec['decision']??'approved','review_note'=>'Fixture feedback','revision_token'=>$token]),$submission);break;
         case 'return_resubmit':
             $manuscript->review($request(['decision'=>'changes_requested','review_note'=>'Fixture revision','revision_token'=>$token]),$submission);
-            $fresh=$manuscript->show(App\Models\PpbGame::findOrFail($gid))->getData()['tokens'][$aid];
+            $fresh=$manuscript->tokens(App\Models\PpbGame::findOrFail($gid))[$aid];
             $result=$manuscript->save($request(['mode'=>'submit','revision_token'=>$fresh,'recommend_pick'=>'Fixture choice','analysis_text'=>'Revised fixture body']),App\Models\PpbAssignment::findOrFail($aid));break;
         case 'substitute':$result=$assignments->substitute($request(['to_analyst_id'=>$spec['target']??10,'reason'=>'Fixture substitute','revision_token'=>$assignmentVersion]),$assignment);break;
         case 'status':$result=$assignments->status($request(['status'=>$spec['status']??'completed','revision_token'=>$assignmentVersion]),$assignment);break;
