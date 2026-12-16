@@ -39,10 +39,62 @@ class LineAnalystAdminTest extends TestCase
         $this->staff(true, true, true, false);
         $this->get(self::URL)->assertForbidden();
         $this->get(self::INDEX)->assertOk()->assertSee('Synthetic 7')
-            ->assertDontSee('LINE ID')->assertDontSee('LINE 顯示名稱')->assertDontSee('綁定狀態')
+            ->assertDontSee('姓名搜尋')->assertDontSee('ppb-list-filters')->assertDontSee('LINE ID')->assertDontSee('LINE 顯示名稱')->assertDontSee('綁定狀態')
             ->assertDontSee('LINE 待綁定清單')->assertDontSee('Synthetic LINE contact')
             ->assertDontSee('解除綁定')->assertDontSee('換綁')->assertDontSee('line-analysts');
     }
+    public function test_owner_can_release_imported_identity_and_bind_outside_test_list(): void
+    {
+        $this->database();
+        $this->staff();
+        $contact = $this->contact();
+        config(['ppb_line.test_analyst_ids' => [8]]);
+        $formal = 'U'.str_repeat('f', 32);
+        DB::table('ppb_analysts')->where('id', 7)->update(['line_id' => $formal]);
+        $this->get(self::INDEX.'?filter=bound')->assertOk()
+            ->assertSee('class="search-row ppb-list-filters"', false)->assertSee('<label>姓名搜尋<input', false)
+            ->assertSee('已綁定（正式）')->assertSee(MaskedLineId::mask($formal))->assertDontSee($formal)
+            ->assertSee(self::URL.'/7/unbind')->assertSee(self::URL.'/7/swap')
+            ->assertViewHas('analysts', fn($rows) => $rows->total() === 2)
+            ->assertViewHas('linePending', fn($data) => $data['targets']->isEmpty());
+        $this->get(self::INDEX.'?filter=unbound')->assertViewHas('analysts', fn($rows) => $rows->total() === 0);
+        $this->unbind()->assertRedirect();
+        self::assertNull(PpbAnalyst::findOrFail(7)->line_id);
+        $this->assertDatabaseHas('ppb_line_pending_contacts', ['status'=>'pending','user_hash'=>app(LinePolicy::class)->userHash($formal)]);
+        $this->assertDatabaseHas('ppb_line_binding_history', ['action'=>'unbind','analyst_id'=>7]);
+        $this->assertDatabaseHas('ppb_auth_audits', ['event'=>'line-admin:unbind#7']);
+        $this->get(self::INDEX.'?filter=unbound')
+            ->assertViewHas('analysts', fn($rows) => $rows->total() === 1)
+            ->assertViewHas('linePending', fn($data) => $data['targets']->sole()->id === 7);
+        $this->bind($contact)->assertRedirect();
+        self::assertTrue(app(LineBindings::class)->testQuery()->where('analyst_id',7)->exists());
+        self::assertNull(app(LineBindings::class)->resolve('U'.str_repeat('d',32)));
+    }
+
+    public function test_empty_list_allows_formal_swap_and_dual_release_only_for_admin(): void
+    {
+        $this->database();
+        $this->staff();
+        config(['ppb_line.test_analyst_ids'=>[]]);
+        self::assertFalse(app(LinePolicy::class)->ready());
+        $contact = $this->contact();
+        $analyst = DB::table('ppb_analysts')->where('id',7);
+        $analyst->update(['line_id'=>'U'.str_repeat('f',32)]);
+        $this->postJson(self::URL.'/7/swap', [
+            'revision_token'=>$this->revision(), 'contact_id'=>1, 'confirm'=>'1',
+            'contact_revision'=>app(LinePendingContacts::class)->version($contact),
+        ])->assertRedirect();
+        self::assertNull(PpbAnalyst::findOrFail(7)->line_id);
+        $analyst->update(['line_id'=>'U'.str_repeat('a',32)]);
+        $this->get(self::INDEX.'?q=Synthetic+7&filter=bound')->assertOk()->assertSee('已綁定（正式）')
+            ->assertViewHas('analysts', fn($rows) => $rows->first()['masked_id'] === 'Uddd…dddd');
+        $this->unbind()->assertRedirect();
+        self::assertNull(PpbAnalyst::findOrFail(7)->line_id);
+        self::assertFalse(app(LineBindings::class)->testQuery()->where('analyst_id',7)->exists());
+        self::assertSame(3,DB::table('ppb_line_pending_contacts')->where('status','pending')->count());
+        self::assertSame(2,DB::table('ppb_line_binding_history')->where('action','unbind')->count());
+    }
+
     private function production(bool $index=true):void
     {
         config(['ppb_line.mode'=>'production','ppb_line.provider_id'=>'200','ppb_line.channel_id'=>'201','ppb_line.messaging_channel_id'=>'202','ppb_line.production_analyst_ids'=>[7,8],'ppb_line.admin_production_bind_enabled'=>true]);
@@ -63,7 +115,7 @@ class LineAnalystAdminTest extends TestCase
     {
         $this->database();$this->staff();$row=$this->contact();$this->contact(2,'e',null);
         self::assertSame('••••',MaskedLineId::mask('12345678901'));self::assertSame('1234…9012',MaskedLineId::mask('123456789012'));
-        $res=$this->get(self::INDEX)->assertOk()->assertSee('未綁定')->assertSee('已綁定（測試）')->assertSee('正式 line_id：有');
+        $res=$this->get(self::INDEX)->assertOk()->assertSee('未綁定')->assertSee('已綁定（測試）')->assertSee('正式 line_id：無');
         self::assertDoesNotMatchRegularExpression('/U[0-9a-f]{32}/',$res->getContent());$res->assertDontSee('顯示完整');self::assertStringContainsString('no-store',$res->headers->get('Cache-Control'));
         $res->assertSee('LINE 待綁定清單')->assertSee('Synthetic LINE contact')->assertSee('解除綁定')->assertSee('換綁')->assertSee('Uddd…dddd');
         DB::table('ppb_analysts')->where('id',8)->update(['status'=>'inactive']);$this->get(self::INDEX.'?filter=inactive')->assertOk()->assertSee('Synthetic 8')->assertDontSee('<td>#7</td>',false);

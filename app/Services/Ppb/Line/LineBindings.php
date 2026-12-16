@@ -55,7 +55,13 @@ class LineBindings
 
     public function bindTest(int $id, string $userId): void
     {
-        if (!$this->policy->ready() || config('ppb_line.mode') !== 'test' || !$this->policy->allowed($id)
+        if (!$this->policy->allowed($id)) throw new \RuntimeException('LINE_TEST_BINDING_DENIED');
+        $this->bindTestForOwner($id, $userId);
+    }
+
+    public function bindTestForOwner(int $id, string $userId): void
+    {
+        if (!$this->policy->readyForBindingAdmin() || config('ppb_line.mode') !== 'test'
             || !preg_match('/^U[0-9a-f]{32}$/D', $userId)
             || !PpbAnalyst::whereKey($id)->where('status', 'active')->exists()) {
             throw new \RuntimeException('LINE_TEST_BINDING_DENIED');

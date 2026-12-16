@@ -41,14 +41,14 @@ class LineWebhookMysql57Test extends TestCase
             // Admin preparation binds existing analysts only, with real transactional MySQL.
             DB::statement('CREATE TEMPORARY TABLE ppb_auth_audits (id BIGINT AUTO_INCREMENT PRIMARY KEY,account_id BIGINT,event VARCHAR(48),ip VARCHAR(45),user_agent VARCHAR(255),created_at DATETIME) ENGINE=InnoDB');
             config(['ppb_line.enabled'=>false,'ppb_line.webhook_enabled'=>false,'ppb_line.test_analyst_ids'=>[7,8,9],'ppb_line.temporary_names'=>['Placeholder']]);
-            foreach([8,9] as $id)DB::table('ppb_analysts')->insert(['id'=>$id,'name'=>'Placeholder','status'=>'active','line_id'=>'FORMAL_UNCHANGED_'.$id]);
+            foreach([8,9] as $id)DB::table('ppb_analysts')->insert(['id'=>$id,'name'=>'Placeholder','status'=>'active','line_id'=>null]);
             $service=app(\App\Services\Ppb\Line\LinePendingContacts::class);$realm=app(\App\Services\Ppb\Line\LineWebhook::class)->realm();
             foreach([[2,'e'],[3,'f']] as [$id,$char])DB::table('ppb_line_pending_contacts')->insert(['id'=>$id,'realm_hash'=>$realm,'user_hash'=>app(LinePolicy::class)->userHash('U'.str_repeat($char,32)),
                 'status'=>'pending','line_user_id_encrypted'=>Crypt::encryptString('U'.str_repeat($char,32)),'line_display_name_encrypted'=>Crypt::encryptString('Pending contact'),'created_at'=>now(),'updated_at'=>now()]);
             self::assertSame(2,$service->listing()['contacts']->total());
             $row=DB::table('ppb_line_pending_contacts')->where('id',2)->first();$service->bind(2,8,$service->version($row),'Verified analyst',71);
             self::assertSame('resolved',DB::table('ppb_line_pending_contacts')->where('id',2)->value('status'));self::assertSame('Verified analyst',DB::table('ppb_analysts')->where('id',8)->value('name'));
-            self::assertSame('FORMAL_UNCHANGED_8',DB::table('ppb_analysts')->where('id',8)->value('line_id'));self::assertSame(8,(int)app(\App\Services\Ppb\Line\LineBindings::class)->resolve('U'.str_repeat('e',32))->id);
+            self::assertNull(DB::table('ppb_analysts')->where('id',8)->value('line_id'));self::assertSame(8,(int)app(\App\Services\Ppb\Line\LineBindings::class)->resolve('U'.str_repeat('e',32))->id);
             $row=DB::table('ppb_line_pending_contacts')->where('id',3)->first();
             try{$service->bind(3,8,$service->version($row),null,71);self::fail('Cannot reassign an existing test binding');}catch(\Symfony\Component\HttpKernel\Exception\HttpException $e){self::assertSame(409,$e->getStatusCode());}
             DB::statement('DROP TEMPORARY TABLE ppb_auth_audits');

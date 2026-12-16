@@ -69,7 +69,7 @@ class LineBindingAdmin
     private function target(int $id):PpbAnalyst
     {
         $a=PpbAnalyst::whereKey($id)->lockForUpdate()->first();
-        abort_unless($a&&$a->status==='active'&&$this->policy->allowed($id),422,'LINE_PENDING_TARGET_DENIED');return $a;
+        abort_unless($a&&$a->status==='active'&&(config('ppb_line.mode')==='test'||$this->policy->allowed($id)),422,'LINE_PENDING_TARGET_DENIED');return $a;
     }
     private function formalName(PpbAnalyst $a,?string $name):void
     {
@@ -81,8 +81,9 @@ class LineBindingAdmin
     private function install(PpbAnalyst $a,object $row,string $user):void
     {
         if(config('ppb_line.mode')==='test'){
+            abort_if($a->line_id!==null&&$a->line_id!=='',409,'LINE_PENDING_BIND_CONFLICT');
             abort_if($this->bindings->testQuery()->where(fn($q)=>$q->where('user_hash',$row->user_hash)->orWhere('analyst_id',$a->id))->lockForUpdate()->exists(),409,'LINE_PENDING_BIND_CONFLICT');
-            $this->bindings->bindTest($a->id,$user);
+            $this->bindings->bindTestForOwner($a->id,$user);
         }else{
             $name=null;try{if($row->line_display_name_encrypted!==null)$name=Crypt::decryptString($row->line_display_name_encrypted);}catch(\Throwable $e){}
             $this->bindings->bindProduction($a->id,$user,$name);
@@ -101,11 +102,11 @@ class LineBindingAdmin
         $binding=config('ppb_line.mode')==='test'?(Schema::hasTable('ppb_line_bindings')?$this->bindings->testQuery()->where('analyst_id',$a->id)->get()->toArray():[]):$a->line_id;
         return hash_hmac('sha256',serialize([$a->getAttributes(),$binding,$this->policy->context(),$this->webhook->realm()]),(string)config('app.key'));
     }
-    private function release(PpbAnalyst $a):array
+    private function release(PpbAnalyst $a,?object $old=null):array
     {
         $user=null;$name=null;$hash=null;
-        if(config('ppb_line.mode')==='test'){
-            $old=$this->active($a->id);abort_unless($old,409,'LINE_BINDING_STALE');$hash=$old->user_hash;
+        if($old){
+            $hash=$old->user_hash;
             $saved=DB::table('ppb_line_pending_contacts')->where('realm_hash',$this->webhook->realm())->where('user_hash',$hash)->first();
             if($saved){$user=$this->pending->identity($saved);$name=$saved->line_display_name_encrypted;}
             DB::table('ppb_line_bindings')->where('id',$old->id)->update(['revocation_key'=>$old->id,'revoked_at'=>now(),'updated_at'=>now()]);
@@ -128,7 +129,13 @@ class LineBindingAdmin
             $a=PpbAnalyst::whereKey($id)->lockForUpdate()->first();abort_unless($a&&hash_equals($this->revision($a),$revision),409,'LINE_BINDING_STALE');
             $next=$contact!==null?$this->contact($contact,(string)$contactRevision):null;
             if($next)$this->target($id);
-            $old=$this->release($a);$recoverable=$old['recoverable'];
+            $test=$this->active($id);
+            $old=$this->release($a,$test);
+            $recoverable=$old['recoverable'];
+            if($test && $a->line_id!==null && $a->line_id!==''){
+                $this->history($id,$actor,'unbind',$old['hash'],null);
+                $old=$this->release($a);
+            }
             if($next){$a->refresh();$this->formalName($a,$formalName);$this->install($a,$next[0],$next[1]);}
             $this->history($id,$actor,$next?'swap':'unbind',$old['hash'],$next?$next[0]->user_hash:null);
         },$contact!==null);
@@ -156,6 +163,10 @@ class LineBindingAdmin
             $value=$a->line_id;$count=0;$masked='••••';
             if(config('ppb_line.mode')==='production'){$count=$value!==null&&$value!==''?($formal[$value]??0):0;$masked=MaskedLineId::mask($value??'');}
             else{$bindings=$test[$a->id]??collect();$count=$bindings->count();$contact=$count===1?DB::table('ppb_line_pending_contacts')->where('realm_hash',$this->webhook->realm())->where('user_hash',$bindings[0]->user_hash)->first():null;$masked=MaskedLineId::mask($contact?($this->pending->identity($contact)??''):'');}
+            if(config('ppb_line.mode')==='test' && $count===0 && $value!==null && $value!==''){
+                $count=1;
+                $masked=MaskedLineId::mask($value);
+            }
             return ['username'=>MaskedLineId::redact($a->account?->username),'id'=>$a->id,'name'=>MaskedLineId::redact($a->name),'display_name'=>MaskedLineId::redact($a->display_name),'line_name'=>MaskedLineId::redact($a->line_name),'user_type'=>$a->user_type,'status'=>$a->status,'count'=>$count,'masked_id'=>$masked,'formal'=>$value!==null&&$value!=='','revision'=>$this->revision($a)];
         })->filter(fn($a)=>match($filter){'unbound'=>$a['count']===0,'bound'=>$a['count']===1,'anomaly'=>$a['count']>1,'inactive'=>$a['status']!=='active',default=>true})->values();
         return (new LengthAwarePaginator($rows->forPage($page,20)->values(),$rows->count(),20,$page,['path'=>$path]))->withQueryString();

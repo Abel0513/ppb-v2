@@ -11,7 +11,7 @@ class LinePendingContacts
     public function ready(): bool
     {
         $channel=(string)config('ppb_line.messaging_channel_id');$production=(string)config('ppb_line.production_messaging_channel_id');
-        return in_array(config('ppb_line.mode'),['test','production'],true) && $this->policy->ready()
+        return in_array(config('ppb_line.mode'),['test','production'],true) && $this->policy->readyForBindingAdmin()
             && preg_match('/^[0-9]+$/D',$channel) && preg_match('/^[0-9]+$/D',$production) && (config('ppb_line.mode')==='test'?$channel!==$production:$channel===$production)
             && preg_match('/^U[0-9a-f]{32}$/D',(string)config('ppb_line.webhook_destination'))
             && Schema::hasTable('ppb_line_pending_contacts') && Schema::hasTable('ppb_line_bindings');
@@ -45,8 +45,8 @@ class LinePendingContacts
         }));
         $targets=PpbAnalyst::query()->where('status','active');
         if(config('ppb_line.mode')==='test')$targets->whereNotIn('id',$this->bindings->testQuery()->select('analyst_id'));
-        else $targets->where(fn($q)=>$q->whereNull('line_id')->orWhere('line_id',''));
-        $targets=$targets->orderBy('id')->get(['id','name','display_name'])->filter(fn($a)=>$this->policy->allowed((int)$a->id))->map(function($a){$a->name=\App\Support\Ppb\MaskedLineId::redact($a->name);$a->display_name=\App\Support\Ppb\MaskedLineId::redact($a->display_name);return $a;});
+        $targets->where(fn($q)=>$q->whereNull('line_id')->orWhere('line_id',''));
+        $targets=$targets->orderBy('id')->get(['id','name','display_name'])->filter(fn($a)=>config('ppb_line.mode')==='test'||$this->policy->allowed((int)$a->id))->map(function($a){$a->name=\App\Support\Ppb\MaskedLineId::redact($a->name);$a->display_name=\App\Support\Ppb\MaskedLineId::redact($a->display_name);return $a;});
         return ['available'=>true,'contacts'=>$contacts,'targets'=>$targets];
     }
     public function bind(int $contactId,int $analystId,string $version,?string $formalName,int $actor):void

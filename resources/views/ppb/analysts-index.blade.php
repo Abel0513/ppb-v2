@@ -27,7 +27,12 @@
 @endif
 <div class="card">
 @if($lineOwner)<h2 class="card-title">分析師綁定總覽</h2>@endif
-<div class="toolbar"><form method="get" class="search-row"><input name="q" class="field" value="{{ $keyword }}" maxlength="80" placeholder="搜尋姓名／顯示名稱">
+<div class="toolbar">
+@if($lineOwner)
+<form method="get" class="search-row ppb-list-filters"><label>姓名搜尋<input class="field" name="q" value="{{ $keyword }}" maxlength="80" placeholder="搜尋姓名／顯示名稱"></label>
+@else
+<form method="get" class="search-row"><input name="q" class="field" value="{{ $keyword }}" maxlength="80" placeholder="搜尋姓名／顯示名稱">
+@endif
 @if($lineOwner)
 <input type="hidden" name="pending_page" value="{{ request('pending_page', 1) }}">
 <label>篩選<select class="field" name="filter">@foreach(['all'=>'全部','unbound'=>'未綁定','bound'=>'已綁定','anomaly'=>'異常','inactive'=>'停用'] as $key=>$text)<option value="{{ $key }}" @selected($filter===$key)>{{ $text }}</option>@endforeach</select></label>
