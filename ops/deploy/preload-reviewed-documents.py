@@ -6,7 +6,7 @@ import argparse,hashlib,json,os,re,subprocess,tempfile,time
 from pathlib import Path
 ACCOUNT='429724121147';REGION='us-east-1';DOC='PPB-V2-Controlled-Deploy'
 BUCKET='ppb-v2-release-artifacts-429724121147-use1'
-PINS={'bootstrap':'6c0879a9b672cfcb1496d533701fca4494cbc66fe2438c659bbb3962739244e4','isolated':'f63b5aa86b017223e3df17381d615da6a88fc989e70a7b15429ed5c328094b4d'}
+PINS={'bootstrap':'f4a6306d26cc0fc2de5e7a4e63028bffac0dba2f9371ffc571b8a098e7fe731a','isolated':'0b5835889e7050ad11be4295b570ec6e17567f9e1986aff99268b54943a22072'}
 def need(ok,code):
  if not ok:raise RuntimeError(code)
 def aws(*args):

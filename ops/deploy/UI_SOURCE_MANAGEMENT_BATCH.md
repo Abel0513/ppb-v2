@@ -14,9 +14,9 @@
 
 ## 包內容
 
-六個已審核檔案加 `SHA256.json`（format `PPB_UI_SOURCE_MANAGEMENT_V1`，source_main `7b4a7e45585f98b5c6bf04ff44c328130ba3998a`）。`SHA256.json` 本身不在 files 清單內。
+六個已審核檔案加 `SHA256.json`（format `PPB_UI_SOURCE_MANAGEMENT_V1`，source_main `7bf3396b120f38c31c884d303ab8f8d605e0fcd7`）。`SHA256.json` 本身不在 files 清單內。
 
-固定 root bundle SHA256：`babf57824db0046930ada81db9174be3c9340bba3c15c866d59913e0f5a7f0b8`，S3 鍵 `releases/bootstrap/babf57824db0046930ada81db9174be3c9340bba3c15c866d59913e0f5a7f0b8/fixed.tar.gz`。此物件不在本 ZIP 內，請使用同一 isolation CI 產出的 `reviewed-v2-isolated-tools` artifact。
+固定 root bundle SHA256：`2053cd3abb9c483b965401326c3c53411f0a1121c569c529d84af42c268f81e5`，S3 鍵 `releases/bootstrap/2053cd3abb9c483b965401326c3c53411f0a1121c569c529d84af42c268f81e5/fixed.tar.gz`。此物件不在本 ZIP 內，請使用同一 isolation CI 產出的 `reviewed-v2-isolated-tools` artifact。
 
 首次安裝與每次資料發布都要求 SSM Default 為 **v62**，且 v61、v62 皆存在。兩版的 `describe-document` SHA-256 必須分別符合 v61／`05d73f4e07f94748f11bcd291114cd3c296e7fde2f0ad04c90508bf456a48a3a` 和 v62／`92db95e386608ba55a1f4ba231df94c6af09b1eaaaf965886a4382c62f6fde24`。任一條件不符，預檢及 `--apply` 都會在寫入前回傳 `result: STOP`。有效的安裝 journal 可在 Default 切換後繼續執行或重跑驗證。
 
@@ -54,7 +54,7 @@ Apply 成功：`result` 為 `MANAGED_UI_SOURCE_INSTALL_VERIFIED`。工具會建�
 
 - 資料發布或安裝前任何 S3／hash／版本檢查失敗：沒有 root 命令，不需服務回復。
 - 發布非預設版本失敗：記錄版本，舊 Default 不變；放棄候選時只刪本次新增且非預設版本。不得刪原 61／62 或整份文件。
-- EC2 命令送出後不確定／隔離未通過：停止，不重送。安裝器的 root 私有備份為 `/www/ppb-v2-deploy/backups/fixed-tools-babf57824db0046930ada81db9174be3c9340bba3c15c866d59913e0f5a7f0b8`。既有 R2 備份不刪。
+- EC2 命令送出後不確定／隔離未通過：停止，不重送。安裝器的 root 私有備份為 `/www/ppb-v2-deploy/backups/fixed-tools-2053cd3abb9c483b965401326c3c53411f0a1121c569c529d84af42c268f81e5`。既有 R2 備份不刪。
 - 不可在新 worker 已安裝後僅切回舊 62。需要回復時必須按已記錄的固定備份／工具 hash 做受審查的成套恢復。
 - 本批不重跑 R1／R2 或 DBA，不改 Role／變數，不做舊系統寫入，不合併 #106。
 - 第一次 `ui_source` 在 catalog 的 21 個路徑上預期為 `REVIEW_REQUIRED`（空結構、固定錯誤碼），不是完整 UI 還原。不得把本次批准解讀為任意模板原文輸出權限。

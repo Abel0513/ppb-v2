@@ -6,7 +6,7 @@ ROOT=Path(__file__).resolve().parent
 NAMES=['manage-ui-source.py','activate-isolation.py','release-client.py','PPB-V2-Controlled-Deploy.bootstrap.ssm.json','PPB-V2-Controlled-Deploy.isolated.ssm.json','UI_SOURCE_MANAGEMENT_BATCH.md']
 def build(output):
  files={name:(ROOT/name).read_bytes() for name in NAMES}
- manifest={'format':'PPB_UI_SOURCE_MANAGEMENT_V1','source_main':'7b4a7e45585f98b5c6bf04ff44c328130ba3998a','files':{name:hashlib.sha256(data).hexdigest() for name,data in files.items()}}
+ manifest={'format':'PPB_UI_SOURCE_MANAGEMENT_V1','source_main':'7bf3396b120f38c31c884d303ab8f8d605e0fcd7','files':{name:hashlib.sha256(data).hexdigest() for name,data in files.items()}}
  files['SHA256.json']=(json.dumps(manifest,sort_keys=True,indent=2)+'\n').encode()
  with zipfile.ZipFile(output,'w',compression=zipfile.ZIP_DEFLATED) as z:
   for name,data in sorted(files.items()):

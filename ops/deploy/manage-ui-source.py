@@ -4,9 +4,9 @@ import argparse,hashlib,importlib.util,json,os,re,tempfile,uuid
 from pathlib import Path
 ROOT=Path(__file__).resolve().parent
 ACCOUNT='429724121147';DOC='PPB-V2-Controlled-Deploy';INSTANCE='i-0135d6b2fac7a54c2'
-BUCKET='ppb-v2-release-artifacts-429724121147-use1';SOURCE='7b4a7e45585f98b5c6bf04ff44c328130ba3998a'
-BUNDLE='babf57824db0046930ada81db9174be3c9340bba3c15c866d59913e0f5a7f0b8'
-PINS={'activate-isolation.py':'6f3502f6f127f6dbf05e053170b96cf414c8461c8df1d9f6e604805d18977cba','release-client.py':'5a4335b2e151c0a52b54463844f83d6a7926594a780072803faf1f3d065a6edd','PPB-V2-Controlled-Deploy.bootstrap.ssm.json':'6c0879a9b672cfcb1496d533701fca4494cbc66fe2438c659bbb3962739244e4','PPB-V2-Controlled-Deploy.isolated.ssm.json':'f63b5aa86b017223e3df17381d615da6a88fc989e70a7b15429ed5c328094b4d'}
+BUCKET='ppb-v2-release-artifacts-429724121147-use1';SOURCE='7bf3396b120f38c31c884d303ab8f8d605e0fcd7'
+BUNDLE='2053cd3abb9c483b965401326c3c53411f0a1121c569c529d84af42c268f81e5'
+PINS={'activate-isolation.py':'6f3502f6f127f6dbf05e053170b96cf414c8461c8df1d9f6e604805d18977cba','release-client.py':'5a4335b2e151c0a52b54463844f83d6a7926594a780072803faf1f3d065a6edd','PPB-V2-Controlled-Deploy.bootstrap.ssm.json':'f4a6306d26cc0fc2de5e7a4e63028bffac0dba2f9371ffc571b8a098e7fe731a','PPB-V2-Controlled-Deploy.isolated.ssm.json':'0b5835889e7050ad11be4295b570ec6e17567f9e1986aff99268b54943a22072'}
 PREVIOUS={'61':'05d73f4e07f94748f11bcd291114cd3c296e7fde2f0ad04c90508bf456a48a3a','62':'92db95e386608ba55a1f4ba231df94c6af09b1eaaaf965886a4382c62f6fde24'}
 def need(value,code):
  if not value:raise RuntimeError(code)
