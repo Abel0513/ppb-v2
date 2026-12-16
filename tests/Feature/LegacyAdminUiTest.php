@@ -1983,4 +1983,57 @@ class LegacyAdminUiTest extends TestCase
             ['code' => 'G3', 'at' => '10/30 11:00', 'matchup' => 'Native match', 'url' => '/admin/games/30'],
         ]]);
     }
+
+    public function test_c2_deleting_an_absence_clears_the_substitute_marker_everywhere_and_b_keeps_slot_and_manuscript(): void
+    {
+        // Owner C2 2026-12-16 = MATCH OLD, ADM:621-633: deleting a 曠職 record sets the linked pick's is_substitute to 0;
+        // analyst_name stays the substitute B.
+        $this->actor(['schedules.view', 'schedules.manage', 'evaluations.view', 'evaluations.manage']);
+        DB::table('ppb_analysts')->insert([['id' => 9, 'name' => 'OriginalA'], ['id' => 10, 'name' => 'SubstituteB']]);
+        DB::table('ppb_games')->insert(['id' => 7, 'game_type' => 1, 'game_number' => 66, 'status' => 'scheduled', 'matchup_text' => 'Away@Home', 'recommended_at' => '2026-11-01 00:00:00']);
+        DB::table('ppb_assignments')->insert(['id' => 8, 'game_id' => 7, 'kind' => 'pick', 'slot_no' => 1, 'status' => 'active', 'original_analyst_id' => 9, 'current_analyst_id' => 10]);
+        DB::table('ppb_submissions')->insert(['id' => 11, 'game_id' => 7, 'assignment_id' => 8, 'kind' => 'pick', 'submitted_analyst_id' => 10, 'submitted_at' => '2026-11-01 00:00:00', 'status' => 'submitted']);
+        Schema::create('ppb_substitutions', fn (Blueprint $t) => $t->integer('assignment_id'));
+        DB::table('ppb_substitutions')->insert(['assignment_id' => 8]);
+        Schema::table('ppb_legacy_pick_contents', fn (Blueprint $t) => $t->dateTime('legacy_recommended_time')->nullable());
+        Schema::create('ppb_line_manuscript_states', function (Blueprint $t) { $t->integer('assignment_id'); $t->integer('legacy_source_pick_id')->nullable(); $t->integer('source_analyst_id')->nullable(); $t->string('content_sha256')->nullable(); $t->boolean('open_substitute'); });
+        $manuscripts = app(\App\Services\Ppb\Line\AssignmentManuscripts::class);
+        $results = fn () => app(\App\Services\Ppb\PublicPages\AnalystResults::class)->rows()->firstWhere('id', 11);
+        $portal = fn () => collect(app(\App\Services\Ppb\Line\AnalystPortal::class)->picks(10, '2026-11', 'schedule'))->firstWhere('pick_id', 8);
+        self::assertSame('OriginalA', $manuscripts->forGame(7)['pick:1']['substitute_label']);
+        $adminBefore = $this->get(self::HOST.'/admin/games?match_no=G66')->assertOk()->getContent();
+        $publicBefore = $this->get(self::HOST.'/analysts/rotation?match_date=2026-11-01')->assertOk()->getContent();
+        self::assertStringContainsString('代OriginalA', $adminBefore);
+        self::assertStringContainsString('代OriginalA', $publicBefore);
+        self::assertFalse((bool) $results()->nonSub);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-11-01 00:30:00', 'UTC'));
+        self::assertSame(1, $portal()['is_substitute']);
+        $absentBefore = app(EvaluationService::class)->loadLocal(['type' => 'v2', 'id' => 9, 'native_id' => 9], '2026-11')['current']['salary']['absent'];
+        $before = DB::table('ppb_submissions')->where('id', 11)->first();
+
+        $payload = ['source' => 'v2', 'subject_type' => 'v2', 'subject_id' => 9, 'game_id' => 7, 'request_id' => (string) Str::uuid()];
+        $this->postJson(self::ATTENDANCE_DELETE, $payload)->assertOk()->assertJsonPath('status', 1);
+        $this->postJson(self::ATTENDANCE_DELETE, $payload)->assertOk()->assertJsonPath('status', 1);
+        $this->assertDatabaseCount('ppb_attendance_waivers', 1);
+        $this->assertDatabaseCount('ppb_auth_audits', 1);
+
+        // Admin card, public rotation and LINE workbench share AssignmentManuscripts; LIFF schedule uses AnalystPortal.
+        self::assertNull($manuscripts->forGame(7)['pick:1']['substitute_label']);
+        self::assertTrue((bool) $results()->nonSub);
+        self::assertSame(0, $portal()['is_substitute']);
+        $slot = app(EvaluationService::class)->loadLocal(['type' => 'v2', 'id' => 10, 'native_id' => 10], '2026-11');
+        self::assertFalse((bool) collect($slot['current']['selected']['records'] ?? [])->contains(fn ($r) => !empty($r['_is_substitution'])));
+        $this->get(self::HOST.'/admin/games?match_no=G66')->assertOk()->assertDontSee('代OriginalA', false);
+        $this->get(self::HOST.'/analysts/rotation?match_date=2026-11-01')->assertOk()->assertDontSee('代OriginalA', false);
+        // B keeps the slot and the manuscript; A stays recorded as the original.
+        $assignment = DB::table('ppb_assignments')->where('id', 8)->first();
+        self::assertSame(10, (int) $assignment->current_analyst_id);
+        self::assertSame(9, (int) $assignment->original_analyst_id);
+        self::assertEquals($before, DB::table('ppb_submissions')->where('id', 11)->first());
+        self::assertSame(1, DB::table('ppb_substitutions')->where('assignment_id', 8)->count());
+        // A's -100 absence is gone once the record is deleted (same as old).
+        self::assertSame(-100, $absentBefore);
+        self::assertSame(0, app(EvaluationService::class)->loadLocal(['type' => 'v2', 'id' => 9, 'native_id' => 9], '2026-11')['current']['salary']['absent']);
+    }
+
 }
