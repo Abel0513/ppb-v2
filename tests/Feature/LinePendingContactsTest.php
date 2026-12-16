@@ -63,9 +63,9 @@ class LinePendingContactsTest extends TestCase
         $this->bind($row)->assertUnprocessable()->assertJsonPath('message','LINE_PENDING_FORMAL_NAME_REQUIRED');
         $this->bind($row,['formal_name'=>'Synthetic 7'])->assertUnprocessable();
         $this->bind($row,['formal_name'=>'Verified name'])->assertRedirect();self::assertSame('Verified name',DB::table('ppb_analysts')->where('id',7)->value('name'));
-        self::assertSame('Verified name',DB::table('ppb_analysts')->where('id',7)->value('display_name'));self::assertSame($count,DB::table('ppb_analysts')->count());self::assertSame('FORMAL_UNCHANGED_7',DB::table('ppb_analysts')->where('id',7)->value('line_id'));
+        self::assertSame('Verified name',DB::table('ppb_analysts')->where('id',7)->value('display_name'));self::assertSame($count,DB::table('ppb_analysts')->count());self::assertNull(DB::table('ppb_analysts')->where('id',7)->value('line_id'));
     }
-    public static function conflicts(): array {return [['resolved'],['realm'],['version'],['bound_user'],['bound_target'],['inactive'],['allowlist'],['corrupt_id'],['wrong_hash']];}
+    public static function conflicts(): array {return [['resolved'],['realm'],['version'],['bound_user'],['bound_target'],['inactive'],['formal'],['corrupt_id'],['wrong_hash']];}
     #[DataProvider('conflicts')]
     public function test_forged_stale_foreign_and_unavailable_targets_cannot_bind(string $case): void
     {
@@ -76,7 +76,7 @@ class LinePendingContactsTest extends TestCase
         if($case==='bound_user')DB::table('ppb_line_bindings')->insert(['provider_id'=>'100','channel_id'=>'101','user_hash'=>$row->user_hash,'analyst_id'=>9]);
         if($case==='bound_target')DB::table('ppb_line_bindings')->insert(['provider_id'=>'100','channel_id'=>'101','user_hash'=>str_repeat('0',64),'analyst_id'=>7]);
         if($case==='inactive'){DB::table('ppb_analysts')->where('id',7)->update(['status'=>'inactive']);$status=422;}
-        if($case==='allowlist'){config(['ppb_line.test_analyst_ids'=>[8]]);$status=422;}
+        if($case==='formal')DB::table('ppb_analysts')->where('id',7)->update(['line_id'=>'Imported']);
         if($case==='corrupt_id')DB::table('ppb_line_pending_contacts')->where('id',1)->update(['line_user_id_encrypted'=>'invalid']);
         if($case==='wrong_hash')DB::table('ppb_line_pending_contacts')->where('id',1)->update(['line_user_id_encrypted'=>Crypt::encryptString('U'.str_repeat('e',32))]);
         if(in_array($case,['corrupt_id','wrong_hash'],true))$row=DB::table('ppb_line_pending_contacts')->where('id',1)->first();

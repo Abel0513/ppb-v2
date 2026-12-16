@@ -5,6 +5,12 @@ final class LinePolicy
 {
     public function ready(): bool
     {
+        return $this->readyForBindingAdmin()
+            && (config('ppb_line.mode') !== 'test' || count(config('ppb_line.test_analyst_ids', [])) > 0);
+    }
+
+    public function readyForBindingAdmin(): bool
+    {
         $c = config('ppb_line');
         foreach (['provider_id', 'channel_id', 'production_provider_id', 'production_channel_id'] as $key) {
             if (!preg_match('/^[0-9]+$/D', (string) ($c[$key] ?? ''))) return false;
@@ -14,7 +20,7 @@ final class LinePolicy
             return $c['provider_id'] === $c['production_provider_id']
                 && $c['channel_id'] === $c['production_channel_id'];
         }
-        return $c['mode'] === 'test' && count($c['test_analyst_ids']) > 0
+        return $c['mode'] === 'test'
             && $c['provider_id'] !== $c['production_provider_id']
             && $c['channel_id'] !== $c['production_channel_id'];
     }

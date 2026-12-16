@@ -20,6 +20,7 @@ trait LineAdminFixture {
         DB::statement('CREATE UNIQUE INDEX ppb_line_realm_analyst_uq ON ppb_line_bindings(provider_id,channel_id,analyst_id)');
         (require database_path('migrations/2026_12_16_000030_add_line_binding_lifecycle_and_history.php'))->up();
         DB::table('ppb_line_bindings')->where('analyst_id',7)->delete();
+        DB::table('ppb_analysts')->update(['line_id'=>null]);
     }
     protected function staff(bool $private=true,bool $manage=true,bool $active=true,bool $owner=true): void
     {
