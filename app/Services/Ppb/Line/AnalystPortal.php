@@ -85,7 +85,8 @@ class AnalystPortal
                 'recommended_time' => $game->recommended_at->timezone('Asia/Taipei')->format('Y-m-d H:i'),
                 'matchup' => $game->matchup_text ?: $game->home_team.' vs '.$game->away_team,
                 'is_bonus' => (int) ($a->kind === 'bonus'), 'is_long' => (int) ($a->kind === 'long'),
-                'is_substitute' => (int) ($open || (int) $a->original_analyst_id !== (int) $a->current_analyst_id),
+                // liff_upload.html:157: the upload page labels only open offers (is_substitute==1); completed takeovers are not labeled.
+                'is_substitute' => (int) ($page==='upload' ? $open : ($open || (int) $a->original_analyst_id !== (int) $a->current_analyst_id)),
                 'recommend_pick' => $own ? ($archive?->recommend_pick ?? $row?->recommend_pick ?? '') : '',
                 'short_analysis' => $own ? ($archive?->short_analysis ?? $row?->analysis_text ?? '') : '',
                 // Same confirmed labels as the existing V2 game form, not a raw numeric code.

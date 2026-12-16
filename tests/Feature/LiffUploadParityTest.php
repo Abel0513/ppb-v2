@@ -77,6 +77,25 @@ class LiffUploadParityTest extends TestCase
         self::assertSame(1,DB::table('ppb_substitutions')->count());self::assertSame(1,DB::table('ppb_evaluation_attendance')->count());Http::assertNothingSent();
     }
 
+    public function test_completed_takeover_is_listed_prefilled_editable_but_no_longer_labeled_substitute(): void
+    {
+        // liff_upload.html:157 labels only is_substitute==1; old uploadPick stores the original analyst id after takeover.
+        $this->prepare();$this->offer();
+        $open=collect($this->listed())->firstWhere('pick_id',3);self::assertNotNull($open);self::assertSame(1,$open['is_substitute']);
+        $this->get('https://v2.csdatw.xyz/liff/upload')->assertOk()->assertSee('【代班】');
+        $this->sendManuscript(3,false,['recommend_pick'=>'B pick','short_analysis'=>'B analysis'])->assertOk();
+        self::assertSame(7,DB::table('ppb_assignments')->where('id',3)->value('current_analyst_id'));
+        self::assertSame(8,DB::table('ppb_assignments')->where('id',3)->value('original_analyst_id'));
+        $response=$this->get('https://v2.csdatw.xyz/liff/upload')->assertOk()->assertDontSee('【代班】');
+        $done=collect($response->viewData('picks'))->firstWhere('pick_id',3);
+        self::assertNotNull($done);self::assertSame(0,$done['is_substitute']);self::assertTrue($done['editable']);
+        self::assertSame('B pick',$done['recommend_pick']);self::assertSame('B analysis',$done['short_analysis']);
+        $this->sendManuscript(3,false,['recommend_pick'=>'B pick 2','short_analysis'=>'B analysis 2'])->assertOk();
+        $row=DB::table('ppb_submissions')->where('id',3)->sole();
+        self::assertSame('B pick 2',$row->recommend_pick);self::assertSame('B analysis 2',$row->analysis_text);self::assertSame(7,$row->submitted_analyst_id);
+        self::assertSame(1,DB::table('ppb_evaluation_attendance')->count());Http::assertNothingSent();
+    }
+
     public function test_imported_completed_substitution_is_editable_without_recording_absence_again(): void
     {
         $this->prepare();
