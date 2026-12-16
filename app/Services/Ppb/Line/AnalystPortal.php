@@ -67,9 +67,11 @@ class AnalystPortal
             ->whereIn('kind', $page === 'longtext' ? ['long'] : ($page === 'upload' ? ['pick', 'bonus'] : ['pick', 'bonus', 'long']))
             ->when($page !== 'upload', fn ($q) => $q->where('current_analyst_id', $id))
             // PIP:619-627 querySchedule: recommended_time > now-1h (strict), ORDER BY recommended_time ASC.
-            ->whereHas('game', fn ($q) => $q->where('recommended_at', $page === 'schedule' ? '>' : '>=', $now->subHour())
-                ->when($page === 'upload', fn ($q) => $q->where('status','scheduled')->where('recommended_at','<=',$now->addDay())))
-            ->when($page === 'schedule', fn ($q) => $q->orderBy(PpbGame::select('recommended_at')->whereColumn('ppb_games.id', 'ppb_assignments.game_id')))
+            // The schedule page joins ppb_games once (a correlated order subquery would reference a MySQL temporary table twice).
+            ->when($page === 'schedule', fn ($q) => $q->join('ppb_games as sched_game', 'sched_game.id', '=', 'ppb_assignments.game_id')
+                ->where('sched_game.recommended_at', '>', $now->subHour())->orderBy('sched_game.recommended_at'))
+            ->when($page !== 'schedule', fn ($q) => $q->whereHas('game', fn ($g) => $g->where('recommended_at', '>=', $now->subHour())
+                ->when($page === 'upload', fn ($u) => $u->where('status','scheduled')->where('recommended_at','<=',$now->addDay()))))
             ->orderBy('game_id')->orderBy('kind')->orderBy('slot_no')->get();
         $out = [];
         foreach ($assignments as $a) {
