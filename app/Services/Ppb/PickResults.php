@@ -25,11 +25,7 @@ final class PickResults
     {
         // Asked several times per analyst row while rendering list pages; the answer does not
         // change within one request, so it is remembered on the current request only.
-        $memo = app()->bound('request') ? app('request')->attributes : null;
-        if ($memo !== null && $memo->has('ppb.schema.ppb_pick_results')) return (bool) $memo->get('ppb.schema.ppb_pick_results');
-        $exists = Schema::hasTable('ppb_pick_results');
-        $memo?->set('ppb.schema.ppb_pick_results', $exists);
-        return $exists;
+        return \App\Support\Ppb\RequestMemo::hasTable('ppb_pick_results');
     }
 
     /** @return array<int,int> source_id => result_state */

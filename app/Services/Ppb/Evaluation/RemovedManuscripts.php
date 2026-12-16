@@ -7,7 +7,7 @@ final class RemovedManuscripts
 {
     public static function legacyIds():array
     {
-        if(!Schema::hasTable('ppb_schedule_events'))return [];
+        if(!\App\Support\Ppb\RequestMemo::hasTable('ppb_schedule_events'))return [];
         $ids=[];
         foreach(DB::table('ppb_schedule_events')->where('event','manuscript.legacy_removed')->select('detail_json')->cursor() as $row){
             $data=json_decode((string)$row->detail_json,true);

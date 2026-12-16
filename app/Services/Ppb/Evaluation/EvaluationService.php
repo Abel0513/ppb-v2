@@ -73,7 +73,7 @@ class EvaluationService
         ] + ($includePayDetails?['_pay_details'=>['schedules'=>$schedules,'attendance'=>array_map(fn($a)=>$a+['_detail_schedule_key'=>isset($a['gid'])?'v2:'.$a['gid']:'missing'],$inputs[$month]['attendance']),'videos'=>$inputs[$month]['videos'],'legacy_video_count'=>0]]:[]);
     }
 
-    public function load(array $subject,string $month,bool $includePayDetails = false): array
+    public function load(array $subject,string $month,bool $includePayDetails = false,bool $includeOlderSnapshot = true): array
     {
         $date=CarbonImmutable::createFromFormat('!Y-m',$month,'Asia/Taipei');
         if(!$date||$date->format('Y-m')!==$month)throw new \InvalidArgumentException('Invalid month.');
@@ -81,8 +81,12 @@ class EvaluationService
         $snapshot=$subject['type']==='legacy'?$this->reader->snapshot($subject['id'],$month):
             ['picks'=>[],'pick_columns'=>[],'schedules'=>[],'attendance'=>[],'evaluations'=>[],'ratings'=>[],'video_counts'=>[],'recent'=>[],'source_sha256'=>hash('sha256',$key.':'.$month)];
         if($subject['type']==='legacy'){
+            // The older snapshot only adds the month-2 rows and the overlap drift check; the
+            // analyst list shows current-month values only, so it skips that second reader call.
+            if($includeOlderSnapshot){
             $older=$this->reader->snapshot($subject['id'],$prior);
             $snapshot=$this->history($snapshot,$older,$prior);
+            }
             $snapshot=(new AttendanceDeletions)->filterSnapshot($snapshot,(int)$subject['id']);
         }
         $subject['current_rating_level']=app(CurrentRating::class)->resolve($subject,$subject['type']==='legacy'?$this->reader->ratingHistory((int)$subject['id']):[]);
@@ -198,7 +202,7 @@ class EvaluationService
             if(isset($overrides[(int)($row['id']??0)]))$row['is_win']=$overrides[(int)$row['id']];
             if(in_array((int)$row['is_win'],[1,2],true))$recent[]=$row+['_source_type'=>'legacy'];
         }
-        if($analyst<=0||!$results->available()||!\Illuminate\Support\Facades\Schema::hasTable('ppb_legacy_pick_contents'))return $recent;
+        if($analyst<=0||!$results->available()||!\App\Support\Ppb\RequestMemo::hasTable('ppb_legacy_pick_contents'))return $recent;
         $stored=DB::table('ppb_pick_results')->where('source_type',\App\Services\Ppb\PickResults::LEGACY)->pluck('result_state','source_id')
             ->mapWithKeys(fn($state,$id)=>[(int)$id=>(int)$state])->all();
         if($stored===[])return $recent;

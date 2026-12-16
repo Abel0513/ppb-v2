@@ -14,12 +14,17 @@ class EvaluationSubjects
 
     public function mappings(): array
     {
+        return \App\Support\Ppb\RequestMemo::remember('evaluation.mappings', fn () => $this->computeMappings());
+    }
+
+    private function computeMappings(): array
+    {
         $pairs=DB::table('ppb_submissions as s')->join('ppb_legacy_pick_contents as p','p.source_pick_id','=','s.legacy_source_pick_id')
             ->where('s.status','legacy_imported')->whereNotNull('s.submitted_analyst_id')->whereColumn('s.game_id','p.game_id')->whereColumn('s.kind','p.kind')
             ->select('p.legacy_analyst_id','s.submitted_analyst_id')->distinct()->get();
         // A LINE overwrite may replace a V2 imported copy; retain its original identity evidence,
         // never remap the old author to the substitute who just submitted the replacement.
-        if (Schema::hasTable('ppb_line_manuscript_states')) {
+        if (\App\Support\Ppb\RequestMemo::hasTable('ppb_line_manuscript_states')) {
             $pairs = $pairs->concat(DB::table('ppb_line_manuscript_states as lm')
                 ->join('ppb_assignments as a', 'a.id', '=', 'lm.assignment_id')
                 ->join('ppb_legacy_pick_contents as p', 'p.source_pick_id', '=', 'lm.legacy_source_pick_id')
@@ -43,7 +48,7 @@ class EvaluationSubjects
     /** @return array<int,int> legacy analyst id => V2 analyst id */
     private function explicitLinks(): array
     {
-        if(!Schema::hasTable('ppb_legacy_analyst_links'))return [];
+        if(!\App\Support\Ppb\RequestMemo::hasTable('ppb_legacy_analyst_links'))return [];
         $links=[];
         foreach(DB::table('ppb_legacy_analyst_links')->get(['legacy_analyst_id','analyst_id']) as $row)$links[(int)$row->legacy_analyst_id]=(int)$row->analyst_id;
         return $links;
