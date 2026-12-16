@@ -4,52 +4,61 @@ declare(strict_types=1);
 
 namespace App\Services\Ppb\Judging;
 
+use PDO;
+
+/** Second process only. No parser, network call, or score computation. */
 final class AgreementReport
 {
-    public function __construct(
-        private readonly RecommendationParser $parser = new RecommendationParser,
-        private readonly FinalScoreJudge $judge = new FinalScoreJudge,
-    ) {}
-
-    /** Input games are ordered newest first. Manual labels never enter the parser or judge. */
-    public function lines(iterable $games): array
+    public function answers(PDO $pdo, array $rows): array
     {
-        $lines = ['| gid | pick_id | kind | parsed pick | auto | manual | match |', '|---:|---:|---|---|---|---|---|'];
-        $counts = [];
-        $labels = [1 => '勝', 2 => '敗'];
-        foreach ($games as $game) {
-            $context = array_intersect_key($game, array_flip(['home', 'away', 'play_type', 'play_value']));
-            foreach ($game['picks'] as $row) {
-                $pick = $this->parser->parse($context, $row['recommend_pick'] ?? '');
-                $result = $this->judge->judge($pick, $game['sport'], $game['jbot']);
-                $manual = $labels[$row['is_win'] ?? null] ?? null;
-                $auto = $labels[$result['state']] ?? null;
-                $valid = $auto !== null && $manual !== null;
-                $match = $valid && $auto === $manual;
-                $market = $pick['market'] ?? 'unsupported';
-                $kind = match ($row['kind']) {
-                    'short' => 'short','bonus' => 'bonus',default => 'other'
-                };
-                $parsed = $pick['description'] ?? $pick['error'] ?? trim(implode(' ', [
-                    $pick['period'], $market, $game[$pick['side']] ?? '',
-                    in_array($pick['choice'], ['主隊', '客隊'], true) ? '' : $pick['choice'], $pick['line'],
-                ]));
-                $status = $valid ? ($match ? '✓' : '✗ '.$result['reason']) : ($auto === null ? 'abstain · '.$result['reason'] : 'unjudged');
-                $lines[] = sprintf('| %d | %d | %s | %s | %s | %s | %s |', $game['gid'], $row['pick_id'], $kind, $parsed, $auto ?? '—', $manual ?? '—', $status);
-                foreach (['overall', $market, $kind, 'play_type '.$game['play_type']] as $key) {
-                    $counts[$key] ??= [0, 0, 0];
-                    $counts[$key][0] += (int) $match;
-                    $counts[$key][1] += (int) $valid;
-                    $counts[$key][2] += (int) ! $valid;
-                }
+        $answers = [];
+        $query = $pdo->prepare('SELECT id, is_win FROM pay_analyst_pick WHERE gid = ? AND is_long = 0');
+        foreach (array_unique(array_column($rows, 'gid')) as $gid) {
+            $query->execute([$gid]);
+            foreach ($query as $pick) {
+                $answers[(int) $gid][(int) $pick['id']] = (int) $pick['is_win'];
             }
         }
-        $summary = ['| group | matches / comparable | agreement | excluded |', '|---|---:|---:|---:|'];
-        foreach ($counts as $key => [$hits,$total,$skips]) {
-            $rate = $total ? sprintf('%.1f%%', 100 * $hits / $total) : 'N/A';
-            $summary[] = "| $key | $hits / $total | $rate | $skips |";
-        }
 
-        return [...$summary, '', ...$lines];
+        return $answers;
+    }
+
+    public function lines(array $rows, array $answers): array
+    {
+        $counts = [];
+        $incomplete = [];
+        $details = [];
+        $mismatches = 0;
+        foreach ($rows as $row) {
+            $manual = $answers[$row['gid']][$row['pick_id']] ?? null;
+            $judged = in_array($manual, [1, 2], true);
+            $auto = $row['auto'];
+            $valid = $judged && in_array($auto, [1, 2], true);
+            $match = $valid && $auto === $manual;
+            if (! $judged) {
+                $incomplete[$row['gid']] = true;
+            }
+            if (! $match) {
+                $status = $valid ? 'MISMATCH' : ($judged ? 'ABSTAIN' : 'UNJUDGED');
+                $mismatches += (int) $valid;
+                $details[] = $status.' '.PredictionFile::describe($row).' manual='.($judged ? $manual : '—');
+            }
+            foreach (['overall', 'market '.$row['market'], $row['kind']] as $key) {
+                $counts[$key] ??= [0, 0, 0, 0];
+                $counts[$key][0] += (int) $match;
+                $counts[$key][1] += (int) $valid;
+                $counts[$key][2] += (int) ($judged && ! $valid);
+                $counts[$key][3] += (int) ! $judged;
+            }
+        }
+        $summary = ['group | matched/comparable | agreement | abstained | unjudged/missing'];
+        foreach ($counts as $key => [$hits,$total,$skips,$missing]) {
+            $rate = $total ? sprintf('%.2f%%', 100 * $hits / $total) : 'N/A';
+            $summary[] = "$key | $hits/$total | $rate | $skips | $missing";
+        }
+        $games = count(array_unique(array_column($rows, 'gid')));
+        $summary[] = 'Fully manually judged games='.($games - count($incomplete))."/$games; mismatches=$mismatches";
+
+        return [...$summary, ...$details];
     }
 }

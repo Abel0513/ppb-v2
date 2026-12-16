@@ -35,38 +35,32 @@
       {
         "pick_id": 4734,
         "kind": "short",
-        "recommend_pick": "推 拓荒者受讓+1.5",
-        "is_win": 2
+        "recommend_pick": "推 拓荒者受讓+1.5"
       },
       {
         "pick_id": 4735,
         "kind": "short",
-        "recommend_pick": "推 全場金塊-1.5",
-        "is_win": 1
+        "recommend_pick": "推 全場金塊-1.5"
       },
       {
         "pick_id": 4736,
         "kind": "short",
-        "recommend_pick": "推薦 全場讓分+1.5 拓荒者",
-        "is_win": 2
+        "recommend_pick": "推薦 全場讓分+1.5 拓荒者"
       },
       {
         "pick_id": 4737,
         "kind": "short",
-        "recommend_pick": "推 全場讓分 金塊-1.5",
-        "is_win": 1
+        "recommend_pick": "推 全場讓分 金塊-1.5"
       },
       {
         "pick_id": 4738,
         "kind": "short",
-        "recommend_pick": "推 金塊-1.5",
-        "is_win": 1
+        "recommend_pick": "推 金塊-1.5"
       },
       {
         "pick_id": 4739,
         "kind": "bonus",
-        "recommend_pick": "推 單隊總分 拓荒者單隊小116.5",
-        "is_win": 1
+        "recommend_pick": "推 單隊總分 拓荒者單隊小116.5"
       }
     ]
   },
@@ -106,38 +100,32 @@
       {
         "pick_id": 4728,
         "kind": "short",
-        "recommend_pick": "推 全場讓分 騎士+4.5",
-        "is_win": 1
+        "recommend_pick": "推 全場讓分 騎士+4.5"
       },
       {
         "pick_id": 4729,
         "kind": "short",
-        "recommend_pick": "推 全場讓分 馬刺-4.5",
-        "is_win": 2
+        "recommend_pick": "推 全場讓分 馬刺-4.5"
       },
       {
         "pick_id": 4730,
         "kind": "short",
-        "recommend_pick": "推 全場讓分 馬刺-4.5",
-        "is_win": 2
+        "recommend_pick": "推 全場讓分 馬刺-4.5"
       },
       {
         "pick_id": 4731,
         "kind": "short",
-        "recommend_pick": "推 馬刺-4.5",
-        "is_win": 2
+        "recommend_pick": "推 馬刺-4.5"
       },
       {
         "pick_id": 4732,
         "kind": "short",
-        "recommend_pick": "推 全場讓分-4.5 馬刺",
-        "is_win": 2
+        "recommend_pick": "推 全場讓分-4.5 馬刺"
       },
       {
         "pick_id": 4733,
         "kind": "bonus",
-        "recommend_pick": "推 上半場不讓分 騎士",
-        "is_win": 2
+        "recommend_pick": "推 上半場不讓分 騎士"
       }
     ]
   },
@@ -177,38 +165,32 @@
       {
         "pick_id": 4722,
         "kind": "short",
-        "recommend_pick": "推薦 全場讓分 騎士-3.5",
-        "is_win": 2
+        "recommend_pick": "推薦 全場讓分 騎士-3.5"
       },
       {
         "pick_id": 4723,
         "kind": "short",
-        "recommend_pick": "推 SK騎士 -3.5",
-        "is_win": 2
+        "recommend_pick": "推 SK騎士 -3.5"
       },
       {
         "pick_id": 4724,
         "kind": "short",
-        "recommend_pick": "推 讓分 首爾SK騎士 -3.5",
-        "is_win": 2
+        "recommend_pick": "推 讓分 首爾SK騎士 -3.5"
       },
       {
         "pick_id": 4725,
         "kind": "short",
-        "recommend_pick": "全場讓分 SK讓分",
-        "is_win": 2
+        "recommend_pick": "全場讓分 SK讓分"
       },
       {
         "pick_id": 4726,
         "kind": "short",
-        "recommend_pick": "推 全場讓分 騎士 -3.5",
-        "is_win": 2
+        "recommend_pick": "推 全場讓分 騎士 -3.5"
       },
       {
         "pick_id": 4727,
         "kind": "bonus",
-        "recommend_pick": "推 全場大小 163.5 大",
-        "is_win": 1
+        "recommend_pick": "推 全場大小 163.5 大"
       }
     ]
   },
@@ -248,38 +230,32 @@
       {
         "pick_id": 4716,
         "kind": "short",
-        "recommend_pick": "推 全場讓分 老鷹 +2.5",
-        "is_win": 2
+        "recommend_pick": "推 全場讓分 老鷹 +2.5"
       },
       {
         "pick_id": 4717,
         "kind": "short",
-        "recommend_pick": "推 全場-2.5太陽",
-        "is_win": 1
+        "recommend_pick": "推 全場-2.5太陽"
       },
       {
         "pick_id": 4718,
         "kind": "short",
-        "recommend_pick": "推薦 全場讓分 太陽-2.5",
-        "is_win": 1
+        "recommend_pick": "推薦 全場讓分 太陽-2.5"
       },
       {
         "pick_id": 4719,
         "kind": "short",
-        "recommend_pick": "推 老鷹受讓+2.5",
-        "is_win": 2
+        "recommend_pick": "推 老鷹受讓+2.5"
       },
       {
         "pick_id": 4720,
         "kind": "short",
-        "recommend_pick": "推 老鷹受讓+2.5",
-        "is_win": 2
+        "recommend_pick": "推 老鷹受讓+2.5"
       },
       {
         "pick_id": 4721,
         "kind": "bonus",
-        "recommend_pick": "推薦 第一節不讓分 太陽",
-        "is_win": 2
+        "recommend_pick": "推薦 第一節不讓分 太陽"
       }
     ]
   },
@@ -319,38 +295,32 @@
       {
         "pick_id": 4710,
         "kind": "short",
-        "recommend_pick": "推 76人-2.5",
-        "is_win": 2
+        "recommend_pick": "推 76人-2.5"
       },
       {
         "pick_id": 4711,
         "kind": "short",
-        "recommend_pick": "全場讓分 魔術+2.5",
-        "is_win": 1
+        "recommend_pick": "全場讓分 魔術+2.5"
       },
       {
         "pick_id": 4712,
         "kind": "short",
-        "recommend_pick": "推 全場讓分-2.5 76人",
-        "is_win": 2
+        "recommend_pick": "推 全場讓分-2.5 76人"
       },
       {
         "pick_id": 4713,
         "kind": "short",
-        "recommend_pick": "推薦 全場讓分-2.5 七六人",
-        "is_win": 2
+        "recommend_pick": "推薦 全場讓分-2.5 七六人"
       },
       {
         "pick_id": 4714,
         "kind": "short",
-        "recommend_pick": "推 全場-2.5 76人",
-        "is_win": 2
+        "recommend_pick": "推 全場-2.5 76人"
       },
       {
         "pick_id": 4715,
         "kind": "bonus",
-        "recommend_pick": "全場大小 210.5小分",
-        "is_win": 2
+        "recommend_pick": "全場大小 210.5小分"
       }
     ]
   },
@@ -386,38 +356,32 @@
       {
         "pick_id": 4702,
         "kind": "short",
-        "recommend_pick": "推 總分大小，2.5小",
-        "is_win": 1
+        "recommend_pick": "推 總分大小，2.5小"
       },
       {
         "pick_id": 4703,
         "kind": "short",
-        "recommend_pick": "推小分2•5球",
-        "is_win": 1
+        "recommend_pick": "推小分2•5球"
       },
       {
         "pick_id": 4704,
         "kind": "short",
-        "recommend_pick": "推 小分2.5球",
-        "is_win": 1
+        "recommend_pick": "推 小分2.5球"
       },
       {
         "pick_id": 4705,
         "kind": "short",
-        "recommend_pick": "推 小2.5",
-        "is_win": 1
+        "recommend_pick": "推 小2.5"
       },
       {
         "pick_id": 4706,
         "kind": "short",
-        "recommend_pick": "推 全場2.5，小",
-        "is_win": 1
+        "recommend_pick": "推 全場2.5，小"
       },
       {
         "pick_id": 4707,
         "kind": "bonus",
-        "recommend_pick": "推[角球]大小10.5，小",
-        "is_win": 2
+        "recommend_pick": "推[角球]大小10.5，小"
       }
     ]
   },
@@ -457,38 +421,32 @@
       {
         "pick_id": 4696,
         "kind": "short",
-        "recommend_pick": "推 全場讓分-3.5 鵜鵜",
-        "is_win": 1
+        "recommend_pick": "推 全場讓分-3.5 鵜鵜"
       },
       {
         "pick_id": 4697,
         "kind": "short",
-        "recommend_pick": "推 全場讓分 國王+3.5",
-        "is_win": 2
+        "recommend_pick": "推 全場讓分 國王+3.5"
       },
       {
         "pick_id": 4698,
         "kind": "short",
-        "recommend_pick": "推 全場-3.5鵜鵜",
-        "is_win": 1
+        "recommend_pick": "推 全場-3.5鵜鵜"
       },
       {
         "pick_id": 4699,
         "kind": "short",
-        "recommend_pick": "推 全場讓分-3.5鵜鵜",
-        "is_win": 1
+        "recommend_pick": "推 全場讓分-3.5鵜鵜"
       },
       {
         "pick_id": 4700,
         "kind": "short",
-        "recommend_pick": "推 總分讓分 鵜鵜-3.5",
-        "is_win": 1
+        "recommend_pick": "推 總分讓分 鵜鵜-3.5"
       },
       {
         "pick_id": 4701,
         "kind": "bonus",
-        "recommend_pick": "推 全場大小 231.5小",
-        "is_win": 2
+        "recommend_pick": "推 全場大小 231.5小"
       }
     ]
   },
@@ -528,38 +486,32 @@
       {
         "pick_id": 4689,
         "kind": "short",
-        "recommend_pick": "推薦 全場讓分 公牛+10.5",
-        "is_win": 1
+        "recommend_pick": "推薦 全場讓分 公牛+10.5"
       },
       {
         "pick_id": 4690,
         "kind": "short",
-        "recommend_pick": "全場讓分 公牛+10.5",
-        "is_win": 1
+        "recommend_pick": "全場讓分 公牛+10.5"
       },
       {
         "pick_id": 4691,
         "kind": "short",
-        "recommend_pick": "推 全場讓分-10.5 火箭",
-        "is_win": 2
+        "recommend_pick": "推 全場讓分-10.5 火箭"
       },
       {
         "pick_id": 4692,
         "kind": "short",
-        "recommend_pick": "休士頓火箭 -10.5 讓分",
-        "is_win": 2
+        "recommend_pick": "休士頓火箭 -10.5 讓分"
       },
       {
         "pick_id": 4693,
         "kind": "short",
-        "recommend_pick": "推 火箭 -10.5",
-        "is_win": 2
+        "recommend_pick": "推 火箭 -10.5"
       },
       {
         "pick_id": 4694,
         "kind": "bonus",
-        "recommend_pick": "全場大小 225.5大分",
-        "is_win": 2
+        "recommend_pick": "全場大小 225.5大分"
       }
     ]
   },
@@ -595,38 +547,32 @@
       {
         "pick_id": 4683,
         "kind": "short",
-        "recommend_pick": "推 大分2.5球",
-        "is_win": 1
+        "recommend_pick": "推 大分2.5球"
       },
       {
         "pick_id": 4684,
         "kind": "short",
-        "recommend_pick": "推 小2.5",
-        "is_win": 2
+        "recommend_pick": "推 小2.5"
       },
       {
         "pick_id": 4685,
         "kind": "short",
-        "recommend_pick": "推 全場總分 小2.5",
-        "is_win": 2
+        "recommend_pick": "推 全場總分 小2.5"
       },
       {
         "pick_id": 4686,
         "kind": "short",
-        "recommend_pick": "推2•5球大分",
-        "is_win": 1
+        "recommend_pick": "推2•5球大分"
       },
       {
         "pick_id": 4687,
         "kind": "short",
-        "recommend_pick": "推薦 全場總分 2.5小分",
-        "is_win": 2
+        "recommend_pick": "推薦 全場總分 2.5小分"
       },
       {
         "pick_id": 4688,
         "kind": "bonus",
-        "recommend_pick": "推薦 不讓分 兵工廠",
-        "is_win": 1
+        "recommend_pick": "推薦 不讓分 兵工廠"
       }
     ]
   },
@@ -666,38 +612,32 @@
       {
         "pick_id": 4677,
         "kind": "short",
-        "recommend_pick": "推 全場讓分-1.5 巫師",
-        "is_win": 2
+        "recommend_pick": "推 全場讓分-1.5 巫師"
       },
       {
         "pick_id": 4678,
         "kind": "short",
-        "recommend_pick": "推 全場讓分 巫師-1.5",
-        "is_win": 2
+        "recommend_pick": "推 全場讓分 巫師-1.5"
       },
       {
         "pick_id": 4679,
         "kind": "short",
-        "recommend_pick": "全場讓分 黃蜂讓分",
-        "is_win": 1
+        "recommend_pick": "全場讓分 黃蜂讓分"
       },
       {
         "pick_id": 4680,
         "kind": "short",
-        "recommend_pick": "推 黃蜂受讓+1.5",
-        "is_win": 1
+        "recommend_pick": "推 黃蜂受讓+1.5"
       },
       {
         "pick_id": 4681,
         "kind": "short",
-        "recommend_pick": "推 巫師讓分-1.5",
-        "is_win": 2
+        "recommend_pick": "推 巫師讓分-1.5"
       },
       {
         "pick_id": 4682,
         "kind": "bonus",
-        "recommend_pick": "推 全場大小 216.5小",
-        "is_win": 1
+        "recommend_pick": "推 全場大小 216.5小"
       }
     ]
   }

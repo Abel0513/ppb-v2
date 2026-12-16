@@ -4,65 +4,57 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
-use App\Services\Ppb\Evaluation\LegacyReader;
-use App\Services\Ppb\Judging\AgreementReport;
+use App\Services\Ppb\Judging\LegacyConnection;
+use App\Services\Ppb\Judging\LegacyRecommendations;
+use App\Services\Ppb\Judging\PredictionFile;
+use App\Services\Ppb\Judging\RecommendationJudging;
 use Illuminate\Console\Command;
+use Throwable;
 
 final class JbotJudgingDryRun extends Command
 {
-    protected $signature = 'ppb:jbot-judge {--fixture : Replay the owner-supplied 2026-12-17 sample offline} {--n=10 : Number of finished games requested}';
+    protected $signature = 'ppb:jbot-judge {--dry-run} {--before=751} {--n=30} {--max-calls=30} {--output=}';
 
-    protected $description = 'Replay JBOT scores offline or check legacy read access';
+    protected $description = 'Blind read-only JBOT predictions. No publishing or database changes.';
 
-    public function handle(LegacyReader $reader, AgreementReport $report): int
+    public function handle(LegacyConnection $connection, LegacyRecommendations $source, RecommendationJudging $judge, PredictionFile $file): int
     {
-        $n = filter_var($this->option('n'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-        if ($n === false) {
-            $this->error('Expected a positive integer for --n.');
+        $n = filter_var($this->option('n'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 300]]);
+        $budget = filter_var($this->option('max-calls'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 300]]);
+        $before = filter_var($this->option('before'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 2]]);
+        if (! $this->option('dry-run') || ! $budget || ! $n || ! $before || ! $this->option('output')) {
+            $this->error('Required: --dry-run --before=751 --n=30 --output=/private/new.json');
 
             return self::INVALID;
         }
-
-        if ($this->option('fixture')) {
-            $path = base_path('tests/Fixtures/legacy/jbot-20261217.json');
-            if (! is_readable($path)) {
-                $this->error('Fixture unavailable.');
+        $step = 'output (new .json in an absolute 0700 directory required)';
+        try {
+            $file->check($this->option('output'));
+            $step = 'read-only legacy connection';
+            $pdo = $connection->open();
+            $step = 'legacy SELECT or JBOT lookup';
+            $batch = $judge->run($source->games($pdo, $before), $n, $budget);
+            foreach ($batch['skipped'] as $skip) {
+                $this->line("gid={$skip['gid']} excluded: {$skip['reason']}");
+            }
+            if (! $batch['finished']) {
+                $this->error('No matched Final games.');
 
                 return self::FAILURE;
             }
-            $games = json_decode(file_get_contents($path), true, 512, JSON_THROW_ON_ERROR);
-            if ($n > count($games)) {
-                $this->error('Requested more games than available in fixture.');
-
-                return self::INVALID;
+            $step = 'saving predictions';
+            $digest = $file->save($this->option('output'), ['before' => $before] + $batch);
+            foreach ($batch['rows'] as $row) {
+                $this->line(PredictionFile::describe($row));
             }
-            foreach ($report->lines(array_slice($games, 0, $n)) as $line) {
-                $this->line($line);
-            }
+            $this->line("Final games={$batch['finished']}/$n  SHA256=$digest");
 
-            return self::SUCCESS;
+            return $batch['finished'] === $n ? self::SUCCESS : self::FAILURE;
+        } catch (Throwable $e) {
+            $code = preg_match('/^JBOT_(?:RUN_BUDGET|TOKEN_UNAVAILABLE|BACKOFF|LIMIT|QUOTA_CACHE|TRANSPORT|HTTP|ENVELOPE|SCORE_FORMAT)$/D', $e->getMessage()) ? $e->getMessage() : $step;
+            $this->error("Dry run stopped: $code");
+
+            return self::FAILURE;
         }
-
-        $this->line("Requested $n finished games");
-        try {
-            $reply = $reader->query(['operation' => 'select', 'table' => 'pay.pay_analyst_pick',
-                'columns' => ['id', 'is_win'], 'filters' => [['column' => 'id', 'op' => '>', 'value' => 0]],
-                'limit' => 1, 'offset' => 0]);
-            if (! is_array($reply['rows'] ?? null)) {
-                throw new \RuntimeException;
-            }
-            $this->line('Read-only result access verified.');
-        } catch (\Throwable) {
-            $this->error('Legacy read-only result access unavailable or unverified.');
-        }
-        if (blank(config('ppb_schedule.jbot_token'))) {
-            $this->error('JBOT credential unavailable.');
-        }
-
-        // The fixed reader excludes recommendation text. Only the offline fixture contains the supplied picks.
-        $this->error('Blocked by reader recommendation restrictions.');
-        $this->line('Compared 0 games. Agreement N/A.');
-
-        return self::FAILURE;
     }
 }

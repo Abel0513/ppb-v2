@@ -12,14 +12,11 @@ use Tests\TestCase;
 
 final class JbotScoresReadOnlyTest extends TestCase
 {
-    public function test_replay_is_offline_and_honors_limit(): void
+    public function test_no_implicit_execution_or_embedded_replay(): void
     {
         Http::preventStrayRequests();
-        $this->artisan('ppb:jbot-judge --fixture --n=1')
-            ->expectsOutput('| overall | 6 / 6 | 100.0% | 0 |')->assertSuccessful();
-        $this->artisan('ppb:jbot-judge --fixture')
-            ->expectsOutput('| overall | 59 / 59 | 100.0% | 1 |')->assertSuccessful();
-        $this->artisan('ppb:jbot-judge --fixture --n=11')->assertExitCode(2);
+        $this->artisan('ppb:jbot-judge')->assertExitCode(2);
+        $this->artisan('ppb:jbot-judge --dry-run --n=0')->assertExitCode(2);
     }
 
     public function test_one_request_per_day_and_exact_unique_final_only(): void
@@ -38,15 +35,13 @@ final class JbotScoresReadOnlyTest extends TestCase
         Http::assertSentCount(1);
     }
 
-    public function test_daily_limit_and_database_store_prevent_calls(): void
+    public function test_daily_limit_prevents_calls(): void
     {
         Http::fake();
         config(['cache.default' => 'array', 'ppb_schedule.jbot_token' => bin2hex(random_bytes(16))]);
         Cache::put('ppb:jbot:daily:'.now('Asia/Taipei')->format('Y-m-d'), 300);
-        foreach (['array', 'database'] as $store) {
-            config(['cache.default' => $store]);
-            self::assertNull((new JbotScoresClient)->finalFor('NBA', '2026-12-16', '美國職籃', 'A', 'B'));
-        }
-        Http::assertNothingSent();
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('JBOT_LIMIT');
+        (new JbotScoresClient)->finalFor('NBA', '2026-12-16', '美國職籃', 'A', 'B');
     }
 }
