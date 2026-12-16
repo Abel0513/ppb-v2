@@ -321,4 +321,20 @@ class ScheduleParityRound3Test extends TestCase
         self::assertSame($before, $this->getJson($url)->assertOk()->json('performance.streak'));
     }
 
+
+    public function test_admin_overview_rows_are_not_links_like_old_and_public_page(): void
+    {
+        // Owner decision 2026-12-16: admin 賽事排班總覽 rows are plain divs like scheduleOverview.tpl:135 and the public page.
+        $this->businessDatabase();
+        $this->actor(['schedules.view']);
+        DB::table('ppb_games')->delete();
+        $this->overviewGame(71, '2026-12-31 03:00:00', 1, 71, 1, '1.5');
+        foreach ([self::HOST.'/admin/schedule/overview', self::HOST.'/schedule-overview'] as $url) {
+            $html = $this->get($url)->assertOk()->getContent();
+            self::assertStringContainsString('<div class="ss-row">', $html, $url);
+            self::assertStringNotContainsString('<a class="ss-row"', $html, $url);
+            self::assertDoesNotMatchRegularExpression('/<a[^>]*class="ss-row"/', $html, $url);
+        }
+    }
+
 }

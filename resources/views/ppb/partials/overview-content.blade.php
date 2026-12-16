@@ -35,13 +35,13 @@
               if (!empty($playDisplay)) $playText .= ' '.$playDisplay;
             }
           @endphp
-          @if(empty($public))<a class="ss-row" href="{{ route('ppb.games.show', $game) }}">@else<div class="ss-row">@endif
+          <div class="ss-row">
             <span class="tag {{ $game->game_type === 1 ? 'tag-g' : 'tag-e' }}">{{ $game->display_code }}</span>
             <span class="time-tag {{ $at && $at->format('H') === '11' ? 'time-11' : 'time-16' }}">{{ $at ? $at->format('G').'點' : '—' }}</span>
             <span class="play-tag" title="{{ $playText }}">{{ $playText }}</span>
             <span class="lottery" title="台彩賽事編號">{{ empty($game->lotteryNumber()) ? '8888' : $game->lotteryNumber() }}</span>
             <span class="matchup">@include('ppb.legacy-admin.matchup')@if($game->overview_has_long ?? $game->has_long_article)<span class="article-tag">分析文</span>@endif</span>
-          @if(empty($public))</a>@else</div>@endif
+          </div>
         @endforeach
       </section>
     @empty

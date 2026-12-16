@@ -13,7 +13,7 @@
 .ppb-ov .date-header{display:flex;align-items:center;gap:10px;padding:6px 10px;margin-bottom:4px;background:#e8edf8;border-radius:6px}
 .ppb-ov .date-label{font-size:15px;font-weight:700;color:#1e3a7a}
 .ppb-ov .ss-row{display:grid;grid-template-columns:52px 110px 130px 68px 1fr;align-items:center;gap:12px;padding:7px 10px;border-radius:6px;margin-bottom:2px;background:#fff;border:.5px solid #e5e7eb;color:inherit;text-decoration:none}
-.ppb-ov a.ss-row:hover{background:#f5f7ff}
+.ppb-ov .ss-row:hover{background:#f5f7ff}
 .ppb-ov .tag{color:#fff;border-radius:5px;padding:3px 10px;font-size:13px;font-weight:700;display:inline-block;text-align:center}
 .ppb-ov .tag-g{background:#4a6edb}
 .ppb-ov .tag-e{background:#e5533d}
