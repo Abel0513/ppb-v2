@@ -4,6 +4,7 @@ namespace App\Services\Ppb\Evaluation;
 
 use App\Models\PpbEvaluation;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /** Receipt-bound, revision-checked V2-only transactions; no legacy connection. */
 class EvaluationWriter
@@ -17,13 +18,14 @@ class EvaluationWriter
         $fingerprint=hash('sha256',json_encode([$subject['type'],$subject['id'],$month,$operation,$payload,$revision,$sourceHash,$actor,...($local ? ['v2-schedule'] : [])],JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));
         $existing=DB::table('ppb_evaluation_events')->where('request_id',$requestId)->first();
         if($existing)return $this->receipt($existing,$fingerprint);
-        return (new EvaluationWriteLock)->run(function($assertHeld)use($subject,$month,$operation,$payload,$requestId,$revision,$sourceHash,$actor,$fingerprint,$load,$local){
+        $resultChanged=false;
+        $receipt = (new EvaluationWriteLock)->run(function($assertHeld)use(&$resultChanged,$subject,$month,$operation,$payload,$requestId,$revision,$sourceHash,$actor,$fingerprint,$load,$local){
             // Another subject/month may have saved while we waited for exclusion.
             $again=DB::table('ppb_evaluation_events')->where('request_id',$requestId)->first();
             if($again)return $this->receipt($again,$fingerprint);
             $report=$load();
             abort_unless(hash_equals($report['source_sha256'],$sourceHash),409,'來源資料已變更，請重新讀取後再評鑑。');
-            return DB::transaction(function()use($subject,$month,$operation,$payload,$requestId,$revision,$sourceHash,$actor,$fingerprint,$report,$assertHeld,$load,$local){
+            return DB::transaction(function()use(&$resultChanged,$subject,$month,$operation,$payload,$requestId,$revision,$sourceHash,$actor,$fingerprint,$report,$assertHeld,$load,$local){
                 $assertHeld();
                 // Unique request and subject/month indexes close concurrent-create races.
                 DB::table('ppb_evaluations')->insertOrIgnore(['subject_type'=>$subject['type'],'subject_id'=>$subject['id'],'month'=>$month,'revision'=>0,'source_sha256'=>$sourceHash,'created_at'=>now(),'updated_at'=>now()]);
@@ -61,6 +63,28 @@ class EvaluationWriter
                     $values['revision']=$row?(int)$row->revision+1:1;
                     if($row)DB::table('ppb_evaluation_ratings')->where('id',$row->id)->update($values);
                     else DB::table('ppb_evaluation_ratings')->insert($values+['source_type'=>$payload['source_type'],'source_id'=>$payload['source_id'],'created_at'=>now()]);
+                    // Keep the single 勝負 source (PickResults) in step with a result chosen in the rating modal.
+                    if(array_key_exists('result_state',$payload)&&$payload['source_type']==='v2'&&!empty($pick['_assignment_id'])&&Schema::hasTable('ppb_pick_results')){
+                        // M3/M4: same game lock as PickResultToggle, then re-check the source hash so a toggle committed
+                        // while this save waited cannot be overwritten by the window's older result_state.
+                        $gameId=(int)($pick['_game_id']??explode(':',(string)$pick['_schedule_key'])[1]??0);
+                        if(!$local)DB::table('ppb_games')->where('id',$gameId)->lockForUpdate()->first(['id']);
+                        abort_unless(hash_equals($load()['source_sha256'],$sourceHash),409,'來源資料已變更，請重新讀取後再評鑑。');
+                        $slot=DB::table('ppb_pick_results')->where('source_type','assignment')->where('source_id',(int)$pick['_assignment_id'])->lockForUpdate()->first();
+                        $state=(int)($payload['result_state']??0);
+                        $before=$slot?(int)$slot->result_state:(int)($pick['is_win']??0);
+                        if($slot){
+                            $resultRevision=(int)$slot->revision+1;
+                            DB::table('ppb_pick_results')->where('id',$slot->id)->update(['result_state'=>$state,'revision'=>$resultRevision,'actor_id'=>$actor,'updated_at'=>now()]);
+                        }else{
+                            $resultRevision=1;
+                            DB::table('ppb_pick_results')->insert(['source_type'=>'assignment','source_id'=>(int)$pick['_assignment_id'],'game_id'=>$gameId,'result_state'=>$state,'revision'=>1,'actor_id'=>$actor,'created_at'=>now(),'updated_at'=>now()]);
+                        }
+                        DB::table('ppb_schedule_events')->insert(['game_id'=>$gameId,'actor_id'=>$actor,'event'=>'pick.result_rated',
+                            'detail_json'=>json_encode(['assignment_id'=>(int)$pick['_assignment_id'],'source_type'=>'assignment','source_id'=>(int)$pick['_assignment_id'],
+                                'before'=>$before,'after'=>$state,'revision'=>$resultRevision],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),'created_at'=>now()]);
+                        $resultChanged=true;
+                    }
                     // The full evaluation cache may include source periods outside the V2 copy.
                     if (!$local) {
                         $fresh=$load();
@@ -80,6 +104,9 @@ class EvaluationWriter
                 return ['replayed'=>false,'request_id'=>$requestId,'revision'=>$evaluation->revision];
             },1);
         });
+        // M4: like PickResultToggle, drop the unsettled badge cache after the result write committed.
+        if(!empty($resultChanged))\App\Services\Ppb\LegacyUnsettledCount::forgetToday();
+        return $receipt;
     }
     private function receipt(object $event,string $fingerprint): array
     {

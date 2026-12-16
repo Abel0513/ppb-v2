@@ -33,7 +33,9 @@ class SchedulePickDisplay
                 $archive = $submission?->legacy_source_pick_id
                     ? $candidates->firstWhere('source_pick_id', $submission->legacy_source_pick_id)
                     : ($byAnalyst->count() === 1 ? $byAnalyst->first() : null);
-                $assigned[$assignment->id] = $this->preview($submission?->content_body, $archive);
+                $legacyId = $submission?->legacy_source_pick_id ?: $archive?->source_pick_id;
+                $assigned[$assignment->id] = $this->preview($submission?->content_body, $archive)
+                    + ['_result_key' => $legacyId ? [PickResults::LEGACY, (int) $legacyId] : [PickResults::SLOT, (int) $assignment->id]];
             }
         }
         $this->addNative($games, $assigned, $withNative);
@@ -44,8 +46,10 @@ class SchedulePickDisplay
                 || $slot < 1 || $slot > 5 || (int) ($detail['analyst_id'] ?? 0) < 1) continue;
             $archive = $archives->get($event->game_id, collect())->where('kind', 'pick')
                 ->firstWhere('source_pick_id', $detail['source_pick_id'] ?? null);
+            $sourceId = $archive?->source_pick_id ?? $detail['source_pick_id'] ?? null;
             $archived[$event->game_id][$slot] = $detail + [
-                'preview' => $this->preview(null, $archive, $detail['source_row'] ?? []),
+                'preview' => $this->preview(null, $archive, $detail['source_row'] ?? [])
+                    + ($sourceId ? ['_result_key' => [PickResults::LEGACY, (int) $sourceId]] : []),
             ];
         }
         foreach ($submissions->whereNull('assignment_id') as $submission) {
@@ -57,10 +61,38 @@ class SchedulePickDisplay
                 ->firstWhere('source_pick_id', $submission->legacy_source_pick_id);
             if (!$archive || $archive->kind !== $submission->kind) continue;
             $unlinked[$submission->game_id][$submission->kind][$slot] = [
-                'name' => $label, 'preview' => $this->preview($submission->content_body, $archive),
+                'name' => $label, 'preview' => $this->preview($submission->content_body, $archive)
+                    + ['_result_key' => [PickResults::LEGACY, (int) $archive->source_pick_id]],
             ];
         }
+        $this->applyResults($assigned, $archived, $unlinked);
         return ['assigned' => $assigned, 'archived' => $archived, 'unlinked' => $unlinked];
+    }
+
+    /** ADM:2113-2140 results stored in V2 win over the imported / rating value (see PickResults). */
+    private function applyResults(array &$assigned, array &$archived, array &$unlinked): void
+    {
+        $keys = [PickResults::LEGACY => [], PickResults::SLOT => []];
+        $collect = function (array $pick) use (&$keys) {
+            if (isset($pick['_result_key'])) $keys[$pick['_result_key'][0]][] = $pick['_result_key'][1];
+        };
+        foreach ($assigned as $pick) $collect($pick);
+        foreach ($archived as $slots) foreach ($slots as $slot) $collect($slot['preview']);
+        foreach ($unlinked as $kinds) foreach ($kinds as $slots) foreach ($slots as $slot) $collect($slot['preview']);
+        $results = app(PickResults::class);
+        $states = [PickResults::LEGACY => $results->states(PickResults::LEGACY, $keys[PickResults::LEGACY]),
+            PickResults::SLOT => $results->states(PickResults::SLOT, $keys[PickResults::SLOT])];
+        if ($states[PickResults::LEGACY] === [] && $states[PickResults::SLOT] === []) return;
+        $apply = function (array &$pick) use ($states) {
+            [$type, $id] = $pick['_result_key'] ?? [null, null];
+            if ($type !== null && isset($states[$type][$id])) $pick['is_win'] = $states[$type][$id];
+        };
+        foreach ($assigned as &$pick) $apply($pick);
+        unset($pick);
+        foreach ($archived as &$slots) foreach ($slots as &$slot) $apply($slot['preview']);
+        unset($slots, $slot);
+        foreach ($unlinked as &$kinds) foreach ($kinds as &$slots) foreach ($slots as &$slot) $apply($slot['preview']);
+        unset($kinds, $slots, $slot);
     }
 
     /**
@@ -119,33 +151,5 @@ class SchedulePickDisplay
                 ? $value : ($archive?->$column ?? $fallback[$field] ?? null);
         }
         return $pick;
-    }
-
-    public function unsettledCount(): ?int
-    {
-        try {
-            return $this->countUnsettledGames();
-        } catch (\Illuminate\Database\QueryException $error) {
-            report($error);
-            return null;
-        }
-    }
-
-    private function countUnsettledGames(): int
-    {
-        $scheduled = \App\Models\PpbGame::where('status', 'scheduled')->count();
-        $games = \App\Models\PpbGame::whereNotIn('status', ['scheduled', 'cancelled'])
-            ->whereHas('assignments', fn ($q) => $q->where('status', 'active')->whereIn('kind', ['pick', 'bonus']))
-            ->with(['assignments' => fn ($q) => $q->where('status', 'active')->whereIn('kind', ['pick', 'bonus'])]);
-        $unsettled = 0;
-        $games->chunkById(300, function ($batch) use (&$unsettled) {
-            $picks = $this->load($batch, false)['assigned'] ?? [];
-            foreach ($batch as $game) {
-                if ($game->assignments->contains(fn ($assignment) => !in_array((int) ($picks[$assignment->id]['is_win'] ?? 0), [1, 2], true))) {
-                    $unsettled++;
-                }
-            }
-        });
-        return $scheduled + $unsettled;
     }
 }

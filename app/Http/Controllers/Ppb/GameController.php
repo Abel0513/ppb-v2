@@ -308,13 +308,19 @@ class GameController extends Controller
         return $result;
     }
 
-    public function unsettledCount(LegacyUnsettledCount $legacy, SchedulePickDisplay $display): JsonResponse
+    public function unsettledCount(LegacyUnsettledCount $legacy): JsonResponse
     {
         try {
             $data = $legacy->snapshot();
         } catch (\Throwable $error) {
             report($error);
-            $data = ['count' => $display->unsettledCount(), 'games' => []];
+            try {
+                // Same ADM:3614-3666 rule over V2 data when the old-site read is unavailable.
+                $data = $legacy->localSnapshot();
+            } catch (\Throwable $local) {
+                report($local);
+                $data = ['count' => null, 'games' => []];
+            }
         }
 
         return response()->json($data, 200, ['Cache-Control' => 'private, no-store']);
@@ -481,7 +487,7 @@ class GameController extends Controller
         }
         if (!$game || ($game->recommended_at && !$game->recommended_at->equalTo($dt->utc()))) {
             if ($dt->lessThanOrEqualTo(CarbonImmutable::now('Asia/Taipei'))) {
-                throw ValidationException::withMessages(['match_date'=>'推薦時間必須晚於目前時間。']);
+                throw ValidationException::withMessages(['match_date'=>'推薦時間必須大於目前時間']);
             }
         }
         $short=[];
@@ -491,6 +497,18 @@ class GameController extends Controller
             throw ValidationException::withMessages(['short'=>'同一場的短文五個名額不得重複指派同一位分析師。']);
         }
         $hasLong=$this->longVisibility($request,$game);
+        // Old add/edit modals require analyst_name1-5, analyst_nameb and reviewer (add 243-345, edit 95-343);
+        // the long analyst is required while 開長文 is checked (add modal JS 380-387). Old backend has no message for these.
+        $required=[];
+        foreach(range(1,5) as $n) if($short[$n]===null) $required['short.'.$n]='請選擇短文分析師 '.$n.'。';
+        if(empty($v['bonus_id'])) $required['bonus_id']='請選擇 BONUS 分析師。';
+        if(empty($v['reviewer_analyst_id'])) $required['reviewer_analyst_id']='請選擇核稿人員。';
+        // Edit: a legacy long article that is not linked to an assignment shows an empty long select; ADM:1430 treats that
+        // empty author as "keep", so it is only required when the game has no stored long author at all.
+        $storedLong=$game && (DB::table('ppb_assignments')->where('game_id',$game->id)->where('kind','long')->where('status','active')->exists()
+            || (Schema::hasTable('ppb_legacy_pick_contents') && DB::table('ppb_legacy_pick_contents')->where('game_id',$game->id)->where('kind','long')->exists()));
+        if($hasLong && empty($v['long_id']) && !$storedLong) $required['long_id']='請選擇長文分析師。';
+        if($required) throw ValidationException::withMessages($required);
         $slots=['short'=>$short,'bonus'=>!empty($v['bonus_id'])?(int)$v['bonus_id']:null,
             'long'=>$hasLong && !empty($v['long_id'])?(int)$v['long_id']:null];
         $mode=$v['matchup_mode'];
@@ -522,7 +540,7 @@ class GameController extends Controller
         } else {
             $league=trim((string)($v['manual_league']??''));
             $matchup=trim((string)($v['manual_matchup']??''));
-            if($league==='' && $matchup==='') throw ValidationException::withMessages(['manual_matchup'=>'聯賽或對戰組合至少填寫一項。']);
+            if($league==='' && $matchup==='') throw ValidationException::withMessages(['manual_matchup'=>'手動填寫時，聯賽或對戰組合至少填一個']);
             [$away,$home]=array_pad(array_map('trim',explode('@',$matchup,2)),2,'—');
             $home=$home!==''?$home:'—'; $away=$away!==''?$away:'—';
             $sport='other'; $fixtureId=null;

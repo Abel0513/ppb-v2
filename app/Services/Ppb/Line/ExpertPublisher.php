@@ -126,7 +126,9 @@ class ExpertPublisher
             $profile=PpbAnalyst::find($p->current_analyst_id);
             // WPF:373-401: replacement only for is_substitute >1 and duplicate same-analyst picks.
             $completed=(int)$p->current_analyst_id!==(int)$p->original_analyst_id;
-            $sub=(int)($completed?$p->original_analyst_id:($p->legacy_is_substitute??0));
+            // C2 / ADM:626-633: a cleared substitute marker is is_substitute=0, so no replacement.
+            $cleared=isset($p->submission_id)&&isset(\App\Services\Ppb\Evaluation\AttendanceWaivers::clearedSubmissions([(int)$game->id])[(int)$p->submission_id]) || isset(\App\Services\Ppb\Evaluation\AttendanceWaivers::clearedAssignments([(int)$game->id])[(int)$p->id]);
+            $sub=$cleared?0:(int)($completed?$p->original_analyst_id:($p->legacy_is_substitute??0));
             $count=count(array_filter($normal,fn($n)=>(int)$n->current_analyst_id===(int)$p->current_analyst_id));
             if($sub>1 && $count>1){
                 $native=$completed?$sub:(app(\App\Services\Ppb\Evaluation\EvaluationSubjects::class)->mappings()[$sub]??$sub);

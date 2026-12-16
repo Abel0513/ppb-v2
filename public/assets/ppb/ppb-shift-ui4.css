@@ -114,3 +114,5 @@
 .ppb-shift-page .ppb-shift-insert-hold:hover,.ppb-shift-page .ppb-shift-insert-hold:focus-visible{color:#45546b;background:#f1f3f6}
 .ppb-insert-hold-dialog p{font-size:13px;line-height:1.6;color:#525e71;margin:9px 0}
 .ppb-insert-hold-dialog #ppbInsertHoldReason{font-weight:650;color:#374c6a}
+/* ADM:2113-2140 toggleWin target (admins only). */
+.ppb-shift-pick-toggle{cursor:pointer}

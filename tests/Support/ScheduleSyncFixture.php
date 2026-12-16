@@ -24,6 +24,9 @@ trait ScheduleSyncFixture
         ] as $table)DB::statement('CREATE TABLE '.$table);
         (require database_path('migrations/2026_12_12_000024_create_ppb_schedule_sync_tables.php'))->up();
         Http::swap((new Factory)->preventStrayRequests());
+        // Old add/edit modals require 5 short analysts, BONUS and reviewer (add 243-345, edit 95-343).
+        foreach ([11, 12, 13, 14, 15, 16] as $id) { DB::table('ppb_analysts')->insert(['id' => $id, 'name' => 'Fixture analyst '.$id, 'status' => 'active', 'user_type' => 0]); }
+        DB::table('ppb_analysts')->insert(['id' => 21, 'name' => 'Fixture reviewer', 'status' => 'active', 'user_type' => 1]);
     }
     private function row(string $time='2026-12-10 12:00:00',array $extra=[]):array
     {

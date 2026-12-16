@@ -66,8 +66,12 @@ class AnalystPortal
             ->where('ppb_assignments.status', 'active')
             ->whereIn('kind', $page === 'longtext' ? ['long'] : ($page === 'upload' ? ['pick', 'bonus'] : ['pick', 'bonus', 'long']))
             ->when($page !== 'upload', fn ($q) => $q->where('current_analyst_id', $id))
-            ->whereHas('game', fn ($q) => $q->where('recommended_at', '>=', $now->subHour())
-                ->when($page === 'upload', fn ($q) => $q->where('status','scheduled')->where('recommended_at','<=',$now->addDay())))
+            // PIP:619-627 querySchedule: recommended_time > now-1h (strict), ORDER BY recommended_time ASC.
+            // The schedule page joins ppb_games once (a correlated order subquery would reference a MySQL temporary table twice).
+            ->when($page === 'schedule', fn ($q) => $q->join('ppb_games as sched_game', 'sched_game.id', '=', 'ppb_assignments.game_id')
+                ->where('sched_game.recommended_at', '>', $now->subHour())->orderBy('sched_game.recommended_at'))
+            ->when($page !== 'schedule', fn ($q) => $q->whereHas('game', fn ($g) => $g->where('recommended_at', '>=', $now->subHour())
+                ->when($page === 'upload', fn ($u) => $u->where('status','scheduled')->where('recommended_at','<=',$now->addDay()))))
             ->orderBy('game_id')->orderBy('kind')->orderBy('slot_no')->get();
         $out = [];
         foreach ($assignments as $a) {
@@ -86,7 +90,9 @@ class AnalystPortal
                 'matchup' => $game->matchup_text ?: $game->home_team.' vs '.$game->away_team,
                 'is_bonus' => (int) ($a->kind === 'bonus'), 'is_long' => (int) ($a->kind === 'long'),
                 // liff_upload.html:157: the upload page labels only open offers (is_substitute==1); completed takeovers are not labeled.
-                'is_substitute' => (int) ($page==='upload' ? $open : ($open || (int) $a->original_analyst_id !== (int) $a->current_analyst_id)),
+                // C2 / ADM:626-633: a cleared substitute marker no longer labels the slot.
+                'is_substitute' => (int) ($page==='upload' ? $open : ($open || ((int) $a->original_analyst_id !== (int) $a->current_analyst_id
+                    && !(($row && isset(\App\Services\Ppb\Evaluation\AttendanceWaivers::clearedSubmissions([(int) $game->id])[(int) $row->id])) || isset(\App\Services\Ppb\Evaluation\AttendanceWaivers::clearedAssignments([(int) $game->id])[(int) $a->id]))))),
                 'recommend_pick' => $own ? ($archive?->recommend_pick ?? $row?->recommend_pick ?? '') : '',
                 'short_analysis' => $own ? ($archive?->short_analysis ?? $row?->analysis_text ?? '') : '',
                 // Same confirmed labels as the existing V2 game form, not a raw numeric code.
@@ -146,10 +152,15 @@ class AnalystPortal
             ->whereIn('s.kind', ['pick', 'bonus'])
             ->leftJoin('ppb_evaluation_ratings as r', fn ($q) => $q->on('r.source_id', '=', 's.id')->where('r.source_type', 'v2'))
             ->leftJoin('ppb_legacy_pick_contents as l', fn ($q) => $q->on('l.source_pick_id', '=', 's.legacy_source_pick_id')
-                ->on('l.game_id', '=', 's.game_id')->on('l.kind', '=', 's.kind'));
+                ->on('l.game_id', '=', 's.game_id')->on('l.kind', '=', 's.kind'))
+            // PickResults precedence (ADM:2113-2140 toggles stored in V2 win).
+            ->when($stored = app(\App\Services\Ppb\PickResults::class)->available(), fn ($q) => $q
+                ->leftJoin('ppb_pick_results as prl', fn ($j) => $j->on('prl.source_id', '=', 's.legacy_source_pick_id')->where('prl.source_type', 'legacy'))
+                ->leftJoin('ppb_pick_results as pra', fn ($j) => $j->on('pra.source_id', '=', 's.assignment_id')->where('pra.source_type', 'assignment')));
         $rows = $query->orderByDesc('g.recommended_at')->orderByDesc('s.id')->limit(2001)
             ->get(['s.id', 's.game_id', 's.submitted_analyst_id', 's.kind', 's.status', 's.submitted_at', 's.legacy_source_pick_id', 'g.recommended_at',
-                'a.original_analyst_id', 'r.result_state', 'l.legacy_is_win', 'l.legacy_is_substitute']);
+                'a.original_analyst_id', 'r.result_state', 'l.legacy_is_win', 'l.legacy_is_substitute',
+                ...($stored ? ['prl.result_state as legacy_override', 'pra.result_state as slot_override'] : [])]);
         abort_if($rows->count() > 2000, 503, 'LINE_STATS_COVERAGE_LIMIT');
         $attribution = app(\App\Services\Ppb\Evaluation\NativeAttribution::class); $context = $attribution->context($rows);
         $regular = []; $bonus = []; $recent = [];
@@ -157,7 +168,7 @@ class AnalystPortal
             $legacy = $row->status === 'legacy_imported' && $row->legacy_source_pick_id !== null;
             if (!$legacy && !$row->submitted_at) continue;
             $nonSub = $legacy ? $row->legacy_is_substitute !== null && (int) $row->legacy_is_substitute === 0 : !$attribution->resolve($row, $context)['is_substitution'];
-            $result = $legacy ? $row->legacy_is_win : $row->result_state;
+            $result = $legacy ? ($row->legacy_override ?? $row->legacy_is_win) : ($row->slot_override ?? $row->result_state);
             if (!$nonSub || !in_array((int) $result, [1, 2], true)) continue;
             $value = ['is_win' => (int) $result];
             if ($row->kind === 'pick') $recent[] = $value;

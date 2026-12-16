@@ -105,8 +105,16 @@ class LineWebhook
         $uploaded=DB::table('ppb_submissions')->whereIn('assignment_id',array_column($rows,'pick_id'))->where('submitted_analyst_id',$id)
             ->whereIn('status',['submitted','approved','changes_requested','legacy_imported'])
             ->where(fn($q)=>$q->whereNotNull('submitted_at')->orWhere('status','legacy_imported'))->pluck('assignment_id')->all();
-        $parts=[];foreach($rows as $row)$parts[]=$this->dateType($row['recommended_time'],(bool)$row['is_bonus'],(bool)$row['is_long'])
-            ."\n【".$row['matchup'].'】'.(in_array($row['pick_id'],$uploaded)?'':"\n🆘未上傳!");
+        // PIP:594: the raw schedule matchup, or 未知賽事 when it is empty.
+        $matchups=\App\Models\PpbGame::whereIn('id',array_column($rows,'gid'))->pluck('matchup_text','id');
+        // PIP:609-611 uses PHP empty(trim(...)): blank or "0" recommend_pick / short_analysis means 未上傳.
+        $blank=static fn($value)=>in_array(trim((string)$value),['','0'],true);
+        $parts=[];foreach($rows as $row){
+            $matchup=trim((string)($matchups[$row['gid']]??''));
+            $missing=$row['is_long']?!in_array($row['pick_id'],$uploaded):($blank($row['recommend_pick'])||$blank($row['short_analysis']));
+            $parts[]=$this->dateType($row['recommended_time'],(bool)$row['is_bonus'],(bool)$row['is_long'])
+                ."\n【".($matchup!==''?$matchup:'未知賽事').'】'.($missing?"\n🆘未上傳!":'');
+        }
         return implode("\n\n",$parts);
     }
     private function requestId(string $eventHash): string

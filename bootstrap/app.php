@@ -26,6 +26,11 @@ return Application::configure(basePath: dirname(__DIR__))
             $message=match($status){404=>'資料不存在',422=>'缺少參數',default=>'刪除失敗'};
             return response()->json(['status'=>0,'msg'=>$message],$status);
         });
+        // toggleWin ADM:2114-2116: a non-POST request to the result routes answers {status:0,msg:'非法請求'}.
+        $exceptions->render(function (\Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException $error, Request $request) {
+            if (!$request->is('admin/games/*/assignments/*/result', 'admin/games/*/legacy-picks/*/result')) return null;
+            return \App\Http\Controllers\Ppb\PickResultController::failure('非法請求', 405);
+        });
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );

@@ -1014,7 +1014,8 @@ class LegacyAdminUiTest extends TestCase
 
         $this->travel(5)->minutes();
         $reader->shouldReceive('query')->twice()->with($query)->andThrow(new \RuntimeException('LEGACY_READER_UNAVAILABLE'));
-        $this->getJson($url)->assertOk()->assertExactJson(['count' => 1, 'games' => []]);
+        // Fallback applies the same ADM:3614-3666 rule to V2 data: G15's only pick is settled (legacy_is_win=1).
+        $this->getJson($url)->assertOk()->assertExactJson(['count' => 0, 'games' => []]);
         self::assertSame($expected, Cache::get('ppb:legacy-unsettled:last:v2'));
         Schema::drop('ppb_games');
         $this->getJson($url)->assertOk()->assertExactJson(['count' => null, 'games' => []]);
@@ -1085,6 +1086,8 @@ class LegacyAdminUiTest extends TestCase
     {
         $this->actor(['schedules.view', 'schedules.manage']);
         $this->seedArchive();
+        foreach ([31, 32, 33, 34, 35] as $id) { DB::table('ppb_analysts')->insert(['id' => $id, 'name' => 'Fixture analyst '.$id, 'status' => 'active', 'user_type' => 0]); }
+        DB::table('ppb_analysts')->insert(['id' => 36, 'name' => 'Fixture reviewer', 'status' => 'active', 'user_type' => 1]);
         $game = PpbGame::findOrFail(15);
         $revision = \App\Services\Ppb\ScheduleVersion::game($game);
         $manager = Mockery::mock(\App\Services\Ppb\ScheduleManager::class);
@@ -1104,7 +1107,8 @@ class LegacyAdminUiTest extends TestCase
             'revision_token' => $revision, 'lottery_no' => '0042', 'notes' => '賽事備註',
             'game_type' => 1, 'match_date' => '2026-11-05', 'match_time' => '16:00',
             'matchup_mode' => 'manual', 'manual_matchup' => 'Away@Home', 'play_type' => 2, 'market_type' => 1,
-            'short' => [1 => 11],
+            // Old edit modal requires analyst_name1-5, analyst_nameb and reviewer (edit 95-343).
+            'short' => [1 => 11, 2 => 31, 3 => 32, 4 => 33, 5 => 34], 'bonus_id' => 35, 'reviewer_analyst_id' => 36,
         ])->assertRedirect(self::HOST.'/admin/games/15')->assertSessionHasNoErrors();
     }
 
@@ -1880,5 +1884,356 @@ class LegacyAdminUiTest extends TestCase
         }
         self::assertLessThan($queries['old'],$queries['new']);$out=[];foreach($times as $mode=>$samples){sort($samples);$out[$mode]=['median_ms'=>round($samples[12],3),'p95_ms'=>round($samples[23],3),'v2_sql_per_request'=>$queries[$mode]/25];}
         fwrite(STDOUT,"\nRATING_LOCAL_BENCHMARK ".json_encode($out)."\n");
+    }
+
+    private function pickResultsTable(): void
+    {
+        (require database_path('migrations/2026_12_16_000031_create_ppb_pick_results.php'))->up();
+    }
+
+    public function test_admin_toggle_win_cycles_from_the_shown_result_and_is_audited(): void
+    {
+        // ADM:2113-2140 cycle 0->1->2->0; shift.tpl:894-896 click target; colours #22c55e / #ef4444 / default #2f66c9.
+        $this->pickResultsTable();
+        $this->actor(['schedules.view', 'schedules.manage']);
+        $assignment = $this->seedArchive();
+        $long = DB::table('ppb_assignments')->insertGetId(['game_id' => 15, 'kind' => 'long', 'slot_no' => 1, 'original_analyst_id' => 11, 'current_analyst_id' => 11]);
+        $url = self::HOST.'/admin/games/15/assignments/'.$assignment.'/result';
+        $this->get(self::HOST.'/admin/games')->assertOk()
+            ->assertSee('data-result-url="/admin/games/15/assignments/'.$assignment.'/result" role="button"', false)
+            ->assertSee('style="background-color:#22c55e"', false)
+            ->assertDontSee('/assignments/'.$long.'/result', false);
+        foreach ([2, 0, 1, 2] as $expected) {
+            $this->postJson($url)->assertOk()->assertExactJson(['status' => 1, 'msg' => '更新成功', 'is_win' => $expected]);
+        }
+        $row = DB::table('ppb_pick_results')->first();
+        self::assertSame(['legacy', 9001, 15, 2, 4, 71], [$row->source_type, (int) $row->source_id, (int) $row->game_id, (int) $row->result_state, (int) $row->revision, (int) $row->actor_id]);
+        self::assertSame(1, (int) DB::table('ppb_legacy_pick_contents')->where('source_pick_id', 9001)->value('legacy_is_win'));
+        $events = DB::table('ppb_schedule_events')->where('event', 'pick.result_toggled')->orderBy('id')->get();
+        self::assertSame([[1, 2], [2, 0], [0, 1], [1, 2]], $events->map(fn ($e) => [json_decode($e->detail_json, true)['before'], json_decode($e->detail_json, true)['after']])->all());
+        self::assertSame(['assignment_id' => $assignment, 'kind' => 'pick', 'slot_no' => 1, 'source_type' => 'legacy', 'source_id' => 9001],
+            array_intersect_key(json_decode($events->last()->detail_json, true), array_flip(['assignment_id', 'kind', 'slot_no', 'source_type', 'source_id'])));
+        $this->get(self::HOST.'/admin/games')->assertOk()->assertSee('style="background-color:#ef4444"', false);
+        // The long row has no toggle (shift.tpl:1026-1031); foreign or unknown targets are rejected.
+        $this->postJson(self::HOST.'/admin/games/15/assignments/'.$long.'/result')->assertStatus(422)->assertExactJson(['status' => 0, 'msg' => '資料不存在']);
+        $this->postJson(self::HOST.'/admin/games/99/assignments/'.$assignment.'/result')->assertNotFound()->assertJson(['status' => 0]);
+        // Re-query: the rejected operations must not have added audit events.
+        self::assertSame(4, DB::table('ppb_schedule_events')->where('event', 'pick.result_toggled')->count());
+    }
+
+    public function test_toggle_win_is_admin_only_and_needs_its_table(): void
+    {
+        $assignment = $this->seedArchive();
+        $url = self::HOST.'/admin/games/15/assignments/'.$assignment.'/result';
+        $this->actor(['schedules.view', 'schedules.manage']);
+        $this->postJson($url)->assertStatus(503)->assertJson(['status' => 0]);
+        $this->pickResultsTable();
+        $this->actor(['schedules.view']);
+        $this->get(self::HOST.'/admin/games')->assertOk()->assertDontSee('data-result-url', false);
+        $this->postJson($url)->assertForbidden();
+        self::assertSame(0, DB::table('ppb_pick_results')->count());
+    }
+
+    public function test_native_slot_toggle_feeds_the_unsettled_rule_and_bonus_is_ignored(): void
+    {
+        // ADM:3614-3666: DISTINCT gid, is_long=0, is_bonus=0, is_win 0/NULL, before today 00:00 Taipei, ASC.
+        $this->pickResultsTable();
+        $this->actor(['schedules.view', 'schedules.manage']);
+        DB::table('ppb_analysts')->insert(['id' => 12, 'name' => 'Native A']);
+        DB::table('ppb_games')->insert([
+            ['id' => 30, 'month_key' => '2026-10', 'game_type' => 1, 'game_number' => 3, 'recommended_at' => '2026-10-30 03:00:00', 'matchup_text' => 'Native match', 'status' => 'completed'],
+            ['id' => 31, 'month_key' => '2026-10', 'game_type' => 2, 'game_number' => 4, 'recommended_at' => '2026-10-29 08:00:00', 'matchup_text' => 'Bonus only', 'status' => 'completed'],
+            ['id' => 32, 'month_key' => '2026-11', 'game_type' => 1, 'game_number' => 5, 'recommended_at' => '2026-11-01 03:00:00', 'matchup_text' => 'Today', 'status' => 'scheduled'],
+        ]);
+        $pick = DB::table('ppb_assignments')->insertGetId(['game_id' => 30, 'kind' => 'pick', 'slot_no' => 1, 'original_analyst_id' => 12, 'current_analyst_id' => 12]);
+        $bonus = DB::table('ppb_assignments')->insertGetId(['game_id' => 30, 'kind' => 'bonus', 'slot_no' => 1, 'original_analyst_id' => 12, 'current_analyst_id' => 12]);
+        DB::table('ppb_assignments')->insert(['game_id' => 31, 'kind' => 'bonus', 'slot_no' => 1, 'original_analyst_id' => 12, 'current_analyst_id' => 12]);
+        DB::table('ppb_assignments')->insert(['game_id' => 32, 'kind' => 'pick', 'slot_no' => 1, 'original_analyst_id' => 12, 'current_analyst_id' => 12]);
+        $count = self::HOST.'/admin/games/unsettled-count';
+        $this->getJson($count)->assertOk()->assertExactJson(['count' => 1, 'games' => [
+            ['code' => 'G3', 'at' => '10/30 11:00', 'matchup' => 'Native match', 'url' => '/admin/games/30'],
+        ]]);
+        $this->postJson(self::HOST.'/admin/games/30/assignments/'.$pick.'/result')->assertOk()->assertJson(['is_win' => 1]);
+        self::assertSame(['assignment', $pick], [DB::table('ppb_pick_results')->value('source_type'), (int) DB::table('ppb_pick_results')->value('source_id')]);
+        $this->getJson($count)->assertOk()->assertExactJson(['count' => 0, 'games' => []]);
+        $this->postJson(self::HOST.'/admin/games/30/assignments/'.$bonus.'/result')->assertOk()->assertJson(['is_win' => 1]);
+        $this->postJson(self::HOST.'/admin/games/30/assignments/'.$pick.'/result')->assertOk()->assertJson(['is_win' => 2]);
+        $this->postJson(self::HOST.'/admin/games/30/assignments/'.$pick.'/result')->assertOk()->assertJson(['is_win' => 0]);
+        $this->getJson($count)->assertOk()->assertJson(['count' => 1]);
+    }
+
+    public function test_live_unsettled_count_applies_v2_toggles_and_adds_native_games(): void
+    {
+        $this->pickResultsTable();
+        $this->actor(['schedules.view']);
+        DB::table('ppb_pick_results')->insert([
+            ['source_type' => 'legacy', 'source_id' => 1, 'game_id' => 0, 'result_state' => 1, 'revision' => 1],
+            ['source_type' => 'legacy', 'source_id' => 2, 'game_id' => 0, 'result_state' => 0, 'revision' => 1],
+        ]);
+        DB::table('ppb_games')->insert(['id' => 30, 'month_key' => '2026-10', 'game_type' => 1, 'game_number' => 3, 'recommended_at' => '2026-10-30 03:00:00', 'matchup_text' => 'Native match', 'status' => 'completed']);
+        DB::table('ppb_analysts')->insert(['id' => 12, 'name' => 'Native A']);
+        DB::table('ppb_assignments')->insert(['game_id' => 30, 'kind' => 'pick', 'slot_no' => 1, 'original_analyst_id' => 12, 'current_analyst_id' => 12]);
+        $reader = Mockery::mock(LegacyReader::class);
+        $reader->shouldReceive('query')->once()->andReturn(['rows' => [
+            ['id' => 1, 'gid' => 40, 'is_win' => 0, 'recommended_time' => '2026-10-20 11:00:00'],
+            ['id' => 2, 'gid' => 41, 'is_win' => 2, 'recommended_time' => '2026-10-21 16:00:00'],
+        ]]);
+        $this->app->instance(LegacyReader::class, $reader);
+        $this->getJson(self::HOST.'/admin/games/unsettled-count')->assertOk()->assertExactJson(['count' => 2, 'games' => [
+            ['code' => '#41', 'at' => '10/21 16:00', 'matchup' => null, 'url' => null],
+            ['code' => 'G3', 'at' => '10/30 11:00', 'matchup' => 'Native match', 'url' => '/admin/games/30'],
+        ]]);
+    }
+
+    public function test_c2_deleting_an_absence_clears_the_substitute_marker_everywhere_and_b_keeps_slot_and_manuscript(): void
+    {
+        // Owner C2 2026-12-16 = MATCH OLD, ADM:621-633: deleting a 曠職 record sets the linked pick's is_substitute to 0;
+        // analyst_name stays the substitute B.
+        $this->actor(['schedules.view', 'schedules.manage', 'evaluations.view', 'evaluations.manage']);
+        DB::table('ppb_analysts')->insert([['id' => 9, 'name' => 'OriginalA'], ['id' => 10, 'name' => 'SubstituteB']]);
+        DB::table('ppb_games')->insert(['id' => 7, 'game_type' => 1, 'game_number' => 66, 'status' => 'scheduled', 'matchup_text' => 'Away@Home', 'recommended_at' => '2026-11-01 00:00:00']);
+        DB::table('ppb_assignments')->insert(['id' => 8, 'game_id' => 7, 'kind' => 'pick', 'slot_no' => 1, 'status' => 'active', 'original_analyst_id' => 9, 'current_analyst_id' => 10]);
+        DB::table('ppb_submissions')->insert(['id' => 11, 'game_id' => 7, 'assignment_id' => 8, 'kind' => 'pick', 'submitted_analyst_id' => 10, 'submitted_at' => '2026-11-01 00:00:00', 'status' => 'submitted']);
+        Schema::create('ppb_substitutions', fn (Blueprint $t) => $t->integer('assignment_id'));
+        DB::table('ppb_substitutions')->insert(['assignment_id' => 8]);
+        Schema::table('ppb_legacy_pick_contents', fn (Blueprint $t) => $t->dateTime('legacy_recommended_time')->nullable());
+        Schema::create('ppb_line_manuscript_states', function (Blueprint $t) { $t->integer('assignment_id'); $t->integer('legacy_source_pick_id')->nullable(); $t->integer('source_analyst_id')->nullable(); $t->string('content_sha256')->nullable(); $t->boolean('open_substitute'); });
+        $manuscripts = app(\App\Services\Ppb\Line\AssignmentManuscripts::class);
+        $results = fn () => app(\App\Services\Ppb\PublicPages\AnalystResults::class)->rows()->firstWhere('id', 11);
+        $portal = fn () => collect(app(\App\Services\Ppb\Line\AnalystPortal::class)->picks(10, '2026-11', 'schedule'))->firstWhere('pick_id', 8);
+        self::assertSame('OriginalA', $manuscripts->forGame(7)['pick:1']['substitute_label']);
+        $adminBefore = $this->get(self::HOST.'/admin/games?match_no=G66')->assertOk()->getContent();
+        $publicBefore = $this->get(self::HOST.'/analysts/rotation?match_date=2026-11-01')->assertOk()->getContent();
+        self::assertStringContainsString('代OriginalA', $adminBefore);
+        self::assertStringContainsString('代OriginalA', $publicBefore);
+        self::assertFalse((bool) $results()->nonSub);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-11-01 00:30:00', 'UTC'));
+        self::assertSame(1, $portal()['is_substitute']);
+        $absentBefore = app(EvaluationService::class)->loadLocal(['type' => 'v2', 'id' => 9, 'native_id' => 9], '2026-11')['current']['salary']['absent'];
+        $before = DB::table('ppb_submissions')->where('id', 11)->first();
+
+        $payload = ['source' => 'v2', 'subject_type' => 'v2', 'subject_id' => 9, 'game_id' => 7, 'request_id' => (string) Str::uuid()];
+        $this->postJson(self::ATTENDANCE_DELETE, $payload)->assertOk()->assertJsonPath('status', 1);
+        $this->postJson(self::ATTENDANCE_DELETE, $payload)->assertOk()->assertJsonPath('status', 1);
+        $this->assertDatabaseCount('ppb_attendance_waivers', 1);
+        $this->assertDatabaseCount('ppb_auth_audits', 1);
+
+        // Admin card, public rotation and LINE workbench share AssignmentManuscripts; LIFF schedule uses AnalystPortal.
+        self::assertNull($manuscripts->forGame(7)['pick:1']['substitute_label']);
+        self::assertTrue((bool) $results()->nonSub);
+        self::assertSame(0, $portal()['is_substitute']);
+        $slot = app(EvaluationService::class)->loadLocal(['type' => 'v2', 'id' => 10, 'native_id' => 10], '2026-11');
+        self::assertFalse((bool) collect($slot['current']['selected']['records'] ?? [])->contains(fn ($r) => !empty($r['_is_substitution'])));
+        $this->get(self::HOST.'/admin/games?match_no=G66')->assertOk()->assertDontSee('代OriginalA', false);
+        $this->get(self::HOST.'/analysts/rotation?match_date=2026-11-01')->assertOk()->assertDontSee('代OriginalA', false);
+        // B keeps the slot and the manuscript; A stays recorded as the original.
+        $assignment = DB::table('ppb_assignments')->where('id', 8)->first();
+        self::assertSame(10, (int) $assignment->current_analyst_id);
+        self::assertSame(9, (int) $assignment->original_analyst_id);
+        self::assertEquals($before, DB::table('ppb_submissions')->where('id', 11)->first());
+        self::assertSame(1, DB::table('ppb_substitutions')->where('assignment_id', 8)->count());
+        // A's -100 absence is gone once the record is deleted (same as old).
+        self::assertSame(-100, $absentBefore);
+        self::assertSame(0, app(EvaluationService::class)->loadLocal(['type' => 'v2', 'id' => 9, 'native_id' => 9], '2026-11')['current']['salary']['absent']);
+    }
+
+
+    private function lockFunctions(): void
+    {
+        $held = false;
+        $pdo = DB::connection()->getPdo();
+        $pdo->sqliteCreateFunction('CONNECTION_ID', fn () => 1, 0);
+        $pdo->sqliteCreateFunction('IS_USED_LOCK', function () use (&$held) { return $held ? 1 : null; }, 1);
+        $pdo->sqliteCreateFunction('GET_LOCK', function () use (&$held) { $held = true; return 1; }, 2);
+        $pdo->sqliteCreateFunction('RELEASE_LOCK', function () use (&$held) { $held = false; return 1; }, 1);
+    }
+
+    public function test_m3_m4_a_stale_evaluation_save_cannot_overwrite_a_newer_toggle(): void
+    {
+        // Codex M3: A opens the rating with 勝, B toggles to 敗, A saves the old result_state=1.
+        $this->pickResultsTable();
+        $this->lockFunctions();
+        $this->bindReportReader();
+        Schema::table('ppb_evaluations', function (Blueprint $t) {
+            foreach (range(1, 5) as $week) $t->decimal('score_interaction_w'.$week, 8, 2)->nullable();
+            $t->decimal('score_interaction_avg', 8, 2)->nullable();
+            $t->smallInteger('score_interaction_feedback')->default(0);
+            $t->integer('score_initiative')->default(0); $t->integer('score_extra_adjustment')->default(0); $t->integer('score_winrate_bonus')->default(0);
+            foreach (['score_delivery_time', 'score_compliance', 'score_professionalism'] as $field) $t->decimal($field, 8, 2)->nullable();
+        });
+        $this->actor(['schedules.view', 'schedules.manage', 'evaluations.view', 'evaluations.manage']);
+        $this->travelTo(CarbonImmutable::parse('2026-12-01 04:00:00', 'UTC'));
+        DB::table('ppb_analysts')->insert(['id' => 51, 'name' => 'Synthetic one', 'user_type' => 0, 'rating_level' => 1]);
+        DB::table('ppb_games')->insert(['id' => 501, 'recommended_at' => '2026-11-01 03:00:00', 'game_type' => 1, 'game_number' => 501, 'market_type' => 1, 'status' => 'scheduled']);
+        DB::table('ppb_assignments')->insert(['id' => 501, 'game_id' => 501, 'current_analyst_id' => 51, 'original_analyst_id' => 51, 'kind' => 'pick', 'slot_no' => 1, 'status' => 'active']);
+        DB::table('ppb_submissions')->insert(['id' => 777, 'game_id' => 501, 'assignment_id' => 501, 'submitted_analyst_id' => 51, 'kind' => 'pick', 'status' => 'submitted', 'submitted_at' => '2026-11-01 03:00:00']);
+        $scores = array_combine(LegacyScheduleCalculator::RATING_FIELDS, [60, 60, 60, 20, 20, 20, 20, 10, 0]);
+        $subject = ['type' => 'v2', 'id' => 51, 'native_id' => 51];
+        $save = fn (array $report, array $extra, string $uuid) => $this->postJson(self::HOST.'/admin/evaluations/v2/51', $scores + [
+            'month' => '2026-11', 'operation' => 'rate', 'source_type' => 'v2', 'source_id' => 777,
+            'revision' => $report['revision'], 'source_sha256' => $report['source_sha256'], 'request_id' => $uuid] + $extra);
+        $toggle = self::HOST.'/admin/games/501/assignments/501/result';
+        $stored = fn () => DB::table('ppb_pick_results')->where('source_type', 'assignment')->where('source_id', 501)->first();
+
+        // Window A opens while the slot is 勝.
+        $this->postJson($toggle)->assertOk()->assertJsonPath('is_win', 1);
+        $opened = app(EvaluationService::class)->load($subject, '2026-11');
+        // B toggles 勝 -> 敗.
+        $this->postJson($toggle)->assertOk()->assertJsonPath('is_win', 2);
+        self::assertSame(2, (int) $stored()->result_state);
+        $save($opened, ['result_state' => 1], (string) Str::uuid())->assertStatus(409);
+        self::assertSame([2, 2], [(int) $stored()->result_state, (int) $stored()->revision]);
+
+        // 敗 -> 未結算 does not change pay, yet the stale window is still rejected.
+        $opened = app(EvaluationService::class)->load($subject, '2026-11');
+        $this->postJson($toggle)->assertOk()->assertJsonPath('is_win', 0);
+        $save($opened, ['result_state' => 2], (string) Str::uuid())->assertStatus(409);
+        self::assertSame(0, (int) $stored()->result_state);
+
+        // A fresh window may still set the result; the write is audited and bumps the revision.
+        $fresh = app(EvaluationService::class)->load($subject, '2026-11');
+        $save($fresh, ['result_state' => 1], (string) Str::uuid())->assertRedirect();
+        self::assertSame([1, 4], [(int) $stored()->result_state, (int) $stored()->revision]);
+        $rated = DB::table('ppb_schedule_events')->where('event', 'pick.result_rated')->get();
+        self::assertCount(1, $rated);
+        self::assertSame(['before' => 0, 'after' => 1, 'revision' => 4], array_intersect_key(json_decode($rated[0]->detail_json, true), ['before' => 0, 'after' => 0, 'revision' => 0]));
+
+        // A save that carries no result_state (the evaluation page) never touches the stored result.
+        $before = $stored();
+        $fresh = app(EvaluationService::class)->load($subject, '2026-11');
+        $this->postJson(self::HOST.'/admin/evaluations/v2/51/save-rating', $scores + ['month' => '2026-11', 'pick_id' => 'v2:777',
+            'revision' => $fresh['revision'], 'source_sha256' => $fresh['source_sha256'], 'request_id' => (string) Str::uuid(), 'score_professional_bonus' => 0]);
+        self::assertEquals($before, $stored());
+    }
+
+    public function test_m5_backend_only_toggles_slots_the_card_renders(): void
+    {
+        $this->pickResultsTable();
+        $this->actor(['schedules.view', 'schedules.manage']);
+        DB::table('ppb_analysts')->insert(['id' => 12, 'name' => 'Native A']);
+        DB::table('ppb_games')->insert([
+            ['id' => 40, 'month_key' => '2026-11', 'game_type' => 1, 'game_number' => 40, 'recommended_at' => '2026-11-03 03:00:00', 'matchup_text' => 'M', 'status' => 'scheduled'],
+            ['id' => 41, 'month_key' => '2026-11', 'game_type' => 1, 'game_number' => 41, 'recommended_at' => '2026-11-03 03:00:00', 'matchup_text' => 'M', 'status' => 'scheduled'],
+        ]);
+        $mk = fn (array $row) => DB::table('ppb_assignments')->insertGetId($row + ['original_analyst_id' => 12, 'current_analyst_id' => 12, 'status' => 'active']);
+        $ok = $mk(['game_id' => 40, 'kind' => 'pick', 'slot_no' => 5]);
+        $slot6 = $mk(['game_id' => 40, 'kind' => 'pick', 'slot_no' => 6]);
+        $slot0 = $mk(['game_id' => 40, 'kind' => 'pick', 'slot_no' => 0]);
+        $badBonus = $mk(['game_id' => 40, 'kind' => 'bonus', 'slot_no' => 2]);
+        $bonus = $mk(['game_id' => 41, 'kind' => 'bonus', 'slot_no' => 1]);
+        $inactive = $mk(['game_id' => 41, 'kind' => 'pick', 'slot_no' => 2, 'status' => 'cancelled']);
+        $url = fn ($g, $a) => self::HOST."/admin/games/$g/assignments/$a/result";
+        foreach ([$slot6, $slot0, $badBonus] as $a) {
+            $this->postJson($url(40, $a))->assertStatus(422)->assertExactJson(['status' => 0, 'msg' => '資料不存在']);
+        }
+        $this->postJson($url(41, $inactive))->assertStatus(422)->assertExactJson(['status' => 0, 'msg' => '資料不存在']);
+        // Cross-game: the assignment exists but belongs to game 40.
+        $this->postJson($url(41, $ok))->assertStatus(422)->assertExactJson(['status' => 0, 'msg' => '資料不存在']);
+        self::assertSame(0, DB::table('ppb_pick_results')->count());
+        $this->postJson($url(40, $ok))->assertOk()->assertJsonPath('is_win', 1);
+        $this->postJson($url(41, $bonus))->assertOk()->assertJsonPath('is_win', 1);
+
+        // Legacy route: only archived / unlinked rows shown without an active assignment.
+        DB::table('ppb_legacy_pick_contents')->insert([
+            ['game_id' => 41, 'source_pick_id' => 7001, 'legacy_analyst_id' => 4, 'kind' => 'pick', 'legacy_is_win' => 0],
+            ['game_id' => 41, 'source_pick_id' => 7002, 'legacy_analyst_id' => 4, 'kind' => 'long', 'legacy_is_win' => 0],
+            ['game_id' => 41, 'source_pick_id' => 7003, 'legacy_analyst_id' => 4, 'kind' => 'pick', 'legacy_is_win' => 0],
+        ]);
+        $legacy = fn ($g, $p) => self::HOST."/admin/games/$g/legacy-picks/$p/result";
+        // Not displayed anywhere (no archived event / unlinked submission).
+        $this->postJson($legacy(41, 7003))->assertStatus(422)->assertExactJson(['status' => 0, 'msg' => '資料不存在']);
+        // Legacy long文 is never toggleable.
+        $this->postJson($legacy(41, 7002))->assertStatus(422)->assertExactJson(['status' => 0, 'msg' => '資料不存在']);
+        // Unknown source.
+        $this->postJson($legacy(41, 7999))->assertStatus(422)->assertExactJson(['status' => 0, 'msg' => '資料不存在']);
+        DB::table('ppb_schedule_events')->insert(['game_id' => 41, 'event' => 'legacy_archived_pick', 'created_at' => now(),
+            'detail_json' => json_encode(['historical_only' => true, 'kind' => 'pick', 'slot_no' => 3, 'analyst_id' => 4, 'source_pick_id' => 7001])]);
+        $this->get(self::HOST.'/admin/games')->assertOk()->assertSee('/admin/games/41/legacy-picks/7001/result', false);
+        $this->postJson($legacy(40, 7001))->assertStatus(422)->assertExactJson(['status' => 0, 'msg' => '資料不存在']);
+        $this->postJson($legacy(41, 7001))->assertOk()->assertExactJson(['status' => 1, 'msg' => '更新成功', 'is_win' => 1]);
+        // Once an active assignment occupies archived slot 3, the archived row is no longer rendered.
+        $mk(['game_id' => 41, 'kind' => 'pick', 'slot_no' => 3]);
+        $this->get(self::HOST.'/admin/games')->assertOk()->assertDontSee('/admin/games/41/legacy-picks/7001/result', false);
+        $this->postJson($legacy(41, 7001))->assertStatus(422)->assertExactJson(['status' => 0, 'msg' => '資料不存在']);
+    }
+
+    public function test_m6_failure_responses_use_the_old_toggle_messages(): void
+    {
+        // ADM:2114-2139: 非法請求 / 缺少參數 / 資料不存在 / 更新失敗.
+        $this->pickResultsTable();
+        $this->actor(['schedules.view', 'schedules.manage']);
+        $assignment = $this->seedArchive();
+        $url = self::HOST.'/admin/games/15/assignments/'.$assignment.'/result';
+        $this->getJson($url)->assertStatus(405)->assertExactJson(['status' => 0, 'msg' => '非法請求']);
+        $this->getJson(self::HOST.'/admin/games/15/legacy-picks/9001/result')->assertStatus(405)->assertExactJson(['status' => 0, 'msg' => '非法請求']);
+        $this->postJson(self::HOST.'/admin/games/15/assignments/0/result')->assertStatus(422)->assertExactJson(['status' => 0, 'msg' => '缺少參數']);
+        $this->postJson(self::HOST.'/admin/games/0/legacy-picks/9001/result')->assertStatus(422)->assertExactJson(['status' => 0, 'msg' => '缺少參數']);
+        $this->postJson(self::HOST.'/admin/games/15/assignments/99999/result')->assertStatus(422)->assertExactJson(['status' => 0, 'msg' => '資料不存在']);
+        $events = DB::table('ppb_schedule_events')->where('event', 'pick.result_toggled')->count();
+        DB::statement("CREATE TRIGGER fail_toggle_audit BEFORE INSERT ON ppb_schedule_events WHEN NEW.event = 'pick.result_toggled' BEGIN SELECT RAISE(ABORT, 'audit down'); END");
+        $this->postJson($url)->assertStatus(500)->assertExactJson(['status' => 0, 'msg' => '更新失敗']);
+        DB::statement('DROP TRIGGER fail_toggle_audit');
+        // P0: audit insert failure rolls back the result row and its revision.
+        self::assertSame(0, DB::table('ppb_pick_results')->count());
+        self::assertSame($events, DB::table('ppb_schedule_events')->where('event', 'pick.result_toggled')->count());
+        $this->postJson($url)->assertOk()->assertJsonPath('is_win', 2);
+    }
+
+    public function test_p0_legacy_unsettled_query_requests_id_and_fallback_uses_local_snapshot(): void
+    {
+        // Codex P0 / M1: the real LegacyPickRows request always carries id.
+        $seen = [];
+        $reader = Mockery::mock(\App\Services\Ppb\Evaluation\LegacyReader::class);
+        $reader->shouldReceive('query')->andReturnUsing(function ($q) use (&$seen) { $seen[] = $q['columns']; return ['rows' => []]; });
+        iterator_to_array((new \App\Services\Ppb\Evaluation\LegacyPickRows($reader))->select(['gid', 'is_win', 'recommended_time'], []));
+        self::assertSame([['id', 'gid', 'is_win', 'recommended_time']], $seen);
+
+        // Codex P0 / M2: when the old-site read fails, the controller answers from localSnapshot().
+        $this->actor(['schedules.view']);
+        $mock = Mockery::mock(\App\Services\Ppb\LegacyUnsettledCount::class);
+        $mock->shouldReceive('snapshot')->once()->andThrow(new \RuntimeException('old site down'));
+        $mock->shouldReceive('localSnapshot')->once()->andReturn(['count' => 3, 'games' => []]);
+        $this->app->instance(\App\Services\Ppb\LegacyUnsettledCount::class, $mock);
+        $this->getJson(self::HOST.'/admin/games/unsettled-count')->assertOk()->assertExactJson(['count' => 3, 'games' => []]);
+    }
+
+    public function test_c2_deleting_an_absence_clears_the_marker_when_substitute_b_has_no_manuscript(): void
+    {
+        // ADM:626-633 clears is_substitute on the pick regardless of content; B without a manuscript row has nothing to waive.
+        $this->actor(['schedules.view', 'schedules.manage', 'evaluations.view', 'evaluations.manage']);
+        DB::table('ppb_analysts')->insert([['id' => 9, 'name' => 'OriginalA'], ['id' => 10, 'name' => 'SubstituteB']]);
+        DB::table('ppb_games')->insert(['id' => 7, 'game_type' => 1, 'game_number' => 66, 'status' => 'scheduled', 'matchup_text' => 'Away@Home', 'recommended_at' => '2026-11-01 00:00:00']);
+        DB::table('ppb_assignments')->insert(['id' => 8, 'game_id' => 7, 'kind' => 'pick', 'slot_no' => 1, 'status' => 'active', 'original_analyst_id' => 9, 'current_analyst_id' => 10]);
+        Schema::create('ppb_substitutions', function (Blueprint $t) { $t->increments('id'); $t->integer('assignment_id'); });
+        DB::table('ppb_substitutions')->insert(['assignment_id' => 8]);
+        Schema::create('ppb_line_manuscript_states', function (Blueprint $t) { $t->integer('assignment_id'); $t->integer('legacy_source_pick_id')->nullable(); $t->integer('source_analyst_id')->nullable(); $t->string('content_sha256')->nullable(); $t->boolean('open_substitute'); });
+        DB::table('ppb_evaluation_attendance')->insert(['subject_type' => 'v2', 'subject_id' => 9, 'game_id' => 7, 'attendance_status' => 2]);
+        $manuscripts = app(\App\Services\Ppb\Line\AssignmentManuscripts::class);
+        $portal = fn () => collect(app(\App\Services\Ppb\Line\AnalystPortal::class)->picks(10, '2026-11', 'schedule'))->firstWhere('pick_id', 8);
+        self::assertSame(0, DB::table('ppb_submissions')->where('game_id', 7)->count());
+        self::assertSame('OriginalA', $manuscripts->forGame(7)['pick:1']['substitute_label']);
+        $this->get(self::HOST.'/admin/games?match_no=G66')->assertOk()->assertSee('代OriginalA', false);
+        $this->get(self::HOST.'/analysts/rotation?match_date=2026-11-01')->assertOk()->assertSee('代OriginalA', false);
+        $this->travelTo(CarbonImmutable::parse('2026-11-01 00:30:00', 'UTC'));
+        self::assertSame(1, $portal()['is_substitute']);
+        $published = fn () => app(\App\Services\Ppb\Line\ExpertPublisher::class)->payload(\App\Models\PpbGame::find(7));
+        $before = $published();
+
+        $payload = ['source' => 'v2', 'subject_type' => 'v2', 'subject_id' => 9, 'game_id' => 7, 'request_id' => (string) Str::uuid()];
+        $this->postJson(self::ATTENDANCE_DELETE, $payload)->assertOk()->assertJsonPath('status', 1);
+        $this->postJson(self::ATTENDANCE_DELETE, $payload)->assertOk()->assertJsonPath('status', 1);
+        $this->assertDatabaseCount('ppb_attendance_waivers', 0);
+        self::assertSame(1, DB::table('ppb_schedule_events')->where('event', 'attendance.substitute_cleared')->count());
+
+        self::assertNull($manuscripts->forGame(7)['pick:1']['substitute_label']);
+        self::assertSame(0, $portal()['is_substitute']);
+        $this->get(self::HOST.'/admin/games?match_no=G66')->assertOk()->assertDontSee('代OriginalA', false);
+        $this->get(self::HOST.'/analysts/rotation?match_date=2026-11-01')->assertOk()->assertDontSee('代OriginalA', false);
+        $assignment = DB::table('ppb_assignments')->where('id', 8)->first();
+        self::assertSame([10, 9], [(int) $assignment->current_analyst_id, (int) $assignment->original_analyst_id]);
+
+        // A later substitution on the same slot is a new marker and is shown again.
+        DB::table('ppb_substitutions')->insert(['assignment_id' => 8]);
+        self::assertSame('OriginalA', $manuscripts->forGame(7)['pick:1']['substitute_label']);
     }
 }

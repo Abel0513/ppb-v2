@@ -354,7 +354,7 @@ class ScheduleManager
             // D20 / ADM:1722-1792: local dependent rows first, never delete an Expert article.
             // Final D20 owner decision: remove V2 records only, in this same transaction.
             // Attendance must precede manuscripts because waivers can reference them.
-            foreach(['ppb_game_expert_publications','ppb_evaluation_attendance'] as $table)
+            foreach(['ppb_game_expert_publications','ppb_evaluation_attendance','ppb_pick_results'] as $table)
                 if(Schema::hasTable($table))DB::table($table)->where('game_id',$locked->id)->delete();
             $this->removeAssignments($children->pluck('id')->all());
             DB::table('ppb_submissions')->where('game_id',$locked->id)->delete();
@@ -400,6 +400,8 @@ class ScheduleManager
         }
         foreach(['ppb_manuscript_drafts','ppb_line_manuscript_states','ppb_substitutions','ppb_expert_publications'] as $table)
             if(Schema::hasTable($table))DB::table($table)->whereIn('assignment_id',$ids)->delete();
+        // ADM:1391-1395, 1422-1425 (shiftEdit) and 1761 (shiftDelete) drop the analyst_pick row with its is_win.
+        if(Schema::hasTable('ppb_pick_results'))DB::table('ppb_pick_results')->where('source_type','assignment')->whereIn('source_id',$ids)->delete();
         DB::table('ppb_submissions')->whereIn('assignment_id',$ids)->delete();
         DB::table('ppb_assignments')->whereIn('id',$ids)->delete();
     }

@@ -17,7 +17,7 @@ class ScheduleSyncFormTest extends TestCase
     }
     private function payload(array $more=[]):array
     {
-        $id=$more['fixture_id']??1;$f=DB::table('ppb_sport_fixtures')->where('id',$id)->first();return $more+['game_type'=>1,'match_date'=>'2026-12-10','match_time'=>'11:00','matchup_mode'=>'fixture','fixture_id'=>$id,'fixture_stamp'=>$f?FixtureIdentity::stamp($f):null,'play_type'=>5,'manual_play'=>'測試'];
+        $id=$more['fixture_id']??1;$f=DB::table('ppb_sport_fixtures')->where('id',$id)->first();return ['short'=>[1=>11,2=>12,3=>13,4=>14,5=>15],'bonus_id'=>16,'reviewer_analyst_id'=>21]+$more+['game_type'=>1,'match_date'=>'2026-12-10','match_time'=>'11:00','matchup_mode'=>'fixture','fixture_id'=>$id,'fixture_stamp'=>$f?FixtureIdentity::stamp($f):null,'play_type'=>5,'manual_play'=>'測試'];
     }
     public function test_no_state_is_unfiltered_then_only_verified_are_listed_with_stamps():void
     {

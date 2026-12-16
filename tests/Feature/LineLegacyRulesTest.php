@@ -133,4 +133,28 @@ class LineLegacyRulesTest extends TestCase
             DB::table('ppb_evaluation_videos')->insert(['id'=>$id,'scheduled_at'=>$date,'guest_1'=>$guest,'host_name'=>'Synthetic 7','cancelled'=>0]);
         $rows=app(AnalystPortal::class)->videos(7,'2000-01');self::assertCount(1,$rows);self::assertSame('2026-12-31 08:00',$rows[0]['date']);
     }
+
+    public function test_schedule_page_lists_by_recommended_time_and_excludes_exactly_one_hour_ago_like_query_schedule(): void
+    {
+        // PIP:619-627 querySchedule: recommended_time > now-1h (strict), ORDER BY recommended_time ASC.
+        $this->businessDatabase();
+        $now = \Carbon\CarbonImmutable::now('UTC');
+        DB::table('ppb_games')->where('id', 1)->update(['recommended_at' => $now->addHours(5)]);
+        foreach ([2 => $now->addHours(2), 3 => $now->subHour(), 4 => $now->subHour()->addSecond()] as $id => $at) {
+            $g = (array) DB::table('ppb_games')->where('id', 1)->first();
+            DB::table('ppb_games')->insert(array_replace($g, ['id' => $id, 'recommended_at' => $at, 'game_number' => $id, 'active_number' => $id]));
+        }
+        foreach ([11 => 2, 12 => 3, 13 => 4] as $aid => $gid) {
+            DB::table('ppb_assignments')->insert(['id' => $aid, 'game_id' => $gid, 'current_analyst_id' => 7, 'original_analyst_id' => 7, 'kind' => 'pick', 'status' => 'active', 'slot_no' => 1]);
+            DB::table('ppb_assignments')->insert(['id' => $aid + 10, 'game_id' => $gid, 'current_analyst_id' => 7, 'original_analyst_id' => 7, 'kind' => 'long', 'status' => 'active', 'slot_no' => 1]);
+        }
+        $portal = app(AnalystPortal::class);
+        $rows = $portal->picks(7, '2026-12', 'schedule');
+        // Game 4 (now-1h+1s) is earliest; game 2 (id 2, +2h) comes before game 1 (id 1, +5h) despite its lower id.
+        self::assertSame([4, 2, 1], array_values(array_unique(array_column($rows, 'gid'))));
+        self::assertNotContains(3, array_column($rows, 'gid'), 'recommended_time equal to now-1h is not > now-1h');
+        // Upload and longtext pages keep the >= window.
+        self::assertContains(3, array_column($portal->picks(7, '2026-12', 'longtext'), 'gid'));
+    }
+
 }

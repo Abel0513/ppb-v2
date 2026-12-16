@@ -110,9 +110,20 @@ class LineLegacyWordingTest extends TestCase
         $this->setupBot();config(['ppb_line.webhook_schedule_keyword'=>'synthetic-schedule']);
         DB::table('ppb_submissions')->where('id',3)->update(['status'=>'submitted','submitted_at'=>now()]);
         DB::table('ppb_assignments')->insert(['id'=>4,'game_id'=>1,'current_analyst_id'=>7,'original_analyst_id'=>7,'kind'=>'bonus','status'=>'active','slot_no'=>4]);
-        DB::table('ppb_submissions')->insert(['id'=>4,'assignment_id'=>4,'game_id'=>1,'submitted_analyst_id'=>7,'kind'=>'bonus','status'=>'legacy_imported']);
+        DB::table('ppb_submissions')->insert(['id'=>4,'assignment_id'=>4,'game_id'=>1,'submitted_analyst_id'=>7,'kind'=>'bonus','status'=>'legacy_imported','recommend_pick'=>'主勝','analysis_text'=>'理由']);
         $this->send(['message'=>['text'=>'synthetic-schedule']]);
         self::assertSame("12/10(四) BONUS\n【MLB 測試上傳A @ 測試上傳B】\n\n12/10(四) 分析文\n【MLB 測試上傳A @ 測試上傳B】\n🆘未上傳!\n\n12/10(四) 推薦+短文\n【MLB 測試上傳A @ 測試上傳B】",$this->replyText());
+    }
+    public function test_schedule_marks_blank_or_zero_content_and_unknown_matchup_like_report_schedule(): void
+    {
+        // PIP:594 未知賽事; PIP:609-611 empty(trim(recommend_pick)) || empty(trim(short_analysis)) => 🆘未上傳!
+        $this->setupBot();config(['ppb_line.webhook_schedule_keyword'=>'synthetic-schedule']);
+        DB::table('ppb_games')->where('id',1)->update(['matchup_text'=>'']);
+        DB::table('ppb_submissions')->where('id',3)->update(['status'=>'submitted','submitted_at'=>now(),'recommend_pick'=>'主勝','analysis_text'=>'0']);
+        DB::table('ppb_assignments')->insert(['id'=>4,'game_id'=>1,'current_analyst_id'=>7,'original_analyst_id'=>7,'kind'=>'bonus','status'=>'active','slot_no'=>4]);
+        DB::table('ppb_submissions')->insert(['id'=>4,'assignment_id'=>4,'game_id'=>1,'submitted_analyst_id'=>7,'kind'=>'bonus','status'=>'legacy_imported']);
+        $this->send(['message'=>['text'=>'synthetic-schedule']]);
+        self::assertSame("12/10(四) BONUS\n【未知賽事】\n🆘未上傳!\n\n12/10(四) 分析文\n【未知賽事】\n🆘未上傳!\n\n12/10(四) 推薦+短文\n【未知賽事】\n🆘未上傳!",$this->replyText());
     }
     public static function wpFlag(): array {return [[true],[false]];}
     #[DataProvider('wpFlag')]

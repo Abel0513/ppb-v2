@@ -34,6 +34,10 @@ class MatchFixtureParityTest extends TestCase
         $legacy=Mockery::mock(LegacyPickRows::class);$legacy->shouldReceive('select')->andReturn([]);$this->app->instance(LegacyPickRows::class,$legacy);
         $actor=Mockery::mock(PpbAccount::class)->makePartial();$actor->forceFill(['id'=>71,'name'=>'Synthetic staff','username'=>'fixture','is_active'=>true]);$actor->shouldReceive('hasPpbPermission')->andReturn(true);
         $roles=Mockery::mock(\Illuminate\Database\Eloquent\Relations\BelongsToMany::class);$roles->shouldReceive('where')->andReturnSelf();$roles->shouldReceive('exists')->andReturn(false);$actor->shouldReceive('roles')->andReturn($roles);$this->actingAs($actor,'ppb');
+
+        // Old add/edit modals require 5 short analysts, BONUS and reviewer (add 243-345, edit 95-343).
+        foreach ([11, 12, 13, 14, 15, 16] as $id) { DB::table('ppb_analysts')->insert(['id' => $id, 'name' => 'Fixture analyst '.$id, 'status' => 'active', 'user_type' => 0]); }
+        DB::table('ppb_analysts')->insert(['id' => 21, 'name' => 'Fixture reviewer', 'status' => 'active', 'user_type' => 1]);
         $this->fixture(1);
     }
     private function fixture(int $id,array $more=[]): void
@@ -44,7 +48,7 @@ class MatchFixtureParityTest extends TestCase
     {
         $selected=DB::table('ppb_sport_fixtures')->where('id',$more['fixture_id']??1)->first();
         $more+=['fixture_stamp'=>$selected?\App\Services\Ppb\Schedule\FixtureIdentity::stamp($selected):null];
-        return $more+['game_type'=>1,'match_date'=>'2026-12-10','match_time'=>'11:00','matchup_mode'=>'fixture','fixture_id'=>1,'play_type'=>5,'manual_play'=>'看盤'];
+        return $more+['short'=>[1=>11,2=>12,3=>13,4=>14,5=>15],'bonus_id'=>16,'reviewer_analyst_id'=>21,'game_type'=>1,'match_date'=>'2026-12-10','match_time'=>'11:00','matchup_mode'=>'fixture','fixture_id'=>1,'play_type'=>5,'manual_play'=>'看盤'];
     }
     private function edit(PpbGame $game,array $more=[])
     {
@@ -186,6 +190,72 @@ class MatchFixtureParityTest extends TestCase
             self::assertSame(0,preg_match('/->status\s*=(?!=)\s*[\'"]cancelled[\'"]/',$source),$file->getFilename());
             self::assertFalse(str_contains($source,'->cancel('),$file->getFilename());
         }
+    }
+
+
+    private function requiredFields(): array
+    {
+        return ['short' => [1 => 11, 2 => 12, 3 => 13, 4 => 14, 5 => 15], 'bonus_id' => 16, 'reviewer_analyst_id' => 21];
+    }
+
+    public function test_create_requires_five_short_analysts_bonus_and_reviewer_like_old_add_modal(): void
+    {
+        // Old add modal: reviewer required (add 73), analyst_name1-5 and analyst_nameb required (add 243-345).
+        foreach (['short.3' => ['short' => [1 => 11, 2 => 12, 4 => 14, 5 => 15]], 'bonus_id' => ['bonus_id' => ''], 'reviewer_analyst_id' => ['reviewer_analyst_id' => '']] as $key => $missing) {
+            $this->postJson(self::HOST.'/admin/games', array_replace($this->payload(), $missing))->assertUnprocessable()->assertJsonValidationErrors($key);
+        }
+        self::assertSame(0, DB::table('ppb_games')->count());
+        $this->postJson(self::HOST.'/admin/games', $this->payload())->assertRedirect();
+        self::assertSame(1, DB::table('ppb_games')->count());
+        self::assertSame(6, DB::table('ppb_assignments')->where('status', 'active')->count()); // 5 short + BONUS
+    }
+
+    public function test_create_requires_long_analyst_only_when_long_article_is_checked(): void
+    {
+        // Old add modal JS 380-387: longArticleSelect.required = true only while 開長文 is checked.
+        $this->postJson(self::HOST.'/admin/games', $this->payload(['has_long_article_present' => 1, 'has_long_article' => 1]))
+            ->assertUnprocessable()->assertJsonValidationErrors('long_id')->assertJsonPath('errors.long_id.0', '請選擇長文分析師。');
+        self::assertSame(0, DB::table('ppb_games')->count());
+        $this->postJson(self::HOST.'/admin/games', $this->payload(['has_long_article_present' => 1]))->assertRedirect();
+        $this->postJson(self::HOST.'/admin/games', $this->payload(['has_long_article_present' => 1, 'has_long_article' => 1, 'long_id' => 16, 'match_date' => '2026-12-09']))->assertRedirect();
+        self::assertSame(2, DB::table('ppb_games')->count());
+    }
+
+    public function test_edit_requires_short_bonus_and_reviewer_like_old_edit_modal(): void
+    {
+        // Old edit modal: reviewer required (edit 95), analyst_name1-5 and analyst_nameb required (edit 193-343).
+        $this->postJson(self::HOST.'/admin/games', $this->payload())->assertRedirect();
+        $game = PpbGame::firstOrFail();
+        $this->edit($game, ['short' => [1 => 11, 2 => 12, 3 => 13, 4 => 14]])->assertUnprocessable()->assertJsonValidationErrors('short.5');
+        $this->edit($game, ['bonus_id' => ''])->assertUnprocessable()->assertJsonValidationErrors('bonus_id');
+        $this->edit($game, ['reviewer_analyst_id' => ''])->assertUnprocessable()->assertJsonValidationErrors('reviewer_analyst_id');
+        self::assertSame(6, DB::table('ppb_assignments')->where('game_id', $game->id)->where('status', 'active')->count());
+        $this->edit($game, ['notes' => '完整'])->assertRedirect();
+    }
+
+    public function test_add_and_edit_forms_mark_required_fields_and_drop_the_later_reviewer_label(): void
+    {
+        $create = $this->get(self::HOST.'/admin/games/create')->assertOk()->getContent();
+        self::assertStringNotContainsString('建立時可後補', $create);
+        self::assertStringNotContainsString('可留空稍後補齊', $create);
+        foreach (['name="reviewer_analyst_id"', 'name="short[1]"', 'name="short[5]"', 'name="bonus_id"'] as $field) {
+            self::assertMatchesRegularExpression('/<select[^>]*'.preg_quote($field, '/').'[^>]*\srequired[\s>]/', $create, $field);
+        }
+        self::assertDoesNotMatchRegularExpression('/<select[^>]*name="long_id"[^>]*\srequired[\s>]/', $create);
+        $this->postJson(self::HOST.'/admin/games', $this->payload())->assertRedirect();
+        $edit = $this->get(self::HOST.'/admin/games/'.PpbGame::firstOrFail()->id.'/edit')->assertOk()->getContent();
+        self::assertStringNotContainsString('建立時可後補', $edit);
+        foreach (['name="reviewer_analyst_id"', 'name="short[1]"', 'name="bonus_id"'] as $field) {
+            self::assertMatchesRegularExpression('/<select[^>]*'.preg_quote($field, '/').'[^>]*\srequired[\s>]/', $edit, $field);
+        }
+    }
+
+    public function test_unsettled_empty_text_matches_old_index_wording(): void
+    {
+        // Old Index/index.tpl:1276 「目前無未結算場次」.
+        $js = file_get_contents(public_path('assets/ppb/ppb-unsettled.js'));
+        self::assertStringContainsString("'目前無未結算場次'", $js);
+        self::assertStringNotContainsString('目前沒有未結算場次', $js);
     }
 
 }

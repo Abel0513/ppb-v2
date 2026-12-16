@@ -285,7 +285,7 @@ class LegacyScheduleParityTest extends TestCase
         $this->apply($feed);
         $this->get('https://v2.csdatw.xyz/admin/games/create?match_date=2026-12-10')->assertOk()->assertDontSee('UnverifiedAway');
         $f = DB::table('ppb_sport_fixtures')->where('id', 2)->first();
-        $this->postJson('https://v2.csdatw.xyz/admin/games', ['game_type' => 1, 'match_date' => '2026-12-10', 'match_time' => '11:00', 'matchup_mode' => 'fixture', 'fixture_id' => 2, 'fixture_stamp' => FixtureIdentity::stamp($f), 'play_type' => 5, 'manual_play' => '測試'])->assertUnprocessable()->assertJsonValidationErrors('fixture_id');
+        $this->postJson('https://v2.csdatw.xyz/admin/games', ['short'=>[1=>11,2=>12,3=>13,4=>14,5=>15],'bonus_id'=>16,'reviewer_analyst_id'=>21]+['game_type' => 1, 'match_date' => '2026-12-10', 'match_time' => '11:00', 'matchup_mode' => 'fixture', 'fixture_id' => 2, 'fixture_stamp' => FixtureIdentity::stamp($f), 'play_type' => 5, 'manual_play' => '測試'])->assertUnprocessable()->assertJsonValidationErrors('fixture_id');
         self::assertSame(0, DB::table('ppb_games')->count());
     }
 }

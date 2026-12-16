@@ -188,5 +188,16 @@ class PublicAnalystPagesTest extends TestCase
         self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
         $this->getJson('/analysts/performance/months')->assertOk()->assertJsonPath('data.0.value','2026-12')->assertJsonPath('data.0.label','2026/12月');
     }
-
+    public function test_v2_toggle_overrides_imported_and_native_results_on_public_pages():void
+    {
+        $this->prepare();DB::statement('CREATE TABLE IF NOT EXISTS ppb_accounts (id INTEGER PRIMARY KEY)');(require database_path('migrations/2026_12_16_000031_create_ppb_pick_results.php'))->up();
+        $this->pick(10,'2026-12-01',2);$this->pick(11,'2026-12-02',1);
+        DB::table('ppb_submissions')->where('id',11)->update(['status'=>'legacy_imported','legacy_source_pick_id'=>111]);
+        DB::table('ppb_legacy_pick_contents')->insert(['source_pick_id'=>111,'game_id'=>11,'kind'=>'pick','legacy_analyst_id'=>40,'legacy_is_substitute'=>0,'legacy_is_win'=>1]);
+        self::assertSame(50,$this->get('/analysts/performance')->assertOk()->viewData('analysts')[0]['month']['rate']);
+        DB::table('ppb_pick_results')->insert([['source_type'=>'assignment','source_id'=>10,'game_id'=>10,'result_state'=>1,'revision'=>1],['source_type'=>'legacy','source_id'=>111,'game_id'=>11,'result_state'=>1,'revision'=>1]]);
+        self::assertSame(100,$this->get('/analysts/performance')->assertOk()->viewData('analysts')[0]['month']['rate']);
+        DB::table('ppb_pick_results')->where('source_type','legacy')->update(['result_state'=>2]);
+        self::assertSame(50,$this->get('/analysts/performance')->assertOk()->viewData('analysts')[0]['month']['rate']);
+    }
 }

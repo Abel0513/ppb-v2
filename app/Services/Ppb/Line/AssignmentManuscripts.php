@@ -30,8 +30,11 @@ final class AssignmentManuscripts
             $rec=$s?->status==='legacy_imported'&&$legacy?(string)$legacy->recommend_pick:(string)($s?->recommend_pick??'');
             $body=$s?->status==='legacy_imported'&&$legacy?(string)$legacy->short_analysis:(string)($s?->analysis_text??'');
             $analyst=PpbAnalyst::find($a->current_analyst_id);$sub=null;
+            // C2 / ADM:626-633: an attendance delete cleared this pick's is_substitute; keep A as original for history only.
+            $cleared=(($s&&isset(\App\Services\Ppb\Evaluation\AttendanceWaivers::clearedSubmissions([(int)$game])[(int)$s->id])||isset(\App\Services\Ppb\Evaluation\AttendanceWaivers::clearedAssignments([(int)$game])[(int)$a->id])));
             // ULF:363-367: display-only substitution suffix; never append it to editable values.
-            if((int)$a->current_analyst_id!==(int)$a->original_analyst_id)$sub=PpbAnalyst::find($a->original_analyst_id)?->name;
+            if($cleared)$sub=null;
+            elseif((int)$a->current_analyst_id!==(int)$a->original_analyst_id)$sub=PpbAnalyst::find($a->original_analyst_id)?->name;
             else {
                 $old=(int)($legacy?->legacy_is_substitute??0);
                 if(!$old&&Schema::hasTable('ppb_line_manuscript_states')&&DB::table('ppb_line_manuscript_states')->where('assignment_id',$a->id)->where('open_substitute',true)->exists())$old=1;

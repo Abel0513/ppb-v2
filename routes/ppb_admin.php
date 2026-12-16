@@ -126,6 +126,13 @@ Route::prefix('admin')->middleware([
     Route::get('/games/anchors', [GameController::class, 'anchors'])->middleware(PpbCan::class.':schedules.view')->name('ppb.games.anchors');
     Route::get('/games/{game}/assignments/{assignment}/rating', [\App\Http\Controllers\Ppb\EvaluationController::class, 'scheduleRating'])
         ->middleware(PpbCan::class.':schedules.view')->name('ppb.games.assignment-rating');
+    // ADM:2113-2140 toggleWin; shift.tpl renders the click only for admins ($isAdmin, ADM:343).
+    Route::post('/games/{game}/assignments/{assignment}/result', [\App\Http\Controllers\Ppb\PickResultController::class, 'assignment'])
+        ->whereNumber('game')->whereNumber('assignment')
+        ->middleware([PpbCan::class.':schedules.manage', 'throttle:120,1'])->name('ppb.games.pick-result');
+    Route::post('/games/{game}/legacy-picks/{sourcePick}/result', [\App\Http\Controllers\Ppb\PickResultController::class, 'legacy'])
+        ->whereNumber('game')->whereNumber('sourcePick')
+        ->middleware([PpbCan::class.':schedules.manage', 'throttle:120,1'])->name('ppb.games.legacy-pick-result');
     Route::get('/schedule/videos/receipt/{type}/{id}', [\App\Http\Controllers\Ppb\EvaluationController::class, 'videoReceipt'])
         ->whereIn('type', ['legacy', 'v2'])->whereNumber('id')
         ->middleware([PpbCan::class.':schedules.view', PpbCan::class.':evaluations.view', PpbCan::class.':evaluations.manage'])

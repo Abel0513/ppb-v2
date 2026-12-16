@@ -34,4 +34,19 @@ class EvaluationNativeRecentTest extends TestCase
         DB::table('ppb_evaluation_attendance')->delete();DB::table('ppb_submissions')->where('id','>',2002)->update(['status'=>'draft']);
         self::assertSame([],$read());
     }
+    public function test_recent_uses_the_v2_toggle_before_the_rating_result(): void
+    {
+        $this->businessDatabase();DB::table('ppb_submissions')->delete();DB::table('ppb_assignments')->delete();
+        DB::statement('CREATE TABLE ppb_evaluation_ratings (source_id INTEGER PRIMARY KEY,source_type TEXT,subject_type TEXT,subject_id INT,result_state INT)');
+        DB::statement('CREATE TABLE IF NOT EXISTS ppb_accounts (id INTEGER PRIMARY KEY)');(require database_path('migrations/2026_12_16_000031_create_ppb_pick_results.php'))->up();
+        foreach([2,3,4] as $id){
+            DB::table('ppb_games')->insert(['id'=>$id,'recommended_at'=>'2026-12-0'.$id.' 00:00:00']);
+            DB::table('ppb_assignments')->insert(['id'=>$id,'game_id'=>$id,'original_analyst_id'=>7,'current_analyst_id'=>7,'kind'=>'pick']);
+            DB::table('ppb_submissions')->insert(['id'=>$id,'assignment_id'=>$id,'game_id'=>$id,'submitted_analyst_id'=>7,'kind'=>'pick','status'=>'submitted','submitted_at'=>'2026-12-01 00:00:00']);
+        }
+        DB::table('ppb_evaluation_ratings')->insert([['source_id'=>2,'source_type'=>'v2','subject_type'=>'v2','subject_id'=>7,'result_state'=>1],['source_id'=>3,'source_type'=>'v2','subject_type'=>'v2','subject_id'=>7,'result_state'=>1]]);
+        DB::table('ppb_pick_results')->insert([['source_type'=>'assignment','source_id'=>3,'game_id'=>3,'result_state'=>0,'revision'=>1],['source_type'=>'assignment','source_id'=>4,'game_id'=>4,'result_state'=>2,'revision'=>1]]);
+        $rows=(new \ReflectionMethod(EvaluationService::class,'nativeRecent'))->invoke(app(EvaluationService::class),['type'=>'v2','id'=>7,'native_id'=>7]);
+        self::assertSame([[4,2],[2,1]],array_map(fn($r)=>[$r['id'],$r['is_win']],$rows));
+    }
 }
