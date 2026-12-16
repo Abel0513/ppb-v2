@@ -39,13 +39,61 @@ class LegacyAdminController extends Controller
 
     public function articles(Request $request)
     {
-        $query = PpbGame::query()->where('has_long_article', true);
-        $months = (clone $query)->distinct()->orderByDesc('month_key')->pluck('month_key');
+        // ADM:352-378 analysisScheduleOverview: months that have any schedule, newest first, current month moved to page 1.
+        $months = PpbGame::query()->whereNotNull('month_key')->distinct()->orderByDesc('month_key')->pluck('month_key')->values();
+        $currentMonth = now('Asia/Taipei')->format('Y-m');
+        if ($months->contains($currentMonth)) $months = $months->reject(fn ($m) => $m === $currentMonth)->prepend($currentMonth)->values();
         $pager = $this->monthPager($request, $months);
-        $month = $pager->getCollection()->first();
-        $games = $month ? $query->where('month_key', $month)->with(['assignments' => fn ($rows) =>
-            $rows->where('kind', 'long')->where('status', 'active')->with('currentAnalyst')])
-            ->orderBy('recommended_at')->orderBy('game_type')->orderBy('game_number')->orderBy('id')->get() : collect();
+        $page = max(1, (int) $request->query('p', 1));
+        $month = $months->get($page - 1) ?? $currentMonth;
+        $start = CarbonImmutable::createFromFormat('!Y-m', $month, 'Asia/Taipei')->utc();
+        $end = $start->timezone('Asia/Taipei')->addMonth()->utc();
+        $hasLegacy = Schema::hasTable('ppb_legacy_pick_contents');
+        // ADM:382-398: only games that have an is_long=1 pick in the month.
+        $games = PpbGame::query()->where('recommended_at', '>=', $start->format('Y-m-d H:i:s'))->where('recommended_at', '<', $end->format('Y-m-d H:i:s'))
+            ->where(function ($q) use ($hasLegacy) {
+                $q->whereExists(fn ($s) => $s->selectRaw('1')->from('ppb_assignments as la')->whereColumn('la.game_id', 'ppb_games.id')->where('la.kind', 'long')->where('la.status', 'active'));
+                if ($hasLegacy) $q->orWhereExists(fn ($s) => $s->selectRaw('1')->from('ppb_legacy_pick_contents as lp')->whereColumn('lp.game_id', 'ppb_games.id')->where('lp.kind', 'long'));
+            })
+            ->with(['assignments' => fn ($rows) => $rows->where('kind', 'long')->where('status', 'active')->with('currentAnalyst')])
+            ->orderBy('recommended_at')->orderBy('game_type')->orderBy('game_number')->orderBy('id')->get();
+        $legacyLong = collect();
+        if ($hasLegacy && $games->isNotEmpty()) {
+            foreach (DB::table('ppb_legacy_pick_contents as lp')->whereIn('lp.game_id', $games->pluck('id')->all())->where('lp.kind', 'long')
+                ->leftJoin('ppb_submissions as ls', fn ($j) => $j->on('ls.legacy_source_pick_id', '=', 'lp.source_pick_id')->on('ls.game_id', '=', 'lp.game_id')->where('ls.kind', 'long'))
+                ->orderBy('lp.source_pick_id')->get(['lp.game_id', 'lp.legacy_analyst_id', 'ls.content_body']) as $row) {
+                $label = json_decode((string) $row->content_body, true)['legacy_analyst_label'] ?? null;
+                $legacyLong[(int) $row->game_id] = ['legacy_id' => (int) $row->legacy_analyst_id, 'label' => is_string($label) ? $label : null];
+            }
+        }
+        $map = app(EvaluationSubjects::class)->mappings();
+        $reverse = array_flip($map);
+        $legacyColors = config('ppb_legacy_colors', []);
+        foreach ($games as $game) {
+            $assigned = $game->assignments->first()?->currentAnalyst;
+            $legacy = $legacyLong->get((int) $game->id);
+            // ADM:431-435: name/background/color of the long pick's analyst profile; colours fall back to the imported legacy profile colours.
+            if ($assigned) {
+                $legacyId = $reverse[(int) $assigned->id] ?? null;
+                $name = (string) (($assigned->display_name ?: $assigned->name) ?? '');
+                $colors = $assigned->scheduleColors($legacyId !== null ? ($legacyColors[(int) $legacyId] ?? null) : null);
+            } elseif ($legacy !== null) {
+                $legacyId = $legacy['legacy_id'];
+                $linked = isset($map[$legacyId]) ? PpbAnalyst::find($map[$legacyId]) : null;
+                // The imported label is the old analyst_profiles.analyst_name of that pick (migration 000015).
+                $name = $legacy['label'] ?? ($linked ? (string) (($linked->display_name ?: $linked->name) ?? '') : \App\Services\Ppb\LegacyDisplayLabels::unmappedAnalyst($legacyId));
+                $colors = $linked?->scheduleColors($legacyColors[$legacyId] ?? null) ?? ($legacyColors[$legacyId] ?? null);
+            } else {
+                $name = '';
+                $colors = null;
+            }
+            // ADM:433-439: no profile -> '' with #e8f1ff / #1e4fa3.
+            $game->setAttribute('article_analyst', [
+                'name' => $name,
+                'background' => ($colors['background'] ?? null) ?: '#e8f1ff',
+                'color' => ($colors['color'] ?? null) ?: '#1e4fa3',
+            ]);
+        }
 
         return view($request->routeIs('ppb.public.articles') ? 'ppb.public-articles' : 'ppb.legacy-admin.articles',
             compact('month', 'pager', 'games'));

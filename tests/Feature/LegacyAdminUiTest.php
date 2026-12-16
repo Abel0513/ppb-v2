@@ -1135,6 +1135,8 @@ class LegacyAdminUiTest extends TestCase
             'play_type' => 1, 'play_value' => '+10.5', 'has_long_article' => true,
             'notes' => json_encode(['lottery_no' => '306']),
         ]));
+        // ADM:801-807: the 分析文 badge follows an is_long pick, not the game flag alone.
+        DB::table('ppb_legacy_pick_contents')->insert(['game_id' => 31, 'source_pick_id' => 9031, 'legacy_analyst_id' => 4, 'kind' => 'long']);
         PpbGame::unguarded(fn () => PpbGame::query()->create([
             'id' => 32, 'month_key' => '2026-11', 'recommended_at' => '2026-11-01 08:00:00',
             'game_type' => 2, 'game_number' => 2, 'status' => 'scheduled', 'matchup_text' => 'East@West',
@@ -1163,6 +1165,7 @@ class LegacyAdminUiTest extends TestCase
             'game_type' => 1, 'game_number' => 41, 'status' => 'scheduled', 'matchup_text' => 'Guest@Host',
             'play_type' => 2, 'has_long_article' => true, 'notes' => json_encode(['lottery_no' => '777']),
         ]));
+        DB::table('ppb_legacy_pick_contents')->insert(['game_id' => 41, 'source_pick_id' => 9041, 'legacy_analyst_id' => 4, 'kind' => 'long']);
         $response = $this->get(self::HOST.'/schedule-overview')->assertOk()
             ->assertSee('<title>賽事排班總覽</title>', false)
             ->assertSee('<span class="tag tag-g">G41</span>', false)

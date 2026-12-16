@@ -135,12 +135,7 @@ class EvaluationService
         $base=$current['level']??($subject['type']==='v2'?($subject['rating_level']??2):(int)($snapshot['profile']['rating_level']??2));
         if(!in_array($base,[0,1,2,3],true))throw new \RuntimeException('UNVERIFIED_PROFILE_RATING_LEVEL');
         $current['next_rating']=$this->rating->rating($base,$previous['level'],(int)$current['rating']['total_score'],(int)$previous['rating']['total_score']);
-        $recent=[];
-        $recentOverrides=app(\App\Services\Ppb\PickResults::class)->states(\App\Services\Ppb\PickResults::LEGACY,array_column($snapshot['recent'],'id'));
-        foreach($snapshot['recent'] as $row){
-            if(isset($recentOverrides[(int)($row['id']??0)]))$row['is_win']=$recentOverrides[(int)$row['id']];
-            if(in_array((int)$row['is_win'],[1,2],true))$recent[]=$row+['_source_type'=>'legacy'];
-        }
+        $recent=$this->legacyRecent($snapshot,(int)$subject['id']);
         $recent=array_merge($recent,$this->nativeRecent($subject));
         usort($recent,fn($a,$b)=>[$b['recommended_time'],$b['_source_type'],(int)$b['id']]<=>[$a['recommended_time'],$a['_source_type'],(int)$a['id']]);
         $recent=array_slice($recent,0,20);
@@ -183,6 +178,55 @@ class EvaluationService
         $current['video_counts']=$current['video_counts']+$older['video_counts'];
         $current['source_sha256']=hash('sha256',$current['source_sha256'].':'.$older['source_sha256']);
         return $current;
+    }
+
+    /**
+     * Legacy recent list for load() (evaluation page, 分析師列表, legacy 排行 summary).
+     * The old recent query (evaluation-snapshot.php:69, ADM:2308-2318) keeps only settled rows (is_win IN (1,2)),
+     * top 20. Stored V2 toggles (ADM:2113-2140) are applied after that filter, so a pick toggled
+     * 未結算 -> 勝/敗 has to be added back, and a pick toggled 勝/敗 -> 未結算 has to be replaced by the
+     * next settled pick. Both need rows outside snapshot['recent']; they come from the imported archive
+     * ppb_legacy_pick_contents (same old columns). Without stored toggles, or without the archive,
+     * the previous snapshot-only behaviour is kept unchanged.
+     */
+    private function legacyRecent(array $snapshot,int $analyst): array
+    {
+        $results=app(\App\Services\Ppb\PickResults::class);
+        $overrides=$results->states(\App\Services\Ppb\PickResults::LEGACY,array_column($snapshot['recent'],'id'));
+        $recent=[];
+        foreach($snapshot['recent'] as $row){
+            if(isset($overrides[(int)($row['id']??0)]))$row['is_win']=$overrides[(int)$row['id']];
+            if(in_array((int)$row['is_win'],[1,2],true))$recent[]=$row+['_source_type'=>'legacy'];
+        }
+        if($analyst<=0||!$results->available()||!\Illuminate\Support\Facades\Schema::hasTable('ppb_legacy_pick_contents'))return $recent;
+        $stored=DB::table('ppb_pick_results')->where('source_type',\App\Services\Ppb\PickResults::LEGACY)->pluck('result_state','source_id')
+            ->mapWithKeys(fn($state,$id)=>[(int)$id=>(int)$state])->all();
+        if($stored===[])return $recent;
+        $time=fn($value)=>\Carbon\CarbonImmutable::parse((string)$value,'Asia/Taipei')->format('Y-m-d H:i:s');
+        $snapshotIds=array_map('intval',array_column($snapshot['recent'],'id'));
+        $known=array_map(fn($row)=>(int)$row['id'],$recent);
+        $target=count($snapshot['recent']);
+        $pool=[];
+        foreach(DB::table('ppb_legacy_pick_contents')->where('legacy_analyst_id',$analyst)->where('kind','pick')
+            ->where('legacy_is_substitute',0)->orderByDesc('legacy_recommended_time')->orderByDesc('source_pick_id')
+            ->get(['source_pick_id','legacy_is_win','legacy_recommended_time']) as $row){
+            $id=(int)$row->source_pick_id;
+            $state=$stored[$id]??($row->legacy_is_win===null?0:(int)$row->legacy_is_win);
+            $pool[]=['id'=>$id,'recommended_time'=>$time($row->legacy_recommended_time),'is_win'=>$state,'_source_type'=>'legacy'];
+        }
+        // Rows toggled from 未結算 into 勝/敗 were never in the old top 20; add them.
+        foreach($pool as $row){
+            if(in_array($row['id'],$snapshotIds,true)||in_array($row['id'],$known,true))continue;
+            if(isset($stored[$row['id']])&&in_array($row['is_win'],[1,2],true)){$recent[]=$row;$known[]=$row['id'];}
+        }
+        // Rows toggled from 勝/敗 back to 未結算 left gaps; refill from the next settled archive rows.
+        foreach($pool as $row){
+            if(count($recent)>=$target)break;
+            if(in_array($row['id'],$known,true)||!in_array($row['is_win'],[1,2],true))continue;
+            $recent[]=$row;$known[]=$row['id'];
+        }
+        usort($recent,fn($a,$b)=>[$b['recommended_time'],(int)$b['id']]<=>[$a['recommended_time'],(int)$a['id']]);
+        return array_slice($recent,0,20);
     }
 
     private function level(array $snapshot,$local,string $period): ?int

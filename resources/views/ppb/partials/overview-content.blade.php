@@ -1,8 +1,6 @@
 {{-- Shared 排班總覽 content (admin + public). Public mode renders no admin links. --}}
 @php
   $weekdays = ['日','一','二','三','四','五','六'];
-  // Same wording as the rotation table (games-index): 推 讓分 / 推 不讓分 / 推 大小分.
-  $plays = [1=>'推 讓分',2=>'推 不讓分',3=>'推 大小分',4=>'特殊玩法',5=>'手動玩法'];
   $groups = $games->getCollection()->groupBy(fn ($game) => $game->recommended_at?->timezone('Asia/Taipei')->format('Y-m-d'));
 @endphp
 <div class="ppb-ov">
@@ -24,21 +22,30 @@
         @foreach($group as $game)
           @php
             $at = $game->recommended_at?->timezone('Asia/Taipei');
-            $play = $plays[$game->play_type] ?? $game->legacyPrediction() ?? '玩法待補';
-            $playText = trim($play.' '.($game->play_value ?: ''));
+            // scheduleOverview.tpl:112-121 + ADM:812-820.
+            $playType = (int) $game->play_type;
+            $playValue = $game->play_value;
+            if ($playType === 4) {
+              $playText = '推 '.$playValue;
+            } elseif ($playType === 5) {
+              $playText = (string) $playValue;
+            } else {
+              $playText = '推 '.([1=>'讓分',2=>'不讓分',3=>'大小分'][$playType] ?? '');
+              $playDisplay = $playType === 1 && is_numeric($playValue) && $playValue > 0 && !str_contains((string) $playValue, '+') ? '+'.$playValue : $playValue;
+              if (!empty($playDisplay)) $playText .= ' '.$playDisplay;
+            }
           @endphp
-          @if(empty($public))<a class="ss-row" href="{{ route('ppb.games.show', $game) }}">@else<div class="ss-row">@endif
+          <div class="ss-row">
             <span class="tag {{ $game->game_type === 1 ? 'tag-g' : 'tag-e' }}">{{ $game->display_code }}</span>
             <span class="time-tag {{ $at && $at->format('H') === '11' ? 'time-11' : 'time-16' }}">{{ $at ? $at->format('G').'點' : '—' }}</span>
             <span class="play-tag" title="{{ $playText }}">{{ $playText }}</span>
-            <span class="lottery" title="台彩賽事編號">{{ $game->lotteryNumber() ?? '—' }}</span>
-            <span class="matchup">@include('ppb.legacy-admin.matchup')@if($game->has_long_article)<span class="article-tag">分析文</span>@endif</span>
-          @if(empty($public))</a>@else</div>@endif
+            <span class="lottery" title="台彩賽事編號">{{ empty($game->lotteryNumber()) ? '8888' : $game->lotteryNumber() }}</span>
+            <span class="matchup">@include('ppb.legacy-admin.matchup')@if($game->overview_has_long ?? $game->has_long_article)<span class="article-tag">分析文</span>@endif</span>
+          </div>
         @endforeach
       </section>
     @empty
-      <p class="ov-empty">目前查詢條件下沒有賽事。請確認賽事編號或日期。</p>
     @endforelse
   </div>
-  @include('ppb.legacy-admin.pager', ['paginator' => $games])
+  @include('ppb.legacy-admin.think-pager', ['paginator' => $games, 'unit' => '筆', 'count' => $resultCount ?? null])
 </div>

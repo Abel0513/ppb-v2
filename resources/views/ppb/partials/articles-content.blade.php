@@ -12,23 +12,20 @@
     @php
       $date = $game->recommended_at?->timezone('Asia/Taipei');
       $dateKey = $date?->format('Y-m-d');
-      $assignment = $game->assignments->first();
-      $analyst = $assignment?->currentAnalyst;
-      $colors = $analyst?->scheduleColors($legacyColors[(int) $analyst->id] ?? null);
-      $style = $colors ? trim(($colors['background'] ? 'background:'.$colors['background'].';' : '').($colors['color'] ? 'color:'.$colors['color'] : '')) : '';
+      $article = $game->article_analyst ?? ['name' => '', 'background' => '#e8f1ff', 'color' => '#1e4fa3'];
+      $style = 'background:'.$article['background'].';color:'.$article['color'];
       $newDate = $previousDate !== $dateKey;
     @endphp
     <div class="ss-row{{ $newDate && !$loop->first ? ' new-date' : '' }}">
       <span class="date-label">@if($date && $newDate){{ $date->format('m/d') }}（{{ $weekdays[$date->dayOfWeek] }}）@endif</span>
       <span class="tag {{ $game->game_type === 1 ? 'tag-g' : 'tag-e' }}">{{ $game->display_code }}</span>
-      <span class="analyst-tag"@if($style !== '') style="{{ $style }}"@endif>{{ ($analyst?->display_name ?: $analyst?->name) ?? '未指派' }}</span>
+      <span class="analyst-tag"@if($style !== '') style="{{ $style }}"@endif>{{ $article['name'] }}</span>
       <span class="matchup">@include('ppb.legacy-admin.matchup')</span>
     </div>
     @php
       $previousDate = $dateKey;
     @endphp
   @empty
-    <p class="an-empty">目前沒有分析文排班。</p>
   @endforelse
-  @include('ppb.legacy-admin.pager', ['paginator' => $pager, 'unit' => '個月'])
+  @include('ppb.legacy-admin.think-pager', ['paginator' => $pager, 'unit' => '個月'])
 </div>

@@ -26,6 +26,62 @@ use Illuminate\View\View;
 /** PPB B1 | 2026-11-04 | Schedule UI; no WP posts are created here. */
 class GameController extends Controller
 {
+    /**
+     * ADM:645-831 scheduleOverview paging.
+     * Page 1: every match when searching, otherwise every game from today 00:00 Taipei, ascending.
+     * Later pages: the history (rows not on page 1), 7 distinct dates per page, newest dates first,
+     * displayed ascending (_sortByTime ADM:2142-2156).
+     * Pager: Think\Page($virtualTotal, $r) with r default 20 (ADM:646, 703-711).
+     */
+    private function scheduleOverview(Request $request, $games, string $matchNo, string $matchDate, bool $public): View
+    {
+        $search=$matchNo!=='' || $matchDate!=='';
+        $todayUtc=CarbonImmutable::now('Asia/Taipei')->startOfDay()->utc()->format('Y-m-d H:i:s');
+        $asc=fn($q)=>$q->reorder()->orderBy('recommended_at')->orderBy('game_type')->orderBy('game_number')->orderBy('id');
+        $first=(clone $games)->when(!$search,fn($q)=>$q->where('recommended_at','>=',$todayUtc));
+        $firstIds=$asc(clone $first)->pluck('id')->map(fn($id)=>(int)$id)->all();
+        $firstCount=count($firstIds);
+        $total=$search ? (clone $games)->count() : PpbGame::query()->count();
+        $r=$request->query('r',20);
+        $r=is_scalar($r) ? (int)$r : 0;
+        if ($r===0) $r=20; // intval() of a non-number is 0; ThinkPHP Page treats 0 as its default.
+        $remaining=$total-$firstCount;
+        $virtualTotal=$firstCount<$r && $remaining>0 ? $r+$remaining : $total;
+        $page=$request->query('p',1);
+        $page=is_scalar($page) ? (int)$page : 0;
+        if ($page===1) {
+            $items=$asc(clone $first)->get();
+        } else {
+            $history=(clone $games)->when($firstIds!==[],fn($q)=>$q->whereIntegerNotInRaw('id',$firstIds));
+            $dates=[];
+            foreach ((clone $history)->reorder()->orderBy('recommended_at','desc')->pluck('recommended_at') as $at) {
+                $d=CarbonImmutable::parse((string)$at,'UTC')->timezone('Asia/Taipei')->format('Y-m-d');
+                if (!in_array($d,$dates,true)) $dates[]=$d;
+            }
+            $pageDates=$page>=2 ? array_slice($dates,($page-2)*7,7) : [];
+            $items=collect();
+            if ($page>=2 && $pageDates!==[]) {
+                $start=CarbonImmutable::createFromFormat('!Y-m-d',end($pageDates),'Asia/Taipei')->utc()->format('Y-m-d H:i:s');
+                $end=CarbonImmutable::createFromFormat('!Y-m-d',$pageDates[0],'Asia/Taipei')->addDay()->utc()->format('Y-m-d H:i:s');
+                $items=$asc((clone $history)->where('recommended_at','>=',$start)->where('recommended_at','<',$end))->get();
+            }
+        }
+        // ADM:798-807: has_long = the game has an is_long pick (imported long picks or an active long assignment).
+        $ids=$items->pluck('id')->all();
+        $longIds=[];
+        if ($ids!==[]) {
+            if (Schema::hasTable('ppb_legacy_pick_contents')) $longIds=DB::table('ppb_legacy_pick_contents')->whereIn('game_id',$ids)->where('kind','long')->pluck('game_id')->all();
+            $longIds=array_merge($longIds,DB::table('ppb_assignments')->whereIn('game_id',$ids)->where('kind','long')->where('status','active')->pluck('game_id')->all());
+        }
+        $longIds=array_fill_keys(array_map('intval',$longIds),true);
+        foreach ($items as $game) $game->setAttribute('overview_has_long',isset($longIds[(int)$game->id]));
+        $size=max(1,$r);
+        $games=new \Illuminate\Pagination\LengthAwarePaginator($items,max(0,$virtualTotal),$size,max(1,$page),['path'=>$request->url(),'pageName'=>'p']);
+        $games->appends($request->except('p'));
+        $matchNo=$matchNo; $matchDate=$matchDate;
+        return view($public ? 'ppb.public-overview' : 'ppb.legacy-admin.overview', compact('games','matchNo','matchDate','public') + ['resultCount'=>$total]);
+    }
+
     public function index(Request $request): View {
         $readOnly = $request->routeIs('ppb.games.readonly');
         $public = $request->routeIs('ppb.public.overview');
@@ -51,7 +107,11 @@ class GameController extends Controller
             ->when($month!=='',fn($q)=>$q->where('month_key',$month))
             ->when(in_array($type,['1','2'],true),fn($q)=>$q->where('game_type',(int)$type))
             ->when(in_array($status,['scheduled','completed','cancelled'],true),fn($q)=>$q->where('status',$status));
-        if ($matchNo!=='') {
+        if ($overview && $matchNo!=='') {
+            // ADM:654-663 scheduleOverview: only a G/E prefix filters (game_type + intval of the rest); any other text is ignored.
+            $prefix=strtoupper(substr($matchNo,0,1));
+            if ($prefix==='G' || $prefix==='E') $games->where('game_type',$prefix==='G'?1:2)->where('game_number',(int)substr($matchNo,1));
+        } elseif ($matchNo!=='') {
             if (!$codeValid) $games->whereRaw('1=0');
             else {
                 $t=strtoupper($codeParts[1])==='G'?1:2;
@@ -86,6 +146,7 @@ class GameController extends Controller
                 ?: ((int)$a->game_number <=> (int)$b->game_number)
                 ?: ((int)$a->id <=> (int)$b->id);
         };
+        if ($overview) return $this->scheduleOverview($request, $games, $matchNo, $matchDate, $public);
         $filtered=$matchNo!=='' || $matchDate!=='' || $month!==''
             || in_array($type,['1','2'],true)
             || in_array($status,['scheduled','completed','cancelled'],true);
