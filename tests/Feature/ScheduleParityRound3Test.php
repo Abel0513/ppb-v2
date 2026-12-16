@@ -76,6 +76,13 @@ class ScheduleParityRound3Test extends TestCase
         return array_map(fn($r)=>(int)$r['id'],app(EvaluationService::class)->load($subject,'2026-11')['recent']);
     }
 
+    /** Like PickResultToggle: every toggle raises revision. */
+    private function toggleStored(int $pick,int $state): void
+    {
+        $revision=(int) DB::table('ppb_pick_results')->where('source_type','legacy')->where('source_id',$pick)->value('revision')+1;
+        DB::table('ppb_pick_results')->updateOrInsert(['source_type'=>'legacy','source_id'=>$pick],['game_id'=>1000+$pick,'result_state'=>$state,'revision'=>$revision,'updated_at'=>now()]);
+    }
+
     private function store(int $pick,int $state): void
     {
         DB::table('ppb_pick_results')->updateOrInsert(['source_type'=>'legacy','source_id'=>$pick],['game_id'=>1000+$pick,'result_state'=>$state,'revision'=>1]);
@@ -180,4 +187,138 @@ class ScheduleParityRound3Test extends TestCase
             self::assertStringNotContainsString('<span class="lottery" title="台彩賽事編號">—</span>',$html);
         }
     }
+
+    private function overviewGame(int $id, string $utc, int $type, int $number, ?int $play, ?string $value, bool $long = false): void
+    {
+        DB::table('ppb_games')->insert(['id'=>$id,'month_key'=>substr($utc,0,7),'recommended_at'=>$utc,'game_type'=>$type,'game_number'=>$number,
+            'status'=>'scheduled','matchup_text'=>'M'.$id,'play_type'=>$play,'play_value'=>$value]);
+    }
+
+    private function overviewRows(string $html): array
+    {
+        preg_match_all('/<(?:a|div) class="ss-row".*?<\/(?:a|div)>/s', $html, $m);
+        return $m[0];
+    }
+
+    public function test_overview_play_text_follows_old_schedule_overview_template(): void
+    {
+        // scheduleOverview.tpl:112-121, ADM:812-820.
+        $this->businessDatabase();
+        $this->actor(['schedules.view']);
+        DB::table('ppb_games')->delete();
+        $this->overviewGame(31,'2026-12-31 03:00:00',1,31,1,'3.5');
+        $this->overviewGame(32,'2026-12-31 03:00:00',1,32,1,'-2.5');
+        $this->overviewGame(33,'2026-12-31 03:00:00',1,33,1,'+4.5');
+        $this->overviewGame(34,'2026-12-31 03:00:00',1,34,4,'第一節 大');
+        $this->overviewGame(35,'2026-12-31 03:00:00',1,35,5,'獨行俠勝');
+        $this->overviewGame(36,'2026-12-31 03:00:00',1,36,2,null);
+        $this->overviewGame(37,'2026-12-31 03:00:00',1,37,null,null);
+        foreach ([self::HOST.'/admin/schedule/overview', self::HOST.'/schedule-overview'] as $url) {
+            $html = $this->get($url)->assertOk()->getContent();
+            foreach (['推 讓分 +3.5','推 讓分 -2.5','推 讓分 +4.5','推 第一節 大','獨行俠勝','推 不讓分'] as $text) {
+                self::assertStringContainsString('>'.$text.'</span>', $html, $url.' '.$text);
+            }
+            self::assertStringNotContainsString('特殊玩法', $html);
+            self::assertStringNotContainsString('手動玩法', $html);
+            self::assertStringNotContainsString('玩法待補', $html);
+            self::assertStringContainsString('>推 </span>', $html, 'unknown play type prints 推 like the old template');
+        }
+    }
+
+    public function test_overview_long_badge_follows_long_picks_like_old_schedule_overview(): void
+    {
+        // ADM:801-807: has_long = the game has an is_long pick.
+        $this->businessDatabase();
+        $this->actor(['schedules.view']);
+        DB::table('ppb_games')->delete();
+        $this->overviewGame(41,'2026-12-31 03:00:00',1,41,1,'1.5',false);
+        $this->overviewGame(42,'2026-12-31 03:00:00',1,42,1,'1.5',true);
+        DB::table('ppb_legacy_pick_contents')->insert(['game_id'=>41,'source_pick_id'=>8041,'legacy_analyst_id'=>3,'kind'=>'long']);
+        $rows = $this->overviewRows($this->get(self::HOST.'/schedule-overview')->assertOk()->getContent());
+        self::assertCount(2, $rows);
+        self::assertStringContainsString('分析文', $rows[0]);
+        self::assertStringNotContainsString('分析文', $rows[1]);
+    }
+
+    public function test_overview_history_pages_cover_seven_dates_and_use_old_pager(): void
+    {
+        // ADM:742-757: pages after the first take 7 distinct history dates; ADM:711-718 pager « ‹ › ».
+        $this->businessDatabase();
+        $this->actor(['schedules.view']);
+        DB::table('ppb_games')->delete();
+        $this->overviewGame(50,'2026-12-31 03:00:00',1,50,1,'1.5');
+        $n = 0;
+        foreach (range(1, 9) as $day) { $n++; $this->overviewGame(100+$n, sprintf('2026-12-%02d 03:00:00', 30-$day), 1, 100+$n, 1, '1.5'); }
+        $p1 = $this->get(self::HOST.'/schedule-overview')->assertOk()->getContent();
+        self::assertCount(1, $this->overviewRows($p1));
+        self::assertStringContainsString('class="pagination-wrap"', $p1);
+        self::assertStringNotContainsString('上一頁', $p1);
+        $p2 = $this->get(self::HOST.'/schedule-overview?p=2')->assertOk()->getContent();
+        self::assertCount(7, $this->overviewRows($p2));
+        self::assertStringContainsString('12/23（三）', $p2);
+        self::assertStringNotContainsString('12/22（二）', $p2);
+        $p3 = $this->get(self::HOST.'/schedule-overview?p=3')->assertOk()->getContent();
+        self::assertCount(2, $this->overviewRows($p3));
+        self::assertStringContainsString('12/22（二）', $p3);
+    }
+
+    public function test_overview_search_lists_every_match_on_page_one_and_ignores_unknown_prefix(): void
+    {
+        // ADM:680-684, 723-729: a search lists all matches ascending on page 1; ADM:654-663 only G/E prefixes filter.
+        $this->businessDatabase();
+        $this->actor(['schedules.view']);
+        DB::table('ppb_games')->delete();
+        foreach (range(1, 12) as $i) $this->overviewGame(200+$i, sprintf('2026-11-%02d 03:00:00', $i), 1, 200+$i, 1, '1.5');
+        $all = $this->overviewRows($this->get(self::HOST.'/schedule-overview?match_date=2026-11-03')->assertOk()->getContent());
+        self::assertCount(1, $all);
+        $html = $this->get(self::HOST.'/admin/schedule/overview?match_no=abc')->assertOk()->getContent();
+        self::assertStringNotContainsString('目前查詢條件下沒有賽事', $html);
+        $none = $this->get(self::HOST.'/schedule-overview?match_no=G99999')->assertOk()->getContent();
+        self::assertCount(0, $this->overviewRows($none));
+        self::assertStringNotContainsString('目前查詢條件下沒有賽事', $none);
+    }
+
+    public function test_articles_page_shows_imported_long_analyst_and_old_months(): void
+    {
+        // ADM:382-398 long picks decide the rows; ADM:431-440 profile name and colours, defaults #e8f1ff/#1e4fa3.
+        $this->businessDatabase();
+        $this->actor(['schedules.view']);
+        DB::table('ppb_games')->delete();
+        $this->overviewGame(61,'2026-11-10 03:00:00',1,61,1,'1.5',false);
+        $this->overviewGame(62,'2026-10-10 03:00:00',1,62,1,'1.5',false);
+        DB::table('ppb_legacy_pick_contents')->insert(['game_id'=>61,'source_pick_id'=>8061,'legacy_analyst_id'=>3,'kind'=>'long']);
+        DB::table('ppb_submissions')->insert(['game_id'=>61,'legacy_source_pick_id'=>8061,'kind'=>'long','status'=>'legacy_imported',
+            'content_body'=>json_encode(['_ppb_legacy_pick_v1'=>true,'legacy_slot_no'=>1,'legacy_analyst_label'=>'Long Writer'], JSON_UNESCAPED_UNICODE)]);
+        foreach ([self::HOST.'/admin/schedule/articles', self::HOST.'/analysis-schedule'] as $url) {
+            $html = $this->get($url)->assertOk()->getContent();
+            // Current month 2026-12 has no schedule, so page 1 is the newest month (2026-11).
+            self::assertStringContainsString('Long Writer', $html, $url);
+            self::assertStringNotContainsString('未指派', $html);
+            self::assertStringContainsString('background:#b10202;color:#ffcfc9', $html, 'legacy profile colours of analyst 3');
+            self::assertStringContainsString('共 2 個月 / 第 1 頁', $html);
+            self::assertStringContainsString('class="pagination-wrap"', $html);
+            $p3 = $this->get($url.'?p=3')->assertOk()->getContent();
+        }
+        // p beyond the list falls back to the current month (ADM:378), which has no rows and no empty text.
+        $p3 = $this->get(self::HOST.'/analysis-schedule?p=3')->assertOk()->getContent();
+        self::assertStringContainsString('<div class="month-title">2026 年 12 月</div>', $p3);
+        self::assertStringNotContainsString('目前沒有分析文排班', $p3);
+    }
+
+
+    public function test_legacy_performance_summary_reflects_a_toggle_immediately_like_old_analyststats(): void
+    {
+        // Old analyststats (ADM:2388-2392) recomputes month/recent/streak on every request; no cache.
+        $this->legacyRecentFixture();
+        $this->actor(['schedules.view']);
+        $url = self::HOST.'/admin/performance/summary/legacy/4?month=2026-11';
+        $before = $this->getJson($url)->assertOk()->json('performance.streak');
+        $this->toggleStored(1123, 1);
+        $after = $this->getJson($url)->assertOk()->json('performance.streak');
+        self::assertSame(['outcome' => 1, 'count' => 1], ['outcome' => (int) $after['outcome'], 'count' => (int) $after['count']]);
+        self::assertNotSame($before, $after);
+        $this->toggleStored(1123, 0);
+        self::assertSame($before, $this->getJson($url)->assertOk()->json('performance.streak'));
+    }
+
 }

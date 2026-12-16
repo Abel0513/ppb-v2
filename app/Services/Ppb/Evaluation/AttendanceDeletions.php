@@ -48,6 +48,11 @@ final class AttendanceDeletions
             ? DB::table('ppb_auth_audits')->where('event', 'like', 'attendance.deleted#%')->max('id')
             : null;
 
-        return hash('sha256', json_encode([$lastDelete, $this->deletedLegacyIds()], JSON_THROW_ON_ERROR));
+        // Stored 勝負切換 results change every legacy summary; old analyststats recomputed on each request.
+        $results = Schema::hasTable('ppb_pick_results')
+            ? DB::table('ppb_pick_results')->selectRaw('COUNT(*) AS n, COALESCE(SUM(revision), 0) AS r, COALESCE(MAX(updated_at), \'\') AS u')->first()
+            : null;
+
+        return hash('sha256', json_encode([$lastDelete, $this->deletedLegacyIds(), $results ? [(int) $results->n, (int) $results->r, (string) $results->u] : null], JSON_THROW_ON_ERROR));
     }
 }
