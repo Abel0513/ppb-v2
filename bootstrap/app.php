@@ -13,6 +13,7 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->prepend(\App\Http\Middleware\LegacyIndexPhpEntry::class);
         $rawFields=[];foreach(['1','2','3','4','5','b'] as $slot){$rawFields[]='recommend_pick'.$slot;$rawFields[]='short_analysis'.$slot;}
         $middleware->trimStrings(except: [...$rawFields,fn (Request $request) => $request->is('liff/longtext', 'liff/longtext/standalone', 'liff/upload', 'liff/upload/draft', 'liff/upload/autosave', 'admin/manuscripts/assignments/*/save')]);
     })
