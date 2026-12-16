@@ -10,7 +10,7 @@ class LineBindingAdmin
 {
     public function __construct(private LinePolicy $policy,private LineBindings $bindings,private LinePendingContacts $pending,private LineWebhook $webhook){}
     public const MANUAL_ERRORS=[
-        'LINE_PROD_BIND_DISABLED'=>'目前不是正式模式或正式綁定尚未開放，這個欄位暫時不能使用；請到『分析師 LINE 管理』處理。',
+        'LINE_PROD_BIND_DISABLED'=>'目前不是正式模式或正式綁定尚未開放，這個欄位暫時不能使用；請到『分析師資料管理』處理。',
         'LINE_UNIQUE_INDEX_REQUIRED'=>'正式綁定需要先套用 line_id 唯一索引（gated migration）。',
         'LINE_BINDING_HISTORY_REQUIRED'=>'綁定歷史 migration 尚未就緒。',
         'LINE_PENDING_BIND_CONFLICT'=>'這個 LINE 已綁定給其他分析師。',
@@ -152,11 +152,11 @@ class LineBindingAdmin
     {
         $formal=DB::table('ppb_analysts')->whereNotNull('line_id')->where('line_id','!=','')->pluck('line_id')->countBy();
         $test=Schema::hasTable('ppb_line_bindings')?$this->bindings->testQuery()->get()->groupBy('analyst_id'):collect();
-        $rows=PpbAnalyst::query()->when($keyword!=='',function($q)use($keyword){$like='%'.addcslashes($keyword,'%_\\').'%';$q->where(fn($s)=>$s->where('name','like',$like)->orWhere('display_name','like',$like));})->orderBy('id')->get()->map(function($a)use($formal,$test){
+        $rows=PpbAnalyst::query()->with('account:id,username')->when($keyword!=='',function($q)use($keyword){$like='%'.addcslashes($keyword,'%_\\').'%';$q->where(fn($s)=>$s->where('name','like',$like)->orWhere('display_name','like',$like));})->orderByDesc('id')->get()->map(function($a)use($formal,$test){
             $value=$a->line_id;$count=0;$masked='••••';
             if(config('ppb_line.mode')==='production'){$count=$value!==null&&$value!==''?($formal[$value]??0):0;$masked=MaskedLineId::mask($value??'');}
             else{$bindings=$test[$a->id]??collect();$count=$bindings->count();$contact=$count===1?DB::table('ppb_line_pending_contacts')->where('realm_hash',$this->webhook->realm())->where('user_hash',$bindings[0]->user_hash)->first():null;$masked=MaskedLineId::mask($contact?($this->pending->identity($contact)??''):'');}
-            return ['id'=>$a->id,'name'=>MaskedLineId::redact($a->name),'display_name'=>MaskedLineId::redact($a->display_name),'line_name'=>MaskedLineId::redact($a->line_name),'user_type'=>$a->user_type,'status'=>$a->status,'count'=>$count,'masked_id'=>$masked,'formal'=>$value!==null&&$value!=='','revision'=>$this->revision($a)];
+            return ['username'=>MaskedLineId::redact($a->account?->username),'id'=>$a->id,'name'=>MaskedLineId::redact($a->name),'display_name'=>MaskedLineId::redact($a->display_name),'line_name'=>MaskedLineId::redact($a->line_name),'user_type'=>$a->user_type,'status'=>$a->status,'count'=>$count,'masked_id'=>$masked,'formal'=>$value!==null&&$value!=='','revision'=>$this->revision($a)];
         })->filter(fn($a)=>match($filter){'unbound'=>$a['count']===0,'bound'=>$a['count']===1,'anomaly'=>$a['count']>1,'inactive'=>$a['status']!=='active',default=>true})->values();
         return (new LengthAwarePaginator($rows->forPage($page,20)->values(),$rows->count(),20,$page,['path'=>$path]))->withQueryString();
     }

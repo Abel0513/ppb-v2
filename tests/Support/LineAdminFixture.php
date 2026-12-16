@@ -29,7 +29,7 @@ trait LineAdminFixture {
     }
     protected function contact(int $id=1,string $char='d',?string $name='Synthetic LINE contact',string $status='pending'): object
     {
-        $user='U'.str_repeat($char,32);
+        $user='U'.substr(str_repeat($char,32),0,32);
         DB::table('ppb_line_pending_contacts')->insert(['id'=>$id,'realm_hash'=>app(LineWebhook::class)->realm(),'user_hash'=>app(LinePolicy::class)->userHash($user),
             'line_user_id_encrypted'=>Crypt::encryptString($user),'line_display_name_encrypted'=>$name!==null?Crypt::encryptString($name):null,'status'=>$status,'created_at'=>now(),'updated_at'=>now()]);
         return DB::table('ppb_line_pending_contacts')->where('id',$id)->first();

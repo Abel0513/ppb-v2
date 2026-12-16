@@ -10,6 +10,39 @@ class LineAnalystAdminTest extends TestCase
 {
     use LineAdminFixture;
     private const URL='https://v2.csdatw.xyz/admin/line-analysts';
+    private const INDEX='https://v2.csdatw.xyz/admin/analysts';
+    public function test_directory_and_pending_pagers_preserve_each_others_position_and_safe_filters(): void
+    {
+        $this->database();
+        $this->staff();
+        for ($id = 10; $id <= 30; $id++) {
+            DB::table('ppb_analysts')->insert(['id' => $id, 'name' => "Directory $id", 'status' => 'active']);
+            $this->contact($id, sprintf('%02x', $id), "Contact $id");
+        }
+
+        $identity = 'U'.str_repeat('d', 32);
+        $response = $this->get(self::INDEX."?q=Directory&filter=unbound&page=2&pending_page=2&extra=$identity")
+            ->assertOk()->assertSee('Contact 10')->assertDontSee('Contact 30')->assertDontSee($identity);
+        $response->assertViewHas('analysts', fn ($rows) => $rows->total() === 21 && $rows->first()['id'] === 10);
+        $response->assertViewHas('linePending', fn ($pending) => $pending['contacts']->currentPage() === 2);
+        $response->assertSee(self::INDEX.'?q=Directory&filter=unbound&pending_page=2&page=1')
+            ->assertSee(self::INDEX.'?q=Directory&filter=unbound&page=2&pending_page=1')
+            ->assertSee('U0a0…0a0a');
+    }
+
+    public function test_bookmark_redirect_and_directory_privacy(): void
+    {
+        $this->database();
+        $this->contact();
+        $this->staff();
+        $this->get(self::URL)->assertRedirect(self::INDEX);
+        $this->staff(true, true, true, false);
+        $this->get(self::URL)->assertForbidden();
+        $this->get(self::INDEX)->assertOk()->assertSee('Synthetic 7')
+            ->assertDontSee('LINE ID')->assertDontSee('LINE 顯示名稱')->assertDontSee('綁定狀態')
+            ->assertDontSee('LINE 待綁定清單')->assertDontSee('Synthetic LINE contact')
+            ->assertDontSee('解除綁定')->assertDontSee('換綁')->assertDontSee('line-analysts');
+    }
     private function production(bool $index=true):void
     {
         config(['ppb_line.mode'=>'production','ppb_line.provider_id'=>'200','ppb_line.channel_id'=>'201','ppb_line.messaging_channel_id'=>'202','ppb_line.production_analyst_ids'=>[7,8],'ppb_line.admin_production_bind_enabled'=>true]);
@@ -26,24 +59,24 @@ class LineAnalystAdminTest extends TestCase
         self::assertFalse(Route::has('ppb.line-analysts.reveal'));self::assertFalse(Route::has('ppb.analysts.line-pending.bind'));
         $this->get(self::URL.'/reveal')->assertNotFound();$this->postJson(self::URL.'/reveal',[])->assertNotFound();
     }
-    public function test_mask_overview_filters_and_old_directory_no_longer_contains_pending():void
+    public function test_mask_overview_filters_and_merged_directory_contains_pending():void
     {
         $this->database();$this->staff();$row=$this->contact();$this->contact(2,'e',null);
         self::assertSame('••••',MaskedLineId::mask('12345678901'));self::assertSame('1234…9012',MaskedLineId::mask('123456789012'));
-        $res=$this->get(self::URL)->assertOk()->assertSee('未綁定')->assertSee('已綁定（測試）')->assertSee('正式 line_id：有');
+        $res=$this->get(self::INDEX)->assertOk()->assertSee('未綁定')->assertSee('已綁定（測試）')->assertSee('正式 line_id：有');
         self::assertDoesNotMatchRegularExpression('/U[0-9a-f]{32}/',$res->getContent());$res->assertDontSee('顯示完整');self::assertStringContainsString('no-store',$res->headers->get('Cache-Control'));
-        $this->get('https://v2.csdatw.xyz/admin/analysts')->assertOk()->assertDontSee('LINE 待綁定清單')->assertDontSee('Synthetic LINE contact');
-        DB::table('ppb_analysts')->where('id',8)->update(['status'=>'inactive']);$this->get(self::URL.'?filter=inactive')->assertOk()->assertSee('Synthetic 8')->assertDontSee('<td>7</td>',false);
-        $this->get(self::URL.'?q=7&filter=unbound')->assertOk()->assertSee('Synthetic 7');Http::assertNothingSent();
+        $res->assertSee('LINE 待綁定清單')->assertSee('Synthetic LINE contact')->assertSee('解除綁定')->assertSee('換綁')->assertSee('Uddd…dddd');
+        DB::table('ppb_analysts')->where('id',8)->update(['status'=>'inactive']);$this->get(self::INDEX.'?filter=inactive')->assertOk()->assertSee('Synthetic 8')->assertDontSee('<td>#7</td>',false);
+        $this->get(self::INDEX.'?q=7&filter=unbound')->assertOk()->assertSee('Synthetic 7');Http::assertNothingSent();
     }
     public function test_test_unbind_swap_and_rebind_retain_rows_and_history_and_revoke_sessions():void
     {
         $this->database();$this->staff();$d=$this->contact();$e=$this->contact(2,'e');$formal=DB::table('ppb_analysts')->get()->toJson();
-        $this->bind($d)->assertRedirect(self::URL);$bound=DB::table('ppb_line_bindings')->where('analyst_id',7)->first();
-        $this->postJson(self::URL.'/7/swap',['revision_token'=>$this->revision(),'contact_id'=>2,'contact_revision'=>app(LinePendingContacts::class)->version($e),'confirm'=>'1'])->assertRedirect(self::URL);
+        $this->bind($d)->assertRedirect(self::INDEX)->assertSessionHas('status','LINE 已綁定至既有分析師。');$bound=DB::table('ppb_line_bindings')->where('analyst_id',7)->first();
+        $this->postJson(self::URL.'/7/swap',['revision_token'=>$this->revision(),'contact_id'=>2,'contact_revision'=>app(LinePendingContacts::class)->version($e),'confirm'=>'1'])->assertRedirect(self::INDEX)->assertSessionHas('status','LINE 已換綁，原綁定已保留歷史並返回待綁定清單。');
         self::assertNotNull(DB::table('ppb_line_bindings')->where('id',$bound->id)->value('revoked_at'));self::assertSame('pending',DB::table('ppb_line_pending_contacts')->where('id',1)->value('status'));
         self::assertSame('unbound',app(LineBindings::class)->lookup('U'.str_repeat('d',32))['state']);self::assertSame('bound',app(LineBindings::class)->lookup('U'.str_repeat('e',32))['state']);
-        $this->unbind()->assertRedirect(self::URL);self::assertNull(app(LineBindings::class)->sessionAnalyst(7,app(LinePolicy::class)->userHash('U'.str_repeat('e',32))));
+        $this->unbind()->assertRedirect(self::INDEX)->assertSessionHas('status','LINE 已解除綁定，原紀錄已保留並返回待綁定清單。');self::assertNull(app(LineBindings::class)->sessionAnalyst(7,app(LinePolicy::class)->userHash('U'.str_repeat('e',32))));
         $d=DB::table('ppb_line_pending_contacts')->where('id',1)->first();$this->bind($d)->assertRedirect();self::assertSame(3,DB::table('ppb_line_bindings')->where('analyst_id',7)->count());self::assertSame(4,DB::table('ppb_line_binding_history')->count());
         self::assertSame($formal,DB::table('ppb_analysts')->get()->toJson());
         foreach(['ppb_auth_audits','ppb_line_binding_history'] as $table){$json=DB::table($table)->get()->toJson();self::assertStringNotContainsString('U'.str_repeat('d',32),$json);self::assertStringNotContainsString('Synthetic LINE contact',$json);}Http::assertNothingSent();
@@ -57,14 +90,14 @@ class LineAnalystAdminTest extends TestCase
         $before=DB::table('ppb_line_bindings')->get()->toJson();$this->bind($d)->assertRedirect();self::assertSame('U'.str_repeat('d',32),DB::table('ppb_analysts')->where('id',7)->value('line_id'));self::assertSame('Keep existing name',DB::table('ppb_analysts')->where('id',7)->value('line_name'));
         self::assertSame('bound',app(LineBindings::class)->lookup('U'.str_repeat('d',32))['state']);self::assertSame($before,DB::table('ppb_line_bindings')->get()->toJson());
         $e=$this->contact(2,'e');$this->bind($e)->assertConflict();$this->bind($d,['analyst_id'=>8])->assertConflict();
-        $this->get(self::URL)->assertOk()->assertSee('已綁定（正式）')->assertDontSee('U'.str_repeat('d',32));
+        $this->get(self::INDEX)->assertOk()->assertSee('已綁定（正式）')->assertDontSee('U'.str_repeat('d',32));
         $this->unbind()->assertRedirect();self::assertNull(DB::table('ppb_analysts')->where('id',7)->value('line_id'));$d=DB::table('ppb_line_pending_contacts')->where('id',1)->first();$this->bind($d,['analyst_id'=>8])->assertRedirect();self::assertSame('Synthetic LINE contact',DB::table('ppb_analysts')->where('id',8)->value('line_name'));Http::assertNothingSent();
     }
     public function test_production_duplicate_overview_and_realm_isolation():void
     {
         $this->database();$this->staff();$test=$this->contact();$this->production(false);$this->contact(2,'e','Production pending');
         DB::table('ppb_analysts')->update(['line_id'=>'U'.str_repeat('f',32)]);
-        $this->get(self::URL.'?filter=anomaly')->assertOk()->assertSee('異常：重複')->assertSee('Production pending')->assertDontSee('Synthetic LINE contact')->assertDontSee('U'.str_repeat('f',32));
+        $this->get(self::INDEX.'?filter=anomaly')->assertOk()->assertSee('異常：重複')->assertSee('Production pending')->assertDontSee('Synthetic LINE contact')->assertDontSee('U'.str_repeat('f',32));
         $this->bind($test)->assertConflict();Http::assertNothingSent();
     }
     public function test_stale_bound_version_confirmation_and_swapped_user_conflict_rollback():void
@@ -102,8 +135,8 @@ class LineAnalystAdminTest extends TestCase
         $this->database();$this->staff();$d=$this->contact();
         foreach([true,7.1,'7e0','07',[],0] as $bad)$this->bind($d,['analyst_id'=>$bad])->assertUnprocessable()->assertJsonPath('message','LINE_PENDING_INPUT');
         $identity='U'.str_repeat('d',32);DB::table('ppb_analysts')->where('id',7)->update(['name'=>$identity,'display_name'=>$identity]);
-        $this->get(self::URL.'?q='.urlencode($identity).'&extra='.urlencode($identity))->assertOk()->assertDontSee($identity);
-        $this->get(self::URL)->assertOk()->assertDontSee($identity);
+        $this->get(self::INDEX.'?q='.urlencode($identity).'&extra='.urlencode($identity))->assertOk()->assertDontSee($identity);
+        $this->get(self::INDEX)->assertOk()->assertDontSee($identity);
         \Illuminate\Support\Facades\Cache::flush();
         for($i=0;$i<20;$i++)$this->bind($d,['analyst_id'=>0])->assertUnprocessable();
         $this->bind($d)->assertStatus(429);self::assertSame(0,DB::table('ppb_line_binding_history')->count());Http::assertNothingSent();
@@ -132,8 +165,8 @@ class LineAnalystAdminTest extends TestCase
     public function test_missing_lifecycle_schema_is_readable_but_cannot_write():void
     {
         $this->database();$this->staff();$d=$this->contact();Schema::drop('ppb_line_binding_history');
-        $this->get(self::URL)->assertOk()->assertSee('綁定歷史與軟解除 migration 尚未就緒');$this->bind($d)->assertConflict()->assertJsonPath('message','LINE_BINDING_HISTORY_REQUIRED');
-        Schema::drop('ppb_line_bindings');$this->get(self::URL)->assertOk()->assertSee('LINE 頻道設定或資料表尚未就緒。');Http::assertNothingSent();
+        $this->get(self::INDEX)->assertOk()->assertSee('綁定歷史與軟解除 migration 尚未就緒');$this->bind($d)->assertConflict()->assertJsonPath('message','LINE_BINDING_HISTORY_REQUIRED');
+        Schema::drop('ppb_line_bindings');$this->get(self::INDEX)->assertOk()->assertSee('LINE 頻道設定或資料表尚未就緒。');Http::assertNothingSent();
     }
 
 }

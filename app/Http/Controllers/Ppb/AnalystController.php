@@ -12,6 +12,9 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 use App\Services\Ppb\Line\LineBindingAdmin;
+use App\Services\Ppb\Line\LinePendingContacts;
+use App\Support\Ppb\MaskedLineId;
+use Illuminate\Support\Facades\Validator;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 /** PPB AN1 | 2026-11-04 | Preserve legacy analyst user_type=3 without granting schedule permissions. */
@@ -20,13 +23,46 @@ class AnalystController extends Controller
 {
     public function index(Request $request): View
     {
-        $keyword = trim((string) $request->query('q', ''));
+        $lineOwner = $this->lineOwner();
+        if ($lineOwner) {
+            return $this->ownerIndex($request, app(LineBindingAdmin::class), app(LinePendingContacts::class));
+        }
+
+        $keyword = MaskedLineId::redact(trim((string) $request->query('q', '')));
         $analysts = PpbAnalyst::query()->select(['id','account_id','name','display_name','status','user_type','color','background','rating_level','analyst_level'])->with('account:id,username')
             ->when($keyword !== '', fn ($q) => $q->where(function ($s) use ($keyword) {
                 $like = '%'.addcslashes($keyword, '%_\\').'%';
                 $s->where('name', 'like', $like)->orWhere('display_name', 'like', $like);
-            }))->orderByDesc('id')->paginate(20)->withQueryString();
-        return view('ppb.analysts-index', compact('analysts','keyword'));
+            }))->orderByDesc('id')->paginate(20)->appends(['q' => $keyword]);
+        return view('ppb.analysts-index', compact('analysts','keyword','lineOwner'));
+    }
+
+    private function ownerIndex(Request $request, LineBindingAdmin $admin, LinePendingContacts $pending): View
+    {
+        abort_if($request->hasAny(['line_id','line_name','line_user_id','user_hash','provider_id','channel_id']), 422, 'LINE_PENDING_INPUT');
+        $validator = Validator::make($request->query(), [
+            'q' => ['nullable','string','max:100'],
+            'filter' => ['nullable','in:all,unbound,bound,anomaly,inactive'],
+            'page' => ['nullable','integer','min:1'],
+            'pending_page' => ['nullable','integer','min:1'],
+        ]);
+        abort_if($validator->fails(), 422, 'LINE_PENDING_INPUT');
+        $data = $validator->validated();
+        $keyword = MaskedLineId::redact(trim($data['q'] ?? ''));
+        $filter = $data['filter'] ?? 'all';
+        // Both pagers retain only validated, redacted query values.
+        $request->query->replace(array_merge($data, compact('filter'), ['q' => $keyword]));
+        try {
+            $analysts = $admin->overview($keyword, $filter, (int) ($data['page'] ?? 1), $request->url());
+            $linePending = $pending->listing();
+            $blocked = $admin->blocked();
+            $unbindBlocked = $admin->blocked(false);
+        } catch (\Illuminate\Database\QueryException $e) {
+            throw new \RuntimeException('LINE_ADMIN_READ_FAILED');
+        }
+
+        return view('ppb.analysts-index', compact('analysts', 'keyword', 'filter', 'linePending', 'blocked', 'unbindBlocked'))
+            ->with('lineOwner', true);
     }
 
     public function create(): View { return $this->form(null); }
