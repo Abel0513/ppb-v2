@@ -136,7 +136,7 @@ class ScheduleParityRound3Test extends TestCase
         // Stored V2 toggles are keyed by assignment id; submission ids are deliberately different here.
         $this->businessDatabase();DB::table('ppb_submissions')->delete();DB::table('ppb_assignments')->delete();
         DB::statement('CREATE TABLE ppb_evaluation_ratings (source_id INTEGER PRIMARY KEY,source_type TEXT,result_state INTEGER)');
-        DB::statement('CREATE TABLE IF NOT EXISTS ppb_accounts (id INTEGER PRIMARY KEY)');(require database_path('migrations/2026_12_16_000031_create_ppb_pick_results.php'))->up();
+        if(!Schema::hasTable('ppb_accounts'))Schema::create('ppb_accounts',fn(Blueprint $t)=>$t->id());(require database_path('migrations/2026_12_16_000031_create_ppb_pick_results.php'))->up();
         foreach([2=>1,3=>1] as $id=>$rating){
             DB::table('ppb_games')->insert(['id'=>$id,'recommended_at'=>'2026-12-0'.$id.' 00:00:00','status'=>'scheduled']);
             DB::table('ppb_assignments')->insert(['id'=>$id,'game_id'=>$id,'current_analyst_id'=>7,'original_analyst_id'=>7,'kind'=>'pick','status'=>'active']);
@@ -153,7 +153,7 @@ class ScheduleParityRound3Test extends TestCase
 
     public function test_evaluation_records_use_the_assignment_slot_when_submission_ids_differ(): void
     {
-        DB::statement('CREATE TABLE IF NOT EXISTS ppb_accounts (id INTEGER PRIMARY KEY)');(require database_path('migrations/2026_12_16_000031_create_ppb_pick_results.php'))->up();
+        $this->businessDatabase();if(!Schema::hasTable('ppb_accounts'))Schema::create('ppb_accounts',fn(Blueprint $t)=>$t->id());(require database_path('migrations/2026_12_16_000031_create_ppb_pick_results.php'))->up();
         DB::table('ppb_pick_results')->insert([
             ['source_type'=>'assignment','source_id'=>502,'game_id'=>2,'result_state'=>2,'revision'=>1],
             ['source_type'=>'assignment','source_id'=>3,'game_id'=>3,'result_state'=>2,'revision'=>1],
