@@ -60,7 +60,7 @@ class IntegratedWorkflowTest extends TestCase
             // Old add modal requires analyst_name1-5, analyst_nameb and reviewer (add 73, 243-345).
             foreach ([13, 14, 15] as $id) { DB::table('ppb_analysts')->insert(['id' => $id, 'name' => 'Fixture', 'display_name' => 'Fixture', 'status' => 'active', 'user_type' => 1]); }
             // Use the actual scheduling HTTP validation/controller entrypoint.
-            $this->postJson(self::HOST.'/admin/games',['game_type'=>1,'match_date'=>'2026-11-20','match_time'=>'11:00','matchup_mode'=>'manual','manual_matchup'=>'Synthetic away @ Synthetic home','play_type'=>2,'market_type'=>1,'reviewer_analyst_id'=>9,'short'=>[1=>9,2=>10,3=>11,4=>13,5=>14],'bonus_id'=>12])->assertRedirect();
+            $this->postJson(self::HOST.'/admin/games',['game_type'=>1,'match_date'=>'2026-11-20','match_time'=>'11:00','matchup_mode'=>'manual','manual_matchup'=>'Synthetic away @ Synthetic home','play_type'=>2,'market_type'=>1,'reviewer_analyst_id'=>9,'short'=>[1=>9,2=>11,3=>12,4=>13,5=>14],'bonus_id'=>15])->assertRedirect();
             $game=PpbGame::orderByDesc('id')->firstOrFail();
             $gid=(int)$game->id;$aid=(int)$game->assignments()->where('kind','pick')->where('slot_no',1)->first()->id;
             $before=$this->report(9);self::assertCount(0,$before['current']['selected']['records']);

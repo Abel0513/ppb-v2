@@ -46,12 +46,12 @@ class ScheduleConsistencyTest extends TestCase
             DB::statement('CREATE TEMPORARY TABLE ppb_schedule_events (id BIGINT AUTO_INCREMENT PRIMARY KEY,game_id BIGINT,actor_id BIGINT,event VARCHAR(40),detail_json TEXT,created_at DATETIME) ENGINE=InnoDB');
             DB::statement('CREATE TEMPORARY TABLE ppb_auth_audits (id BIGINT AUTO_INCREMENT PRIMARY KEY,account_id BIGINT,event VARCHAR(120),ip VARCHAR(45),user_agent VARCHAR(255),created_at DATETIME) ENGINE=InnoDB');
             foreach([9,10,11,12] as $id)DB::table('ppb_analysts')->insert(['id'=>$id,'name'=>'Fixture'.$id,'display_name'=>'Fixture'.$id,'status'=>'active','user_type'=>1]);
-            // Old edit modal requires analyst_name1-5, analyst_nameb and reviewer (edit 95-343): give game 1 those slots.
-            foreach([13,14,15] as $id)DB::table('ppb_analysts')->insert(['id'=>$id,'name'=>'Fixture'.$id,'display_name'=>'Fixture'.$id,'status'=>'active','user_type'=>1]);
-            foreach([[3,13],[4,14],[5,15]] as [$slot,$analyst])DB::table('ppb_assignments')->insert(['game_id'=>1,'kind'=>'pick','slot_no'=>$slot,'original_analyst_id'=>$analyst,'current_analyst_id'=>$analyst,'status'=>'active']);
-            DB::table('ppb_assignments')->insert(['game_id'=>1,'kind'=>'bonus','slot_no'=>1,'original_analyst_id'=>12,'current_analyst_id'=>12,'status'=>'active']);
             foreach([1,2] as $id)DB::table('ppb_games')->insert(['id'=>$id,'game_number'=>$id,'active_number'=>$id,'reviewer_analyst_id'=>9,'recommended_at'=>'2026-11-20 03:00:00','matchup_text'=>'Fixture match']);
             foreach([[1,9],[2,11]] as [$slot,$analyst])DB::table('ppb_assignments')->insert(['id'=>$slot,'game_id'=>1,'kind'=>'pick','slot_no'=>$slot,'original_analyst_id'=>$analyst,'current_analyst_id'=>$analyst,'status'=>'active']);
+            // Old edit modal requires analyst_name1-5, analyst_nameb and reviewer (edit 95-343): give game 1 those slots.
+            foreach([13,14,15] as $id)DB::table('ppb_analysts')->insert(['id'=>$id,'name'=>'Fixture'.$id,'display_name'=>'Fixture'.$id,'status'=>'active','user_type'=>1]);
+            foreach([[3,13],[4,14],[5,15]] as [$slot,$analyst])DB::table('ppb_assignments')->insert(['id'=>$slot+10,'game_id'=>1,'kind'=>'pick','slot_no'=>$slot,'original_analyst_id'=>$analyst,'current_analyst_id'=>$analyst,'status'=>'active']);
+            DB::table('ppb_assignments')->insert(['id'=>16,'game_id'=>1,'kind'=>'bonus','slot_no'=>1,'original_analyst_id'=>12,'current_analyst_id'=>12,'status'=>'active']);
             DB::statement('CREATE TEMPORARY TABLE ppb_sport_fixtures (id BIGINT PRIMARY KEY,sport VARCHAR(30),starts_at DATETIME NULL) ENGINE=InnoDB');
             DB::statement('CREATE TEMPORARY TABLE ppb_legacy_pick_contents (source_pick_id BIGINT PRIMARY KEY,game_id BIGINT,kind VARCHAR(20)) ENGINE=InnoDB');
             DB::statement('CREATE TEMPORARY TABLE ppb_legacy_wp_articles (source_pick_id BIGINT PRIMARY KEY,game_id BIGINT) ENGINE=InnoDB');
