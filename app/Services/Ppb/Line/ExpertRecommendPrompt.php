@@ -1,7 +1,7 @@
 <?php
 namespace App\Services\Ppb\Line;
 
-/** Verbatim WPF:644-711, owner-provided expert-recommend-gpt-prompt.txt. */
+/** Legacy WPF:644-711 prompt (owner-provided expert-recommend-gpt-prompt.txt) plus owner-requested normalization rules (pt273u, 2026-12-16). */
 final class ExpertRecommendPrompt
 {
     public static function make(array $gameInfo,array $normalPicks): string
@@ -50,6 +50,19 @@ final class ExpertRecommendPrompt
         $prompt .= "- 特殊玩法：格式為「推 {$gameInfo['play_value']}」\n";
         $prompt .= "- 推薦輸入為空：recommend_pick 輸出空字串\n\n";
         $prompt .= "- 若分析師輸入包含「總分」字樣，recommend_pick 保留「總分」前綴，例如「推 總分大小 3.5 小分」\n";
+
+        // Owner request 2026-12-16 (pt273u): normalization guidance added on top of the legacy prompt.
+        $prompt .= "【輸入正規化規則（逐位分析師判斷 recommend 時必須遵守）】\n";
+        $prompt .= "- 先忽略 emoji、裝飾符號、標點與多餘空白；全形數字與符號視為半形（例如「＋５.５」=「+5.5」）\n";
+        $prompt .= "- 錯字、同音字、形近字要還原成正確的詞：例如「煮隊」「住隊」「豬隊」「主對」「竹隊」都是「主隊」；「克隊」「刻隊」「客對」「課隊」都是「客隊」；「大份」是「大分」，「小份」是「小分」\n";
+        $prompt .= "- 主隊是「{$home}」，客隊是「{$away}」。出現主隊隊名、簡稱或暱稱視為主隊；出現客隊隊名、簡稱或暱稱視為客隊（例如 NBA 的湖人、勇士、Lakers、Warriors 等，依本場主客對應）\n";
+        $prompt .= "- 「主」「主勝」「主隊勝」「主贏」「讓分主隊」視為主隊；「客」「客勝」「客隊勝」「客贏」「讓分客隊」視為客隊；不要因為出現「隊」字或隊名以外的字就改變主客判斷\n";
+        $prompt .= "- 讓分：推薦文字中的數字與正負號只用來辨識方向，recommend_pick 的讓分數字一律以讓分/大小分基準為準。寫「客+1.5」「客隊受讓」表示客隊；「受讓」表示接受讓分的一方\n";
+        $prompt .= "- 不讓分：「和局」「和」「平手」「平局」「打和」視為和局\n";
+        $prompt .= "- 大小分：「大」「大分」「OVER」「Over」「over」「大球」視為大分；「小」「小分」「UNDER」「Under」「under」「小球」視為小分；「總分」只是大小分的另一種說法，不改變大/小判斷\n";
+        $prompt .= "- 每一位分析師都要獨立判斷，只根據該位分析師自己的輸入，不要參考其他分析師\n";
+        $prompt .= "- 輸入非空但完全無法判斷方向時，該位分析師的 recommend 和 recommend_pick 都輸出「特殊玩法」，不可輸出只有讓分數字而沒有隊伍的文字（例如「推 -3.5」），也不可猜測主客\n";
+        $prompt .= "- recommend 只能是上述允許值之一（主隊／客隊／和局／大分／小分）或「特殊玩法」，不可留空、不可填數字或讓分線\n\n";
 
         $prompt .= "【合盤推薦規則】\n";
         $prompt .= "- 統計合盤時，recommend 為空的分析師不計入，只統計有值的分析師\n";

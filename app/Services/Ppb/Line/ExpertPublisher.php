@@ -99,7 +99,9 @@ class ExpertPublisher
             $res=Http::withToken(config('ppb_line.gpt_api_key'))->withoutRedirecting()->timeout(30)->withBody(json_encode($body,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),'application/json')->post('https://api.openai.com/v1/chat/completions');
             $text=$res->json('choices.0.message.content');if(!is_string($text))return $fallback;
             // WPF:745-746: an empty decoded object/array is falsy and uses the D15 fallback.
-            $data=json_decode($text,true);return $data && is_array($data)?$data:$fallback;
+            $data=json_decode($text,true);if(!($data && is_array($data)))return $fallback;
+            // Owner request 2026-12-16 (pt273u): normalize seats and compute 合盤推薦 in PHP; GPT majority is ignored.
+            return ExpertRecommendConsensus::apply(['matchup'=>$game->matchup_text,'play_type'=>$game->play_type,'market_type'=>$game->market_type,'play_value'=>$game->play_value],array_map(fn($p)=>(string)$p->recommend_pick,$normal),$data);
         }catch(\Throwable $e){return $fallback;}
     }
     /** WPF:555-607, stable ties preserve the original id order (owner-noted difference). */
