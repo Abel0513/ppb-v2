@@ -28,3 +28,10 @@ Route::get('/analysts/rotation',[\App\Http\Controllers\Ppb\PublicAnalystControll
 
 Route::get('/analysts/performance/months',[\App\Http\Controllers\Ppb\PublicAnalystController::class,'rankingMonths'])->middleware('throttle:60,1')->name('ppb.public.ranking.months');
 Route::get('/analysts/performance/data',[\App\Http\Controllers\Ppb\PublicAnalystController::class,'rankingRows'])->middleware('throttle:60,1')->name('ppb.public.ranking.rows');
+
+// Old ppbaos.com entry URLs -> V2 equivalents (owner: old URLs still in use must work on V2). LIFF entries excluded.
+foreach (['/csdatw', '/csdatw.html'] as $legacyLogin) Route::get($legacyLogin, [\App\Http\Controllers\Ppb\LegacyEntryRedirectController::class, 'login']);
+Route::match(['get', 'post'], '/index.php', [\App\Http\Controllers\Ppb\LegacyEntryRedirectController::class, 'entry']);
+Route::match(['get', 'post'], '/eveonline', [\App\Http\Controllers\Ppb\LegacyEntryRedirectController::class, 'entry']);
+Route::match(['get', 'post'], '/eveonline_{legacyEntry}', [\App\Http\Controllers\Ppb\LegacyEntryRedirectController::class, 'entry'])->where('legacyEntry', '[A-Za-z]+_[A-Za-z0-9_\-]+(?:\.html)?');
+Route::get('/Admin/{legacyController}/{legacyAction}', [\App\Http\Controllers\Ppb\LegacyEntryRedirectController::class, 'adminPath'])->where(['legacyController' => '[A-Za-z]+', 'legacyAction' => '[A-Za-z0-9]+(?:\.html)?']);
