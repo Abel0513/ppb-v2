@@ -43,7 +43,6 @@
           <label class="ppb-shift-filter"><span>日期</span><input type="text" name="match_date" value="{{ $matchDate }}" placeholder="賽事推薦時間" aria-label="賽事推薦時間" onfocus="this.type='date'" onblur="if(!this.value)this.type='text'"></label>
           <button class="ppb-shift-search-btn" type="submit">搜尋</button>
           @if($canManage)
-            <a href="{{ route('ppb.schedule-sync.status') }}">官方賽程同步狀態</a>
             <button type="button" class="ppb-shift-add-btn ppb-open-game-modal" aria-haspopup="dialog">新增賽事</button>
           @endif
         </form>
@@ -113,7 +112,7 @@
                   @if($canManage && !$isCancelled)
                     <a class="ppb-open-game-modal" href="{{ route('ppb.games.edit',$game) }}"
                       data-create-url="{{ route('ppb.games.edit',[$game,'modal'=>'1']) }}"
-                      data-dialog-title="編輯賽事" aria-haspopup="dialog">編輯／補齊人員</a>
+                      data-dialog-title="修改賽事" aria-haspopup="dialog">編輯／補齊人員</a>
                     @if(($deletionBlocks[$game->id]??null)===null)
                     <form id="delete-game-{{ $game->id }}" method="post" action="{{ route('ppb.games.destroy',$game) }}" onsubmit="return confirm('永久刪除此賽事及其全部稿件？操作不可復原，會依同月同類型規則補位 G/E 編號；不刪除官網 Expert 文章。')">
                       @csrf @method('DELETE')

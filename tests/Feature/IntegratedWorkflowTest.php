@@ -10,10 +10,12 @@ use Illuminate\Support\Str;
 use Mockery;
 use Tests\Support\{DisposableMysql57,ScheduleSharedFixture,EvaluationIntegrationFixture};
 use Tests\TestCase;
+use Tests\Support\ManuscriptRevision;
 
 /** Actual Laravel HTTP kernel + synthetic rows; never a production connection. */
 class IntegratedWorkflowTest extends TestCase
 {
+    use ManuscriptRevision;
     private const HOST='https://v2.csdatw.xyz';
     private function actor(array $permissions):void
     {
@@ -25,7 +27,7 @@ class IntegratedWorkflowTest extends TestCase
     }
     private function token(int $game,int $assignment):string
     {
-        return $this->get(self::HOST.'/admin/games/'.$game.'/manuscripts')->assertOk()->viewData('tokens')[$assignment];
+        return $this->manuscriptToken($assignment);
     }
     private function report(int $analyst):array
     {

@@ -9,10 +9,12 @@ use Illuminate\Support\Facades\DB;
 use Mockery;
 use Symfony\Component\Process\Process;
 use Tests\TestCase;
+use Tests\Support\ManuscriptRevision;
 
 /** Actual W2 routes/controller/Blade + session TEMPORARY tables, never a test DB. */
 class ManuscriptAuthorizationTest extends TestCase
 {
+    use ManuscriptRevision;
     private function actor(int $id,bool $manage=false,bool $active=true):void
     {
         config(['app.url'=>'https://v2.csdatw.xyz']);
@@ -30,9 +32,8 @@ class ManuscriptAuthorizationTest extends TestCase
     }
     private function token(int $game=1):string
     {
-        $response=$this->get('https://v2.csdatw.xyz/admin/games/'.$game.'/manuscripts')->assertOk();
-        self::assertSame(1,preg_match('/name="revision_token" value="([a-f0-9]{64}|new)"/',$response->getContent(),$m),'A writable or reviewable form must carry a revision token.');
-        return $m[1];
+        // The per-game review page was removed (owner 2026-12-16); compute the same revision token.
+        return $this->manuscriptToken(1);
     }
     private function postSave(string $token,array $more=[])
     {
@@ -84,7 +85,7 @@ class ManuscriptAuthorizationTest extends TestCase
 
             $this->actor(70); // Actual account_id link to assigned author AND reviewer.
             $this->get('https://v2.csdatw.xyz/admin/manuscripts')->assertForbidden();
-            $this->get('https://v2.csdatw.xyz/admin/games/1/manuscripts?analyst_id=9&line_id=untrusted')->assertForbidden();
+            $this->get('https://v2.csdatw.xyz/admin/games/1/manuscripts?analyst_id=9&line_id=untrusted')->assertNotFound();
             $this->postSave('new',['analyst_id'=>9,'line_id'=>'untrusted'])->assertForbidden();
             $this->postReview(1,str_repeat('a',64))->assertForbidden();
             $this->postJson('https://v2.csdatw.xyz/admin/assignments/1/substitute',['to_analyst_id'=>10,'reason'=>'Untrusted'])->assertForbidden();
@@ -92,7 +93,7 @@ class ManuscriptAuthorizationTest extends TestCase
 
             $this->actor(71,true); // Explicit staff permission, no analyst account link.
             $this->get('https://v2.csdatw.xyz/admin/manuscripts')->assertOk()->assertSee('Fixture match');
-            $this->get('https://v2.csdatw.xyz/admin/games/1/manuscripts')->assertOk()->assertSee('&lt;script&gt;fixture&lt;/script&gt;',false)->assertDontSee('<script>fixture</script>',false)->assertSee('分析師身分委派尚未接入');
+            $this->get('https://v2.csdatw.xyz/admin/games/1/manuscripts')->assertNotFound();
             $newToken=$this->token();$this->postSave($newToken,['submitted_analyst_id'=>10,'last_edited_by_account_id'=>70,'line_id'=>'untrusted'])->assertRedirect();
             $id=(int)DB::table('ppb_submissions')->value('id');
             self::assertSame(9,(int)DB::table('ppb_submissions')->value('submitted_analyst_id'));
@@ -122,7 +123,7 @@ class ManuscriptAuthorizationTest extends TestCase
                 if($publication['status']==='published'){$this->postSave($token)->assertRedirect();self::assertGreaterThan(0,$writes);}
                 else{$this->postSave($token)->assertUnprocessable();self::assertSame(0,$writes);self::assertSame($before,(array)DB::table('ppb_submissions')->first());}
                 DB::table('ppb_submissions')->where('id',$id)->update(['status'=>'submitted']);
-                $read=$this->get('https://v2.csdatw.xyz/admin/games/1/manuscripts')->assertOk();$reviewToken=$read->viewData('tokens')[1];$writes=0;
+                $reviewToken=$this->manuscriptToken(1);$writes=0;
                 if($publication['status']==='published'){$this->postReview($id,$reviewToken)->assertRedirect();self::assertGreaterThan(0,$writes);}
                 else{$this->postReview($id,$reviewToken)->assertUnprocessable();self::assertSame(0,$writes);}
                 DB::table('ppb_publications')->delete();
@@ -132,17 +133,17 @@ class ManuscriptAuthorizationTest extends TestCase
             foreach([0,123] as $source){
                 DB::table('ppb_submissions')->where('id',$id)->update(['status'=>'draft','legacy_source_pick_id'=>null]);$token=$this->token();
                 DB::table('ppb_submissions')->where('id',$id)->update(['legacy_source_pick_id'=>$source]);
-                $read=$this->get('https://v2.csdatw.xyz/admin/games/1/manuscripts')->assertOk()->assertDontSee('name="mode"',false);
+                $this->get('https://v2.csdatw.xyz/admin/games/1/manuscripts')->assertNotFound();
                 // A version token is not authority to modify historical content.
-                $currentToken=$read->viewData('tokens')[1];self::assertNotSame($token,$currentToken);$writes=0;
+                $currentToken=$this->manuscriptToken(1);self::assertNotSame($token,$currentToken);$writes=0;
                 $this->postSave($currentToken)->assertUnprocessable();self::assertSame(0,$writes);
             }
             DB::table('ppb_submissions')->where('id',$id)->update(['legacy_source_pick_id'=>null]);
             foreach([['submitted_analyst_id'=>10],['kind'=>'bonus']] as $mismatch){
                 DB::table('ppb_submissions')->where('id',$id)->update(['kind'=>'pick','submitted_analyst_id'=>9,'status'=>'draft']);
                 DB::table('ppb_submissions')->where('id',$id)->update($mismatch);
-                $read=$this->get('https://v2.csdatw.xyz/admin/games/1/manuscripts')->assertOk()->assertDontSee('name="mode"',false);
-                $writes=0;$this->postSave($read->viewData('tokens')[1])->assertUnprocessable();self::assertSame(0,$writes);
+                $this->get('https://v2.csdatw.xyz/admin/games/1/manuscripts')->assertNotFound();
+                $writes=0;$this->postSave($this->manuscriptToken(1))->assertUnprocessable();self::assertSame(0,$writes);
             }
             // Assignment change after form display must invalidate even a new draft.
             DB::table('ppb_submissions')->delete();$token=$this->token();
@@ -174,8 +175,7 @@ class ManuscriptAuthorizationTest extends TestCase
             $this->postJson('https://v2.csdatw.xyz/admin/manuscripts/submissions/'.$id.'/review',[
                 'decision'=>'changes_requested','revision_token'=>$this->token(),'review_note'=>'0'])->assertRedirect();
             self::assertSame('0',DB::table('ppb_submissions')->value('review_note'));
-            $zeroNotePage=$this->get('https://v2.csdatw.xyz/admin/games/1/manuscripts')->assertOk();
-            self::assertTrue(str_contains($zeroNotePage->getContent(),'核稿意見：0'),'Zero review note must remain visible.');
+            self::assertSame('0',DB::table('ppb_submissions')->value('review_note'),'Zero review note must be stored.');
             $token=$this->token();$before=(array)DB::table('ppb_submissions')->first();
             $eventCount=DB::table('ppb_schedule_events')->count();$failAudit=true;
             DB::listen(function($q)use(&$failAudit){

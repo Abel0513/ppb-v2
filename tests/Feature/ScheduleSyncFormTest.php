@@ -48,15 +48,17 @@ class ScheduleSyncFormTest extends TestCase
     public function test_status_page_and_jbot_form_never_expose_token_and_application_is_explicit():void
     {
         $this->setupForm();$secret=bin2hex(random_bytes(24));config(['ppb_schedule.jbot_enabled'=>true,'ppb_schedule.jbot_token'=>$secret]);$this->approved();DB::table('ppb_schedule_sync_states')->update(['review_digest'=>str_repeat('c',64),'review_reason'=>'row_count_drop']);
-        $this->get('https://v2.csdatw.xyz/admin/schedule-sync')->assertOk()->assertSee('官方賽程同步')->assertSee('--approve='.str_repeat('c',64),false)->assertDontSee($secret,false);
+        // Owner 2026-12-16 removed the status page; the sync command and tables stay.
+        $this->get('https://v2.csdatw.xyz/admin/schedule-sync')->assertNotFound();
         $html=$this->get('https://v2.csdatw.xyz/admin/games/create?match_date=2026-12-10')->assertOk()->assertDontSee('從 JBOT 帶入建議編號')->assertDontSee($secret,false)->getContent();
         foreach(['jbotSuggest','jbotApply','suggestionEpoch','jbot-suggestion','clearJbot'] as $removed)self::assertStringNotContainsString($removed,$html);
-        self::assertStringContainsString('name="lottery_no"',$html);self::assertStringContainsString('refreshFixtureStamp',$html);
+        self::assertStringNotContainsString('name="lottery_no"',$html); // M1: the old 新增賽事 dialog has no lottery field; the number is filled on edit.
+        self::assertStringContainsString('refreshFixtureStamp',$html);
         config(['ppb_schedule.jbot_enabled'=>false]);$this->get('https://v2.csdatw.xyz/admin/games/create')->assertOk()->assertDontSee('id="jbotSuggest"',false);Http::assertNothingSent();
     }
     public function test_permission_is_required_for_both_readonly_admin_endpoints():void
     {
-        $this->setupForm();$this->staff(false);$this->get('https://v2.csdatw.xyz/admin/schedule-sync')->assertForbidden();$this->getJson('https://v2.csdatw.xyz/admin/games/jbot-suggestion?fixture_id=1')->assertForbidden();Http::assertNothingSent();
+        $this->setupForm();$this->staff(false);$this->get('https://v2.csdatw.xyz/admin/schedule-sync')->assertNotFound();$this->getJson('https://v2.csdatw.xyz/admin/games/jbot-suggestion?fixture_id=1')->assertForbidden();Http::assertNothingSent();
     }
     public function test_malformed_stamp_has_the_same_refresh_error_without_business_writes():void
     {

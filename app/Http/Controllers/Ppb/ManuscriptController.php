@@ -105,39 +105,6 @@ class ManuscriptController extends Controller
         return view('ppb.manuscripts-index', compact('games', 'admin'));
     }
 
-    public function show(PpbGame $game): View
-    {
-        $this->identity();
-        $admin = true;
-        $assignments = $game->assignments()->with('currentAnalyst:id,name,display_name')
-            ->where('status', 'active')->get()->sortBy(function ($a) {
-                $rank = ['pick' => 0, 'bonus' => 1, 'long' => 2];
-                return sprintf('%02d-%03d', $rank[$a->kind] ?? 9, $a->slot_no ?? 0);
-            })->values();
-        $rows = DB::table('ppb_submissions')->where('game_id', $game->id)
-            ->orderBy('id')->get()->groupBy('assignment_id');
-        $editable = $game->status !== 'cancelled' && !$game->hasUnresolvedWp(); // ADM:1365-1426: publication does not freeze short/BONUS edits.
-        $reviewer = $this->canReview($game);
-        $canEdit = [];
-        $tokens = [];
-        $validRows = [];
-        foreach ($assignments as $assignment) {
-            $records = $rows->get($assignment->id, collect());
-            // Preserve any historical duplicates as read-only and mark them for attention.
-            $row = $records->count() === 1 ? $records->first() : null;
-            $tokens[$assignment->id] = $records->count() <= 1 ? $this->revision($row, $assignment) : 'conflict';
-            $validRows[$assignment->id] = $row && $row->legacy_source_pick_id === null
-                && $row->status !== 'legacy_imported' && $this->matchesAssignment($row, $assignment);
-            $canEdit[$assignment->id] = $assignment->kind !== 'long' && $editable
-                && (!$row || $validRows[$assignment->id])
-                && $records->count() <= 1
-                && (!$row || in_array($row->status, ['draft', 'submitted', 'approved', 'changes_requested'], true));
-        }
-        return view('ppb.manuscripts-game', compact(
-            'game', 'assignments', 'rows', 'admin', 'reviewer', 'canEdit', 'tokens', 'editable', 'validRows'
-        ));
-    }
-
     public function save(Request $request, PpbAssignment $assignment): RedirectResponse
     {
         $accountId = $this->identity();
@@ -217,7 +184,7 @@ class ManuscriptController extends Controller
         }, 3); } catch (\Illuminate\Database\QueryException $e) { app(\App\Services\Ppb\Line\ManuscriptArchive::class)->unavailable(); }
         // ADM:1482-1485: existing Expert only; external effects run after the save transaction.
         app(\App\Services\Ppb\Line\ExpertPublisher::class)->republishExisting(PpbGame::findOrFail($assignment->game_id));
-        return redirect()->route('ppb.manuscripts.game', $assignment->game_id)
+        return redirect()->route('ppb.manuscripts.index')
             ->with('status', $data['mode'] === 'submit' ? '稿件已正式送審。' : '草稿已儲存。');
     }
 
@@ -268,7 +235,7 @@ class ManuscriptController extends Controller
             );
             return (int) $game->id;
         }, 3);
-        return redirect()->route('ppb.manuscripts.game', $gameId)
+        return redirect()->route('ppb.manuscripts.index')
             ->with('status', $data['decision'] === 'approved' ? '稿件已核准。' : '已退回修改。');
     }
 }

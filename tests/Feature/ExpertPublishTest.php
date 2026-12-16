@@ -7,8 +7,10 @@ use Illuminate\Support\Facades\{DB,Http,Schema};
 use Illuminate\Http\Client\Factory;
 use Tests\Support\LineBusinessFixture;
 use Tests\TestCase;
+use Tests\Support\ManuscriptRevision;
 class ExpertPublishTest extends TestCase
 {
+    use ManuscriptRevision;
     use LineBusinessFixture;
     private function production():void
     {
@@ -131,14 +133,13 @@ class ExpertPublishTest extends TestCase
         DB::table('ppb_games')->where('id',1)->update(['wp_locked_at'=>now()]);
         $account=\Mockery::mock(\App\Models\PpbAccount::class)->makePartial();$account->forceFill(['id'=>71,'is_active'=>true,'name'=>'Synthetic staff']);
         $roles=\Mockery::mock(\Illuminate\Database\Eloquent\Relations\BelongsToMany::class);$roles->shouldReceive('where')->andReturnSelf();$roles->shouldReceive('exists')->andReturn(false);$account->shouldReceive('roles')->andReturn($roles);$account->shouldReceive('hasPpbPermission')->andReturn(true);$this->actingAs($account,'ppb');
-        $page=$this->get('https://v2.csdatw.xyz/admin/games/1/manuscripts')->assertOk();
-        preg_match('~action="[^"]*/manuscripts/assignments/3/save".*?name="revision_token" value="([a-f0-9]{64})"~s',$page->getContent(),$matches);self::assertArrayHasKey(1,$matches);
-        $this->post('https://v2.csdatw.xyz/admin/manuscripts/assignments/3/save',['revision_token'=>$matches[1],'mode'=>'save','recommend_pick'=>'新推薦','analysis_text'=>'後台修訂短文'])->assertRedirect();
+        $this->get('https://v2.csdatw.xyz/admin/games/1/manuscripts')->assertNotFound();
+        $this->post('https://v2.csdatw.xyz/admin/manuscripts/assignments/3/save',['revision_token'=>$this->manuscriptToken(3),'mode'=>'save','recommend_pick'=>'新推薦','analysis_text'=>'後台修訂短文'])->assertRedirect();
         self::assertSame('後台修訂短文',DB::table('ppb_submissions')->where('assignment_id',3)->value('analysis_text'));
         self::assertCount(1,Http::recorded(fn($r)=>$r->method()==='PUT'&&str_ends_with($r->url(),'/expert/321')));
         self::assertCount(1,Http::recorded(fn($r)=>str_contains($r->url(),'/acf/v3/expert/321')));
         Http::assertNotSent(fn($r)=>$r->method()==='POST'&&str_ends_with($r->url(),'/wp/v2/expert'));
-        $this->get('https://v2.csdatw.xyz/admin/games/1/manuscripts')->assertOk()->assertDontSee('/manuscripts/assignments/1/save',false);
+        $this->get('https://v2.csdatw.xyz/admin/games/1/manuscripts')->assertNotFound();
     }
 
     public function test_admin_reassignment_remains_an_ordinary_liff_offer_not_a_substitute():void
