@@ -103,7 +103,6 @@ Route::prefix('admin')->middleware([
         Route::get('/performance/data', [LegacyAdminController::class, 'performanceRows'])->defaults('kind','schedule')->name('ppb.performance.rows');
         Route::get('/performance/summary/{type}/{id}', [LegacyAdminController::class, 'summary'])
             ->whereIn('type', ['legacy', 'v2'])->whereNumber('id')->defaults('kind', 'schedule')->name('ppb.performance.summary');
-        Route::get('/csda/users', [LegacyAdminController::class, 'csda'])->name('ppb.csda.users');
     });
     Route::post('/rating/rebuild-monthly', \App\Http\Controllers\Ppb\MonthlyRatingController::class)->middleware([PpbCan::class.':evaluations.view',PpbCan::class.':evaluations.manage','throttle:10,1'])->name('ppb.rating.rebuild');
     Route::post('/schedule/attendance/delete', AttendanceDeleteController::class)
@@ -137,7 +136,6 @@ Route::prefix('admin')->middleware([
         ->whereIn('type', ['legacy', 'v2'])->whereNumber('id')
         ->middleware([PpbCan::class.':schedules.view', PpbCan::class.':evaluations.view', PpbCan::class.':evaluations.manage'])
         ->name('ppb.schedule.videos.receipt');
-    Route::get('/schedule-sync', [\App\Http\Controllers\Ppb\ScheduleSyncController::class,'status'])->middleware(PpbCan::class.':schedules.manage')->name('ppb.schedule-sync.status');
     Route::get('/games/jbot-suggestion', [\App\Http\Controllers\Ppb\ScheduleSyncController::class,'suggestion'])->middleware([PpbCan::class.':schedules.manage','throttle:30,1'])->name('ppb.games.jbot-suggestion');
     Route::get('/games/form-options', [GameController::class, 'formOptions'])->middleware(PpbCan::class.':schedules.manage')->name('ppb.games.form-options');
     Route::get('/games/create', [GameController::class, 'create'])->middleware(PpbCan::class.':schedules.manage')->name('ppb.games.create');
@@ -158,7 +156,6 @@ Route::prefix('admin')->middleware([
     // PPB W2 | 2026-11-06 | Authenticated editorial workflow.
     // Backend management only; account_id never delegates analyst LINE/LIFF authority.
     Route::get('/manuscripts', [ManuscriptController::class, 'index'])->middleware(PpbCan::class.':schedules.manage')->name('ppb.manuscripts.index');
-    Route::get('/games/{game}/manuscripts', [ManuscriptController::class, 'show'])->middleware(PpbCan::class.':schedules.manage')->name('ppb.manuscripts.game');
     Route::post('/manuscripts/assignments/{assignment}/save', [ManuscriptController::class, 'save'])
         ->middleware([PpbCan::class.':schedules.manage','throttle:30,1'])->name('ppb.manuscripts.save');
     Route::post('/manuscripts/submissions/{submission}/review', [ManuscriptController::class, 'review'])

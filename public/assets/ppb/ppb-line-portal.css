@@ -140,3 +140,14 @@
     .notice { font-size: 11px; color: #9ca3af; text-align: center; }
 
 .preserve-text{white-space:pre-wrap;overflow-wrap:anywhere}nav{margin-bottom:12px}h2{font-size:16px;margin:12px 0}.page{height:auto;min-height:100vh}input[type=month]{padding:8px}form{margin-bottom:12px}.tab input{margin-right:4px}[hidden]{display:none!important}
+
+/* Page-audit parity M3/M4 (2026-12-16). The shared file concatenates the old schedule, upload and
+   longtext styles, so the longtext .btn-submit (#065f46) overrode the upload colour.
+   Old liff_upload.html:43 uses #06C755; liff_longtext.html:49 keeps #065f46. */
+body.ppb-liff-upload .btn-submit{background:#06C755}
+/* Old upload/longtext: body and .page are a full-height flex column and the card grows, so the
+   textarea fills the screen (liff_upload.html:10-12,37,79-83; liff_longtext.html:10-12,37,80-84). */
+body.ppb-liff-upload .page,body.ppb-liff-longtext .page{height:auto;min-height:0}
+body.ppb-liff-upload #submission-form,body.ppb-liff-longtext #submission-form{display:flex;flex-direction:column;flex:1;min-height:0;margin-bottom:0}
+body.ppb-liff-upload .textarea-wrap,body.ppb-liff-longtext .textarea-wrap{min-height:0}
+body.ppb-liff-upload .textarea-wrap textarea,body.ppb-liff-longtext .textarea-wrap textarea{min-height:80px}

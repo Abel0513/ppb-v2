@@ -40,7 +40,12 @@
      && substr($requestedInsertDate, 0, 7) === $insertMonth
      && checkdate((int)substr($requestedInsertDate, 5, 2), (int)substr($requestedInsertDate, 8, 2), (int)substr($requestedInsertDate, 0, 4))
          ? $requestedInsertDate : now('Asia/Taipei')->format('Y-m-d');
- $dateValue = old('match_date',$game?->recommended_at?->timezone('Asia/Taipei')->format('Y-m-d') ?? ($isInsert ? $insertDate : now('Asia/Taipei')->format('Y-m-d')));
+ // Follow-up 2026-12-16: ordinary add opens with an empty 賽事日期 like the old dialog.
+ // 「＋ 在此插入」 and explicit ?match_date= links keep the date they pass, because an insert must stay in the anchor's month.
+ $requestedAddDate = (string) request()->query('match_date', '');
+ $addDate = preg_match('/^20[0-9]{2}-(0[1-9]|1[0-2])-([0-3][0-9])$/D', $requestedAddDate) === 1
+     && checkdate((int)substr($requestedAddDate, 5, 2), (int)substr($requestedAddDate, 8, 2), (int)substr($requestedAddDate, 0, 4)) ? $requestedAddDate : '';
+ $dateValue = old('match_date',$game?->recommended_at?->timezone('Asia/Taipei')->format('Y-m-d') ?? ($isInsert ? $insertDate : $addDate));
  $timeValue = old('match_time',$game?->recommended_at?->timezone('Asia/Taipei')->format('H:i') ?? '');
  $isManual = old('matchup_mode',$game?->matchup_mode ?? 'manual') === 'manual';
  $playType = (string)old('play_type',$game?->play_type ?? '');
@@ -64,25 +69,29 @@
 @if($wpHeld)<p class="notice">賽事編號仍依發布狀態與補號規則檢查；其他欄位可編輯，WP 狀態待查時暫停變更。</p>@endif
 <form method="post" action="{{ $isEdit ? route('ppb.games.update',[$game,'modal'=>request()->query('modal')==='1' ? '1' : null]) : route('ppb.games.store') }}" id="ppbScheduleForm">@csrf @if($isEdit)@method('PUT')@endif
 @if($isEdit)<input type="hidden" name="revision_token" value="{{ old('revision_token', \App\Services\Ppb\ScheduleVersion::game($game)) }}">@endif
-<h2 class="card-title" style="margin:0 0 16px">1. 排班資料</h2>
-<div class="ppb-sched-grid">
+<div class="ppb-sched-grid ppb-old-fields">
+@if($isEdit)
     @php
       $lotteryNumber = $game?->lotteryNumber();
       $lotteryValue = $wpHeld ? $lotteryNumber : old('lottery_no', $lotteryNumber);
     @endphp
-    <label class="field-label" style="grid-column:1/-1">台彩賽事編號<input class="field" name="lottery_no" placeholder="請輸入台彩賽事編號" maxlength="255" value="{{ $lotteryValue }}" @readonly($wpHeld && !$canFillLottery)></label>
-
+    <label class="field-label">台彩賽事編號<input class="field" name="lottery_no"  maxlength="255" value="{{ $lotteryValue }}" @readonly($wpHeld && !$canFillLottery)></label>
     @if($wpHeld)<label class="field-label">賽事編號<input class="field" value="{{ $game->display_code }}" readonly></label>@endif
+{{-- Follow-up 2026-12-16: the owner approved same-month date moves from the edit screen; keep 賽事日期 right after 台彩賽事編號. --}}
+<label class="field-label">賽事日期 <input class="field" type="date" name="match_date" id="matchDate" value="{{ $dateValue }}" @readonly($metadataHeld) required></label>
+@if($isEdit)
+{{-- M2: the old 修改賽事 dialog has no type/slot/start-time fields; submit the stored values. --}}
+<input type="hidden" name="match_time" value="{{ $timeValue }}">
+@unless($metadataHeld)<input type="hidden" name="starts_local" value="{{ old('starts_local',$game?->starts_at?->timezone('Asia/Taipei')->format('Y-m-d\TH:i')) }}">@endunless
+@endif
+@else
 <label class="field-label">賽事類型
 @if($isEdit || $isInsert)<input type="hidden" name="game_type" value="{{ $isEdit ? $game->game_type : $insertType }}">@endif
-<select class="field" name="game_type" id="gameType" @disabled($isEdit || $isInsert)><option value="1" @selected((string)old('game_type',$game?->game_type ?? ($isInsert ? $insertType : '1'))==='1')>G 日常賽事</option><option value="2" @selected((string)old('game_type',$game?->game_type ?? ($isInsert ? $insertType : '1'))==='2')>E 額外加場</option></select></label>
-<label class="field-label">推薦日期 <input class="field" type="date" name="match_date" id="matchDate" value="{{ $dateValue }}" @unless($isEdit) min="{{ now('Asia/Taipei')->toDateString() }}" @endunless @readonly($metadataHeld) required></label>
-<label class="field-label">推薦時段 @if($metadataHeld)<input type="hidden" name="match_time" value="{{ $timeValue }}">@endif<select class="field" name="match_time" @disabled($metadataHeld) required><option value="">請選擇</option><option value="11:00" @selected($timeValue==='11:00')>11:00</option><option value="16:00" @selected($timeValue==='16:00')>16:00</option></select></label>
-<label class="field-label">核稿人員<select class="field" name="reviewer_analyst_id" @disabled($metadataHeld) required><option value="">尚未指派</option>@foreach($reviewers as $reviewer)<option data-analyst-label="{{ $reviewer->display_name ?: $reviewer->name }}" data-absence-style="reviewer" value="{{ $reviewer->id }}" @selected((string)old('reviewer_analyst_id',$game?->reviewer_analyst_id)===(string)$reviewer->id)>{{ $reviewer->display_name ?: $reviewer->name }}{{ isset($absences[$reviewer->id]) ? ' ( 當月曠職 '.$absences[$reviewer->id].' 場 )' : '' }}</option>@endforeach</select></label>
-@unless($metadataHeld)
-<label class="field-label">實際開賽時間（選填；既有賽程留空時沿用賽程時間）<input class="field" type="datetime-local" name="starts_local" value="{{ old('starts_local',$game?->starts_at?->timezone('Asia/Taipei')->format('Y-m-d\TH:i')) }}"></label>
-@endunless
-</div>
+<select class="field" name="game_type" id="gameType" @disabled($isEdit || $isInsert)><option value="1" @selected((string)old('game_type',$game?->game_type ?? ($isInsert ? $insertType : '1'))==='1')>日常賽事</option><option value="2" @selected((string)old('game_type',$game?->game_type ?? ($isInsert ? $insertType : '1'))==='2')>額外加場</option></select></label>
+<label class="field-label">賽事日期 <input class="field" type="date" name="match_date" id="matchDate" value="{{ $dateValue }}" @unless($isEdit) min="{{ now('Asia/Taipei')->toDateString() }}" @endunless @readonly($metadataHeld) required></label>
+<label class="field-label">推薦時段 @if($metadataHeld)<input type="hidden" name="match_time" value="{{ $timeValue }}">@endif<select class="field" name="match_time" @disabled($metadataHeld) required><option value="">請選擇時段</option><option value="11:00" @selected($timeValue==='11:00')>11點</option><option value="16:00" @selected($timeValue==='16:00')>16點</option></select></label>
+<label class="field-label">核稿人員<select class="field" name="reviewer_analyst_id" @disabled($metadataHeld) required><option value="">請選擇核稿人員</option>@foreach($reviewers as $reviewer)<option data-analyst-label="{{ $reviewer->display_name ?: $reviewer->name }}" data-absence-style="reviewer" value="{{ $reviewer->id }}" @selected((string)old('reviewer_analyst_id',$game?->reviewer_analyst_id)===(string)$reviewer->id)>{{ $reviewer->display_name ?: $reviewer->name }}{{ isset($absences[$reviewer->id]) ? ' ( 當月曠職 '.$absences[$reviewer->id].' 場 )' : '' }}</option>@endforeach</select></label>
+@endif
 @if(!$isEdit)
 {{-- PPB UI6: ordinary add is append. A gap entry carries an explicit anchor;
      this is only a UI handoff to the existing, guarded ScheduleManager::create. --}}
@@ -93,7 +102,7 @@
 <div class="ppb-insert-context" role="status">這場賽事將插入 {{ $insertMonth }} 的 {{ $insertType === '1' ? 'G' : 'E' }} 編號序列（參考賽事{{ $insertPosition === 'before' ? '之前' : '之後' }}）。伺服器仍會於提交時重新檢查 WP、投稿與編號衝突。</div>
 @endif
 @endif
-<hr class="ppb-hr"><h2 class="card-title" style="margin:0 0 16px">2. 對戰組合（依舊版選項）</h2>
+{{-- M1/M2: old dialogs have no numbered section headings. --}}
 {{-- PPB FX1 | 舊版操作：先選運動，或選手動填寫；既有 V2 後端欄位不變 --}}
 @php
   $fixtureSportValue = $isManual ? 'manual' : (string)($fixtures->firstWhere('id',old('fixture_id',$game?->fixture_id))?->sport ?? '');
@@ -102,7 +111,7 @@
 @if($metadataHeld)
 <label class="field-label">對戰組合<input class="field" value="{{ $game->matchup_text }}" readonly></label>
 @else
-<div class="ppb-sched-grid">
+<div class="ppb-sched-grid{{ $isEdit ? ' ppb-edit-sport' : '' }}">
   <label class="field-label">對戰組合
     <select class="field" name="sport_choice" id="fixtureSport" required>
       <option value="">請選擇運動類型</option>
@@ -125,51 +134,44 @@
     </select>
   </label>
 </div>
-<p class="small-note" id="fixtureEmpty" @if($fixtures->isNotEmpty()) hidden @endif>所選日期附近沒有 V2 賽程，可使用「手動填寫」。</p><p class="error" id="fixtureError" hidden>無法更新賽程與出勤資料。</p>
+<p class="small-note" id="fixtureEmpty" hidden>所選日期附近沒有 V2 賽程，可使用「手動填寫」。</p><p class="error" id="fixtureError" hidden>無法更新賽程與出勤資料。</p>
 <div id="manualSection" class="ppb-sched-grid">
 <label class="field-label">聯賽<input class="field" type="text" name="manual_league" maxlength="50" value="{{ old('manual_league',$isManual?$game?->league:'') }}" placeholder="例如：美國職籃"></label>
 <label class="field-label">對戰組合<input class="field" type="text" name="manual_matchup" maxlength="255" value="{{ old('manual_matchup',$isManual && $game ? (($game->away_team==='—'?'':$game->away_team).'@'.($game->home_team==='—'?'':$game->home_team)) : '') }}" placeholder="例如：湖人@勇士"></label>
 </div>
 @endif
-<hr class="ppb-hr"><h2 class="card-title" style="margin:0 0 16px">3. 玩法與盤口</h2>
-<div class="ppb-sched-grid">
-<label class="field-label">玩法類型<select class="field" id="playType" name="play_type" required><option value="">請選擇玩法</option>@foreach([5=>'手動填寫',1=>'讓分',2=>'不讓分',3=>'大小分',4=>'特殊玩法'] as $id=>$label)<option value="{{ $id }}" @selected($playType===(string)$id)>{{ $label }}</option>@endforeach</select></label>
-<label class="field-label ppb-play" data-play="1,3">讓分數值／大小分基準<input class="field" name="play_value" maxlength="160" value="{{ $playValue }}" placeholder="例如 +1.5 / 215.5"></label>
-<label class="field-label ppb-play" data-play="1,2,3">盤口類型<select class="field" name="market_type"><option value="">請選擇</option><option value="1" @selected((string)old('market_type',$game?->market_type)==='1')>兩路盤</option><option value="2" @selected((string)old('market_type',$game?->market_type)==='2')>三路盤</option></select></label>
-<label class="field-label ppb-play" data-play="4">特殊玩法<input class="field" name="special_play" maxlength="160" value="{{ $special }}" placeholder="例如角球數、第一節勝負"></label>
+@if($isEdit)
+<label class="field-label">核稿人員<select class="field" name="reviewer_analyst_id" @disabled($metadataHeld) required><option value="">請選擇核稿人員</option>@foreach($reviewers as $reviewer)<option data-analyst-label="{{ $reviewer->display_name ?: $reviewer->name }}" data-absence-style="reviewer" value="{{ $reviewer->id }}" @selected((string)old('reviewer_analyst_id',$game?->reviewer_analyst_id)===(string)$reviewer->id)>{{ $reviewer->display_name ?: $reviewer->name }}{{ isset($absences[$reviewer->id]) ? ' ( 當月曠職 '.$absences[$reviewer->id].' 場 )' : '' }}</option>@endforeach</select></label>
+@endif
+<div class="ppb-sched-grid ppb-play-grid">
+<label class="field-label">玩法類型<select class="field" id="playType" name="play_type" required><option value="">請選擇玩法類型</option>@foreach([5=>'手動填寫',1=>'讓分',2=>'不讓分',3=>'大小分',4=>'特殊玩法'] as $id=>$label)<option value="{{ $id }}" @selected($playType===(string)$id)>{{ $label }}</option>@endforeach</select></label>
+<label class="field-label ppb-play" data-play="1,3"><span id="playValueLabel">讓分比數</span><input class="field" name="play_value" maxlength="160" value="{{ $playValue }}" placeholder="例如 +1.5 / 215.5"></label>
+<label class="field-label ppb-play" data-play="1,2,3">盤口類型<select class="field" name="market_type"><option value="">請選擇盤口類型</option><option value="1" @selected((string)old('market_type',$game?->market_type)==='1')>兩路盤</option><option value="2" @selected((string)old('market_type',$game?->market_type)==='2')>三路盤</option></select></label>
+<label class="field-label ppb-play" data-play="4">賽事玩法<input class="field" name="special_play" maxlength="160" value="{{ $special }}" placeholder="例如角球數、第一節勝負"></label>
 <label class="field-label ppb-play" data-play="5">手動填寫玩法<input class="field" name="manual_play" maxlength="160" value="{{ $manualPlay }}" placeholder="例如看盤決定"></label>
 </div>
-<hr class="ppb-hr"><h2 class="card-title" style="margin:0 0 16px">4. 分析師指派</h2>
-<p class="small-note">短文 5 位互不重複。BONUS、長文可以與短文兼任。</p>
 <div class="ppb-sched-grid">
 @for($n=1;$n<=5;$n++)
-<label class="field-label">短文分析師 {{ $n }}<select class="field" name="short[{{ $n }}]" data-short-slot @disabled($holdSlots) required><option value="">尚未指派</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)old('short.'.$n,$selected['short'][$n]??'')===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
+<label class="field-label">短文-分析師{{ $n }}<select class="field" name="short[{{ $n }}]" data-short-slot @disabled($holdSlots) required><option value="">請選擇分析師</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)old('short.'.$n,$selected['short'][$n]??'')===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
 @if($isEdit)
 {{-- D19 / shift_edit_modal.tpl:8,539; ADM:1521-1546,1377-1378: raw prefilled text travels with the same form. --}}
 @php $slotText=$slotContent['pick:'.$n]??[]; @endphp
-<label class="field-label">推薦投注 {{ $n }}<input class="field" name="recommend_pick{{ $n }}" maxlength="3000" value="{{ old('recommend_pick'.$n,$slotText['recommend']??'') }}" @disabled($holdSlots)></label>
-<label class="field-label">分析短文 {{ $n }}<textarea class="field" name="short_analysis{{ $n }}" maxlength="60000" @disabled($holdSlots)>{{ "\n".(string)old('short_analysis'.$n,$slotText['analysis']??'') }}</textarea></label>
+<label class="field-label"><span class="ppb-sr-label">分析師推薦 {{ $n }}</span><input class="field" name="recommend_pick{{ $n }}" maxlength="3000" value="{{ old('recommend_pick'.$n,$slotText['recommend']??'') }}" @disabled($holdSlots)></label>
+<label class="field-label"><span class="ppb-sr-label">分析內容 {{ $n }}</span><textarea class="field" name="short_analysis{{ $n }}" maxlength="60000" @disabled($holdSlots)>{{ "\n".(string)old('short_analysis'.$n,$slotText['analysis']??'') }}</textarea></label>
 @endif
 @endfor
-<label class="field-label">BONUS 分析師<select class="field" name="bonus_id" @disabled($holdSlots) required><option value="">尚未指派</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)old('bonus_id',$selected['bonus']??'')===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
+<label class="field-label">BOUNS-分析師<select class="field" name="bonus_id" @disabled($holdSlots) required><option value="">請選擇分析師</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)old('bonus_id',$selected['bonus']??'')===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
 @if($isEdit)
 @php $bonusText=$slotContent['bonus:1']??[]; @endphp
-<label class="field-label">BONUS 推薦投注<input class="field" name="recommend_pickb" maxlength="3000" value="{{ old('recommend_pickb',$bonusText['recommend']??'') }}" @disabled($holdSlots)></label>
-<label class="field-label">BONUS 分析短文<textarea class="field" name="short_analysisb" maxlength="60000" @disabled($holdSlots)>{{ "\n".(string)old('short_analysisb',$bonusText['analysis']??'') }}</textarea></label>
+<label class="field-label"><span class="ppb-sr-label">分析師推薦</span><input class="field" name="recommend_pickb" maxlength="3000" value="{{ old('recommend_pickb',$bonusText['recommend']??'') }}" @disabled($holdSlots)></label>
+<label class="field-label"><span class="ppb-sr-label">分析內容</span><textarea class="field" name="short_analysisb" maxlength="60000" @disabled($holdSlots)>{{ "\n".(string)old('short_analysisb',$bonusText['analysis']??'') }}</textarea></label>
 @endif
 </div>
 @unless($metadataHeld)<input type="hidden" name="has_long_article_present" value="1">@endunless
-<label class="field-label" style="display:flex;gap:8px;align-items:center;margin-top:18px"><input type="checkbox" name="has_long_article" id="hasLong" @disabled($metadataHeld) value="1" @checked((bool)old('has_long_article',$game?->has_long_article ?? false))> 本場有長文</label>
-<label class="field-label" id="longField">長文分析師<select class="field" name="long_id" @disabled($holdSlots || ($wpHeld && isset($selected['long']) && !config('ppb_line.wp_delete_enabled'))) @required((bool)old('has_long_article',$game?->has_long_article ?? false))><option value="">尚未指派</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)old('long_id',$selected['long']??'')===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
-@unless($metadataHeld)
-@php
-  $storedNotes = json_decode((string) $game?->notes, true);
-  $notesText = is_array($storedNotes) ? ($storedNotes['notes'] ?? null) : $game?->notes;
-  $notesValue = old('notes', is_string($notesText) ? $notesText : null);
-@endphp
-<label class="field-label">備註<textarea class="field" name="notes" maxlength="3000" style="min-height:90px">{{ $notesValue }}</textarea></label>
-@endunless
-<div class="toolbar" style="margin-top:24px"><button class="action" type="submit">{{ $isEdit?'儲存變更':'建立賽事' }}</button><a class="link" data-close-schedule-form href="{{ $isEdit?route('ppb.games.show',$game):route('ppb.games.index') }}">{{ request()->query('modal') === '1' ? '取消' : '返回' }}</a></div>
+<label class="field-label" style="display:flex;flex-direction:row;justify-content:flex-start;gap:8px;align-items:center;margin-top:18px"><input type="checkbox" name="has_long_article" id="hasLong" @disabled($metadataHeld) value="1" @checked((bool)old('has_long_article',$game?->has_long_article ?? false))> 有長文</label>
+<label class="field-label" id="longField">長文-分析師<select class="field" name="long_id" @disabled($holdSlots || ($wpHeld && isset($selected['long']) && !config('ppb_line.wp_delete_enabled'))) @required((bool)old('has_long_article',$game?->has_long_article ?? false))><option value="">請選擇分析師</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)old('long_id',$selected['long']??'')===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
+
+<div class="toolbar" style="margin-top:24px"><button class="action" type="submit">{{ $isEdit?'確定修改':'確定新增' }}</button><a class="link" data-close-schedule-form href="{{ $isEdit?route('ppb.games.show',$game):route('ppb.games.index') }}">取消</a></div>
 </form>
 </div></div></main></div></div>
 <style>.ppb-sched-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 18px;margin-bottom:16px}.ppb-sched-grid .field-label{min-width:0}.ppb-sched-grid .field{width:100%}.ppb-fieldset{border:1px solid #dce3ed;border-radius:12px;margin:12px 0 24px;padding:16px}.ppb-fieldset legend{padding:0 8px;font-weight:700}.ppb-hr{border:0;border-top:1px solid #e6ebf2;margin:26px 0 20px}.ppb-insert-context{font-size:12px;padding:8px 10px;margin:8px 0 15px;color:#48576c;background:#f6f8fc;border-left:2px solid #7183ab;border-radius:4px}[hidden]{display:none!important}@media(max-width:680px){.ppb-sched-grid{grid-template-columns:1fr}}</style>
@@ -179,7 +181,7 @@ const q=(s)=>document.querySelector(s);
 const mode=q('#matchMode'),sport=q('#fixtureSport'),fixture=q('#fixtureSelect');
 function fixtureFilter(){if(!fixture||!sport)return;Array.from(fixture.options).forEach((o,i)=>{if(i===0)return;o.hidden=!!sport.value&&o.dataset.sport!==sport.value});const selected=fixture.selectedOptions[0];if(selected&&selected.hidden)fixture.value='';}
 function matchupMode(){if(!mode||!sport)return;const manual=sport.value==='manual';mode.value=manual?'manual':'fixture';q('#manualSection').hidden=!manual;q('#fixtureSection').hidden=manual||!sport.value;if(fixture)fixture.required=!manual&&!!sport.value;}
-function playMode(){const value=q('#playType')?.value||'';document.querySelectorAll('.ppb-play').forEach(x=>x.hidden=!x.dataset.play.split(',').includes(value));}
+function playMode(){const value=q('#playType')?.value||'';const vl=q('#playValueLabel');if(vl)vl.textContent=value==='3'?'大小分基準':'讓分比數';document.querySelectorAll('.ppb-play').forEach(x=>x.hidden=!x.dataset.play.split(',').includes(value));}
 function longMode(){const x=q('#longField');if(x)x.hidden=!q('#hasLong').checked;const l=q('[name=long_id]');if(l)l.required=!!q('#hasLong')?.checked;}
 if(sport)sport.addEventListener('change',()=>{fixtureFilter();matchupMode()});if(q('#playType'))q('#playType').addEventListener('change',playMode);
 if(q('#hasLong'))q('#hasLong').addEventListener('change',longMode);
@@ -245,4 +247,20 @@ q('#ppbScheduleForm')?.addEventListener('submit',function(e){
 });
 })();
 </script>
+<style>
+/* M1/M2 (page audit 2026-12-16): match the old 新增賽事 / 修改賽事 dialogs (old-live captures). */
+.ppb-old-fields,.ppb-analyst-grid{grid-template-columns:1fr!important}
+.ppb-edit-sport{display:none!important}
+.ppb-sr-label{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+#ppbScheduleForm .field-label{display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:600;color:#555;margin-bottom:2px}
+#ppbScheduleForm .ppb-sched-grid{gap:14px 18px}
+#ppbScheduleForm .field{border-radius:6px;border:1px solid #ccd5e0;padding:8px 10px;font-size:14px;height:auto}
+#ppbScheduleForm textarea.field{min-height:64px;resize:vertical}
+#ppbScheduleForm .ppb-play-grid{grid-template-columns:1fr 1fr!important}
+#ppbScheduleForm .ppb-play-grid > .field-label:not([data-play="1,3"]){grid-column:1/-1}
+#ppbScheduleForm .ppb-play-grid > .field-label[data-play="1,3"][hidden]{display:none!important}
+#ppbScheduleForm .toolbar{justify-content:flex-end;gap:12px}
+#ppbScheduleForm .toolbar .action{height:40px;min-height:40px;padding:0 22px;border-radius:6px;background:#7da0f7;font-size:15px;font-weight:600}
+#ppbScheduleForm .toolbar a.link{display:inline-flex;align-items:center;height:40px;padding:0 22px;border-radius:6px;border:1px solid #d1d5db;background:#fff;color:#333;font-size:15px;font-weight:600;text-decoration:none}
+</style>
 @endsection

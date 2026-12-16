@@ -62,6 +62,17 @@
       </div>
     </div>
     @endif
+    {{-- Owner 2026-12-16: 稿件管理 needs schedules.manage (its route), 分析師管理 needs schedules.view. --}}
+    @if($ppbUser?->hasPpbPermission('schedules.manage'))
+    <a class="admin-menu-item {{ request()->routeIs('ppb.manuscripts.*') ? 'active' : '' }}" href="{{ route('ppb.manuscripts.index') }}">
+      <span class="admin-menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 12h6M9 16h6"/></svg></span><span>稿件管理</span>
+    </a>
+    @endif
+    @if($ppbCanSchedules)
+    <a class="admin-menu-item {{ request()->routeIs('ppb.analysts.*') ? 'active' : '' }}" href="{{ route('ppb.analysts.index') }}">
+      <span class="admin-menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v2"/><path d="M16 5a3 3 0 0 1 0 6M21 20v-2a5 5 0 0 0-3-4.6"/></svg></span><span>分析師管理</span>
+    </a>
+    @endif
     @if($ppbCanSchedules && $ppbWorkbenchId !== '')
     <a class="admin-menu-item" href="{{ 'https://liff.line.me/'.rawurlencode($ppbWorkbenchId) }}" target="_blank" rel="noopener noreferrer">
       <span class="admin-menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3"/><path d="M5 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2"/></svg></span><span>分析師工作台</span>

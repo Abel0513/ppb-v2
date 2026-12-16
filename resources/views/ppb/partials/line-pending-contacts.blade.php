@@ -1,4 +1,4 @@
-<section class="card"><h2>LINE 待綁定清單</h2>
+<section class="card" style="margin-top:18px"><h2 class="card-title">LINE 待綁定清單</h2>
 @if(!$linePending['available'])<p class="small-note">LINE 頻道設定或資料表尚未就緒。</p>
 @else
 <div class="table-scroll"><table class="data-table"><thead><tr><th>LINE 顯示名稱</th><th>LINE ID</th><th>第一次私訊時間</th><th>狀態提示</th><th>綁定既有分析師</th></tr></thead><tbody>

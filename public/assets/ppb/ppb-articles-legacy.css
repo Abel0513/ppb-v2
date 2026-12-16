@@ -20,13 +20,14 @@
 .ppb-an .ppb-segments span[aria-current=page]{background:#2f66c9;color:#fff;border-color:#2f66c9}
 .ppb-an .ppb-segments span[aria-disabled=true]{color:#a0a7b4}
 .ppb-an .ppb-segments .ppb-page-ellipsis{border:none;background:none;min-width:auto;padding:0 2px}
-@media(max-width:640px){
-  .ppb-an .ss-row{grid-template-columns:78px 46px 1fr;gap:6px 8px}
-  .ppb-an .matchup{grid-column:1/-1}
-}
+/* M9: the old analysisScheduleOverview page has no mobile rule; the matchup stays the 4th column. */
 /* Old pagination-bar / pagination-info / pagination-wrap (scheduleOverview.tpl:47-51, analysisScheduleOverview.tpl:48-52). */
 .pagination-bar{display:flex;justify-content:flex-end;align-items:center;gap:12px;margin:16px 0 0;padding-bottom:10px}
 .pagination-info{display:inline-flex;align-items:center;height:40px;padding:0 14px;font-size:15px;font-weight:600;color:#445;background:#fff;border:1px solid #e3e6ea;border-radius:8px;white-space:nowrap}
 .pagination-wrap{display:flex;align-items:center;gap:10px;height:40px}
 .pagination-wrap a,.pagination-wrap span{display:inline-flex;align-items:center;justify-content:center;min-width:44px;height:40px;padding:0 14px;border-radius:8px;border:1px solid #e3e6ea;background:#fff;color:#445;font-size:15px;font-weight:600;text-decoration:none}
 .pagination-wrap span.current{background:#2f66c9;color:#fff;border-color:#2f66c9}
+
+/* M8: old ThinkPHP pager markup puts the links in a plain div inside .pagination-wrap, so inline-flex buttons wrap on narrow screens (scheduleOverview mobile capture 2026-12-16). */
+.pagination-wrap>div{display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:flex-end}
+.pagination-wrap{height:auto;min-height:40px}

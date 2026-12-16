@@ -10,9 +10,11 @@ use Mockery;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\LineBusinessFixture;
 use Tests\TestCase;
+use Tests\Support\ManuscriptRevision;
 
 class LongPostFormatTest extends TestCase
 {
+    use ManuscriptRevision;
     use LineBusinessFixture;
     private array $payloads=[];
     private function production(): void
@@ -136,8 +138,9 @@ class LongPostFormatTest extends TestCase
     {
         $this->businessDatabase();$this->sendManuscript(1,true)->assertOk();$raw="第一段\r\n\r\n<script>第二段</script>\r末段";
         DB::table('ppb_submissions')->where('assignment_id',1)->update(['analysis_text'=>$raw,'status'=>'approved']);
-        $this->staff();$this->get('https://v2.csdatw.xyz/admin/games/1/manuscripts')->assertOk()
-            ->assertSee('<div style="white-space:pre-wrap;overflow-wrap:anywhere">'.e($raw).'</div>',false)->assertDontSee('<script>第二段</script>',false);
+        // Owner 2026-12-16 removed the per-game review page; the stored raw text stays untouched.
+        $this->staff();$this->get('https://v2.csdatw.xyz/admin/games/1/manuscripts')->assertNotFound();
+        self::assertSame($raw,DB::table('ppb_submissions')->where('assignment_id',1)->value('analysis_text'));
     }
     public function test_number_exception_does_not_unlock_matchup_dates_or_existing_number(): void
     {
@@ -187,9 +190,8 @@ class LongPostFormatTest extends TestCase
     public function test_adm_1433_backend_cannot_edit_long_manuscript_content(): void
     {
         $this->businessDatabase();$this->staff();$before=DB::table('ppb_submissions')->where('assignment_id',1)->sole()->analysis_text;
-        $page=$this->get('https://v2.csdatw.xyz/admin/games/1/manuscripts')->assertOk();
-        preg_match('/name="revision_token" value="([a-f0-9]{64})"/',$page->getContent(),$m);
-        $this->postJson('https://v2.csdatw.xyz/admin/manuscripts/assignments/1/save',['revision_token'=>$m[1],'mode'=>'save','analysis_text'=>'不允許覆寫'])->assertUnprocessable();
+        $this->get('https://v2.csdatw.xyz/admin/games/1/manuscripts')->assertNotFound();
+        $this->postJson('https://v2.csdatw.xyz/admin/manuscripts/assignments/1/save',['revision_token'=>$this->manuscriptToken(1),'mode'=>'save','analysis_text'=>'不允許覆寫'])->assertUnprocessable();
         self::assertSame($before,DB::table('ppb_submissions')->where('assignment_id',1)->value('analysis_text'));
     }
 

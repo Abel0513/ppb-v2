@@ -3,9 +3,8 @@
     @include('ppb.partials.favicon')<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow">
 @php $titles=['schedule'=>'班表查詢','upload'=>'短文+推薦上傳','longtext'=>'分析文上傳']; @endphp
 <title>{{ $titles[$page] }}</title><link rel="stylesheet" href="{{ asset('assets/ppb/ppb-line-portal.css') }}"></head>
-<body><div class="page">
+<body class="ppb-liff-{{ $page }}"><div class="page">
 <div class="header"><div class="avatar">{{ mb_substr($label,0,2) }}</div><div><div class="user-name">{{ $label }}</div><div class="user-sub">{{ $titles[$page] }}</div></div></div>
-<nav><a href="{{ route('ppb.line.home') }}">功能入口</a></nav>
 @if(session('line_status'))<p role="status">{{ session('line_status') }}</p>@endif
 @if($errors->any())<div role="alert">@foreach($errors->all() as $error)<p>{{ $error }}</p>@endforeach</div>@endif
 @if($page==='schedule')
@@ -35,16 +34,20 @@
 <p id="play-type-text"></p><div class="divider"></div>
 @endif
 @if($page==='upload')<label class="field-label" for="recommend-pick">推薦投注</label><input type="text" name="recommend_pick" id="recommend-pick" required maxlength="3000" placeholder="例如：推 大分 52.5"><div class="divider"></div>
-<label class="field-label" for="analysis-text">推薦短文</label><textarea id="analysis-text" name="short_analysis" required maxlength="60000" placeholder="請輸入推薦短文內容..."></textarea>
-@else
-<div class="tab-row"><label class="tab"><input type="radio" name="mode" value="text" checked>貼上文字</label><label class="tab"><input type="radio" name="mode" value="file">上傳檔案</label></div>
-<div id="panel-text"><label class="field-label" for="analysis-text">分析文內容</label><textarea id="analysis-text" name="text" maxlength="60000" required placeholder="請貼上分析文內容..."></textarea></div>
-<div id="panel-file" hidden><label class="field-label" for="file-input">上傳檔案（docx / odt / txt / pdf）</label><input type="file" name="file" id="file-input" accept=".docx,.odt,.txt,.pdf" disabled><p>最多 5 MiB；轉為純文字呈現；原始檔於私有儲存留存。</p></div>
-@endif
+<div class="textarea-wrap"><label class="field-label" for="analysis-text">推薦短文</label><textarea id="analysis-text" name="short_analysis" required maxlength="60000" placeholder="請輸入推薦短文內容..."></textarea>
 @if($page==='upload')<p id="draft-status" aria-live="polite"></p>@endif
 <div class="char-count"><span id="char-num">0</span> 字</div></div>
+@else
+{{-- Old liff_longtext.html:75-83: tab buttons; the text panel is the flex textarea wrap holding the char count. --}}
+<input type="hidden" name="mode" id="mode-input" value="text">
+<div class="tab-row"><button type="button" class="tab active" id="tab-text">貼上文字</button><button type="button" class="tab" id="tab-file">上傳檔案</button></div>
+<div id="panel-text" class="textarea-wrap"><label class="field-label" for="analysis-text">分析文內容</label><textarea id="analysis-text" name="text" maxlength="60000" required placeholder="請貼上分析文內容..."></textarea><div class="char-count"><span id="char-num">0</span> 字</div></div>
+<div id="panel-file" hidden><label class="field-label" for="file-input">上傳檔案（docx / odt / txt / pdf）</label><input type="file" name="file" id="file-input" accept=".docx,.odt,.txt,.pdf" disabled><p>最多 5 MiB；轉為純文字呈現；原始檔於私有儲存留存。</p></div>
+@endif
+</div>
 <div class="btn-row"><button type="reset" class="btn btn-cancel">取消</button><button type="submit" class="btn btn-submit" id="submit-button">確認上傳</button></div>
-<p class="notice">{{ ($standalone??false)?'獨立長文不綁賽事。':'上傳後將由系統自動發佈，請確認內容無誤' }} GPT／WP 開關關閉時只存 V2，標示待發布。</p>
+{{-- Old liff_upload.html:91 / liff_longtext.html:101: the notice text only. --}}
+<p class="notice">上傳後將由系統自動發佈，請確認內容無誤</p>
 </form>
 <script>
 (() => {
@@ -67,8 +70,11 @@ if(select.value===selected)document.getElementById('revision-token').value=resul
 }catch(e){show('✗ '+(e.message||'儲存失敗'));}});autosaveQueues.set(selected,job);},AUTOSAVE_DEBOUNCE_MS));};
 text.addEventListener('input',saveDraft);rec.addEventListener('input',saveDraft);
 @endif
-const mode=()=>{const fileMode=form.querySelector('input[name="mode"]:checked')?.value==='file';if(!document.getElementById('panel-file'))return;document.getElementById('panel-file').hidden=!fileMode;document.getElementById('panel-text').hidden=fileMode;text.disabled=fileMode;text.required=!fileMode;const input=document.getElementById('file-input');input.disabled=!fileMode;input.required=fileMode;};
-form.querySelectorAll('input[name="mode"]').forEach(e=>e.addEventListener('change',mode));
+const modeInput=document.getElementById('mode-input');
+const mode=()=>{if(!document.getElementById('panel-file'))return;const fileMode=modeInput?.value==='file';document.getElementById('tab-text').className='tab'+(fileMode?'':' active');document.getElementById('tab-file').className='tab'+(fileMode?' active':'');if(!document.getElementById('panel-file'))return;document.getElementById('panel-file').hidden=!fileMode;document.getElementById('panel-text').hidden=fileMode;text.disabled=fileMode;text.required=!fileMode;const input=document.getElementById('file-input');input.disabled=!fileMode;input.required=fileMode;};
+document.getElementById('tab-text')?.addEventListener('click',()=>{modeInput.value='text';mode();});
+document.getElementById('tab-file')?.addEventListener('click',()=>{modeInput.value='file';mode();});
+mode();
 if(select?.value)select.dispatchEvent(new Event('change'));
 form.addEventListener('reset',()=>{@if($page==='upload') clearTimeout(autosaveTimers.get(select.value)); @endif setTimeout(()=>{mode();count();document.getElementById('revision-token').value='';const play=document.getElementById('play-type-text');if(play)play.textContent='';},0);});
 form.addEventListener('submit',()=>{@if($page==='upload') clearTimeout(autosaveTimers.get(select.value)); @endif const button=document.getElementById('submit-button');button.disabled=true;button.textContent='上傳中...';});

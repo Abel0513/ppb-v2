@@ -50,3 +50,7 @@
 .pagination-wrap span.current{background:#2f66c9;color:#fff;border-color:#2f66c9}
 /* scheduleOverview.tpl:56: the search card is hidden on phones. */
 @media(max-width:640px){.ppb-ov .search-card{display:none}}
+
+/* M8: old ThinkPHP pager markup puts the links in a plain div inside .pagination-wrap, so inline-flex buttons wrap on narrow screens (scheduleOverview mobile capture 2026-12-16). */
+.pagination-wrap>div{display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:flex-end}
+.pagination-wrap{height:auto;min-height:40px}

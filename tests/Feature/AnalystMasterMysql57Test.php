@@ -8,8 +8,10 @@ use Illuminate\Support\Facades\{DB,Http};
 use Mockery;
 use Tests\Support\{DisposableMysql57,ScheduleSharedFixture,EvaluationIntegrationFixture};
 use Tests\TestCase;
+use Tests\Support\ManuscriptRevision;
 class AnalystMasterMysql57Test extends TestCase
 {
+    use ManuscriptRevision;
     private const HOST='https://v2.csdatw.xyz';
     private function actor(bool $private=false,bool $manage=true,bool $owner=false):void
     {
@@ -66,9 +68,9 @@ class AnalystMasterMysql57Test extends TestCase
             // Account NULL still participates in actual scheduling and manuscript HTTP.
             $game=(new ScheduleManager)->create(['month_key'=>'2026-11','game_type'=>1,'recommended_at'=>'2026-11-20 03:00:00','market_type'=>1,'reviewer_analyst_id'=>$id,'matchup_text'=>'Synthetic profile match'],['short'=>[1=>$id]]);
             $aid=(int)$game->assignments()->first()->id;
-            $token=$this->get(self::HOST.'/admin/games/'.$game->id.'/manuscripts')->assertOk()->viewData('tokens')[$aid];
+            $token=$this->manuscriptToken($aid);
             $this->postJson(self::HOST.'/admin/manuscripts/assignments/'.$aid.'/save',['mode'=>'submit','revision_token'=>$token,'recommend_pick'=>'Synthetic pick','analysis_text'=>'Synthetic manuscript'])->assertRedirect();
-            $w2Before=$this->get(self::HOST.'/admin/games/'.$game->id.'/manuscripts')->assertOk()->viewData('tokens')[$aid];
+            $w2Before=$this->manuscriptToken($aid);
             $history=DB::table('ppb_submissions')->get()->toJson();$assignments=DB::table('ppb_assignments')->get()->toJson();$version=ScheduleVersion::game(PpbGame::findOrFail($game->id));
             $subjects=$this->app->make(EvaluationSubjects::class);$subject=$subjects->get('v2',$id);self::assertSame(3,$subject['rating_level']);
             $service=$this->app->make(EvaluationService::class);$report=$service->load($subject,'2026-11');
@@ -77,7 +79,7 @@ class AnalystMasterMysql57Test extends TestCase
             $this->update($id,['name'=>'Updated public label','color'=>'#ABCDEF','rating_level'=>1])->assertRedirect();
             $current=PpbAnalyst::findOrFail($id);self::assertSame(123,$current->wp_photo);self::assertSame(0,$current->author_id);self::assertSame($privateLine,$current->line_id);self::assertSame('#FFE5A0',$current->background);self::assertSame(1,$current->analyst_level);
             self::assertSame($history,DB::table('ppb_submissions')->get()->toJson());self::assertSame($assignments,DB::table('ppb_assignments')->get()->toJson());self::assertSame($version,ScheduleVersion::game(PpbGame::findOrFail($game->id)));
-            self::assertSame($w2Before,$this->get(self::HOST.'/admin/games/'.$game->id.'/manuscripts')->assertOk()->viewData('tokens')[$aid]);
+            self::assertSame($w2Before,$this->manuscriptToken($aid));
             $this->get(self::HOST.'/admin/evaluations/v2/'.$id.'?month=2026-11')->assertOk()->assertDontSee($privateLine)->assertDontSee('Synthetic private display')->assertDontSee('admin-sidebar')->assertDontSee('admin-topbar');
             $fresh=$service->load($subjects->get('v2',$id),'2026-11');self::assertSame($report['source_sha256'],$fresh['source_sha256']);self::assertSame($report['current']['salary'],$fresh['current']['salary']);self::assertSame($report['saved_salary'],$fresh['saved_salary']);
             self::assertSame('#ABCDEF',$current->scheduleColors()['color']);self::assertSame('#FFE5A0',$current->scheduleColors()['background']);

@@ -49,7 +49,6 @@
 <div class="card" style="margin-bottom:18px"><h2 class="card-title">賽事管理</h2>
 <div class="toolbar" style="margin:12px 0 0">
 @if($game->status!=='cancelled')<a class="action" href="{{ route('ppb.games.edit',$game) }}">編輯／補齊分析師</a>@endif
-<a class="action" href="{{ route('ppb.manuscripts.game',$game) }}">稿件投稿／核稿</a>
 <a class="link" href="{{ route('ppb.games.index',['month'=>$game->month_key,'type'=>$game->game_type]) }}">返回列表</a></div>
 @if($game->status!=='cancelled')
 <div style="margin-top:18px;border-top:1px solid #e3e7f1;padding-top:16px">

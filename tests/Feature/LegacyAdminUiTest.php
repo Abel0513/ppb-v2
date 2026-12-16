@@ -35,7 +35,6 @@ class LegacyAdminUiTest extends TestCase
         '/admin/schedule/attendance' => '出缺勤紀錄表',
         '/admin/analyst-list' => '分析師列表',
         '/admin/performance' => '戰績排行榜',
-        '/admin/csda/users' => 'CSDA 用戶（唯讀）',
     ];
 
     protected function setUp(): void
@@ -319,7 +318,7 @@ class LegacyAdminUiTest extends TestCase
             $response = $this->get(self::HOST.$path)->assertOk()
                 ->assertSee('<h1 class="admin-page-title">'.$label.'</h1>', false);
             // Removed navigation entries retain their existing page and permission checks.
-            if (!in_array($path, ['/admin/games/readonly', '/admin/csda/users'], true)) {
+            if (!in_array($path, ['/admin/games/readonly'], true)) {
                 $response->assertSee('active" href="'.self::HOST.$path.'"', false);
             }
         }
@@ -808,7 +807,7 @@ class LegacyAdminUiTest extends TestCase
             ->assertDontSee('尚未串接投稿')->assertDontSee('稿件內容尚未接入新版')
             ->assertSee('1234')->assertDontSee('彩券號 —')
             ->assertSee('編輯／補齊人員')->assertSee('id="delete-game-15"', false)->assertSee('此賽事及其全部稿件')
-            ->assertSee('data-dialog-title="編輯賽事"', false)
+            ->assertSee('data-dialog-title="修改賽事"', false)
             ->assertSee('<button class="admin-unsettled-button" id="ppbUnsettledButton" type="button"', false)
             ->assertSee('aria-haspopup="dialog" aria-expanded="false" aria-controls="ppbUnsettledDropdown"', false)
             ->assertSee('id="ppbUnsettledDropdown" role="dialog" aria-labelledby="ppbUnsettledTitle" tabindex="-1" hidden', false)
@@ -820,7 +819,7 @@ class LegacyAdminUiTest extends TestCase
         $shift->assertViewHas('games', fn ($pager) => $pager->getCollection()->pluck('id')->all() === [15]);
 
         $this->get(self::HOST.'/admin/games/create?modal=1')->assertOk()
-            ->assertSee('盤口類型')->assertSee('手動填寫玩法')->assertSee('BONUS 分析師')
+            ->assertSee('盤口類型')->assertSee('手動填寫玩法')->assertSee('BOUNS-分析師')
             ->assertDontSee('id="ppbUnsettledCount"', false)->assertDontSee('id="ppbUnsettledDropdown"', false);
 
         $this->get(self::HOST.'/admin/rating/index/page')->assertOk()
@@ -828,7 +827,8 @@ class LegacyAdminUiTest extends TestCase
             ->assertDontSee('12月評級');
         $this->get(self::HOST.'/admin/performance')->assertOk()->assertSee('ppbRankingFrame')->assertSee('admin-sidebar');
         $this->get(self::HOST.'/admin/schedule/videos/page')->assertOk()->assertSee('影音<span>班表</span>',false)->assertSee('＋ 新增班表')->assertSee('週次');
-        $this->get(self::HOST.'/admin/csda/users')->assertOk()->assertSee('CSDA 用戶資料目前未匯入 V2');
+        // Owner 2026-12-16 deleted the hidden CSDA users page.
+        $this->get(self::HOST.'/admin/csda/users')->assertNotFound();
     }
 
     private function seedArchive(array $scores = []): int
@@ -919,40 +919,14 @@ class LegacyAdminUiTest extends TestCase
         self::assertSame(1, $pick['is_win']);
     }
 
-    public function test_csda_users_render_in_v2_tables_with_read_only_statuses(): void
+    public function test_csda_users_page_is_deleted_and_its_data_is_kept(): void
     {
+        // Owner 2026-12-16: route, controller and view deleted; the imported table stays.
         (require database_path('migrations/2026_11_26_000016_import_csda_users_line_names_and_reassign_picks.php'))->createTables();
-        foreach (range(1, 23) as $id) {
-            DB::table('ppb_csda_users')->insert([
-                'legacy_id' => $id, 'name' => 'Synthetic '.$id, 'type' => $id <= 20 ? 1 : 2, 'line_id' => 'Usyn'.$id,
-                'remark' => $id === 1 ? 'memo' : null, 'is_listen' => $id % 2, 'is_active' => true,
-                'is_paid' => $id === 2, 'is_dealer' => $id === 21,
-            ]);
-        }
-        $url = self::HOST.'/admin/csda/users';
-
-        $this->actor(['schedules.view']);
-        $this->get($url)->assertOk()->assertSee('需要排班管理及帳號管理權限')->assertDontSee('Synthetic 1');
-
+        DB::table('ppb_csda_users')->insert(['legacy_id' => 1, 'name' => 'Synthetic 1', 'type' => 1, 'line_id' => 'Usyn1', 'is_active' => true]);
         $this->actor(['schedules.view', 'schedules.manage', 'accounts.manage']);
-        $page = $this->get($url)->assertOk()
-            ->assertSeeInOrder(['全部用戶', '23', '個人', '20', '群組', '3', '已開通', '23', '付費會員', '1'])
-            ->assertSeeInOrder(['名稱', '類型', 'LINE ID', '備註', '監聽狀態', '開通', '付費', '經銷商'])
-            ->assertSee('class="data-table ppb-users-table"', false)
-            ->assertSee('Synthetic 1')->assertSee('Usyn1')->assertSee('memo')->assertSee('監聽中')
-            ->assertSee('class="status enabled">付費</span>', false)
-            ->assertSee('共 23 筆 / 第 1 頁')->assertSee('rel="next">下一頁</a>', false)
-            ->assertDontSee('Synthetic 21');
-        $html = $page->getContent();
-        self::assertStringNotContainsString('toggleActive', $html);
-        $block = substr($html, strpos($html, 'data-csda-readonly'));
-        self::assertStringNotContainsString('method="post"', strtolower(substr($block, 0, strpos($block, '</main>') ?: strlen($block))));
-        self::assertStringNotContainsString('type="checkbox"', $block);
-
-        $this->get($url.'?page=2')->assertOk()->assertSee('Synthetic 21')->assertSee('經銷');
-        $this->get($url.'?filter=group_dealer')->assertOk()->assertSee('Synthetic 21')->assertDontSee('Synthetic 22')
-            ->assertSee('共 1 筆');
-        $this->get($url.'?q=usyn22')->assertOk()->assertSee('Synthetic 22')->assertDontSee('Synthetic 2<', false);
+        $this->get(self::HOST.'/admin/csda/users')->assertNotFound();
+        $this->assertDatabaseCount('ppb_csda_users', 1);
     }
 
     public function test_unsettled_badge_loads_asynchronously_and_counts_distinct_legacy_games(): void
@@ -1069,7 +1043,7 @@ class LegacyAdminUiTest extends TestCase
         ]]);
         $this->app->instance(LegacyReader::class, $reader);
         $this->get(self::HOST.'/admin/games/15/edit?modal=1')->assertOk()
-            ->assertSeeInOrder(['台彩賽事編號', 'placeholder="請輸入台彩賽事編號"', 'value="0123"'], false)
+            ->assertSeeInOrder(['台彩賽事編號', 'value="0123"'], false)
             ->assertSee('運彩ABC ( 當月曠職 3 場 )</option></select></label>', false)
             ->assertSee('零場分析師</option>', false);
         $this->get(self::HOST.'/admin/games/create?modal=1&match_date=2026-10-31')->assertOk()

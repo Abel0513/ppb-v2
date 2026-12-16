@@ -150,8 +150,8 @@ class LiffUploadParityTest extends TestCase
 
     public function test_upload_and_long_notices_match_legacy_text(): void
     {
-        $this->prepare();$this->get('https://v2.csdatw.xyz/liff/upload')->assertOk()->assertSee('上傳後將由系統自動發佈，請確認內容無誤')->assertSee('GPT／WP 開關關閉時只存 V2，標示待發布。')->assertDontSee('可上傳推薦時間前 24 小時');
-        $this->get('https://v2.csdatw.xyz/liff/longtext')->assertOk()->assertSee('上傳後將由系統自動發佈，請確認內容無誤')->assertSee('GPT／WP 開關關閉時只存 V2，標示待發布。')->assertDontSee('本人長文可上傳至推薦時間後 1 小時');Http::assertNothingSent();
+        $this->prepare();$this->get('https://v2.csdatw.xyz/liff/upload')->assertOk()->assertSee('上傳後將由系統自動發佈，請確認內容無誤')->assertDontSee('GPT／WP 開關關閉時只存 V2，標示待發布。')->assertDontSee('可上傳推薦時間前 24 小時');
+        $this->get('https://v2.csdatw.xyz/liff/longtext')->assertOk()->assertSee('上傳後將由系統自動發佈，請確認內容無誤')->assertDontSee('GPT／WP 開關關閉時只存 V2，標示待發布。')->assertDontSee('本人長文可上傳至推薦時間後 1 小時');Http::assertNothingSent();
     }
 
     public function test_liff_success_message_starts_with_legacy_alert_and_keeps_publication_state(): void
