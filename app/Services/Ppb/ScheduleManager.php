@@ -297,7 +297,7 @@ class ScheduleManager
             $wanted['long:1']=['kind'=>'long','slot_no'=>1,'analyst'=>(int)$slots['long']];
         }
         $existing=PpbAssignment::where('game_id',$game->id)->whereIn('kind',['pick','bonus','long'])->lockForUpdate()->get();
-        $keep=[];
+        $keep=[];$reassign=[];$remove=[];
         foreach ($existing as $assignment) {
             $key=$assignment->kind.':'.$assignment->slot_no;
             $new=$wanted[$key] ?? null;
@@ -309,22 +309,35 @@ class ScheduleManager
             // ADM:1365-1426: backend may reassign a normal/BONUS pick after publication.
             // D19 / ADM:1366-1469: keep the same manuscript on reassignment, with or without Expert.
             if($new && in_array($assignment->kind,['pick','bonus','long'],true)){
-                $this->preserveImportedAuthor($assignment);
-                $identity=['current_analyst_id'=>$new['analyst']];
-                if((int)$assignment->original_analyst_id===(int)$assignment->current_analyst_id)$identity['original_analyst_id']=$new['analyst'];
-                $assignment->update($identity);
-                DB::table('ppb_submissions')->where('assignment_id',$assignment->id)->update(['submitted_analyst_id'=>$new['analyst'],'updated_at'=>now()]);
-                $keep[$key]=true;continue;
+                $reassign[]=[$assignment,$new['analyst']];$keep[$key]=true;continue;
             }
-            $this->removeAssignments([$assignment->id]);
+            $remove[]=$assignment->id;
         }
-        foreach ($wanted as $key=>$row) {
-            if (isset($keep[$key])) continue;
-            PpbAssignment::create([
-                'game_id'=>$game->id, 'original_analyst_id'=>$row['analyst'],
-                'current_analyst_id'=>$row['analyst'],'kind'=>$row['kind'],
-                'slot_no'=>$row['slot_no'],'status'=>'active',
-            ]);
+        // ADM:1366-1396 rewrites each old slot in place, so moving or swapping analysts between
+        // slots is legal there. Clear vacated slots first, then move reassigned rows through a
+        // per-row temporary kind so ppb_assign_unique_origin never sees a transient duplicate.
+        foreach ($remove as $id) $this->removeAssignments([$id]);
+        try {
+            foreach ($reassign as [$assignment]) PpbAssignment::whereKey($assignment->id)->update(['kind'=>'~'.$assignment->id]);
+            foreach ($reassign as [$assignment,$analyst]) {
+                $this->preserveImportedAuthor($assignment);
+                $identity=['current_analyst_id'=>$analyst];
+                if((int)$assignment->original_analyst_id===(int)$assignment->current_analyst_id)$identity['original_analyst_id']=$analyst;
+                $assignment->update($identity);
+                DB::table('ppb_submissions')->where('assignment_id',$assignment->id)->update(['submitted_analyst_id'=>$analyst,'updated_at'=>now()]);
+            }
+            foreach ($reassign as [$assignment]) PpbAssignment::whereKey($assignment->id)->update(['kind'=>$assignment->kind]);
+            foreach ($wanted as $key=>$row) {
+                if (isset($keep[$key])) continue;
+                PpbAssignment::create([
+                    'game_id'=>$game->id, 'original_analyst_id'=>$row['analyst'],
+                    'current_analyst_id'=>$row['analyst'],'kind'=>$row['kind'],
+                    'slot_no'=>$row['slot_no'],'status'=>'active',
+                ]);
+            }
+        } catch (\Illuminate\Database\UniqueConstraintViolationException) {
+            // A completed takeover keeps the absent analyst as original_analyst_id on that slot.
+            $this->reject('這位分析師在本場已有同類型的班（含被代班的原班），不能再排一次。');
         }
     }
     public function delete(PpbGame $game,?string $expectedVersion=null): void {

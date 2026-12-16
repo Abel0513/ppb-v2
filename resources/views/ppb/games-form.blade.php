@@ -78,7 +78,7 @@
 <select class="field" name="game_type" id="gameType" @disabled($isEdit || $isInsert)><option value="1" @selected((string)old('game_type',$game?->game_type ?? ($isInsert ? $insertType : '1'))==='1')>G 日常賽事</option><option value="2" @selected((string)old('game_type',$game?->game_type ?? ($isInsert ? $insertType : '1'))==='2')>E 額外加場</option></select></label>
 <label class="field-label">推薦日期 <input class="field" type="date" name="match_date" id="matchDate" value="{{ $dateValue }}" @readonly($metadataHeld) required></label>
 <label class="field-label">推薦時段 @if($metadataHeld)<input type="hidden" name="match_time" value="{{ $timeValue }}">@endif<select class="field" name="match_time" @disabled($metadataHeld) required><option value="">請選擇</option><option value="11:00" @selected($timeValue==='11:00')>11:00</option><option value="16:00" @selected($timeValue==='16:00')>16:00</option></select></label>
-<label class="field-label">核稿人員（建立時可後補）<select class="field" name="reviewer_analyst_id" @disabled($metadataHeld)><option value="">尚未指派</option>@foreach($reviewers as $reviewer)<option data-analyst-label="{{ $reviewer->display_name ?: $reviewer->name }}" value="{{ $reviewer->id }}" @selected((string)old('reviewer_analyst_id',$game?->reviewer_analyst_id)===(string)$reviewer->id)>{{ $reviewer->display_name ?: $reviewer->name }}{{ isset($absences[$reviewer->id]) ? ' ( 當月曠職'.$absences[$reviewer->id].'場 )' : '' }}</option>@endforeach</select></label>
+<label class="field-label">核稿人員（建立時可後補）<select class="field" name="reviewer_analyst_id" @disabled($metadataHeld)><option value="">尚未指派</option>@foreach($reviewers as $reviewer)<option data-analyst-label="{{ $reviewer->display_name ?: $reviewer->name }}" data-absence-style="reviewer" value="{{ $reviewer->id }}" @selected((string)old('reviewer_analyst_id',$game?->reviewer_analyst_id)===(string)$reviewer->id)>{{ $reviewer->display_name ?: $reviewer->name }}{{ isset($absences[$reviewer->id]) ? ' ( 當月曠職 '.$absences[$reviewer->id].' 場 )' : '' }}</option>@endforeach</select></label>
 @unless($metadataHeld)
 <label class="field-label">實際開賽時間（選填；既有賽程留空時沿用賽程時間）<input class="field" type="datetime-local" name="starts_local" value="{{ old('starts_local',$game?->starts_at?->timezone('Asia/Taipei')->format('Y-m-d\TH:i')) }}"></label>
 @endunless
@@ -218,7 +218,8 @@ if (fixture) q('#matchDate').addEventListener('change', async (event) => {
     q('#fixtureEmpty').hidden = data.fixtures.length > 0;
     for (const option of document.querySelectorAll('[data-analyst-label]')) {
       const count = data.absences[option.value];
-      option.textContent = option.dataset.analystLabel + (count ? ` ( 當月曠職${count}場 )` : '');
+      // ADM:45-47 analysts '( 當月曠職N場 )'; ADM:61-63 reviewers '( 當月曠職 N 場 )'.
+      option.textContent = option.dataset.analystLabel + (count ? (option.dataset.absenceStyle === 'reviewer' ? ` ( 當月曠職 ${count} 場 )` : ` ( 當月曠職${count}場 )`) : '');
     }
     fixtureFilter();
     matchupMode();

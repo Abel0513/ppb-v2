@@ -1069,7 +1069,7 @@ class LegacyAdminUiTest extends TestCase
         $this->app->instance(LegacyReader::class, $reader);
         $this->get(self::HOST.'/admin/games/15/edit?modal=1')->assertOk()
             ->assertSeeInOrder(['台彩賽事編號', 'placeholder="請輸入台彩賽事編號"', 'value="0123"'], false)
-            ->assertSee('運彩ABC ( 當月曠職3場 )</option></select></label>', false)
+            ->assertSee('運彩ABC ( 當月曠職 3 場 )</option></select></label>', false)
             ->assertSee('零場分析師</option>', false);
         $this->get(self::HOST.'/admin/games/create?modal=1&match_date=2026-10-31')->assertOk()
             ->assertSee('運彩ABC ( 當月曠職3場 )');

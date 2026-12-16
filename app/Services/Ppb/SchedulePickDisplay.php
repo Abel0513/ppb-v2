@@ -4,10 +4,12 @@ namespace App\Services\Ppb;
 
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class SchedulePickDisplay
 {
-    public function load(Collection $games): array
+    public function load(Collection $games, bool $withNative = true): array
     {
         if ($games->isEmpty()) return [];
         $ids = $games->pluck('id');
@@ -34,6 +36,7 @@ class SchedulePickDisplay
                 $assigned[$assignment->id] = $this->preview($submission?->content_body, $archive);
             }
         }
+        $this->addNative($games, $assigned, $withNative);
         foreach ($events as $event) {
             $detail = json_decode((string) $event->detail_json, true);
             $slot = (int) ($detail['slot_no'] ?? 0);
@@ -58,6 +61,50 @@ class SchedulePickDisplay
             ];
         }
         return ['assigned' => $assigned, 'archived' => $archived, 'unlinked' => $unlinked];
+    }
+
+    /**
+     * ADM:247-327 (old shift card): every slot shows its stored recommend_pick, short_analysis and
+     * is_win, plus the display-only 代班 suffix "( 代X )" (BONUS "(代X)", ADM:272-277, 301-306).
+     * Imported rows already carry those values; native V2 manuscripts and their V2 result are added
+     * here so an uploaded pick no longer shows "尚未推薦". Long slots keep their WP link row.
+     */
+    private function addNative(Collection $games, array &$assigned, bool $withText): void
+    {
+        $active = $games->flatMap(fn ($game) => $game->assignments->where('status', 'active')->all())->keyBy('id');
+        if ($active->isEmpty()) return;
+        $native = DB::table('ppb_submissions')->whereIn('assignment_id', $active->keys())
+            ->where('status', '!=', 'legacy_imported')->orderBy('id')->get(['id', 'assignment_id']);
+        $results = $native->isNotEmpty() && Schema::hasTable('ppb_evaluation_ratings')
+            ? DB::table('ppb_evaluation_ratings')->where('source_type', 'v2')->whereIn('source_id', $native->pluck('id'))->pluck('result_state', 'source_id')
+            : collect();
+        foreach ($native as $row) {
+            $win = $results[$row->id] ?? null;
+            if (isset($assigned[$row->assignment_id]) && in_array((int) ($assigned[$row->assignment_id]['is_win'] ?? 0), [0], true) && in_array((int) $win, [1, 2], true)) {
+                $assigned[$row->assignment_id]['is_win'] = (int) $win;
+            }
+        }
+        if (!$withText) return;
+        foreach ($games as $game) {
+            try {
+                $slots = app(Line\AssignmentManuscripts::class)->forGame((int) $game->id);
+            } catch (HttpExceptionInterface) {
+                continue; // Conflicting manuscript rows keep the imported-only display.
+            }
+            foreach ($slots as $slot) {
+                $id = $slot['assignment_id'];
+                $assignment = $active->get($id);
+                if (!$assignment || !isset($assigned[$id]) || $assignment->kind === 'long') continue;
+                $pick = $assigned[$id];
+                if (trim((string) ($pick['recommend_pick'] ?? '')) === '' && trim($slot['recommend']) !== '') $pick['recommend_pick'] = $slot['recommend'];
+                if (trim((string) ($pick['short_analysis'] ?? '')) === '' && trim($slot['analysis']) !== '') $pick['short_analysis'] = $slot['analysis'];
+                if (!empty($slot['substitute_label'])) {
+                    $pick['recommend_pick'] = (string) ($pick['recommend_pick'] ?? '')
+                        .($assignment->kind === 'bonus' ? '(代'.$slot['substitute_label'].')' : '( 代'.$slot['substitute_label'].' )');
+                }
+                $assigned[$id] = $pick;
+            }
+        }
     }
 
     private function preview(?string $body, ?object $archive, array $fallback = []): array
@@ -92,7 +139,7 @@ class SchedulePickDisplay
             ->with(['assignments' => fn ($q) => $q->where('status', 'active')->whereIn('kind', ['pick', 'bonus'])]);
         $unsettled = 0;
         $games->chunkById(300, function ($batch) use (&$unsettled) {
-            $picks = $this->load($batch)['assigned'] ?? [];
+            $picks = $this->load($batch, false)['assigned'] ?? [];
             foreach ($batch as $game) {
                 if ($game->assignments->contains(fn ($assignment) => !in_array((int) ($picks[$assignment->id]['is_win'] ?? 0), [1, 2], true))) {
                     $unsettled++;
