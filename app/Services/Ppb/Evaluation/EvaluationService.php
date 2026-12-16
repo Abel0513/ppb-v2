@@ -33,6 +33,8 @@ class EvaluationService
             }
             return $pick;
         });
+        // PickResults precedence: a stored V2 toggle (ADM:2113-2140) wins over the rating's result_state.
+        $records = app(\App\Services\Ppb\PickResults::class)->applyToRecords($records);
         $schedules = $records->keyBy('_schedule_key')->all();
         $videos = $context['videos']->filter(fn ($v) => in_array($key, [$v->guest_1, $v->guest_2, $v->guest_3], true));
         $attendance = $context['attendance']->get($key, collect());
@@ -95,6 +97,7 @@ class EvaluationService
             $override=$bySource[$row['_source_type'].':'.$row['_source_id']]??null;
             if($override){foreach(LegacyScheduleCalculator::RATING_FIELDS as $f)$row[$f]=(int)$override[$f];if($row['_source_type']==='v2'&&$override['result_state']!==null)$row['is_win']=(int)$override['result_state'];}
         }unset($row);
+        $rows=app(\App\Services\Ppb\PickResults::class)->applyToRecords($rows);
         $local=PpbEvaluation::where('subject_type',$subject['type'])->where('subject_id',$subject['id'])->whereIn('month',[$date->subMonths(3)->format('Y-m'),$earlier,$prior,$month])->get()->keyBy('month');
         $sourceHash=hash('sha256',json_encode([$snapshot['source_sha256'],$native,$nativeSchedules],JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));
         $reports=[];$manuals=[];$inputs=[];
@@ -129,7 +132,11 @@ class EvaluationService
         if(!in_array($base,[0,1,2,3],true))throw new \RuntimeException('UNVERIFIED_PROFILE_RATING_LEVEL');
         $current['next_rating']=$this->rating->rating($base,$previous['level'],(int)$current['rating']['total_score'],(int)$previous['rating']['total_score']);
         $recent=[];
-        foreach($snapshot['recent'] as $row)$recent[]=$row+['_source_type'=>'legacy'];
+        $recentOverrides=app(\App\Services\Ppb\PickResults::class)->states(\App\Services\Ppb\PickResults::LEGACY,array_column($snapshot['recent'],'id'));
+        foreach($snapshot['recent'] as $row){
+            if(isset($recentOverrides[(int)($row['id']??0)]))$row['is_win']=$recentOverrides[(int)$row['id']];
+            if(in_array((int)$row['is_win'],[1,2],true))$recent[]=$row+['_source_type'=>'legacy'];
+        }
         $recent=array_merge($recent,$this->nativeRecent($subject));
         usort($recent,fn($a,$b)=>[$b['recommended_time'],$b['_source_type'],(int)$b['id']]<=>[$a['recommended_time'],$a['_source_type'],(int)$a['id']]);
         $recent=array_slice($recent,0,20);
@@ -186,11 +193,14 @@ class EvaluationService
     {
         if(($subject['native_id']??null)===null)return [];
         $query=DB::table('ppb_submissions as p')->join('ppb_games as g','g.id','=','p.game_id')->join('ppb_assignments as a','a.id','=','p.assignment_id')
-            ->join('ppb_evaluation_ratings as r',fn($q)=>$q->on('r.source_id','=','p.id')->where('r.source_type','v2'))
-            ->where('r.subject_type',$subject['type'])->where('r.subject_id',$subject['id'])
+            ->leftJoin('ppb_evaluation_ratings as r',fn($q)=>$q->on('r.source_id','=','p.id')->where('r.source_type','v2')
+                ->where('r.subject_type',$subject['type'])->where('r.subject_id',$subject['id']))
+            ->when($stored=app(\App\Services\Ppb\PickResults::class)->available(),fn($q)=>$q
+                ->leftJoin('ppb_pick_results as pra',fn($j)=>$j->on('pra.source_id','=','p.assignment_id')->where('pra.source_type','assignment')))
             ->whereColumn('a.game_id','p.game_id')->whereColumn('a.kind','p.kind')
             ->where('p.submitted_analyst_id',(int)$subject['native_id'])
-            ->whereNull('p.legacy_source_pick_id')->whereIn('p.status',['submitted','approved','changes_requested'])->whereNotNull('p.submitted_at')->whereNotNull('g.recommended_at')->where('p.kind','pick')->whereIn('r.result_state',[1,2])
+            ->whereNull('p.legacy_source_pick_id')->whereIn('p.status',['submitted','approved','changes_requested'])->whereNotNull('p.submitted_at')->whereNotNull('g.recommended_at')->where('p.kind','pick')
+            ->whereIn(DB::raw($stored?'COALESCE(pra.result_state, r.result_state)':'r.result_state'),[1,2])
             ->orderByDesc('g.recommended_at')->orderByDesc('p.id');
         $attribution = app(NativeAttribution::class); $mappings = $this->subjects->mappings();
         $recent = []; $cursor = null; $batchSize = 500;
@@ -199,7 +209,8 @@ class EvaluationService
             // Seek by both ordering columns so equal-time rows cannot be skipped or repeated.
             if ($cursor !== null) $page->where(fn ($q) => $q->where('g.recommended_at', '<', $cursor['time'])
                 ->orWhere(fn ($tie) => $tie->where('g.recommended_at', $cursor['time'])->where('p.id', '<', $cursor['id'])));
-            $rows = $page->limit($batchSize)->get(['p.id','p.game_id','p.submitted_analyst_id','a.original_analyst_id','g.recommended_at','r.result_state']);
+            $rows = $page->limit($batchSize)->get(['p.id','p.game_id','p.submitted_analyst_id','a.original_analyst_id','g.recommended_at',
+                DB::raw(($stored?'COALESCE(pra.result_state, r.result_state)':'r.result_state').' as result_state')]);
             $context = $attribution->context($rows, $mappings);
             foreach ($rows as $row) {
                 if ($attribution->resolve($row, $context)['is_substitution']) continue;
@@ -221,7 +232,7 @@ class EvaluationService
             ->whereNull('p.legacy_source_pick_id')->whereIn('p.status',['submitted','approved','changes_requested'])->whereNotNull('p.submitted_at')->whereNotNull('p.submitted_analyst_id')
             ->whereBetween('g.recommended_at',[$date->subMonths(2)->startOfMonth()->utc()->format('Y-m-d H:i:s'),$date->endOfMonth()->utc()->format('Y-m-d H:i:s')])
             ->orderBy('g.recommended_at')->orderBy('p.id')->limit(2001)
-            ->select(['p.id','p.game_id','p.submitted_analyst_id','p.kind','a.original_analyst_id','g.recommended_at','g.market_type','g.game_type','g.game_number'])
+            ->select(['p.id','p.game_id','p.assignment_id','p.submitted_analyst_id','p.kind','a.original_analyst_id','g.recommended_at','g.market_type','g.game_type','g.game_number'])
             // Bind the actual W2 content/version without exporting manuscript
             // text into the evaluation report, source receipt or audit payload.
             ->selectRaw('SHA2(JSON_ARRAY(p.status,p.submitted_at,p.recommend_pick,p.analysis_text,p.content_body),256) as manuscript_sha256')->get();
@@ -232,7 +243,7 @@ class EvaluationService
         foreach($records as $r){
             $attributed=$attribution->resolve($r,$context);$author=$attributed['author_key'];$original=$attributed['original_key'];$sub=$attributed['is_substitution'];
             $p=array_fill_keys(LegacyScheduleCalculator::RATING_FIELDS,0);
-            $p+=['_manuscript_sha256'=>$author===$subjectKey?$r->manuscript_sha256:null,'_source_type'=>'v2','_source_id'=>(int)$r->id,'_author_key'=>$author,'_absence_key'=>$sub?$original:null,'_is_substitution'=>$sub,'_schedule_key'=>'v2:'.$r->game_id,
+            $p+=['_manuscript_sha256'=>$author===$subjectKey?$r->manuscript_sha256:null,'_source_type'=>'v2','_source_id'=>(int)$r->id,'_author_key'=>$author,'_absence_key'=>$sub?$original:null,'_is_substitution'=>$sub,'_schedule_key'=>'v2:'.$r->game_id,'_assignment_id'=>(int)$r->assignment_id,
                 'recommended_time'=>CarbonImmutable::parse($r->recommended_at,'UTC')->tz('Asia/Taipei')->format('Y-m-d H:i:s'),'is_win'=>0,'is_bonus'=>$r->kind==='bonus'?1:0,'is_long'=>$r->kind==='long'?1:0];
             $rows[]=$p;$schedules[$p['_schedule_key']]=['id'=>(int)$r->game_id,'market_type'=>(int)$r->market_type,'_display_code'=>((int)$r->game_type===1?'G':'E').($r->game_number??'?')];
         }

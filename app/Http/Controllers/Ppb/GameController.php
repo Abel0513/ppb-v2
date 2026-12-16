@@ -308,13 +308,19 @@ class GameController extends Controller
         return $result;
     }
 
-    public function unsettledCount(LegacyUnsettledCount $legacy, SchedulePickDisplay $display): JsonResponse
+    public function unsettledCount(LegacyUnsettledCount $legacy): JsonResponse
     {
         try {
             $data = $legacy->snapshot();
         } catch (\Throwable $error) {
             report($error);
-            $data = ['count' => $display->unsettledCount(), 'games' => []];
+            try {
+                // Same ADM:3614-3666 rule over V2 data when the old-site read is unavailable.
+                $data = $legacy->localSnapshot();
+            } catch (\Throwable $local) {
+                report($local);
+                $data = ['count' => null, 'games' => []];
+            }
         }
 
         return response()->json($data, 200, ['Cache-Control' => 'private, no-store']);
@@ -481,7 +487,7 @@ class GameController extends Controller
         }
         if (!$game || ($game->recommended_at && !$game->recommended_at->equalTo($dt->utc()))) {
             if ($dt->lessThanOrEqualTo(CarbonImmutable::now('Asia/Taipei'))) {
-                throw ValidationException::withMessages(['match_date'=>'推薦時間必須晚於目前時間。']);
+                throw ValidationException::withMessages(['match_date'=>'推薦時間必須大於目前時間']);
             }
         }
         $short=[];
@@ -522,7 +528,7 @@ class GameController extends Controller
         } else {
             $league=trim((string)($v['manual_league']??''));
             $matchup=trim((string)($v['manual_matchup']??''));
-            if($league==='' && $matchup==='') throw ValidationException::withMessages(['manual_matchup'=>'聯賽或對戰組合至少填寫一項。']);
+            if($league==='' && $matchup==='') throw ValidationException::withMessages(['manual_matchup'=>'手動填寫時，聯賽或對戰組合至少填一個']);
             [$away,$home]=array_pad(array_map('trim',explode('@',$matchup,2)),2,'—');
             $home=$home!==''?$home:'—'; $away=$away!==''?$away:'—';
             $sport='other'; $fixtureId=null;

@@ -87,7 +87,8 @@ class LocalEvaluationData
             ->groupBy(fn ($row) => $row->game_id.':'.$row->kind.':'.($reverse[$row->current_analyst_id] ?? ''));
         $ai = $lineMetadata && !$attendanceOnly ? DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $native->pluck('assignment_id')->all())->whereNotNull('content_sha256')->get()->keyBy('assignment_id') : collect();
         $waivers=AttendanceWaivers::rows();
-        return $native->map(function ($row) use ($key, $attendanceOnly, $ai) {
+        // PickResults precedence (ADM:2113-2140 toggles stored in V2) applies to every records() reader.
+        return app(\App\Services\Ppb\PickResults::class)->applyToRecords($native->map(function ($row) use ($key, $attendanceOnly, $ai) {
             $substitute = $row->original_analyst_id != $row->submitted_analyst_id;
             $record = $this->record($row, 'v2', $row->id, $key($row->submitted_analyst_id),
                 $substitute ? $key($row->original_analyst_id) : null, $substitute, 0,
@@ -110,7 +111,7 @@ class LocalEvaluationData
                 $row->legacy_is_substitute > 1 ? 'legacy:'.$row->legacy_is_substitute : null,
                 $row->legacy_is_substitute != 0, $json['is_win'] ?? $row->legacy_is_win, $row->source_sha256),
                 array_intersect_key($json, array_flip(LegacyScheduleCalculator::RATING_FIELDS)),['_waiver_submission_id'=>$row->waiver_submission_id]);
-        }))->map(function($p)use($waivers){$id=$p['_waiver_submission_id']??($p['_source_type']==='v2'?$p['_source_id']:null);if($id&&$waivers->contains(fn($w)=>(int)$w->submission_id===(int)$id&&$w->subject_type.':'.$w->subject_id===$p['_absence_key'])){$p['_is_substitution']=false;$p['_absence_key']=null;}return $p;});
+        }))->map(function($p)use($waivers){$id=$p['_waiver_submission_id']??($p['_source_type']==='v2'?$p['_source_id']:null);if($id&&$waivers->contains(fn($w)=>(int)$w->submission_id===(int)$id&&$w->subject_type.':'.$w->subject_id===$p['_absence_key'])){$p['_is_substitution']=false;$p['_absence_key']=null;}return $p;}));
     }
 
     private function record(object $row, string $type, int $id, string $author, ?string $absent, bool $substitute, ?int $result, ?string $hash): array

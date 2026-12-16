@@ -1,5 +1,6 @@
 <?php
 namespace App\Services\Ppb\PublicPages;
+use App\Services\Ppb\PickResults;
 
 use App\Services\Ppb\Evaluation\EvaluationSubjects;
 use Carbon\CarbonImmutable;
@@ -16,12 +17,16 @@ class AnalystResults
             ->leftJoin('ppb_assignments as a',fn($j)=>$j->on('a.id','=','s.assignment_id')->on('a.game_id','=','s.game_id')->on('a.kind','=','s.kind'))
             ->leftJoin('ppb_legacy_pick_contents as l',fn($j)=>$j->on('l.source_pick_id','=','s.legacy_source_pick_id')->on('l.game_id','=','s.game_id')->on('l.kind','=','s.kind'))
             ->leftJoin('ppb_evaluation_ratings as r',fn($j)=>$j->on('r.source_id','=','s.id')->where('r.source_type','v2'))
+            // PickResults precedence (ADM:2113-2140 toggles stored in V2 win).
+            ->when($stored=app(PickResults::class)->available(),fn($q)=>$q
+                ->leftJoin('ppb_pick_results as prl',fn($j)=>$j->on('prl.source_id','=','s.legacy_source_pick_id')->where('prl.source_type',PickResults::LEGACY))
+                ->leftJoin('ppb_pick_results as pra',fn($j)=>$j->on('pra.source_id','=','s.assignment_id')->where('pra.source_type',PickResults::SLOT)))
             ->where(fn($q)=>$q->whereNotNull('g.recommended_at')->orWhere(fn($q)=>$q->where('s.status','legacy_imported')->whereNotNull('l.legacy_recommended_time')))->orderByDesc('g.recommended_at')->orderByDesc('s.id')
             ->get(['s.id','s.submitted_analyst_id','s.kind','s.status','s.game_id','s.assignment_id','s.legacy_source_pick_id','g.recommended_at',
-                'a.original_analyst_id','a.current_analyst_id','l.legacy_is_substitute','l.legacy_is_win','l.legacy_recommended_time','r.result_state'])
+                'a.original_analyst_id','a.current_analyst_id','l.legacy_is_substitute','l.legacy_is_win','l.legacy_recommended_time','r.result_state',...($stored?['prl.result_state as legacy_override','pra.result_state as slot_override']:[])])
             ->map(function($row)use($substituted,$open){
                 $legacy=$row->status==='legacy_imported'&&$row->legacy_source_pick_id!==null;
-                $row->win=$legacy?$row->legacy_is_win:$row->result_state;
+                $row->win=$legacy?($row->legacy_override??$row->legacy_is_win):($row->slot_override??$row->result_state);
                 $row->nonSub=$legacy?$row->legacy_is_substitute!==null&&(int)$row->legacy_is_substitute===0:
                     ($row->current_analyst_id!==null
                     &&!isset($substituted[$row->assignment_id])

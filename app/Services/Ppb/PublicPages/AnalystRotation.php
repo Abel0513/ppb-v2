@@ -1,5 +1,6 @@
 <?php
 namespace App\Services\Ppb\PublicPages;
+use App\Services\Ppb\PickResults;
 use App\Models\{PpbGame,PpbAnalyst,PpbAssignment};
 use App\Services\Ppb\Line\AssignmentManuscripts;
 use App\Services\Ppb\Evaluation\EvaluationSubjects;
@@ -39,7 +40,10 @@ class AnalystRotation
             foreach($ordered as &$slot){if(!$slot)continue;
                 $a=PpbAnalyst::find($slot['analyst_id']);$slot['colors']=$colors($a);$assignment=PpbAssignment::findOrFail($slot['assignment_id']);$s=app(AssignmentManuscripts::class)->row($assignment);
                 $legacy=$s&&$s->status==='legacy_imported'?$s->legacy_source_pick_id:null;
-                $win=$legacy?DB::table('ppb_legacy_pick_contents')->where('source_pick_id',$legacy)->where('game_id',$game->id)->where('kind',$assignment->kind)->value('legacy_is_win'):($s?DB::table('ppb_evaluation_ratings')->where('source_type','v2')->where('source_id',$s->id)->value('result_state'):null);
+                // PickResults precedence: a V2 toggle (ADM:2113-2140) wins over the imported / rating value.
+                $results=app(PickResults::class);
+                $win=$legacy?($results->state(PickResults::LEGACY,(int)$legacy)??DB::table('ppb_legacy_pick_contents')->where('source_pick_id',$legacy)->where('game_id',$game->id)->where('kind',$assignment->kind)->value('legacy_is_win'))
+                    :($results->state(PickResults::SLOT,(int)$assignment->id)??($s?DB::table('ppb_evaluation_ratings')->where('source_type','v2')->where('source_id',$s->id)->value('result_state'):null));
                 $slot['win']=in_array((int)$win,[1,2],true)?(int)$win:0;
             }unset($slot);
             $reviewer=$game->reviewer_analyst_id?PpbAnalyst::find($game->reviewer_analyst_id):null;

@@ -4,6 +4,7 @@ namespace App\Services\Ppb\Evaluation;
 
 use App\Models\PpbEvaluation;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /** Receipt-bound, revision-checked V2-only transactions; no legacy connection. */
 class EvaluationWriter
@@ -61,6 +62,13 @@ class EvaluationWriter
                     $values['revision']=$row?(int)$row->revision+1:1;
                     if($row)DB::table('ppb_evaluation_ratings')->where('id',$row->id)->update($values);
                     else DB::table('ppb_evaluation_ratings')->insert($values+['source_type'=>$payload['source_type'],'source_id'=>$payload['source_id'],'created_at'=>now()]);
+                    // Keep the single 勝負 source (PickResults) in step with a result chosen in the rating modal.
+                    if(array_key_exists('result_state',$payload)&&$payload['source_type']==='v2'&&!empty($pick['_assignment_id'])&&Schema::hasTable('ppb_pick_results')){
+                        $slot=DB::table('ppb_pick_results')->where('source_type','assignment')->where('source_id',(int)$pick['_assignment_id'])->lockForUpdate()->first();
+                        $state=(int)($payload['result_state']??0);
+                        if($slot)DB::table('ppb_pick_results')->where('id',$slot->id)->update(['result_state'=>$state,'revision'=>(int)$slot->revision+1,'actor_id'=>$actor,'updated_at'=>now()]);
+                        else DB::table('ppb_pick_results')->insert(['source_type'=>'assignment','source_id'=>(int)$pick['_assignment_id'],'game_id'=>(int)($pick['_game_id']??explode(':',(string)$pick['_schedule_key'])[1]??0),'result_state'=>$state,'revision'=>1,'actor_id'=>$actor,'created_at'=>now(),'updated_at'=>now()]);
+                    }
                     // The full evaluation cache may include source periods outside the V2 copy.
                     if (!$local) {
                         $fresh=$load();
