@@ -41,8 +41,8 @@ final class JbotReplayTest extends TestCase
             self::assertSame(in_array($id, $expected['abstain'], true) ? null : $expected['is_win'][$row['gid']][$id], $row['auto'], 'pick '.$id);
         }
         $lines = (new AgreementReport)->lines($predictions, $expected['is_win']);
-        self::assertContains('overall | 59/59 | 100.00% | 1 | 0', $lines);
-        self::assertContains('market 角球 | 0/0 | N/A | 1 | 0', $lines);
+        self::assertContains('overall | 59/59 | 100.00% | 1 | 0 | 0/60', $lines);
+        self::assertContains('market 角球 | 0/0 | N/A | 1 | 0 | 0/1', $lines);
     }
 
     public function test_context_aliases_and_home_relative_fallback(): void

@@ -30,6 +30,7 @@ final class AgreementReport
         $details = [];
         $mismatches = 0;
         foreach ($rows as $row) {
+            $source = ($row['source'] ?? 'raw') === 'wp' ? 'wp' : 'raw';
             $manual = $answers[$row['gid']][$row['pick_id']] ?? null;
             $judged = in_array($manual, [1, 2], true);
             $auto = $row['auto'];
@@ -43,18 +44,20 @@ final class AgreementReport
                 $mismatches += (int) $valid;
                 $details[] = $status.' '.PredictionFile::describe($row).' manual='.($judged ? $manual : '—');
             }
-            foreach (['overall', 'market '.$row['market'], $row['kind']] as $key) {
-                $counts[$key] ??= [0, 0, 0, 0];
+            foreach (['overall', 'market '.$row['market'], $row['kind'], 'source '.$source] as $key) {
+                $counts[$key] ??= [0, 0, 0, 0, 0];
                 $counts[$key][0] += (int) $match;
                 $counts[$key][1] += (int) $valid;
                 $counts[$key][2] += (int) ($judged && ! $valid);
                 $counts[$key][3] += (int) ! $judged;
+                $counts[$key][4] += (int) ($source === 'wp');
             }
         }
-        $summary = ['group | matched/comparable | agreement | abstained | unjudged/missing'];
-        foreach ($counts as $key => [$hits,$total,$skips,$missing]) {
+        $summary = ['group | matched/comparable | agreement | abstained | unjudged/missing | source (wp/raw)'];
+        foreach ($counts as $key => [$hits,$total,$skips,$missing,$wp]) {
             $rate = $total ? sprintf('%.2f%%', 100 * $hits / $total) : 'N/A';
-            $summary[] = "$key | $hits/$total | $rate | $skips | $missing";
+            $raw = $total + $skips + $missing - $wp;
+            $summary[] = "$key | $hits/$total | $rate | $skips | $missing | $wp/$raw";
         }
         $games = count(array_unique(array_column($rows, 'gid')));
         $summary[] = 'Fully manually judged games='.($games - count($incomplete))."/$games; mismatches=$mismatches";

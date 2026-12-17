@@ -6,7 +6,7 @@
 
 - Laravel 的 `ppb_schedule.jbot_token` 從現有的 `PPB_JBOT_TOKEN` 取得。確認 CLI 工作目錄也可讀到設定。不要把憑證放在指令、終端輸出或報表。
 - 沿用 `scripts/legacy/export-cutover-snapshot.php` 的連線設定。由伺服器在 PHP 程序環境提供 `PPB_LEGACY_EXPORT_DSN`、`PPB_LEGACY_EXPORT_USER`、`PPB_LEGACY_EXPORT_PASSWORD`。DSN 使用 mysql、dbname=pay、charset=utf8mb4。這三項用 getenv 讀取，僅放 Laravel dotenv 不保證生效。程式不自動讀取舊站 db.php，也不修改 .env、資料庫權限或全域設定。
-- 第一階段需讀 pay_schedule 的 id、lottery_no、fixture_snapshot、play_type、play_value，以及 pay_analyst_pick 的 id、gid、is_long、is_bonus、recommend_pick。第二階段只需要 pay_analyst_pick 的 id、gid、is_long、is_win。本次確認 ppb_legacy_ro 缺少部分必要欄位的權限。
+- 第一階段需讀 pay_schedule 的 id、expert_id、lottery_no、fixture_snapshot、play_type、play_value，以及 pay_analyst_pick 的 id、gid、is_long、is_bonus、recommend_pick、short_analysis。第二階段只需要 pay_analyst_pick 的 id、gid、is_long、is_win。本次確認 ppb_legacy_ro 缺少部分必要欄位的權限。
 - 僅限本次盲測，以下兩支 CLI 指令可分別加上 `--allow-legacy-admin-readonly` 使用已授權的舊系統 MySQL root。旗標預設關閉，第一階段另須 `--dry-run`。使用一般唯讀帳號時省略新旗標。
 - 每次 root 連線先執行 `SET SESSION TRANSACTION READ ONLY`，再查 `SELECT @@session.transaction_read_only`。只有 MySQL 錯誤 1193 才改查 `SELECT @@session.tx_read_only`。設定失敗、查詢失敗或值不等於 1 就中止，連資料庫名稱都不會先查。唯讀設定僅影響該次非持久連線，不會撤銷帳號本身的權限。
 - 失敗時查看 stderr 的階段、例外類別和遮蔽後訊息。不要開啟 shell trace 或列印環境變數。若唯讀驗證失敗，請停止執行，不要跳過驗證或修改權限。
@@ -40,11 +40,20 @@ PPB_JBOT_MIN_INTERVAL_SECONDS=8 php artisan ppb:jbot-judge --dry-run --allow-leg
 4. 用 sport 與上述日期查 `/v2/scores`，依快照的 league、away、home 精確匹配。若回應提供 `lottery_no`，編號也必須一致。不假定 `id` 等同運彩編號。只接受唯一的 Final。每場排除時 stderr 只印一行 gid 及原因，不列候選，不另查相鄰日期。
 5. `tests/Fixtures/legacy/jbot-20261217.json` 有 10 場的台北開賽時間、隊伍、比分及 60 筆推薦，但沒有原始舊庫快照或真實運彩編號。測試以合成編號與快照包裝驗證流程。實際快照時間鍵名與 JBOT 回應的編號欄位仍待伺服器驗證。
 
+### WP Expert 推薦來源
+
+- 只對 JBOT 已唯一對應到 Final 的場次讀取 WP。由 `pay_analyst_pick.gid = pay_schedule.id` 取得該列的 `expert_id`。GET 官網 `https://csdatw.com/wp-json/wp/v2/expert/{expert_id}`，只要求 id、type、status、acf。限同 ID 且為 publish 的 expert，不跟隨轉址。若回應未內嵌推薦欄位，另 GET 同站 `/wp-json/acf/v3/expert/{expert_id}`，接受 acf 或 fields，兩者都有時必須一致。若有賽事編號也需與舊庫相同。
+- 既有 `PPB_LINE_WP_USER` 與 `PPB_LINE_WP_APP_PASSWORD` 都有設定時，僅在該固定站點使用 Basic Auth。否則嘗試公開 GET。無須開啟 WP 發布功能。不呼叫 GPT、發布程式或其他 WP 動作。WP 的 GET 不占 JBOT 額度。它讀到的是當下版本，文章經編輯或舊站覆寫 ID 時無法還原首發版本。
+- 主推會依推薦方向重新排序，不能直接按 pick_id 配第 1 到 5 格。將同場短文的 `short_analysis` 與 `分析師N推薦短文` 去除 HTML、解碼實體、忽略空白後計算 SHA256。只有非空且兩側均唯一吻合時，才把同格 `分析師N推薦投注` 配給該 pick_id。這是依發文欄位建立的反向推定，WP 沒有直接提供 pick_id。合盤推薦不參與。
+- BONUS 單獨讀 `Bonus推薦投注`。同場只有一筆有效 BONUS，且兩邊都有短文時內容須吻合。V2 直接發出 BONUS 的原推薦，無法保證它已經過格式統一。
+- 預測檔逐筆保存 `source=wp` 或 `source=raw`。文章不存在、無法存取、配對不唯一、欄位空白或只有「特殊玩法」占位時，該筆回退到舊庫 recommend_pick。已選用的 WP 推薦若仍解析失敗就棄判，不按勝負挑選來源。短文、指紋與 WP 本文都不輸出。
+- 找不到不讓分押隊遇和局的舊站或官方結算依據，繼續 abstain。舊提示詞只定義「和局」推薦文字，無法判斷押隊平手應算敗或退回。
+
 ### 結果與部分批次
 
 `JBOT_RUN_BUDGET` 會停止取得新資料，輸出已判好的預測檔、SHA256、已排除的 gid 清單以及實際場數，結束碼為 1。JSON 中 `stopped` 記錄預算中止位置，`skipped` 記錄已排除的場次和原因。未送出的下一場不列為已排除。若已判定至少一場，可用原 SHA256 執行第二階段，只核對該批現有預測。若預算中止時 finished=0，仍保存空 rows 和排除清單供查閱，不能用於核對。若 shell 有 set -e，請注意非零結束碼。其他例外仍停止且不產生核對檔。
 
-每筆列出 gid、lottery_no、pick_id、短文或 BONUS、解析玩法、主客方向、盤口、全場客主比分及 auto（1 勝、2 敗、abstain 無法判定）。第一階段不讀人工答案，不能保證 30 場皆已由人工判完。結尾記下 SHA256，保留原輸出。檔案只建立一次，權限 0400。摘要可確認兩次使用相同檔案，無法證明產生者身分。
+每筆列出 gid、lottery_no、pick_id、source、短文或 BONUS、解析玩法、主客方向、盤口、全場客主比分及 auto（1 勝、2 敗、abstain 無法判定）。第一階段不讀人工答案，不能保證 30 場皆已由人工判完。結尾記下 SHA256，保留原輸出。檔案只建立一次，權限 0400。摘要可確認兩次使用相同檔案，無法證明產生者身分。
 
 ## 第二階段：獨立核對
 
@@ -56,4 +65,4 @@ php artisan ppb:jbot-report --allow-legacy-admin-readonly \
   --input="$run_dir/predictions.json" --sha256="$digest"
 ```
 
-報表驗證檔案後才連線，以 gid 與 pick_id 比對人工狀態，不呼叫 JBOT、不重跑解析。呈現整體、實際玩法、short、bonus 的一致率及所有 MISMATCH、ABSTAIN、UNJUDGED。分母只計雙方皆有勝負的推薦。人工缺漏及自動棄判分列，另列整場人工判完數，僅涵蓋本批非空短文和 BONUS。人工未判不換場，不因結果調整 parser。兩次 SELECT 之間若有人更改人工結果，報表以第二階段讀到的值為準。
+報表驗證檔案後才連線，以 gid 與 pick_id 比對人工狀態，不呼叫 JBOT 或 WP、不重跑解析。報表的 source (wp/raw) 欄依序列出兩種來源的總筆數，包含棄判或人工未判，並按來源各列一致率。明細逐筆標記來源。舊版無 source 的檔案視為 raw。呈現整體、實際玩法、short、bonus 的一致率及所有 MISMATCH、ABSTAIN、UNJUDGED。分母只計雙方皆有勝負的推薦。人工缺漏及自動棄判分列，另列整場人工判完數，僅涵蓋本批非空短文和 BONUS。人工未判不換場，不因結果調整 parser。兩次 SELECT 之間若有人更改人工結果，報表以第二階段讀到的值為準。

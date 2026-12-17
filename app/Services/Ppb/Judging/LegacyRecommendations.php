@@ -13,9 +13,9 @@ final class LegacyRecommendations
     /** Keyset paging; finish each SELECT before waiting on external HTTP. */
     public function games(PDO $pdo, int $before): iterable
     {
-        $games = $pdo->prepare('SELECT id, lottery_no, fixture_snapshot, play_type, play_value
+        $games = $pdo->prepare('SELECT id, expert_id, lottery_no, fixture_snapshot, play_type, play_value
             FROM pay_schedule WHERE id < ? ORDER BY id DESC LIMIT 30');
-        $picks = $pdo->prepare("SELECT id AS pick_id, is_bonus, recommend_pick FROM pay_analyst_pick
+        $picks = $pdo->prepare("SELECT id AS pick_id, is_bonus, recommend_pick, short_analysis FROM pay_analyst_pick
             WHERE gid = ? AND is_long = 0 AND recommend_pick IS NOT NULL AND TRIM(recommend_pick) <> '' ORDER BY id");
         do {
             $games->execute([$before]);
@@ -27,10 +27,18 @@ final class LegacyRecommendations
                 if (! $rows) {
                     continue;
                 }
-                yield ['gid' => $before] + $this->fixture($row) + [
-                    'play_type' => (int) $row['play_type'], 'play_value' => $row['play_value'] === null ? null : (string) $row['play_value'],
-                    'picks' => array_map(static fn ($p) => ['pick_id' => (int) $p['pick_id'], 'kind' => (int) $p['is_bonus'] === 1 ? 'bonus' : 'short',
-                        'recommend_pick' => $p['recommend_pick']], $rows),
+                $expertId = filter_var($row['expert_id'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+                yield $this->fixture($row) + [
+                    'gid' => $before,
+                    'expert_id' => $expertId ?: null,
+                    'play_type' => (int) $row['play_type'],
+                    'play_value' => $row['play_value'] === null ? null : (string) $row['play_value'],
+                    'picks' => array_map(static fn ($p) => [
+                        'pick_id' => (int) $p['pick_id'],
+                        'kind' => (int) $p['is_bonus'] === 1 ? 'bonus' : 'short',
+                        'recommend_pick' => $p['recommend_pick'],
+                        'short_analysis' => $p['short_analysis'],
+                    ], $rows),
                 ];
             }
         } while (count($page) === 30);
