@@ -84,10 +84,10 @@ class LineOperations
         });
     }
 
-    /** App scheduler command only; no remote access or automatic repost. */
+    /** Artisan command only; no remote access or automatic repost. */
     public function expire(): int
     {
-        if (!config('ppb_line.enabled') || !Schema::hasTable('ppb_line_manuscript_states')) return 0;
+        if (!Schema::hasTable('ppb_line_manuscript_states')) return 0;
         $ids = DB::table('ppb_line_manuscript_states')->where('wp_status', 'processing')->where('updated_at', '<', now()->subMinutes(15))->orderBy('assignment_id')->limit(500)->pluck('assignment_id');
         $count = 0;
         foreach ($ids as $id) {

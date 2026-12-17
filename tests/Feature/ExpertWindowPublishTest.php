@@ -102,19 +102,6 @@ class ExpertWindowPublishTest extends TestCase
         $this->artisan('ppb:expert-window-publish')->assertSuccessful();
         self::assertCount(1,Http::recorded(fn($r)=>$r->method()==='POST'&&($r['title']??null)==='20261212_1'));Http::assertSentCount(5);
     }
-    public function test_d21_and_verified_d22_schedule_have_exact_two_taipei_times_and_overlap_locks():void
-    {
-        $this->businessDatabase();$expert=[];$late=[];
-        foreach(app(\Illuminate\Console\Scheduling\Schedule::class)->events() as $event){
-            if(str_contains((string)$event->command,'ppb:expert-window-publish')){$expert[]=$event->expression;self::assertSame('Asia/Taipei',$event->timezone);self::assertTrue($event->withoutOverlapping);}
-            if(str_contains((string)$event->command,'ppb:record-late')){
-                $late[]=$event->expression;self::assertSame('Asia/Taipei',$event->timezone);self::assertTrue($event->withoutOverlapping);
-                config(['ppb_line.enabled'=>false]);self::assertFalse($event->filtersPass(app()));
-                config(['ppb_line.enabled'=>true]);self::assertTrue($event->filtersPass(app()));
-            }
-        }
-        self::assertSame(['0 11 * * *','0 16 * * *'],$expert);self::assertSame(['15 11 * * *','15 16 * * *'],$late);
-    }
     public function test_next_scheduled_window_retries_failed_known_id_updates_without_a_create():void
     {
         $this->prepare();$this->game(1,0);

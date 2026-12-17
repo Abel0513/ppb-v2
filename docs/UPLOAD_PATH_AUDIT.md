@@ -1,6 +1,6 @@
 # 上傳路徑補齊（main 7dd9cd0）
 
-後續 D21 已由業主指定註冊 11:00／16:00 台北排程；D18/D19/D20/D22 以 [OWNER_UPLOAD_DECISIONS.md](OWNER_UPLOAD_DECISIONS.md) 為準。下文是 #179 當批交付紀錄。
+後續 D21 已由業主指定由[寶塔](BT_CRON.md)每日台北時間 11:00／16:00 觸發；D18/D19/D20/D22 以 [OWNER_UPLOAD_DECISIONS.md](OWNER_UPLOAD_DECISIONS.md) 為準。下文是 #179 當批交付紀錄。
 
 本批只實作業主提供的三項缺口，舊站未額外探測。沒有新增 migration、排程或對外動作旗標；`release.json` 不變、`migrate=false`。所有既有對外動作旗標預設仍為 false。
 

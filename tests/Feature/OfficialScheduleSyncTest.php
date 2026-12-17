@@ -7,7 +7,7 @@ use Tests\TestCase;
 class OfficialScheduleSyncTest extends TestCase
 {
     use ScheduleSyncFixture;
-    private function setupSync():array{$this->scheduleDatabase();config(['ppb_schedule.sync_enabled'=>true,'ppb_schedule.sync_mode'=>'apply']);$this->fixture();return $this->feed();}
+    private function setupSync():array{$this->scheduleDatabase();config(['ppb_schedule.sync_mode'=>'apply']);$this->fixture();return $this->feed();}
     private function accepted(array $feed,int $count=1,?array $keys=null):void
     {
         $snapshot=app(OfficialScheduleFeed::class)->validate($feed);
@@ -55,9 +55,18 @@ class OfficialScheduleSyncTest extends TestCase
     {
         $feed=$this->setupSync();$this->accepted($feed);$before=$this->snapshot();Http::fake(['*'=>Http::response($feed)]);$disk=\Mockery::mock(\Illuminate\Contracts\Filesystem\Filesystem::class);$disk->shouldReceive('put')->once()->andReturn(false);Storage::shouldReceive('disk')->with('local')->andReturn($disk);self::assertSame('PRIVATE_STORAGE_FAILED',app(OfficialScheduleSync::class)->run()['result']);self::assertSame($before,$this->snapshot());
     }
-    public function test_disabled_busy_and_history_retention_never_send_http():void
+    public function test_busy_and_history_retention_never_send_http():void
     {
-        $this->setupSync();config(['ppb_schedule.sync_enabled'=>false]);self::assertSame(0,Artisan::call('ppb:sync-official-schedule'));self::assertStringContainsString('disabled',Artisan::output());$lock=Cache::lock('ppb:official-schedule-sync',300);self::assertTrue($lock->get());config(['ppb_schedule.sync_enabled'=>true]);self::assertSame('busy',app(OfficialScheduleSync::class)->run()['result']);$lock->release();config(['ppb_schedule.sync_enabled'=>false]);for($i=0;$i<203;$i++)app(OfficialScheduleSync::class)->run();self::assertSame(200,DB::table('ppb_schedule_sync_runs')->count());Http::assertNothingSent();
+        $this->setupSync();
+        $lock=Cache::lock('ppb:official-schedule-sync',300);
+        self::assertTrue($lock->get());
+        try {
+            for($i=0;$i<203;$i++) self::assertSame('busy',app(OfficialScheduleSync::class)->run()['result']);
+        } finally {
+            $lock->release();
+        }
+        self::assertSame(200,DB::table('ppb_schedule_sync_runs')->count());
+        Http::assertNothingSent();
     }
     public function test_backups_are_bounded_to_thirty_and_updates_keep_import_provenance():void
     {
@@ -74,10 +83,15 @@ class OfficialScheduleSyncTest extends TestCase
         DB::partialMock()->shouldReceive('transaction')->once()->andThrow(new \RuntimeException('private transaction diagnostic'));
         $r=app(OfficialScheduleSync::class)->run();DB::swap($manager);self::assertSame('uncertain_commit',$r['result']);self::assertSame(1,$r['exit']);Http::assertSentCount(1);self::assertNotNull(DB::table('ppb_schedule_sync_states')->sole()->applied_at);self::assertSame('applied',app(OfficialScheduleSync::class)->run()['result']);self::assertSame($feed['udt'],(int)DB::table('ppb_schedule_sync_states')->sole()->udt);Http::assertSentCount(2);
     }
-    public function test_scheduler_is_application_only_and_disabled_by_default():void
+    public function test_direct_command_fetches_and_keeps_first_run_review():void
     {
-        $this->scheduleDatabase();$config=require config_path('ppb_schedule.php');self::assertFalse($config['sync_enabled']);self::assertFalse($config['jbot_enabled']);self::assertSame('',$config['jbot_token']);
-        $events=collect(app(\Illuminate\Console\Scheduling\Schedule::class)->events())->filter(fn($e)=>str_contains($e->command??'','ppb:sync-official-schedule'));self::assertCount(1,$events);$e=$events->first();self::assertSame('*/10 * * * *',$e->expression);self::assertTrue($e->withoutOverlapping);config(['ppb_schedule.sync_enabled'=>false]);self::assertFalse($e->filtersPass($this->app));Http::assertNothingSent();
+        $feed=$this->setupSync();
+        $config=require config_path('ppb_schedule.php');
+        self::assertFalse($config['jbot_enabled']);
+        self::assertSame('',$config['jbot_token']);
+        Http::fake(['*'=>Http::response($feed)]);
+        self::assertSame(0,Artisan::call('ppb:sync-official-schedule'));
+        self::assertStringContainsString('review_required',Artisan::output());
+        Http::assertSentCount(1);
     }
-
 }

@@ -26,7 +26,7 @@ class LegacyScheduleParityTest extends TestCase
     private function setupSync(): void
     {
         $this->scheduleDatabase();
-        config(['ppb_schedule.sync_enabled' => true, 'ppb_schedule.sync_mode' => 'apply']);
+        config(['ppb_schedule.sync_mode' => 'apply']);
     }
 
     private function stateSnapshot(): string
