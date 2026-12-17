@@ -86,7 +86,7 @@ final class JudgingSlots
         // Same game lock as PickResultToggle. Network calls finish before entering here.
         $saved = DB::transaction(function () use ($gid, $assignment, $snapshot, $state) {
             $current = $this->snapshot($gid, true)[$assignment] ?? null;
-            if (! config('ppb_schedule.auto_judge_enabled') || $current !== $snapshot || $current['reason'] !== null || ! in_array($state, [1, 2], true)) {
+            if ($current !== $snapshot || $current['reason'] !== null || ! in_array($state, [1, 2], true)) {
                 return false;
             }
 

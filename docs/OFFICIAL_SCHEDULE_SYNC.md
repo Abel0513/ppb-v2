@@ -6,28 +6,27 @@
 
 新增 `2026_12_12_000024_create_ppb_schedule_sync_tables.php`，只 create `ppb_schedule_sync_states` 與 `ppb_schedule_sync_runs`，各表／欄位有註解；down() 拋 `PPB_SCHEDULE_SYNC_REQUIRES_REVIEWED_RECOVERY`，不 drop／alter／回填舊表。初版 #173 依當時授權將 release.json migrate 設 true，#174 已還原 false；本次 JBOT 對照／額度修正維持 false，沒有新增 migration，也不部署或合併。
 
-建議順序：部署（既有 migration 閘門）→ 啟用 PPB_OFFICIAL_SCHEDULE_SYNC_ENABLED、mode=preview 觀察 → 核對私有 review JSON → 管理員以 --approve 核准第一次 → 再將 mode 改為 apply。#174 已完成 migrate 還原 false；本輪不需要切換此閘門。旗標關閉即可停止後續同步／建議；已接受的 verified 狀態仍是下拉的安全來源，不會因關旗標退回未驗證資料。已套用資料不自動逆向還原；需另行審核私有備份，不能直接 rollback migration。
+切換前停用[寶塔任務](BT_CRON.md)。正式啟用後先使用 preview 模式核對私有 review JSON，管理員以 --approve 核准第一次，再將模式改為 apply。停用寶塔任務可停止後續定時同步，手動執行仍會取資料。JBOT 建議功能另有獨立設定。已接受的 verified 狀態仍是下拉的安全來源，已套用資料不自動逆向還原。
 
-`routes/console.php` 只註冊 Laravel 每十分鐘排程；沒有安裝或更動主機 Cron。排程與服務各有 overlap／atomic lock，服務鎖 300 秒。需既有 Laravel scheduler 與支援 atomic lock 的 cache 才能實際定時執行。
+由寶塔每十分鐘直接執行指令。保留服務的 300 秒原子鎖，需支援 atomic lock 的 cache。
 
 ## 設定名稱
 
-- PPB_OFFICIAL_SCHEDULE_SYNC_ENABLED（false）
 - PPB_OFFICIAL_SCHEDULE_SYNC_MODE（preview；只有 apply 會自動套用）
 - PPB_JBOT_SUGGEST_ENABLED（false）
 - PPB_JBOT_TOKEN（空；僅伺服器 header，不放 URL、前端或日誌）
 - PPB_JBOT_CACHE_SECONDS（最少 600）
 - PPB_JBOT_DAILY_CALL_CAP（預設300，上限300；0或負值拒絕新請求）
-- PPB_JBOT_MIN_INTERVAL_SECONDS（最少 5）
+- PPB_JBOT_MIN_INTERVAL_SECONDS（預設 8 秒，查盤下限 5 秒、查分下限 8 秒）
 - PPB_JBOT_MATCH_WINDOW_MINUTES（預設 15）
 
 URL 固定且請求端再次比對官方 host/path，不接受任意 URL、不轉址、不重試。球種及別名表位於 config/ppb_schedule.php；依 https://sportsbot.tech/api/sportslottery/ 官方文件，完全比對 league 優先、sport 後備。美國職棒／美國大聯盟均對應 MLB；電競只依英雄聯盟／絕對武力 league 對應 LOL／CST，沒有泛用電競代碼。BSK／BSE 是其他籃球／其他棒球；綜合格鬥、美式足球無官方代碼，不對照、不呼叫。
 
 ## 官方同步與人工核准
 
-`php artisan ppb:sync-official-schedule` 在總閘關閉時 disabled、零 HTTP。mode preview 只產生計畫；首次、官方數量低於前次 50%、previous_removed 超過 max(5,前次數量25%) 均需 review。`--approve=<digest>` 需總閘已開啟，不受 mode 限制；必須與當下重新讀取的快照／既有資料／受保護關聯／計畫完全相同，不同即拒絕。
+`php artisan ppb:sync-official-schedule` 直接抓取並驗證官方資料。mode preview 只產生計畫；首次、官方數量低於前次 50%、previous_removed 超過 max(5,前次數量25%) 均需 review。`--approve=<digest>` 不受 mode 限制；必須與當下重新讀取的快照／既有資料／受保護關聯／計畫完全相同，不同即拒絕。
 
-規格有兩種 preview 描述：§3.4 允許待審核時存 review 狀態，但測試明確要求 `--preview` 不寫狀態。因此明確 `--preview` 採較嚴格的 **不寫 fixtures／state／私有檔，只寫一筆數字執行摘要**；設定為 preview 的例行執行，遇審核條件才存私有 review 計畫與 review 欄位。`--preview` 可手動唯讀查詢，即使總閘尚未開啟；與 --approve 同用會拒絕。預覽與審核共用同一個 digest 演算法。
+規格有兩種 preview 描述：§3.4 允許待審核時存 review 狀態，但測試明確要求 `--preview` 不寫狀態。因此明確 `--preview` 採較嚴格的 **不寫 fixtures／state／私有檔，只寫一筆數字執行摘要**；設定為 preview 的例行執行，遇審核條件才存私有 review 計畫與 review 欄位。`--preview` 可手動預覽；與 --approve 同用會拒絕。預覽與審核共用同一個 digest 演算法。
 
 udt 是真正毫秒 epoch；kdt 則是台北牆上時間被編成 UTC 毫秒，必須先 gmdate，再以 Asia/Taipei 解讀後轉 UTC。全部快照先驗證才計畫；不可接受部分正確列。去重後只保留今天至未來31天；沒有未來列、欄位非法或快照過舊／過新均拒絕。
 
@@ -43,7 +42,7 @@ planner 是純函式：依 id 排序、exact 優先、首次唯一5／6／8小�
 
 每個 (sport,date) 個別 cache，成功至少600秒、空60秒、錯誤30秒；429啟動全域300秒退避。每個 key 有鎖，全域原子 quota 確保至少5秒；不 sleep。已有舊資料可於鎖競爭／間隔內使用，否則 busy。
 
-早上06:00前若本日無相符資料，才試前一日；兩次呼叫仍受全域5秒限制，因此首次可能回「請稍後再試」，再次查詢會使用本日快取並查前日。id 不跨日快取／配對，主客不可對調，NFKC＋標點空白正規化後精確比隊名，可設定別名；可解析時間需在15分鐘內。未提供／不可解析時間依規格只比隊名。只有唯一符合才給建議，8888與非數字不採用。
+早上06:00前若本日無相符資料，才試前一日；兩次呼叫仍受全域間隔限制（預設 8 秒），因此首次可能回「請稍後再試」，再次查詢會使用本日快取並查前日。id 不跨日快取／配對，主客不可對調，NFKC＋標點空白正規化後精確比隊名，可設定別名；可解析時間需在15分鐘內。未提供／不可解析時間依規格只比隊名。只有唯一符合才給建議，8888與非數字不採用。
 
 D2 業主定案：新增／編輯表單不再顯示 JBOT 按鈕，也沒有套用建議的前端程式；手動 lottery_no 欄位保留。原唯讀建議 API 保留其既有權限與節流，表單不再呼叫。
 

@@ -53,9 +53,8 @@ class OfficialScheduleSync
     public function run(bool $explicitPreview=false,?string $approve=null):array
     {
         $started=now();$mode=$explicitPreview?'preview':($approve!==null||config('ppb_schedule.sync_mode')==='apply'?'apply':'preview');
-        $result=['result'=>'disabled','exit'=>0,'mode'=>$mode,'counts'=>[],'udt'=>null,'digest'=>null];$lock=null;$pendingBackup=null;$rollbackSnapshot=null;$mutationFailed=false;
+        $result=['result'=>'error','exit'=>0,'mode'=>$mode,'counts'=>[],'udt'=>null,'digest'=>null];$lock=null;$pendingBackup=null;$rollbackSnapshot=null;$mutationFailed=false;
         try{
-            if(!$explicitPreview&&!config('ppb_schedule.sync_enabled')){if($approve!==null)$result['exit']=1;return $result;}
             if($approve!==null&&(!preg_match('/^[a-f0-9]{64}$/D',$approve)||$explicitPreview))throw new ScheduleSyncException('APPROVAL_INVALID');
             $lock=Cache::lock('ppb:official-schedule-sync',300);if(!$lock->get())return $result=array_replace($result,['result'=>'busy']);
             $snapshot=$this->feed->fetch();$result['udt']=$snapshot['udt'];

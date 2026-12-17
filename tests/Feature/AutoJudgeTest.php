@@ -5,7 +5,6 @@ namespace Tests\Feature;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Schedule;
 use Illuminate\Support\Sleep;
 use Tests\Support\LineBusinessFixture;
 use Tests\TestCase;
@@ -24,7 +23,7 @@ class AutoJudgeTest extends TestCase
         DB::statement('CREATE TABLE ppb_evaluation_ratings (id INTEGER PRIMARY KEY,source_type TEXT,source_id INTEGER,result_state INTEGER)');
         DB::statement('CREATE TABLE IF NOT EXISTS ppb_accounts (id INTEGER PRIMARY KEY)');
         (require database_path('migrations/2026_12_16_000031_create_ppb_pick_results.php'))->up();
-        config(['ppb_schedule.auto_judge_enabled' => true, 'ppb_schedule.jbot_token' => 'fake', 'ppb_line.gpt_api_key' => 'fake', 'cache.default' => 'array']);
+        config(['ppb_schedule.jbot_token' => 'fake', 'ppb_line.gpt_api_key' => 'fake', 'cache.default' => 'array']);
         DB::table('ppb_games')->update(['fixture_id' => 1, 'notes' => '{"lottery_no":"1060"}']);
         DB::table('ppb_sport_fixtures')->insert(['id' => 1, 'starts_at' => '2026-12-31 11:00:00', 'sport' => '足球', 'league' => '英超', 'away_team' => '里茲聯', 'home_team' => '利物浦']);
         DB::table('ppb_submissions')->where('id', 3)->update(['status' => 'submitted', 'recommend_pick' => '推 不讓分 利物浦']);
@@ -40,20 +39,8 @@ class AutoJudgeTest extends TestCase
         $this->artisan('ppb:auto-judge')->assertSuccessful();
     }
 
-    public function test_disabled_has_no_side_effects(): void
+    public function test_direct_command_checks_fixture_window_and_final_only(): void
     {
-        config(['ppb_schedule.auto_judge_enabled' => false]);
-        Http::fake();
-        $this->check();
-        Http::assertNothingSent();
-        $this->assertDatabaseCount('ppb_pick_results', 0);
-    }
-
-    public function test_hourly_fixture_window_and_final_only(): void
-    {
-        $event = collect(Schedule::events())->first(fn ($event) => str_contains($event->command ?? '', 'ppb:auto-judge'));
-        self::assertSame('0 * * * *', $event->expression);
-        self::assertTrue($event->withoutOverlapping);
         Http::fakeSequence()->push([['status' => 'Live'] + $this->row()])->push([$this->row()]);
         $this->travel(-1)->seconds();
         $this->check();

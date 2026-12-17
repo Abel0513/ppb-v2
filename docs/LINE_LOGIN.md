@@ -126,7 +126,7 @@ WordPress adapter 只接受固定正式 HTTPS host，禁止 redirect，TLS 驗�
 再走既有 VerifiedWpRecorder 保留不可逆編號鎖。處理中建立 uploading 收據阻擋改號；
 逾時／回應不符停在 uncertain（畫面「發布待核對」），不自動再建文章。
 `ppb:line-expire-processing` 將 updated_at **超過**15分鐘的 processing 改 uncertain、寫事件；
-V2 應用 scheduler 每5分鐘登記此指令，僅 feature flag 開啟才執行，**未安裝／修改主機 Cron**。
+由[寶塔計劃任務](BT_CRON.md)每 5 分鐘執行。逾時檢查不依賴 LINE 功能開關，不呼叫外部服務。
 管理端「核對並重設」先 GET 固定 WP posts（slug=v2-line-{assignment}、status=any、context=edit），
 成功空陣列才 pending 並將 line-UUID 占位列 failed；找到唯一且作者／slug／publish 狀態皆符的文章，
 才採用 ID、VerifiedWpRecorder 鎖號並標 published。錯誤、作者不符、草稿、重複候選都保留原狀寫拒絕事件。
@@ -510,4 +510,4 @@ LINE 回覆／推播而不碰 WP／GPT。每案使用新 Http fake，避免吞 s
 
 ### 投稿入口補齊（000023，尚未部署）
 
-新增不綁賽事長文 `/liff/longtext?mode=standalone`、短文草稿與私有原稿版本；詳見 [MANUSCRIPT_ARCHIVE.md](MANUSCRIPT_ARCHIVE.md)。新設定名稱：`PPB_LINE_STANDALONE_AUTHOR_PICKER_IDS`、`PPB_LINE_WP_EXPERT_PUBLISH_ENABLED`、`PPB_LINE_WP_EXPERT_REST_BASE`。Experts REST base 預設空白，新開關 false；WP 總閘仍關閉，test 模式不呼叫 WP／GPT。新 migration 只 create，維持 migrate=false，不曾在正式執行。
+新增不綁賽事長文 `/liff/longtext?mode=standalone`、短文草稿與私有原稿版本；詳見 [MANUSCRIPT_ARCHIVE.md](MANUSCRIPT_ARCHIVE.md)。新設定名稱：`PPB_LINE_STANDALONE_AUTHOR_PICKER_IDS`、`PPB_LINE_WP_EXPERT_REST_BASE`。Expert REST base 預設空白。LINE 路徑仍受原有開關控制，另見[寶塔指令例外](BT_CRON.md)。新 migration 只 create，維持 migrate=false，不曾在正式執行。

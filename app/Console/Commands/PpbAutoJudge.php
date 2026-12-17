@@ -20,9 +20,6 @@ final class PpbAutoJudge extends Command
 
     public function handle(JudgingSlots $slots, JbotScoresClient $scores, RecommendationParser $parser, FinalScoreJudge $judge): int
     {
-        if (config('ppb_schedule.auto_judge_enabled') !== true) {
-            return self::SUCCESS;
-        }
         $gpt = new GptPickInterpreter(max(0, min(300, (int) config('ppb_schedule.auto_judge_max_gpt_calls'))));
         foreach ($slots->eligible() as $gid) {
             foreach ($slots->snapshot($gid) as $assignment => $slot) {

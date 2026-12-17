@@ -315,7 +315,7 @@ return Http::response([$p]);
     public function test_t10_successful_sync_republishes_existing_expert_after_commit(): void
     {
         $this->prepare();
-        config(['ppb_line.enabled' => true, 'ppb_line.wp_publish_enabled' => true, 'ppb_line.wp_expert_publish_enabled' => true, 'ppb_line.wp_expert_rest_base' => 'expert',
+        config(['ppb_line.enabled' => true, 'ppb_line.wp_publish_enabled' => true, 'ppb_line.wp_expert_rest_base' => 'expert',
             'ppb_line.provider_id' => '200', 'ppb_line.production_provider_id' => '200', 'ppb_line.channel_id' => '201', 'ppb_line.production_channel_id' => '201', 'ppb_line.channel_secret' => 'synthetic']);
         DB::table('ppb_game_expert_publications')->insert(['game_id' => 1, 'wp_site' => 'https://csdatw.com', 'wp_expert_id' => 501, 'status' => 'published']);
         $this->save()->assertRedirect();

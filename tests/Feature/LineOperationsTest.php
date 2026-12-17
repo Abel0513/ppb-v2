@@ -63,7 +63,7 @@ class LineOperationsTest extends TestCase
         else {app(ScheduleManager::class)->update($game,['month_key'=>'2026-12','game_type'=>1],[]);self::assertNotNull(PpbGame::find(1));}
         self::assertNull(PpbAssignment::find(3));self::assertSame(0,DB::table('ppb_line_manuscript_states')->count());Http::assertNothingSent();
     }
-    public function test_expiry_command_only_marks_older_than_fifteen_minutes_and_is_scheduled_but_off_by_default(): void
+    public function test_expiry_command_only_marks_older_than_fifteen_minutes_even_when_line_is_disabled(): void
     {
         $this->businessDatabase();$this->attempt('processing',15);
         $this->artisan('ppb:line-expire-processing')->expectsOutput('expired=0')->assertExitCode(0);
@@ -71,8 +71,7 @@ class LineOperationsTest extends TestCase
         self::assertSame('uncertain',DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_status'));
         self::assertSame(1,DB::table('ppb_schedule_events')->where('event','line.processing_expired')->count());
         DB::table('ppb_line_manuscript_states')->update(['wp_status'=>'processing','updated_at'=>now()->subHour()]);config(['ppb_line.enabled'=>false]);
-        $this->artisan('ppb:line-expire-processing')->expectsOutput('expired=0')->assertExitCode(0);Http::assertNothingSent();
-        $events=app(\Illuminate\Console\Scheduling\Schedule::class)->events();self::assertTrue(collect($events)->contains(fn($e)=>str_contains((string)$e->command,'ppb:line-expire-processing')&&$e->expression==='*/5 * * * *'));
+        $this->artisan('ppb:line-expire-processing')->expectsOutput('expired=1')->assertExitCode(0);Http::assertNothingSent();
     }
     public function test_uncertain_resubmit_becomes_pending_but_cannot_blindly_repost_before_lookup(): void
     {

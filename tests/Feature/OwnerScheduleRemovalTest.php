@@ -101,7 +101,7 @@ class OwnerScheduleRemovalTest extends TestCase
     }
     private function expert():void
     {
-        config(['ppb_line.wp_publish_enabled'=>true,'ppb_line.wp_expert_publish_enabled'=>true,'ppb_line.wp_expert_rest_base'=>'expert']);
+        config(['ppb_line.wp_publish_enabled'=>true,'ppb_line.wp_expert_rest_base'=>'expert']);
         DB::table('ppb_game_expert_publications')->insert(['game_id'=>1,'wp_site'=>'https://csdatw.com','wp_expert_id'=>321,'status'=>'published']);
         Http::swap((new Factory)->preventStrayRequests()->fake(fn($r)=>Http::response(['ok'=>false],200)));
     }
@@ -153,7 +153,7 @@ class OwnerScheduleRemovalTest extends TestCase
     public function test_final_d20_deletes_expert_attendance_and_waiver_without_wp_and_compacts_same_month_type_only():void
     {
         $this->prepare();$this->staff();$this->finalDecisionRelations();
-        config(['ppb_line.wp_publish_enabled'=>true,'ppb_line.wp_expert_publish_enabled'=>true]);
+        config(['ppb_line.wp_publish_enabled'=>true]);
         $foreignExpert=(array)DB::table('ppb_game_expert_publications')->where('game_id',2)->sole();
         $foreignAttendance=(array)DB::table('ppb_evaluation_attendance')->where('game_id',2)->sole();
         $this->deleteJson('https://v2.csdatw.xyz/admin/games/1',['revision_token'=>ScheduleVersion::game(PpbGame::find(1))])->assertRedirect();

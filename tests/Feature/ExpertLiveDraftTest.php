@@ -25,7 +25,7 @@ class ExpertLiveDraftTest extends TestCase
         parent::setUp();
         $this->password=bin2hex(random_bytes(16));$this->user='synthetic-'.bin2hex(random_bytes(4));
         config(['ppb_line.wp_site'=>'https://csdatw.com','ppb_line.wp_user'=>$this->user,'ppb_line.wp_app_password'=>$this->password,
-            'ppb_line.enabled'=>false,'ppb_line.wp_publish_enabled'=>false,'ppb_line.wp_expert_publish_enabled'=>false,'ppb_line.mode'=>'test']);
+            'ppb_line.enabled'=>false,'ppb_line.wp_publish_enabled'=>false,'ppb_line.mode'=>'test']);
         Http::swap((new Factory)->preventStrayRequests());
     }
     private function fake(string $case='success'):void

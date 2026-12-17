@@ -20,8 +20,7 @@ class ExpertWindowPublishTest extends TestCase
         // Taipei midnight boundary makes a mistaken local-as-UTC comparison fail.
         $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-12 00:30:00','Asia/Taipei'));
         config(['ppb_line.mode'=>'production','ppb_line.provider_id'=>'200','ppb_line.channel_id'=>'201',
-            'ppb_line.wp_publish_enabled'=>true,'ppb_line.wp_expert_publish_enabled'=>true,
-            'ppb_line.wp_expert_rest_base'=>'expert','ppb_line.wp_site'=>'https://csdatw.com',
+            'ppb_line.wp_publish_enabled'=>true,'ppb_line.wp_expert_rest_base'=>'expert','ppb_line.wp_site'=>'https://csdatw.com',
             'ppb_line.wp_user'=>'synthetic','ppb_line.wp_app_password'=>'synthetic']);
         DB::table('ppb_games')->delete();
     }
@@ -61,8 +60,7 @@ class ExpertWindowPublishTest extends TestCase
     }
     public static function closedGates():array
     {
-        return [['enabled',false],['mode','test'],['provider_id','other'],['channel_id','other'],
-            ['wp_publish_enabled',false],['wp_expert_publish_enabled',false],['wp_expert_rest_base','posts'],
+        return [['wp_expert_rest_base','posts'],['wp_user','  '],['wp_app_password','  '],
             ['wp_site','https://other.invalid'],['wp_user',''],['wp_app_password','']];
     }
     #[DataProvider('closedGates')]
@@ -72,16 +70,35 @@ class ExpertWindowPublishTest extends TestCase
         $this->artisan('ppb:expert-window-publish')->assertSuccessful();Http::assertNothingSent();
         self::assertSame(0,DB::table('ppb_game_expert_publications')->count());
     }
+    public static function masterGates():array
+    {
+        return [['enabled',false],['mode','test'],['provider_id','other'],['channel_id','other'],['wp_publish_enabled',false]];
+    }
+    #[DataProvider('masterGates')]
+    public function test_only_window_command_bypasses_master_gates(string $key,mixed $value):void
+    {
+        $this->prepare();$this->game(1,0);$this->fake();
+        config(['ppb_line.'.$key=>$value]);
+        $this->artisan('ppb:expert-window-publish')->assertSuccessful();
+        Http::assertSentCount(2);
+        $game=\App\Models\PpbGame::findOrFail(1);
+        $publisher=app(ExpertPublisher::class);
+        self::assertFalse($publisher->enabled());
+        $publisher->republishExisting($game);
+        Http::assertSentCount(2);
+        $this->artisan('ppb:expert-window-publish')->assertSuccessful();
+        Http::assertSentCount(4);
+    }
     public function test_one_throwing_game_does_not_prevent_the_next_game():void
     {
         $this->prepare();$this->game(1,-1);$this->game(2,0);$this->fake();
         $publisher=new class extends ExpertPublisher {
             public array $visited=[];
-            public function publish(\App\Models\PpbGame|\App\Models\PpbAssignment $hint):void
+            public function publishWindowGame(\App\Models\PpbGame $hint):void
             {
                 $this->visited[]=$hint->id;
                 if($hint->id===1)throw new \RuntimeException('SYNTHETIC_ERROR_NOT_FOR_OUTPUT');
-                parent::publish($hint);
+                parent::publishWindowGame($hint);
             }
         };
         $this->app->instance(ExpertPublisher::class,$publisher);
@@ -101,19 +118,6 @@ class ExpertWindowPublishTest extends TestCase
         self::assertSame('published',DB::table('ppb_game_expert_publications')->where('game_id',2)->value('status'));
         $this->artisan('ppb:expert-window-publish')->assertSuccessful();
         self::assertCount(1,Http::recorded(fn($r)=>$r->method()==='POST'&&($r['title']??null)==='20261212_1'));Http::assertSentCount(5);
-    }
-    public function test_d21_and_verified_d22_schedule_have_exact_two_taipei_times_and_overlap_locks():void
-    {
-        $this->businessDatabase();$expert=[];$late=[];
-        foreach(app(\Illuminate\Console\Scheduling\Schedule::class)->events() as $event){
-            if(str_contains((string)$event->command,'ppb:expert-window-publish')){$expert[]=$event->expression;self::assertSame('Asia/Taipei',$event->timezone);self::assertTrue($event->withoutOverlapping);}
-            if(str_contains((string)$event->command,'ppb:record-late')){
-                $late[]=$event->expression;self::assertSame('Asia/Taipei',$event->timezone);self::assertTrue($event->withoutOverlapping);
-                config(['ppb_line.enabled'=>false]);self::assertFalse($event->filtersPass(app()));
-                config(['ppb_line.enabled'=>true]);self::assertTrue($event->filtersPass(app()));
-            }
-        }
-        self::assertSame(['0 11 * * *','0 16 * * *'],$expert);self::assertSame(['15 11 * * *','15 16 * * *'],$late);
     }
     public function test_next_scheduled_window_retries_failed_known_id_updates_without_a_create():void
     {
