@@ -4,6 +4,7 @@ namespace App\Services\Ppb\Substitute;
 
 use App\Models\PpbGame;
 use App\Services\Ppb\GameStartTime;
+use App\Services\Ppb\Line\ExpertRecommendConsensus;
 use Illuminate\Support\Facades\Cache;
 
 final class Drafts
@@ -30,9 +31,11 @@ final class Drafts
             $homeShort = $home;
         }
 
+        $line = ExpertRecommendConsensus::halfWidth(trim((string) $game->play_value));
+
         return compact('sport', 'away', 'home', 'awayShort', 'homeShort', 'start') + [
             'number' => (string) $game->lotteryNumber(), 'fixture' => $f->id, 'league' => $f->league,
-            'type' => $game->play_type, 'line' => is_numeric($game->play_value) ? (float) $game->play_value : null, 'raw' => $game->play_value, 'market' => $game->market_type];
+            'type' => $game->play_type, 'line' => is_numeric($line) ? (float) $line : null, 'raw' => $game->play_value, 'market' => $game->market_type];
     }
 
     private function short(string $team): string

@@ -175,4 +175,28 @@ class SubstituteTest extends TestCase
         ]]));
         self::assertSame([], app(Writer::class)->background(['S1' => '湖人前鋒出賽存疑'], '湖人', '灰狼'));
     }
+
+    public function test_primary_real_score_calls_share_quota_and_do_not_fetch_odds(): void
+    {
+        config(['ppb_schedule.jbot_token' => 'fake']);
+        Http::fake(function ($r) {
+            if (str_contains($r->url(), 'sportsbot')) {
+                return Http::response(['user' => ['day_used' => 300], 'data' => []]);
+            }
+
+            return $this->gpt($r);
+        });
+        $this->artisan('ppb:substitute --game=1 --dry-run')->expectsOutputToContain(self::BODY)->assertSuccessful();
+        Http::assertSentCount(3);
+        Http::assertNotSent(fn ($r) => str_contains($r->url(), '/odds'));
+        self::assertSame(300, Cache::get('ppb:jbot:daily:2026-12-31'));
+    }
+
+    public function test_persistent_writer_failure_does_not_stage_a_blank_article(): void
+    {
+        Http::fake(['*' => Http::response([], 503)]);
+        $this->artisan('ppb:substitute --game=1')->assertFailed();
+        self::assertFalse(Cache::has('ppb:prepared:1'));
+        Http::assertSentCount(3);
+    }
 }

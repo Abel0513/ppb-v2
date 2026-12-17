@@ -15,7 +15,8 @@ final class Form
     private function rows(string $sport, string $date, bool $odds = false): ?array
     {
         $key = 'ppb:substitute:'.($odds ? 'odds' : 'history').":$sport:$date";
-        if (array_key_exists($key, $this->days)) {
+        // A run can last much longer than the odds TTL. Only pin history in memory.
+        if (! $odds && array_key_exists($key, $this->days)) {
             return $this->days[$key];
         }
         try {
@@ -27,7 +28,11 @@ final class Form
                 }
             }
 
-            return $this->days[$key] = $rows;
+            if (! $odds) {
+                $this->days[$key] = $rows;
+            }
+
+            return $rows;
         } catch (\Throwable) {
             return null;
         }
@@ -35,6 +40,9 @@ final class Form
 
     public function odds(array $g): array
     {
+        if (! preg_match('/^[0-9]{1,10}$/D', $g['number']) || $g['number'] === '8888') {
+            return [];
+        }
         $date = $g['start']->toDateString();
         $matches = [];
         foreach ($this->rows($g['sport'], $date, true) ?? [] as $row) {
