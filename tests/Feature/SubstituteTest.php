@@ -199,4 +199,96 @@ class SubstituteTest extends TestCase
         self::assertFalse(Cache::has('ppb:prepared:1'));
         Http::assertSentCount(3);
     }
+
+    public function test_history_windows_stop_even_if_one_team_never_matches(): void
+    {
+        config(['ppb_schedule.jbot_token' => 'fake']);
+        $this->travel(1)->day();
+        $g = app(Drafts::class)->context(PpbGame::find(1));
+        $row = ['league' => $g['league'], 'away' => $g['away'], 'home' => '其他', 'status' => 'Final', 'result' => ['home' => ['score' => 102], 'away' => ['score' => 106]]];
+        foreach (['NBA' => 28, 'BSK' => 28, 'FTB' => 56] as $sport => $days) {
+            $g['sport'] = $sport;
+            for ($day = 1; $day <= $days; $day++) {
+                Cache::put("ppb:substitute:history:$sport:".$g['start']->subDays($day)->toDateString(), $day < 5 || $day === $days ? [$row] : []);
+            }
+            $stats = app(Form::class)->recent($g);
+            self::assertSame(['湖人'], array_keys($stats));
+        }
+        Http::assertNothingSent();
+    }
+
+    public function test_history_uses_suggester_normalization_and_rejects_alias_collision(): void
+    {
+        config(['ppb_schedule.jbot_team_aliases' => ['LA 湖人' => '洛杉磯湖人']]);
+        $this->travel(1)->day();
+        $g = app(Drafts::class)->context(PpbGame::find(1));
+        $row = ['league' => $g['league'], 'away' => '明尼蘇達 灰狼', 'home' => 'ｌａ-湖人', 'status' => 'Final', 'result' => ['home' => ['score' => 102], 'away' => ['score' => 106]]];
+        for ($day = 1; $day <= 5; $day++) {
+            Cache::put('ppb:substitute:history:NBA:'.$g['start']->subDays($day)->toDateString(), [$row]);
+        }
+        $stats = app(Form::class)->recent($g);
+        self::assertSame(5, $stats['湖人']['主場子集']['敗']);
+        self::assertSame(5, $stats['灰狼']['客場子集']['勝']);
+        $g['home'] = 'LA 湖人';
+        self::assertSame([], app(Form::class)->recent($g));
+        Http::assertNothingSent();
+    }
+
+    public function test_third_round_accepts_safe_short_free_text_after_two_style_rejections(): void
+    {
+        $short = '湖人作客灰狼，看好湖人受讓。';
+        Http::fake(function ($r) use ($short) {
+            $x = json_decode($r['messages'][1]['content'], true);
+            if (isset($x['valid'])) {
+                return $this->answer(['index' => 0, 'code' => 'OK']);
+            }
+
+            return $this->answer(['drafts' => ['可查湖人對灰狼', $short]]);
+        });
+        $this->artisan('ppb:substitute --game=1 --dry-run')->expectsOutputToContain($short)->assertSuccessful();
+        Http::assertSentCount(4);
+        Http::assertSent(fn ($r) => str_contains($r['messages'][0]['content'], '只核對安全性'));
+    }
+
+    public function test_basic_gate_keeps_hard_errors_out_and_checks_direction(): void
+    {
+        $copy = '湖人作客灰狼實力明顯有落差，看好湖人受讓。';
+        $wrong = '灰狼能拉開差距，看好灰狼擊敗湖人。';
+        $round = 0;
+        Http::fake(function ($r) use (&$round, $copy, $wrong) {
+            $x = json_decode($r['messages'][1]['content'], true);
+            if (isset($x['valid'])) {
+                return $this->answer(['index' => -1, 'code' => 'LINE']);
+            }
+
+            return $this->answer(['drafts' => match (++$round) {
+                1 => ['湖人對勇士', ''],
+                2 => ['湖人對勇士', ''],
+                3 => [$copy, '湖人受讓+2.5對灰狼'],
+                default => ['我看好湖人對灰狼', $wrong]
+            }]);
+        });
+        $writer = app(Writer::class);
+        $ctx = ['away' => '湖人', 'home' => '灰狼', 'sport' => '籃球', 'pick' => '湖人全場受讓', 'stats' => [], 'background' => []];
+        self::assertNull($writer->write($ctx, [$copy], 2.5));
+        Http::assertSentCount(3);
+        self::assertNull($writer->write($ctx, [], 2.5));
+        Http::assertSent(fn ($r) => (json_decode($r['messages'][1]['content'], true)['valid'] ?? []) === [$wrong]);
+    }
+
+    public function test_last_review_can_recover_earlier_safe_candidate_when_last_generation_is_empty(): void
+    {
+        $short = '灰狼難拉開差距，支持湖人受讓。';
+        $round = 0;
+        Http::fake(function ($r) use ($short, &$round) {
+            $x = json_decode($r['messages'][1]['content'], true);
+            if (isset($x['valid'])) {
+                return $this->answer(['index' => 0, 'code' => 'OK']);
+            }
+
+            return ++$round === 1 ? $this->answer(['drafts' => [$short]]) : Http::response([], 503);
+        });
+        $this->artisan('ppb:substitute --game=1 --dry-run')->expectsOutputToContain($short)->assertSuccessful();
+        Http::assertSentCount(4);
+    }
 }

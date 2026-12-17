@@ -74,21 +74,13 @@ class JbotSuggester
             }finally{$quota->release();}
         }finally{$lock->release();}
     }
-    private function normalize(string $s):string
-    {
-        $s=class_exists(\Normalizer::class)?(\Normalizer::normalize($s,\Normalizer::FORM_KC)?:$s):mb_convert_kana($s,'KVas');return preg_replace('/[\s\p{Z}\p{P}\p{S}]+/u','',mb_strtolower($s));
-    }
-    private function team(string $s):string
-    {
-        $s=$this->normalize($s);foreach(config('ppb_schedule.jbot_team_aliases',[])as$alias=>$canonical)if($s===$this->normalize((string)$alias))return $this->normalize((string)$canonical);return $s;
-    }
     private function match(array $rows,object $f,CarbonImmutable $start,string $sport,string $current,bool $requireTime=false):array
     {
         if(!$rows)return $this->result('empty');$matches=[];
         foreach($rows as$r){
             if(!is_array($r)||(!is_int($r['id']??null)&&!is_string($r['id']??null)))continue;$id=(string)$r['id'];
             if(!preg_match('/^[0-9]{1,10}$/D',$id)||$id==='8888'||!is_string($r['away']??null)||!is_string($r['home']??null)||mb_strlen($r['away'])>150||mb_strlen($r['home'])>150)continue;
-            if($this->team($r['away'])===''||$this->team($r['home'])===''||$this->team($r['away'])!==$this->team($f->away_team??'')||$this->team($r['home'])!==$this->team($f->home_team??''))continue;
+            if(JbotTeam::key($r['away'])===''||JbotTeam::key($r['home'])===''||JbotTeam::key($r['away'])!==JbotTeam::key($f->away_team??'')||JbotTeam::key($r['home'])!==JbotTeam::key($f->home_team??''))continue;
             $time=is_string($r['time']??null)?mb_substr($r['time'],0,80):null;$parsed=null;
             if($time!==null&&trim($time)!==''){
                 try{$parsed=CarbonImmutable::parse($time,'Asia/Taipei');}catch(\Throwable $e){}

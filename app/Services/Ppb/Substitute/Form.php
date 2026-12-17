@@ -3,6 +3,7 @@
 namespace App\Services\Ppb\Substitute;
 
 use App\Services\Ppb\Judging\JbotScoresClient;
+use App\Services\Ppb\Schedule\JbotTeam;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
 
@@ -68,9 +69,17 @@ final class Form
     public function recent(array $g): array
     {
         $sets = ['away' => [], 'home' => []];
+        $teams = ['away' => JbotTeam::key($g['away']), 'home' => JbotTeam::key($g['home'])];
+        if (in_array('', $teams, true) || $teams['away'] === $teams['home']) {
+            return [];
+        }
+        // Allow extra weeks for weekly football fixtures and international breaks.
+        $window = $g['sport'] === 'FTB' ? 56 : 28;
         // Never use the target day, even in a historical dry-run.
         $today = CarbonImmutable::today('Asia/Taipei');
-        for ($day = $g['start']->subDay()->min($today); min(array_map('count', $sets)) < 5; $day = $day->subDay()) {
+        $latest = $g['start']->subDay()->startOfDay()->min($today);
+        $earliest = $latest->subDays($window - 1);
+        for ($day = $latest; $day->gte($earliest) && min(array_map('count', $sets)) < 5; $day = $day->subDay()) {
             $rows = $this->rows($g['sport'], $day->toDateString());
             if ($rows === null) {
                 break;
@@ -84,9 +93,12 @@ final class Form
                     if (! is_array($r) || ($r['status'] ?? '') !== 'Final' || ($r['league'] ?? '') !== $g['league']) {
                         continue;
                     }
-                    $a = $r['away'] ?? '';
-                    $h = $r['home'] ?? '';
-                    if (! $a || ! $h || $a === $h || ! in_array($g[$side], [$a, $h], true)) {
+                    if (! is_string($r['away'] ?? null) || ! is_string($r['home'] ?? null)) {
+                        continue;
+                    }
+                    $a = JbotTeam::key($r['away']);
+                    $h = JbotTeam::key($r['home']);
+                    if (! $a || ! $h || $a === $h || ! in_array($teams[$side], [$a, $h], true)) {
                         continue;
                     }
                     $p = $r['result']['away']['score'] ?? null;
@@ -97,7 +109,7 @@ final class Form
                     if ($g['sport'] !== 'FTB' && (int) $p === (int) $q) {
                         continue;
                     }
-                    $matches[] = $a === $g[$side] ? [(int) $p, (int) $q, '客'] : [(int) $q, (int) $p, '主'];
+                    $matches[] = $a === $teams[$side] ? [(int) $p, (int) $q, '客'] : [(int) $q, (int) $p, '主'];
                 }
                 if (count($matches) > 1) {
                     // Don't silently skip a doubleheader and mislabel an older game as recent.

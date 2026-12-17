@@ -87,9 +87,9 @@ final class Writer
         return false;
     }
 
-    private function gate(string $s, array $ctx, string &$head, array $compare): string
+    private function gate(string $s, array $ctx, string &$head, array $compare, bool $basic): string
     {
-        if (mb_strlen($s) < 20 || mb_strlen($s) > 160 || preg_match('/[<>@{}�]|https?:|Bearer|sk-\w{10}/iu', $s)) {
+        if ((! $basic && (mb_strlen($s) < 20 || mb_strlen($s) > 160)) || preg_match('/[<>@{}�]|https?:|Bearer|sk-\w{10}/iu', $s)) {
             return 'FORMAT';
         }
         if ($this->copied($s, $compare)) {
@@ -109,7 +109,7 @@ final class Writer
             return 'SPORT';
         }
         $head = mb_substr(preg_replace('/[\s，。；、]/u', '', $s), 0, 7);
-        if (isset($this->heads[$head]) || preg_match('/^(若|如果|一旦|只要|防線一旦|從.{0,10}說起)/u', $s)) {
+        if (! $basic && (isset($this->heads[$head]) || preg_match('/^(若|如果|一旦|只要|防線一旦|從.{0,10}說起)/u', $s))) {
             return 'OPEN';
         }
         $z = strtr(mb_convert_kana($z, 'n'), ['−' => '-', '．' => '.', '•' => '.']);
@@ -135,34 +135,47 @@ final class Writer
     public function write(array $ctx, array $compare, ?float $line = null): ?string
     {
         $reason = '';
+        $reserve = [];
         for ($i = 0; $i < 3; $i++) {
-            if ($reason === 'COPY' || $i === 2) {
+            $basic = $i === 2;
+            if ($reason === 'COPY' || $basic) {
                 $ctx['background'] = [];
             }
-            if ($i === 2) {
+            if ($basic) {
                 $ctx['stats'] = [];
             }
-            $d = $this->ask('回 {"drafts":["完整甲稿","完整乙稿"]}。background只供背景參考，不可照搬措辭或推理，換角度獨立撰寫。自由創作兩篇不同的台灣繁體運彩賽前短評，每篇約六十至九十字。用自然、口語的球評寫法，直接講攻守、近況及主客差異，不寫盤商心理。away作客，home主場，正文兩個簡稱都要用原字。寫出簡單好懂的對戰判斷，最後自然點明pick的對象、時段、推薦方向。無標題。stats是同聯賽賽前近五戰。主客場是五戰內的子集，按實際場次寫成近兩次作客、近兩場主場等自然說法，不提資料來源或查詢過程。正文禁止重述讓分及大小線。優先挑一兩個能支持結論的真實數字，自然融入理由。阿拉伯數字照抄原值，負值保留負號。全場數據不能當半場數據。不要臆測盤線、球員、傷病、歷史以外的資料，不編細部戰術。資料不足或相反時照樣寫，可承認不利因素，用主客及可能的比賽走勢分析。乙稿可完全不寫統計。禁我、主隊、客隊、先看、畢竟、其實、說穿了、老實說、預期、盤面、訊號、受注、盤感、盤口、賠率。勿以若、一旦、只要起頭。reason是前次失敗代碼，重試換句法。', $ctx + compact('reason'));
+            $prompt = $basic
+                ? '回 {"drafts":["甲稿","乙稿"]}。自由寫兩版獨立完整的繁體中文賽前短評，直接用 away 和 home 兩個簡稱。away 作客，home 主場。用一般攻守走勢說明 pick 的對象、時段與方向。可很短，不限開頭。不要數字、盤線、戰績、傷病或其他未提供的事實。禁第一人稱、主隊、客隊、畢竟、預期、說穿了、先看及盤面術語。'
+                : '回 {"drafts":["完整甲稿","完整乙稿"]}。background只供背景參考，不可照搬措辭或推理，換角度獨立撰寫。自由創作兩篇不同的台灣繁體運彩賽前短評，每篇約六十至九十字。用自然、口語的球評寫法，直接講攻守、近況及主客差異，不寫盤商心理。away作客，home主場，正文兩個簡稱都要用原字。寫出簡單好懂的對戰判斷，最後自然點明pick的對象、時段、推薦方向。無標題。stats是同聯賽賽前近五戰。主客場是五戰內的子集，按實際場次寫成近兩次作客、近兩場主場等自然說法，不提資料來源或查詢過程。正文禁止重述讓分及大小線。優先挑一兩個能支持結論的真實數字，自然融入理由。阿拉伯數字照抄原值，負值保留負號。全場數據不能當半場數據。不要臆測盤線、球員、傷病、歷史以外的資料，不編細部戰術。資料不足或相反時照樣寫，可承認不利因素，用主客及可能的比賽走勢分析。乙稿可完全不寫統計。禁我、主隊、客隊、先看、畢竟、其實、說穿了、老實說、預期、盤面、訊號、受注、盤感、盤口、賠率。勿以若、一旦、只要起頭。reason是前次失敗代碼，重試換句法。';
+            $d = $this->ask($prompt, $ctx + compact('reason'));
             $list = $d['drafts'] ?? [];
-            if (! is_array($list) || ! $list) {
+            $list = is_array($list) ? array_slice($list, 0, 2) : [];
+            // Recheck earlier style misses against the final, data-free safety rules.
+            if ($basic) {
+                $list = array_merge($list, $reserve);
+            }
+            if (! $list) {
                 $reason = 'API';
 
                 continue;
             }
             $valid = [];
             $keys = [];
-            foreach (array_slice($list, 0, 2) as $s) {
+            foreach ($list as $s) {
                 if (! is_string($s) || ! trim($s)) {
                     continue;
                 }
                 $s = trim($s);
                 $head = '';
-                $reason = $this->gate($s, $ctx, $head, $compare);
+                $reason = $this->gate($s, $ctx, $head, $compare, $basic);
                 // A market number can coincide with a real statistic. Do not ban that statistic.
                 if ($line !== null && preg_match('/(?:讓|大小|大分|小分|總分線|讓分|受讓)\s*[+-]?'.preg_quote((string) abs($line), '/').'(?![.0-9])/u', mb_convert_kana($s, 'as'))) {
                     $reason = 'LINE';
                 }
-                if ($reason) {
+                if (! $basic && in_array($reason, ['FORMAT', 'OPEN'], true)) {
+                    $reserve[] = $s;
+                }
+                if ($reason || in_array($s, $valid, true)) {
                     continue;
                 }
                 $valid[] = $s;
@@ -171,7 +184,10 @@ final class Writer
             if (! $valid) {
                 continue;
             }
-            $r = $this->ask('獨立審稿，選自然清楚且符合pick的完整稿，優先用真數據者。背景只准採用background明示的事實，傷勢不可升級，不得抄句。逐項查stats球隊、數字、得失、正負號、主客子集與全場範圍。容許中文數詞和正常四捨五入。禁編造傷病戰績、盤口線數字、跨運動及碎戰術。不可把失分多直接當成小分理由。不因沒引用統計、不用固定結尾或風格偏好拒絕。結論方向正確即可。回 {"index":0,"code":"OK"}，index從0開始。都錯時index為-1，code為TEAM、LINE、FACT或FORMAT。', $ctx + compact('valid'));
+            $review = $basic
+                ? '只核對安全性。選出符合 pick 的隊名、主客、方向、玩法與時段，無捏造、盤線或抄稿的候選。不要因開頭、字數、語氣、缺乏統計或文風拒絕。回 {"index":0,"code":"OK"}，index 從 0 開始。全部不安全才回 index=-1 及 code TEAM、LINE 或 FACT。'
+                : '獨立審稿，選自然清楚且符合pick的完整稿，優先用真數據者。背景只准採用background明示的事實，傷勢不可升級，不得抄句。逐項查stats球隊、數字、得失、正負號、主客子集與全場範圍。容許中文數詞和正常四捨五入。禁編造傷病戰績、盤口線數字、跨運動及碎戰術。不可把失分多直接當成小分理由。不因沒引用統計、不用固定結尾或風格偏好拒絕。結論方向正確即可。回 {"index":0,"code":"OK"}，index從0開始。都錯時index為-1，code為TEAM、LINE、FACT或FORMAT。';
+            $r = $this->ask($review, $ctx + compact('valid'));
             $j = $r['index'] ?? null;
             $v = $r['code'] ?? '';
             if ($v === 'OK' && is_int($j) && isset($valid[$j])) {
