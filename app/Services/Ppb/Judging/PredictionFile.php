@@ -64,8 +64,8 @@ final class PredictionFile
 
     public static function describe(array $row): string
     {
-        return sprintf('gid=%d lottery_no=%s pick_id=%d source=%s %s %s %s %s %s %s final(away-home)=%s auto=%s (%s)',
-            $row['gid'], $row['lottery_no'] ?? '—', $row['pick_id'], $row['source'] ?? 'raw', $row['kind'], $row['period'], $row['market'], $row['side'],
+        return sprintf('gid=%d lottery_no=%s pick_id=%d source=%s text_source=%s gpt_status=%s %s %s %s %s %s %s final(away-home)=%s auto=%s (%s)',
+            $row['gid'], $row['lottery_no'] ?? '—', $row['pick_id'], $row['source'] ?? 'raw', $row['text_source'] ?? $row['source'] ?? 'raw', $row['gpt_status'] ?? 'not_needed', $row['kind'], $row['period'], $row['market'], $row['side'],
             $row['choice'], $row['line'], $row['score'], $row['auto'] ?? 'abstain', $row['reason']);
     }
 }

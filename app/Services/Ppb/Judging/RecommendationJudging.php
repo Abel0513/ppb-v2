@@ -13,10 +13,11 @@ final class RecommendationJudging
         private readonly ExpertRecommendations $expert = new ExpertRecommendations,
     ) {}
 
-    public function run(iterable $games, int $limit, int $budget, callable $onSkip): array
+    public function run(iterable $games, int $limit, int $budget, callable $onSkip, int $maxGptCalls = 20): array
     {
         $rows = [];
         $this->client->setBudget($budget);
+        $gpt = new GptPickInterpreter($maxGptCalls);
         $skipped = [];
         $finished = 0;
         $stopped = null;
@@ -36,27 +37,35 @@ final class RecommendationJudging
 
                 continue;
             }
-            array_push($rows, ...$this->predictions($game, $score));
+            array_push($rows, ...$this->predictions($game, $score, $gpt));
             if (++$finished === $limit) {
                 break;
             }
         }
 
-        return ['requested' => $limit, 'finished' => $finished, 'stopped' => $stopped, 'skipped' => $skipped, 'rows' => $rows];
+        return ['gpt_calls' => $gpt->calls(), 'requested' => $limit, 'finished' => $finished, 'stopped' => $stopped, 'skipped' => $skipped, 'rows' => $rows];
     }
 
-    public function predictions(array $game, array $score): array
+    public function predictions(array $game, array $score, ?GptPickInterpreter $gpt = null): array
     {
         $rows = [];
         $published = $this->expert->forGame($game);
         $context = array_intersect_key($game, array_flip(['home', 'away', 'play_type', 'play_value']));
         foreach ($game['picks'] as $row) {
             $wp = $published[$row['pick_id']] ?? null;
-            $pick = $this->parser->parse($context, $wp ?? $row['recommend_pick']);
+            $text = $wp ?? $row['recommend_pick'];
+            $origin = $wp === null ? 'raw' : 'wp';
+            $pick = $this->parser->parse($context, $text);
+            $status = 'not_needed';
+            if (isset($pick['error']) && ! isset($pick['market']) && $gpt !== null) {
+                $interpretation = $gpt->interpret($text, $game['league'], $game['away'], $game['home'], $game['play_type'], $game['play_value']);
+                $status = $interpretation['status'];
+                $pick = $interpretation['pick'] ?? $pick;
+            }
             $result = $this->judge->judge($pick, $game['sport'], $score);
             $rows[] = [
                 'gid' => $game['gid'], 'lottery_no' => $game['lottery_no'] ?? null, 'pick_id' => $row['pick_id'], 'kind' => $row['kind'],
-                'source' => $wp === null ? 'raw' : 'wp',
+                'source' => $status === 'interpreted' ? 'gpt' : $origin, 'text_source' => $origin, 'gpt_status' => $status,
                 'market' => $pick['market'] ?? '其他', 'period' => $pick['period'] ?? '—',
                 'side' => $pick['side'] ?? '—', 'choice' => $pick['choice'] ?? '—', 'line' => $pick['line'] ?? '—',
                 'score' => $score['result']['away']['score'].'-'.$score['result']['home']['score'],

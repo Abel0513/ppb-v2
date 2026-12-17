@@ -26,7 +26,7 @@
 umask 077
 run_dir=$(mktemp -d /tmp/ppb-jbot.XXXXXXXX)
 PPB_JBOT_MIN_INTERVAL_SECONDS=8 php artisan ppb:jbot-judge --dry-run --allow-legacy-admin-readonly \
-  --before=751 --n=30 --max-calls=30 \
+  --before=751 --n=10 --max-calls=150 --max-gpt-calls=20 \
   --output="$run_dir/predictions.json"
 ```
 
@@ -43,17 +43,25 @@ PPB_JBOT_MIN_INTERVAL_SECONDS=8 php artisan ppb:jbot-judge --dry-run --allow-leg
 ### WP Expert 推薦來源
 
 - 只對 JBOT 已唯一對應到 Final 的場次讀取 WP。由 `pay_analyst_pick.gid = pay_schedule.id` 取得該列的 `expert_id`。GET 官網 `https://csdatw.com/wp-json/wp/v2/expert/{expert_id}`，只要求 id、type、status、acf。限同 ID 且為 publish 的 expert，不跟隨轉址。若回應未內嵌推薦欄位，另 GET 同站 `/wp-json/acf/v3/expert/{expert_id}`，接受 acf 或 fields，兩者都有時必須一致。若有賽事編號也需與舊庫相同。
-- 既有 `PPB_LINE_WP_USER` 與 `PPB_LINE_WP_APP_PASSWORD` 都有設定時，僅在該固定站點使用 Basic Auth。否則嘗試公開 GET。無須開啟 WP 發布功能。不呼叫 GPT、發布程式或其他 WP 動作。WP 的 GET 不占 JBOT 額度。它讀到的是當下版本，文章經編輯或舊站覆寫 ID 時無法還原首發版本。
+- 既有 `PPB_LINE_WP_USER` 與 `PPB_LINE_WP_APP_PASSWORD` 都有設定時，僅在該固定站點使用 Basic Auth。否則嘗試公開 GET。無須開啟 WP 發布功能。讀取文章不會呼叫發布程式或其他 WP 動作。WP 的 GET 不占 JBOT 額度。它讀到的是當下版本，文章經編輯或舊站覆寫 ID 時無法還原首發版本。
 - 主推會依推薦方向重新排序，不能直接按 pick_id 配第 1 到 5 格。將同場短文的 `short_analysis` 與 `分析師N推薦短文` 去除 HTML、解碼實體、忽略空白後計算 SHA256。只有非空且兩側均唯一吻合時，才把同格 `分析師N推薦投注` 配給該 pick_id。這是依發文欄位建立的反向推定，WP 沒有直接提供 pick_id。合盤推薦不參與。
 - BONUS 單獨讀 `Bonus推薦投注`。同場只有一筆有效 BONUS，且兩邊都有短文時內容須吻合。V2 直接發出 BONUS 的原推薦，無法保證它已經過格式統一。
-- 預測檔逐筆保存 `source=wp` 或 `source=raw`。文章不存在、無法存取、配對不唯一、欄位空白或只有「特殊玩法」占位時，該筆回退到舊庫 recommend_pick。已選用的 WP 推薦若仍解析失敗就棄判，不按勝負挑選來源。短文、指紋與 WP 本文都不輸出。
+- 預測檔逐筆保存 `text_source=wp` 或 `text_source=raw`。文章不存在、無法存取、配對不唯一、欄位空白或只有「特殊玩法」占位時，該筆回退到舊庫 recommend_pick。選好文字來源後不再切換。短文、指紋與 WP 本文都不輸出。
 - 找不到不讓分押隊遇和局的舊站或官方結算依據，繼續 abstain。舊提示詞只定義「和局」推薦文字，無法判斷押隊平手應算敗或退回。
+
+### GPT 只解讀「其他」
+
+- 上例沿用上一輪的 10 場及 150 次 JBOT 預算。GPT 使用 V2 ExpertPublisher 同一設定 `ppb_line.gpt_api_key`（`PPB_LINE_GPT_API_KEY`），透過 OpenAI Chat Completions 直接呼叫 `gpt-5.4`，會產生 API 費用。不要在命令列輸入金鑰。確認 CLI 可讀到設定，無須啟用發布。
+- `--max-gpt-calls` 預設 20，接受 0 至 300，0 停用。跨場共用，每筆最多嘗試一次，送出前計數，超時或失敗也計入，不重試。不占用 JBOT 次數。達到上限只停止 GPT，後續推薦照常由 PHP 處理。預測檔的 `gpt_calls` 為本批嘗試次數。
+- 只有既有 parser 回傳錯誤且未辨識玩法時，才送該筆已選的推薦文字和 league、away、home、play_type、play_value。不送其他稿件、分析、識別碼、比分、分節資料或人工判定。請求設定 store=false，沒有工具或對話歷史。角球、走盤、已識別但缺少比分、押隊遇和局都不觸發二次解讀。
+- 嚴格 JSON Schema 限定 ambiguous、period、market、side、choice、line。PHP 檢查欄位與組合，只接受全場、第一節、上半場的讓分、不讓分、大小或單隊總分。盤口須能對到文字中的數字或同玩法全場基準。不接受模型回傳勝負。驗證成功才交回原 PHP 判定，押隊遇和局仍棄判。
+- `source=gpt` 表示採用通過檢查的結構化推薦，`text_source` 保留 wp/raw。未採用時 source 保留 wp/raw。逐筆 `gpt_status` 為 not_needed、interpreted、ambiguous、invalid、failed、http_狀態碼、disabled、no_key 或 cap。未辨識且無法取得有效結果時維持棄判。工具不印出模型回應、憑證或 OpenAI 標頭。
 
 ### 結果與部分批次
 
 `JBOT_RUN_BUDGET` 會停止取得新資料，輸出已判好的預測檔、SHA256、已排除的 gid 清單以及實際場數，結束碼為 1。JSON 中 `stopped` 記錄預算中止位置，`skipped` 記錄已排除的場次和原因。未送出的下一場不列為已排除。若已判定至少一場，可用原 SHA256 執行第二階段，只核對該批現有預測。若預算中止時 finished=0，仍保存空 rows 和排除清單供查閱，不能用於核對。若 shell 有 set -e，請注意非零結束碼。其他例外仍停止且不產生核對檔。
 
-每筆列出 gid、lottery_no、pick_id、source、短文或 BONUS、解析玩法、主客方向、盤口、全場客主比分及 auto（1 勝、2 敗、abstain 無法判定）。第一階段不讀人工答案，不能保證 30 場皆已由人工判完。結尾記下 SHA256，保留原輸出。檔案只建立一次，權限 0400。摘要可確認兩次使用相同檔案，無法證明產生者身分。
+每筆列出 gid、lottery_no、pick_id、source、text_source、gpt_status、短文或 BONUS、解析玩法、主客方向、盤口、全場客主比分及 auto（1 勝、2 敗、abstain 無法判定）。第一階段不讀人工答案，不能保證所有場次皆已由人工判完。結尾記下 SHA256，保留原輸出。檔案只建立一次，權限 0400。摘要可確認兩次使用相同檔案，無法證明產生者身分。
 
 ## 第二階段：獨立核對
 
@@ -65,4 +73,7 @@ php artisan ppb:jbot-report --allow-legacy-admin-readonly \
   --input="$run_dir/predictions.json" --sha256="$digest"
 ```
 
-報表驗證檔案後才連線，以 gid 與 pick_id 比對人工狀態，不呼叫 JBOT 或 WP、不重跑解析。報表的 source (wp/raw) 欄依序列出兩種來源的總筆數，包含棄判或人工未判，並按來源各列一致率。明細逐筆標記來源。舊版無 source 的檔案視為 raw。呈現整體、實際玩法、short、bonus 的一致率及所有 MISMATCH、ABSTAIN、UNJUDGED。分母只計雙方皆有勝負的推薦。人工缺漏及自動棄判分列，另列整場人工判完數，僅涵蓋本批非空短文和 BONUS。人工未判不換場，不因結果調整 parser。兩次 SELECT 之間若有人更改人工結果，報表以第二階段讀到的值為準。
+報表驗證檔案後才連線，以 gid 與 pick_id 比對人工狀態，不呼叫 JBOT、WP 或 GPT，不重跑解析。報表的 text source (wp/raw) 欄依序列出兩種來源的總筆數，包含棄判或人工未判，並按來源各列一致率。明細逐筆標記來源。舊版無 source 的檔案視為 raw。呈現整體、實際玩法、short、bonus 的一致率及所有 MISMATCH、ABSTAIN、UNJUDGED。分母只計雙方皆有勝負的推薦。人工缺漏及自動棄判分列，另列整場人工判完數，僅涵蓋本批非空短文和 BONUS。人工未判不換場，不因結果調整 parser。兩次 SELECT 之間若有人更改人工結果，報表以第二階段讀到的值為準。
+
+
+`source gpt` 單列 GPT 解讀通過驗證的推薦，包含 PHP 最後無法結算的棄判。`GPT attempts` 含所有已送出的嘗試，包括無效、歧義及請求失敗。這兩列與整體統計重疊，不相加。每列顯示符合數／可比較數、一致率、棄判數、人工未判或缺漏數及原文來源分布。人工未判者不重複算入棄判。這裡的一致率衡量 PHP 判定和人工結果的吻合程度，不能直接證明 GPT 理解的每個欄位都正確。

@@ -90,7 +90,7 @@ final class JbotExpertReadTest extends TestCase
         self::assertContains('overall | 1/3 | 33.33% | 0 | 0 | 1/2', $lines);
         self::assertStringContainsString('pick_id=10 source=wp', implode("\n", $lines));
         self::assertStringContainsString('pick_id=11 source=raw', implode("\n", $lines));
-        $oldRows = array_map(static fn ($row) => array_diff_key($row, ['source' => true]), $rows);
+        $oldRows = array_map(static fn ($row) => array_diff_key($row, ['source' => true, 'text_source' => true, 'gpt_status' => true]), $rows);
         $oldReport = (new AgreementReport)->lines($oldRows, [700 => [10 => 2, 11 => 2, 12 => 1]]);
         self::assertContains('overall | 1/3 | 33.33% | 0 | 0 | 0/3', $oldReport);
         Http::assertSentCount(1);

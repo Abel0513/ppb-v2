@@ -32,6 +32,7 @@ final class JbotDiagnostic
             (string) getenv('PPB_LEGACY_EXPORT_PASSWORD'),
             (string) getenv('PPB_JBOT_TOKEN'),
             (string) config('ppb_schedule.jbot_token'),
+            (string) config('ppb_line.gpt_api_key'),
         ];
         // PDO can quote a single DSN component, e.g. a host or socket path.
         foreach (explode(';', substr($dsn, 6)) as $part) {
