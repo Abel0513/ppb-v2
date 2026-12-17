@@ -35,6 +35,17 @@ class LegacyReader
                 $raw .= $part;
             }
             $value = json_decode($raw, true, 64, JSON_THROW_ON_ERROR);
+            if (($value['result'] ?? '') === 'STOP') {
+                $reason = $value['reason'] ?? '';
+                if ($reason === 'SELECT_COLUMNS_DENIED') {
+                    throw new \RuntimeException('LEGACY_READER_BOUNDARY_NOT_PROVEN:SELECT_COLUMNS_DENIED');
+                }
+                if (is_string($reason) && preg_match('/^READONLY_DB_(CONFIG|CONNECT|IDENTITY|GRANTS|TRANSACTION|QUERY|ROLLBACK|OUTPUT)_(FAILED|PDO|1045|2002|1203|1040|3024|1226(_MAX_(QUESTIONS|USER_CONNECTIONS|CONNECTIONS_PER_HOUR))?)$/D', $reason)) {
+                    // Public controllers intentionally hide exceptions behind a generic 503.
+                    error_log('PPB_LEGACY_READER_STOP '.$reason);
+                    throw new \RuntimeException('LEGACY_READER_BOUNDARY_NOT_PROVEN:'.$reason);
+                }
+            }
             $data = $value['data'] ?? [];
             if (($value['result'] ?? '') !== 'PASS' || ($data['db_actor'] ?? '') !== 'ppb_legacy_ro@localhost'
                 || ($data['transaction_readonly'] ?? false) !== true || ($data['old_db_write_grants'] ?? true) !== false
@@ -79,11 +90,19 @@ class LegacyReader
         // scan cannot prove full coverage (too many rows, analyst_name not returned, or an invalid row
         // that may belong to an analyst outside the list).
         if($this->availableMonthsByAnalyst===null){
-            try{[$this->availableMonthsScanned,$this->availableMonthsByAnalyst]=$this->scanAvailableMonths();}
-            catch(\Throwable $e){$this->availableMonthsScanned=false;$this->availableMonthsByAnalyst=[];}
+            try {
+                [$this->availableMonthsScanned, $this->availableMonthsByAnalyst] = LegacyDisplayCache::read(
+                    'scan:months:'.now('Asia/Taipei')->format('Y-m-d'), fn() => $this->scanAvailableMonths()
+                );
+            } catch (\RuntimeException $e) {
+                // Only a denied projection can benefit from a narrower read. Never retry a DB outage.
+                if (!in_array($e->getMessage(), ['SELECT_COLUMNS_DENIED', 'LEGACY_READER_BOUNDARY_NOT_PROVEN:SELECT_COLUMNS_DENIED'], true)) throw $e;
+                $this->availableMonthsScanned = false;
+                $this->availableMonthsByAnalyst = [];
+            }
         }
         if($this->availableMonthsScanned)return $this->availableMonthsByAnalyst[$id]??[];
-        return $this->availableMonthsForAnalyst($id);
+        return LegacyDisplayCache::read('months:'.$id.':'.now('Asia/Taipei')->format('Y-m-d'), fn()=>$this->availableMonthsForAnalyst($id));
     }
 
     /** Same rows, window and checks as availableMonthsForAnalyst(), grouped by analyst_name.
@@ -142,11 +161,19 @@ class LegacyReader
         // one paged read per analyst. Falls back to the per-analyst read when the scan cannot
         // prove full coverage or meets a row the per-analyst read would have to validate itself.
         if($this->ratingHistoryByAnalyst===null){
-            try{[$this->ratingHistoryScanned,$this->ratingHistoryByAnalyst]=$this->scanRatingHistory();}
-            catch(\Throwable $e){$this->ratingHistoryScanned=false;$this->ratingHistoryByAnalyst=[];}
+            try {
+                [$this->ratingHistoryScanned, $this->ratingHistoryByAnalyst] = LegacyDisplayCache::read(
+                    'scan:ratings:'.now('Asia/Taipei')->format('Y-m-d'), fn() => $this->scanRatingHistory()
+                );
+            } catch (\RuntimeException $e) {
+                // Only a denied projection can benefit from a narrower read. Never retry a DB outage.
+                if (!in_array($e->getMessage(), ['SELECT_COLUMNS_DENIED', 'LEGACY_READER_BOUNDARY_NOT_PROVEN:SELECT_COLUMNS_DENIED'], true)) throw $e;
+                $this->ratingHistoryScanned = false;
+                $this->ratingHistoryByAnalyst = [];
+            }
         }
         if($this->ratingHistoryScanned)return $this->ratingHistoryByAnalyst[$id]??[];
-        return $this->ratingHistoryForAnalyst($id);
+        return LegacyDisplayCache::read('ratings:'.$id.':'.now('Asia/Taipei')->format('Y-m'), fn()=>$this->ratingHistoryForAnalyst($id));
     }
 
     /** Same rows, filter and checks as ratingHistoryForAnalyst(), grouped by analyst_id, same order.
@@ -177,6 +204,11 @@ class LegacyReader
     }
 
     public function profiles(): array
+    {
+        return LegacyDisplayCache::read('profiles', fn()=>$this->readProfiles(), 300);
+    }
+
+    private function readProfiles(): array
     {
         $rows = [];
         for ($offset = 0; $offset <= 5000; $offset += 50) {

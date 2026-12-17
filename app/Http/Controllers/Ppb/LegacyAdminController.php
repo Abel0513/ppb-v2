@@ -258,12 +258,13 @@ class LegacyAdminController extends Controller
     {
         if(!$request->route()->defaults['standalone'])return response()->view('ppb.legacy-admin.frame',['frameTitle'=>'分析師列表','frameUrl'=>route('ppb.analyst-list.page',$request->only('month'))]);
         $currentMonth=$this->month($request);$roster=$subjects->all();$months=[];$list=[];
+        $reader=app(LegacyReader::class);
         $context=$data->ready()?$data->context(CarbonImmutable::createFromFormat('!Y-m',$currentMonth,'Asia/Taipei')):null;
         $nativeNames=Schema::hasColumn('ppb_analysts','line_name')?DB::table('ppb_analysts')->pluck('line_name','id')->all():[];
         $legacyNames=Schema::hasTable('ppb_legacy_analyst_profiles')?DB::table('ppb_legacy_analyst_profiles')->pluck('line_name','legacy_analyst_id')->all():[];
         foreach($roster as $subject){
             $report=$subject['type']==='legacy'?$service->load($subject,$currentMonth,false,false):$service->loadLocal($subject,$currentMonth,$context);
-            if($subject['type']==='legacy')foreach(app(LegacyReader::class)->availableMonths($subject['id']) as $m)$months[]=is_array($m)?($m['month']??$m['value']??''):$m;
+            if($subject['type']==='legacy')foreach($reader->availableMonths($subject['id']) as $m)$months[]=is_array($m)?($m['month']??$m['value']??''):$m;
             $list[]=['id'=>$subject['id'],'type'=>$subject['type'],'name'=>$subject['label'],'line_name'=>$subject['type']==='legacy'?($legacyNames[$subject['id']]??$nativeNames[$subject['native_id']??0]??''):($nativeNames[$subject['native_id']]??''),'month_rate'=>$report['current']['performance']['month']['rate'],'total_score'=>\App\Services\Ppb\Evaluation\AnalystListScore::fromReport($report),'rank_label'=>[0=>'C',1=>'B',2=>'A',3=>'S'][$subject['rating_level']??-1]??'-','level_label'=>(int)($subject['analyst_level']??0)===1?'資深分析師':'新銳分析師'];
         }
         foreach($data->records() as $p)$months[]=substr($p['recommended_time'],0,7);

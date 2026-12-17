@@ -25,6 +25,19 @@ def run():
    if ready.returncode==0 and 'CLI_PROBE_OK\t5.7.44\troot@localhost' in ready.stdout:break
    time.sleep(1)
   else:raise RuntimeError('MYSQL57_SOCKET_NOT_READY')
+  # Only this networkless, disposable system schema. No data grants or application accounts.
+  tx=command(args,input="SET SESSION MAX_EXECUTION_TIME=1000; SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY; START TRANSACTION; SELECT @@session.tx_read_only, @@session.tx_isolation; ROLLBACK;")
+  check(tx.returncode==0 and tx.stdout.strip()=='1\tREPEATABLE-READ','READER_TRANSACTION_NOT_VERIFIED')
+  fixture=command(args,input="CREATE USER 'quota_probe'@'localhost' WITH MAX_QUERIES_PER_HOUR 4;")
+  check(fixture.returncode==0,'QUOTA_FIXTURE_FAILED')
+  probe=['docker','exec','-i',name,'mysql','--no-defaults','--user=quota_probe','--skip-password','--batch','--skip-column-names']
+  first=command(probe,input='SELECT CURRENT_USER();')
+  check(first.returncode==0 and first.stdout.strip()=='quota_probe@localhost','QUOTA_FIRST_QUERY_FAILED')
+  check(command(probe,input='').returncode==0,'QUOTA_CONNECT_ONLY_FAILED')
+  limited=command(probe,input='SELECT CURRENT_USER();'*5)
+  check(limited.returncode!=0 and 'ERROR 1226' in limited.stderr and 'max_questions' in limited.stderr,'QUOTA_STATEMENT_REJECTION_MISSING')
+  retry=command(probe,input="SELECT CURRENT_USER();")
+  check(retry.returncode!=0 and "ERROR 1226" in retry.stderr and "at line 1" in retry.stderr and "max_questions" in retry.stderr,"RECONNECT_DID_NOT_REACH_FIRST_STATEMENT")
   empty=[x if not x.startswith('--init-command=') else '--init-command=' for x in args]
   bad=command(empty,input='SELECT 42;\n',timeout=5)
   check(bad.returncode!=0 and 'ERROR 1065 (42000)' in bad.stderr,'EMPTY_INIT_1065_NOT_REPRODUCED')

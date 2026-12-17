@@ -78,15 +78,17 @@ class EvaluationService
         $date=CarbonImmutable::createFromFormat('!Y-m',$month,'Asia/Taipei');
         if(!$date||$date->format('Y-m')!==$month)throw new \InvalidArgumentException('Invalid month.');
         $prior=$date->subMonth()->format('Y-m');$earlier=$date->subMonths(2)->format('Y-m');$key=$subject['type'].':'.$subject['id'];
-        $snapshot=$subject['type']==='legacy'?$this->reader->snapshot($subject['id'],$month):
+        $snapshot=$subject['type']==='legacy'?LegacyDisplayCache::read(
+            ($includeOlderSnapshot?'pair:':'single:').$subject['id'].':'.$month,
+            function () use ($subject,$month,$prior,$includeOlderSnapshot) {
+                $current=$this->reader->snapshot($subject['id'],$month);
+                // Keep the pair together: verify overlap before publishing either half.
+                return $includeOlderSnapshot
+                    ? $this->history($current,$this->reader->snapshot($subject['id'],$prior),$prior)
+                    : $current;
+            }, $includeOlderSnapshot?600:1800):
             ['picks'=>[],'pick_columns'=>[],'schedules'=>[],'attendance'=>[],'evaluations'=>[],'ratings'=>[],'video_counts'=>[],'recent'=>[],'source_sha256'=>hash('sha256',$key.':'.$month)];
         if($subject['type']==='legacy'){
-            // The older snapshot only adds the month-2 rows and the overlap drift check; the
-            // analyst list shows current-month values only, so it skips that second reader call.
-            if($includeOlderSnapshot){
-            $older=$this->reader->snapshot($subject['id'],$prior);
-            $snapshot=$this->history($snapshot,$older,$prior);
-            }
             $snapshot=(new AttendanceDeletions)->filterSnapshot($snapshot,(int)$subject['id']);
         }
         $subject['current_rating_level']=app(CurrentRating::class)->resolve($subject,$subject['type']==='legacy'?$this->reader->ratingHistory((int)$subject['id']):[]);

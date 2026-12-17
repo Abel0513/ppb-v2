@@ -10,7 +10,7 @@ class ManagementPackage(unittest.TestCase):
     self.assertEqual(set(z.namelist()),set(m.NAMES)|{'SHA256.json'})
     manifest=json.loads(z.read('SHA256.json'))
     self.assertEqual(manifest['format'],'PPB_UI_SOURCE_MANAGEMENT_V1')
-    self.assertEqual(manifest['source_main'],'7b4a7e45585f98b5c6bf04ff44c328130ba3998a')
+    self.assertEqual(manifest['source_main'],'7bf3396b120f38c31c884d303ab8f8d605e0fcd7')
     for name,sha in manifest['files'].items():self.assertEqual(hashlib.sha256(z.read(name)).hexdigest(),sha)
     self.assertFalse(any('..' in Path(n).parts or Path(n).is_absolute() or n.endswith(('.env','.cnf','.key')) for n in z.namelist()))
     target=Path(tmp)/'standalone';z.extractall(target)

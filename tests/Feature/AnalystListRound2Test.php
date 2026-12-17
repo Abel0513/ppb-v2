@@ -74,8 +74,13 @@ class AnalystListRound2Test extends TestCase
         self::assertSame(['2026-11', '2026-11'], $months, 'analyst list: one snapshot (the selected month) per legacy analyst');
 
         $months = [];
+        $this->get(self::HOST.'/admin/analyst-list/page?month=2026-11')->assertOk();
+        self::assertSame([], $months, 'Repeated list reuses only legacy inputs');
         $this->get(self::HOST.'/admin/evaluations/legacy/4?month=2026-11')->assertOk();
-        self::assertContains('2026-10', $months, 'evaluation page keeps the older snapshot');
+        self::assertSame(['2026-11', '2026-10'], $months, 'Evaluation verifies both months together');
+        $months = [];
+        $this->get(self::HOST.'/admin/evaluations/legacy/4?month=2026-11')->assertOk();
+        self::assertSame([], $months, 'Repeated evaluation reuses the verified pair');
     }
 
     public function test_request_memo_remembers_schema_checks_within_one_request_only(): void

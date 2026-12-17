@@ -150,6 +150,9 @@ class EvaluationInterfaceTest extends TestCase
     {
         $this->travelTo(\Carbon\CarbonImmutable::parse('2026-08-31 12:00','Asia/Taipei'));
         $reader=Mockery::mock(\App\Services\Ppb\Evaluation\LegacyReader::class)->makePartial();
+        // Explicitly exercise the narrower fallback without touching a real reader socket.
+        $reader->shouldReceive('query')->once()->withArgs(fn($q)=>$q['columns']===['id','analyst_name','recommended_time'])
+            ->andThrow(new \RuntimeException('SELECT_COLUMNS_DENIED'));
         $reader->shouldReceive('query')->once()->withArgs(fn($q)=>$q['operation']==='select'&&$q['columns']===['id','recommended_time']&&$q['filters']===[['column'=>'analyst_name','op'=>'=','value'=>2],['column'=>'recommended_time','op'=>'>=','value'=>'2026-03-01 00:00:00'],['column'=>'recommended_time','op'=>'<=','value'=>'2026-08-31 23:59:59']])->andReturn(['rows'=>[['id'=>1,'recommended_time'=>'2026-07-02 11:00:00'],['id'=>2,'recommended_time'=>'2026-05-01 11:00:00'],['id'=>3,'recommended_time'=>'2026-07-01 11:00:00']]]);
         self::assertSame(['2026-07','2026-05'],$reader->availableMonths(2));
     }
