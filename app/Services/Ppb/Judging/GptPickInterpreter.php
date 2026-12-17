@@ -16,16 +16,17 @@ final class GptPickInterpreter
 讓分：side 為 home 或 away，choice 為相應的主隊或客隊。line 是所選隊伍的有號字串，讓分為負、受讓為正。
 不讓分：主隊或客隊同上，和局的 side 為 null。line 一律 null。
 大小：side 為 null。單隊總分：side 為該隊。兩者 choice 為大分或小分，line 為無正負號的數字字串。
+兩隊是否都進球：只接受全場，choice 為是或否，side 和 line 一律 null。不要將比分格式 X:Y 轉為讓分。
 只允許整數或半分。推薦寫明盤口時以推薦為準。缺少盤口時只可在全場同玩法使用 play_value；
 play_type 1 為主隊讓分盤（選客隊須反號），3 為全場大小盤。不得推測其他盤口。
-不敗、角球、其他特殊玩法、混合投注、資料不足或有歧義時 ambiguous=true，其餘欄位為 null。明確時 ambiguous=false。
+比例讓分、正確比數、不敗、角球、其他特殊玩法、混合投注、資料不足或有歧義時 ambiguous=true，其餘欄位為 null。明確時 ambiguous=false。
 TEXT;
 
     private const ENUMS = [
         'period' => ['全場', '第一節', '上半場'],
-        'market' => ['讓分', '不讓分', '大小', '單隊總分'],
+        'market' => ['讓分', '不讓分', '大小', '單隊總分', '兩隊是否都進球'],
         'side' => ['home', 'away'],
-        'choice' => ['主隊', '客隊', '和局', '大分', '小分'],
+        'choice' => ['主隊', '客隊', '和局', '大分', '小分', '是', '否'],
     ];
 
     private int $calls = 0;
@@ -99,7 +100,7 @@ TEXT;
 
     private function valid(array $data, string $text, int $playType, ?string $playValue): bool
     {
-        if (trim($text) === '' || str_contains($text, '不敗')) {
+        if (trim($text) === '' || str_contains($text, '不敗') || RecommendationParser::hasRatio($text)) {
             return false;
         }
         $keys = self::schema()['required'];
@@ -123,12 +124,20 @@ TEXT;
             'away' => '客隊',
             null => '和局',
         };
+        if ($market === '兩隊是否都進球') {
+            return $data['period'] === '全場' && $side === null && $line === null
+                && in_array($data['choice'], ['是', '否'], true)
+                && ! preg_match('/半場|上半|下半|第[一二三四1-4]節/u', $text);
+        }
         if ($market === '不讓分') {
             return $data['choice'] === $direction && $line === null;
         }
 
         $spread = $market === '讓分';
         if ($spread) {
+            if ($playType === 1 && RecommendationParser::hasRatio($playValue ?? '')) {
+                return false;
+            }
             if ($side === null || $data['choice'] !== $direction || (str_contains($text, '受讓') && (! is_string($line) || ! str_starts_with($line, '+')))) {
                 return false;
             }

@@ -49,12 +49,20 @@ PPB_JBOT_MIN_INTERVAL_SECONDS=8 php artisan ppb:jbot-judge --dry-run --allow-leg
 - 預測檔逐筆保存 `text_source=wp` 或 `text_source=raw`。文章不存在、無法存取、配對不唯一、欄位空白或只有「特殊玩法」占位時，該筆回退到舊庫 recommend_pick。選好文字來源後不再切換。短文、指紋與 WP 本文都不輸出。
 - 找不到不讓分押隊遇和局的舊站或官方結算依據，繼續 abstain。舊提示詞只定義「和局」推薦文字，無法判斷押隊平手應算敗或退回。
 
+### 足球全場與比例盤（第 7 輪）
+
+- 依業主本輪明示規則，足球（FTB）「兩隊是否都進球」只用 JBOT Final 的全場主客比分。雙方各至少進一球時「是」勝、「否」敗；只要一方零球（含 0–0）就反過來。1–1 也算「是」。不使用半場比分或讓分後比分。缺少有效比分、非足球或非全場均棄判。
+- 可直接辨識「推 兩隊是否都進球：是」、「推 兩隊是否都進球，否」及半形冒號、逗號。其他明確措辭可由 GPT 解讀，僅接受全場、是／否、side 和 line 均為 null。PHP 負責結算。
+- **比例讓分 X:Y 沒有可引用的結算依據，本版不實作。** 遇到「推 讓分 皇家馬德里1：0」、「推 讓分0:1，漢堡0:1」等比分格式會標為「比分格式」並棄判，不交給 GPT 轉成有號盤口。若只有場次基準是比例，仍可判定獨立的兩隊進球推薦。
+- 已查證的舊資料僅能證明格式。見 `tests/Fixtures/legacy/expert-recommend-prompt.php:35–42`，舊提示詞明示保留 1:0，不可改寫為 -1。另見 `database/data/legacy-import-20261126/games.json:356,1742` 和同目錄 `picks.json:1474,1486,1498,1510,1522`，可見比例盤及「和局」選項。`docs/LEGACY_SNAPSHOT_CUTOVER.md:62` 僅說明兩路與三路盤代碼。這些資料無法證明 X/Y 分別對應哪方、誰讓幾球、調整後平手算和局或退回，以及有沒有半球或四分之一球或如何結算。
+- 本環境對台灣運彩官網（https://www.sportslottery.com.tw/ 及 https://sportslottery.com.tw/）的查詢均被代理以 HTTP 403 拒絕，未取得官方條款。既有有號讓分的判定不作為比例盤依據。
+
 ### GPT 只解讀「其他」
 
 - 上例沿用上一輪的 10 場及 150 次 JBOT 預算。GPT 使用 V2 ExpertPublisher 同一設定 `ppb_line.gpt_api_key`（`PPB_LINE_GPT_API_KEY`），透過 OpenAI Chat Completions 直接呼叫 `gpt-5.4`，會產生 API 費用。不要在命令列輸入金鑰。確認 CLI 可讀到設定，無須啟用發布。
 - `--max-gpt-calls` 預設 20，接受 0 至 300，0 停用。跨場共用，每筆最多嘗試一次，送出前計數，超時或失敗也計入，不重試。不占用 JBOT 次數。達到上限只停止 GPT，後續推薦照常由 PHP 處理。預測檔的 `gpt_calls` 為本批嘗試次數。
-- 只有既有 parser 回傳錯誤且未辨識玩法時，才送該筆已選的推薦文字和 league、away、home、play_type、play_value。不送其他稿件、分析、識別碼、比分、分節資料或人工判定。請求設定 store=false，沒有工具或對話歷史。角球、走盤、已識別但缺少比分、押隊遇和局都不觸發二次解讀。
-- 嚴格 JSON Schema 限定 ambiguous、period、market、side、choice、line。PHP 檢查欄位與組合，只接受全場、第一節、上半場的讓分、不讓分、大小或單隊總分。盤口須能對到文字中的數字或同玩法全場基準。不接受模型回傳勝負。驗證成功才交回原 PHP 判定，押隊遇和局仍棄判。
+- 只有既有 parser 回傳錯誤且未辨識玩法時，才送該筆已選的推薦文字和 league、away、home、play_type、play_value。不送其他稿件、分析、識別碼、比分、分節資料或人工判定。請求設定 store=false，沒有工具或對話歷史。角球、比分格式、走盤、已識別但缺少比分、押隊遇和局都不觸發二次解讀。
+- 嚴格 JSON Schema 限定 ambiguous、period、market、side、choice、line。PHP 檢查欄位與組合，只接受全場、第一節、上半場的讓分、不讓分、大小或單隊總分，以及足球全場兩隊是否都進球。盤口須能對到文字中的數字或同玩法全場基準。不接受模型回傳勝負。驗證成功才交回原 PHP 判定，押隊遇和局仍棄判。
 - `source=gpt` 表示採用通過檢查的結構化推薦，`text_source` 保留 wp/raw。未採用時 source 保留 wp/raw。逐筆 `gpt_status` 為 not_needed、interpreted、ambiguous、invalid、failed、http_狀態碼、disabled、no_key 或 cap。未辨識且無法取得有效結果時維持棄判。工具不印出模型回應、憑證或 OpenAI 標頭。
 
 ### 結果與部分批次

@@ -6,6 +6,12 @@ namespace App\Services\Ppb\Judging;
 
 final class RecommendationParser
 {
+    /** A colon score is not a signed point line. No verified settlement rule. */
+    public static function hasRatio(string $text): bool
+    {
+        return preg_match('/[0-9０-９]\s*[:：]\s*[0-9０-９]/u', $text) === 1;
+    }
+
     /** Lines in the returned pick are relative to the selected team. */
     public function parse(array $game, string $text): array
     {
@@ -16,6 +22,13 @@ final class RecommendationParser
             }
 
             return ['error' => '角球無比分資料', 'market' => '角球', 'description' => $description];
+        }
+        if (self::hasRatio($text)) {
+            // Set a market so the generic GPT fallback cannot reinterpret the ratio.
+            return ['market' => '比分格式', 'error' => '比分格式結算規則未核實'];
+        }
+        if (preg_match('/^(?:推薦?)?(?:全場)?兩隊是否都進球[:：,，]?(是|否)$/uD', preg_replace('/\s+/u', '', $text), $both)) {
+            return ['period' => '全場', 'market' => '兩隊是否都進球', 'side' => null, 'choice' => $both[1], 'line' => null];
         }
         $text = str_replace(['•', '七六人'], ['.', '76人'], $text);
         $text = preg_replace('/[\s，,]+/u', '', $text);

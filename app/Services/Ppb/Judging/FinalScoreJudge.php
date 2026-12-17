@@ -52,6 +52,16 @@ final class FinalScoreJudge
             $scores[$side] = $value;
         }
 
+        if ($pick['market'] === '兩隊是否都進球') {
+            if ($sport !== 'FTB' || $period !== '全場' || ! in_array($pick['choice'], ['是', '否'], true)
+                || $pick['side'] !== null || $pick['line'] !== null) {
+                return $this->skip('unsupported both-teams-to-score pick');
+            }
+            $actual = $scores['away'] > 0 && $scores['home'] > 0 ? '是' : '否';
+
+            return ['state' => $pick['choice'] === $actual ? 1 : 2, 'reason' => '全場兩隊都進球：'.$actual];
+        }
+
         $line = $pick['line'];
         $play = match ($pick['market']) {
             '讓分' => 1,'不讓分' => 2,'大小','單隊總分' => 3,default => null,
