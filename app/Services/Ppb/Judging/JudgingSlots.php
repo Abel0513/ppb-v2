@@ -1,0 +1,103 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\Ppb\Judging;
+
+use App\Models\PpbGame;
+use App\Services\Ppb\LegacyUnsettledCount;
+use App\Services\Ppb\SchedulePickDisplay;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
+
+/** Only the local V2 schedule and its active admin slots participate. */
+final class JudgingSlots
+{
+    public function __construct(private SchedulePickDisplay $display) {}
+
+    public function eligible()
+    {
+        $now = CarbonImmutable::now('UTC');
+
+        return PpbGame::query()->join('ppb_sport_fixtures as f', 'f.id', '=', 'ppb_games.fixture_id')
+            ->whereBetween('f.starts_at', [$now->subHours(24), $now->subHours(4)])
+            ->orderBy('f.starts_at')->pluck('ppb_games.id');
+    }
+
+    public function snapshot(int $id, bool $lock = false): array
+    {
+        $game = PpbGame::whereKey($id)->when($lock, fn ($q) => $q->lockForUpdate())->first();
+        if (! $game || $game->status === 'cancelled') {
+            return [];
+        }
+        $now = CarbonImmutable::now('UTC');
+        $fixture = DB::table('ppb_sport_fixtures')->where('id', $game->fixture_id)
+            ->whereBetween('starts_at', [$now->subHours(24), $now->subHours(4)])
+            ->when($lock, fn ($q) => $q->lockForUpdate())->first();
+        if (! $fixture) {
+            return [];
+        }
+        $context = [
+            'fixture' => $fixture->id, 'start' => $fixture->starts_at, 'number' => $game->lotteryNumber(),
+            'sport' => config('ppb_schedule.jbot_sport_map.leagues', [])[$fixture->league] ?? config('ppb_schedule.jbot_sport_map.sports', [])[$fixture->sport] ?? null,
+            'league' => (string) $fixture->league, 'away' => (string) $fixture->away_team, 'home' => (string) $fixture->home_team,
+            'play_type' => (int) $game->play_type, 'play_value' => $game->play_value,
+        ];
+        $game->setRelation('assignments', $game->assignments()->where('status', 'active')->whereIn('kind', ['pick', 'bonus'])
+            ->when($lock, fn ($q) => $q->lockForUpdate())->get());
+        $rows = DB::table('ppb_submissions')->where('game_id', $id)->when($lock, fn ($q) => $q->lockForUpdate())->get();
+        if ($lock) {
+            DB::table('ppb_evaluation_ratings')->where('source_type', 'v2')->whereIn('source_id', $rows->pluck('id'))->lockForUpdate()->get();
+        }
+        $cards = $this->display->load(collect([$game]), false)['assigned'];
+        $slots = [];
+        foreach ($game->assignments as $a) {
+            $card = $cards[$a->id];
+            [$type,$pick] = $card['_result_key'];
+            $key = ['source_type' => $type, 'source_id' => $pick];
+            $linked = $rows->where('assignment_id', $a->id);
+            $row = $linked->first();
+            $reason = null;
+            if (! empty($card['is_win']) || DB::table('ppb_pick_results')->where($key)->exists()) {
+                $reason = 'existing result or manual reset';
+            } elseif ($linked->count() > 1 || ($row && ($row->kind !== $a->kind || $row->submitted_analyst_id != $a->current_analyst_id ||
+                ! in_array($row->status, ['submitted', 'approved', 'legacy_imported'], true)))) {
+                $reason = 'no unique submitted pick';
+            }
+            $text = trim((string) ($card['recommend_pick'] ?? ''));
+            if ($text === '') {
+                $text = trim((string) ($row->recommend_pick ?? ''));
+            }
+            if ($text === '') {
+                $reason ??= 'missing recommendation';
+            }
+            if (! $context['sport'] || ! preg_match('/^[0-9]{1,10}$/D', $context['number'] ?? '') || $context['number'] === '8888'
+                || ! $context['league'] || ! $context['away'] || ! $context['home'] || $context['away'] === $context['home']) {
+                $reason ??= 'missing fixture identity';
+            }
+            $slots[$a->id] = compact('context', 'key', 'text', 'reason') + ['author' => $a->current_analyst_id, 'submission' => $row?->id];
+        }
+
+        return $slots;
+    }
+
+    public function store(int $gid, int $assignment, array $snapshot, int $state): bool
+    {
+        // Same game lock as PickResultToggle. Network calls finish before entering here.
+        $saved = DB::transaction(function () use ($gid, $assignment, $snapshot, $state) {
+            $current = $this->snapshot($gid, true)[$assignment] ?? null;
+            if (! config('ppb_schedule.auto_judge_enabled') || $current !== $snapshot || $current['reason'] !== null || ! in_array($state, [1, 2], true)) {
+                return false;
+            }
+
+            return DB::table('ppb_pick_results')->insert($current['key'] + [
+                'game_id' => $gid, 'result_state' => $state, 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        });
+        if ($saved) {
+            LegacyUnsettledCount::forgetToday();
+        }
+
+        return $saved;
+    }
+}
