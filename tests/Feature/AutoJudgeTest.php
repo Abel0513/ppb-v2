@@ -32,7 +32,7 @@ class AutoJudgeTest extends TestCase
 
     private function row(): array
     {
-        return ['lottery_no' => 1060, 'time' => '2026-12-31 19:00', 'league' => '英超', 'away' => '里茲聯', 'home' => '利物浦', 'status' => 'Final', 'result' => ['home' => ['score' => 2], 'away' => ['score' => 0]]];
+        return ['league' => '英超', 'away' => '里茲聯', 'home' => '利物浦', 'status' => 'Final', 'result' => ['home' => ['score' => 2], 'away' => ['score' => 0]]];
     }
 
     private function check(): void
@@ -92,9 +92,30 @@ class AutoJudgeTest extends TestCase
         $this->assertDatabaseHas('ppb_pick_results', ['source_id' => 3, 'result_state' => 2, 'revision' => 1]);
     }
 
-    public function test_wrong_number_time_duplicate_and_manual_reset(): void
+    public function test_scores_without_lottery_number_or_time_use_taipei_fixture_day_and_exact_teams(): void
     {
-        Http::fakeSequence()->push([['lottery_no' => 1061] + $this->row()])->push([['time' => '19:15'] + $this->row()])->push([$this->row(), $this->row()]);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-31 21:00:00', 'UTC'));
+        DB::table('ppb_sport_fixtures')->update(['starts_at' => '2026-12-31 17:00:00']);
+        Http::fake(['api.sportsbot.tech/v2/scores*' => Http::response(['data' => ['matches' => [
+            ['league' => '英冠'] + $this->row(),
+            ['away' => '利物浦', 'home' => '里茲聯'] + $this->row(),
+            $this->row(),
+        ]]])]);
+        $this->check();
+        Http::assertSent(fn ($request) => $request['sport'] === 'FTB' && $request['date'] === '2027-01-01');
+        $this->assertDatabaseHas('ppb_pick_results', ['source_id' => 3, 'result_state' => 1]);
+    }
+
+    public function test_matching_number_ignores_response_time(): void
+    {
+        Http::fakeSequence()->push([['lottery_no' => 1060, 'time' => '19:15'] + $this->row()]);
+        $this->check();
+        $this->assertDatabaseHas('ppb_pick_results', ['source_id' => 3, 'result_state' => 1]);
+    }
+
+    public function test_wrong_number_invalid_score_duplicate_and_manual_reset(): void
+    {
+        Http::fakeSequence()->push([['lottery_no' => 1061] + $this->row()])->push([['result' => ['home' => ['score' => 2]]] + $this->row()])->push([$this->row(), $this->row()]);
         for ($i = 0; $i < 3; $i++) {
             $this->check();
             $this->travel(1)->hours();

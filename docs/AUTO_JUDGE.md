@@ -5,8 +5,8 @@ Laravel 每小時整點在背景執行 `php artisan ppb:auto-judge`，以排程�
 ## 賽事和額度
 
 - 只看 V2 場次關聯的 `ppb_sport_fixtures.starts_at`（UTC），在開賽後 4 至 24 小時內含端點執行，寫入前再檢查。每小時重查尚未結算的有效短文與 BONUS。超時留待人工。推薦時間和手填場次時間均不參與。
-- 由 `PpbGame::lotteryNumber()` 讀取 notes 的運彩編號，保留前導零並排除 8888。用 fixture 的球種及台北日期查 JBOT `/v2/scores`。只接受唯一編號和開賽時間相符、聯賽及客主隊完全一致且 status 為 Final 的場次。
-- **切換前需確認回應欄位。** 測試以模擬回應驗證。要求明示 `lottery_no` 及 `time`（日期時間或當日 HH:mm，可含秒，無時區按台北解讀）。尚未確認正式 scores 是否固定回傳這兩欄。缺欄時不把 id 當成運彩編號，也不改用隊名猜測，該場全部留給人工。
+- 由 `PpbGame::lotteryNumber()` 讀取 notes 的運彩編號，保留前導零並排除 8888。用 fixture 的球種及台北日期查 JBOT `/v2/scores`。沿用 baff40d 的比對方式，聯賽、客隊、主隊必須完全一致。JBOT 可省略 `lottery_no`，若有提供則必須與 V2 編號一致。不以 `id` 代替編號，不使用回應的 `time`。
+- 篩選後必須只有一場，且 status 為 Final、`result.home.score` 和 `result.away.score` 均為非負整數。多場符合時即使只有一場 Final 也不判定。
 - 沿用 `PPB_JBOT_TOKEN`。每輪每球種與日期只呼叫一次，失敗也快取至該輪結束。與查盤共用 Laravel 快取鎖、台北日計數、最後呼叫時間和 429 暫停標記。查分間隔至少 8 秒或較長的 `PPB_JBOT_MIN_INTERVAL_SECONDS`，每日最多 `PPB_JBOT_DAILY_CALL_CAP`（上限 300）。不重試同輪失敗的請求。
 
 ## 判定與人工優先

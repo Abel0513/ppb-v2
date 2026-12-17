@@ -24,36 +24,31 @@ final class JbotScoresClient
             return $day;
         }
 
-        $matches = [];
-        foreach ($day['rows'] as $row) {
-            $number = $row['lottery_no'] ?? null;
-            if ((! is_string($number) && ! is_int($number)) || (string) $number !== $game['number']) {
-                continue;
-            }
-            $time = $row['time'] ?? null;
-            if (! is_string($time) || ! preg_match('/^(?:\d{4}-\d\d-\d\d[ T])?\d\d:\d\d(?::\d\d)?(?:Z|[+-]\d\d:\d\d)?$/D', $time)) {
-                continue;
-            }
-            try {
-                if (! CarbonImmutable::parse(isset($time[2]) && $time[2] === ':' ? "$date $time" : $time, 'Asia/Taipei')->equalTo($start)) {
-                    continue;
-                }
-            } catch (\Exception) {
-                continue;
-            }
-            $matches[] = $row;
-        }
+        // /scores may omit both lottery_no and time. Never substitute the opaque id.
+        $matches = array_filter($day['rows'], static fn ($row) => is_array($row)
+            && ($row['league'] ?? null) === $game['league']
+            && ($row['away'] ?? null) === $game['away']
+            && ($row['home'] ?? null) === $game['home']
+            && (! array_key_exists('lottery_no', $row)
+                || ((is_int($row['lottery_no']) || is_string($row['lottery_no']))
+                    && (string) $row['lottery_no'] === $game['number'])));
         if (count($matches) !== 1) {
-            return ['error' => 'missing or ambiguous lottery number and kickoff'];
+            return ['error' => $matches ? 'ambiguous match' : 'no exact match'];
         }
-        $row = $matches[0];
-        foreach (['away', 'home', 'league'] as $key) {
-            if (($row[$key] ?? null) !== $game[$key]) {
-                return ['error' => 'fixture mismatch'];
+        $row = reset($matches);
+        if (($row['status'] ?? null) !== 'Final') {
+            return ['error' => 'not Final'];
+        }
+        $result = [];
+        foreach (['home', 'away'] as $side) {
+            $score = $row['result'][$side]['score'] ?? null;
+            if (! is_int($score) || $score < 0) {
+                return ['error' => 'missing or invalid final score'];
             }
+            $result[$side] = ['score' => $score, 'box' => $row['result'][$side]['box'] ?? null];
         }
 
-        return ($row['status'] ?? null) === 'Final' ? ['score' => $row] : ['error' => 'not Final'];
+        return ['score' => ['status' => 'Final', 'result' => $result]];
     }
 
     private function fetch(string $sport, string $date): array
