@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Services\Ppb\Judging\JbotDiagnostic;
 use App\Services\Ppb\Judging\LegacyConnection;
 use App\Services\Ppb\Judging\LegacyRecommendations;
 use App\Services\Ppb\Judging\PredictionFile;
@@ -13,7 +14,7 @@ use Throwable;
 
 final class JbotJudgingDryRun extends Command
 {
-    protected $signature = 'ppb:jbot-judge {--dry-run} {--before=751} {--n=30} {--max-calls=30} {--output=}';
+    protected $signature = 'ppb:jbot-judge {--dry-run} {--before=751} {--n=30} {--max-calls=30} {--output=} {--allow-legacy-admin-readonly : Permit the legacy MySQL root account only after session read-only verification}';
 
     protected $description = 'Blind read-only JBOT predictions. No publishing or database changes.';
 
@@ -31,7 +32,7 @@ final class JbotJudgingDryRun extends Command
         try {
             $file->check($this->option('output'));
             $step = 'read-only legacy connection';
-            $pdo = $connection->open();
+            $pdo = $connection->open($this);
             $step = 'legacy SELECT or JBOT lookup';
             $batch = $judge->run($source->games($pdo, $before), $n, $budget);
             foreach ($batch['skipped'] as $skip) {
@@ -51,8 +52,7 @@ final class JbotJudgingDryRun extends Command
 
             return $batch['finished'] === $n ? self::SUCCESS : self::FAILURE;
         } catch (Throwable $e) {
-            $code = preg_match('/^JBOT_(?:RUN_BUDGET|TOKEN_UNAVAILABLE|BACKOFF|LIMIT|QUOTA_CACHE|TRANSPORT|HTTP|ENVELOPE|SCORE_FORMAT)$/D', $e->getMessage()) ? $e->getMessage() : $step;
-            $this->error("Dry run stopped: $code");
+            JbotDiagnostic::write($step, $e);
 
             return self::FAILURE;
         }

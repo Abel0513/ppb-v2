@@ -7,7 +7,6 @@ namespace App\Services\Ppb\Judging;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
-use Throwable;
 
 final class JbotScoresClient
 {
@@ -101,18 +100,17 @@ final class JbotScoresClient
             if (! $cache->put($key, $used + 1, 172800) || ! $cache->put('ppb:jbot:last-call', microtime(true), 86400)) {
                 throw new RuntimeException('JBOT_QUOTA_CACHE');
             }
-            try {
-                $response = Http::withHeaders(['X-JBot-Token' => $token])->withoutRedirecting()->timeout(8)
-                    ->get(self::URL, compact('sport', 'date'));
-            } catch (Throwable) {
-                throw new RuntimeException('JBOT_TRANSPORT');
-            }
+            $response = Http::withHeaders(['X-JBot-Token' => $token])->withoutRedirecting()->timeout(8)
+                ->get(self::URL, compact('sport', 'date'));
             if ($response->status() === 429) {
                 $cache->put('ppb:jbot:backoff', true, 300);
                 throw new RuntimeException('JBOT_LIMIT');
             }
-            if (! $response->ok() || strlen($response->body()) > 8000000) {
-                throw new RuntimeException('JBOT_HTTP');
+            if (! $response->ok()) {
+                throw new RuntimeException('JBOT_HTTP status='.$response->status());
+            }
+            if (strlen($response->body()) > 8000000) {
+                throw new RuntimeException('JBOT_HTTP response exceeds 8000000 bytes');
             }
             $json = $response->json();
             $reported = data_get($json, 'user.day_used');

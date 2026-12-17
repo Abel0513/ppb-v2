@@ -1,12 +1,15 @@
 # JBOT 勝負盲判操作
 
-在獨立的 V2 CLI 工作目錄執行 PR #231 的版本，保留同一個 shell。使用非 root 帳號、現有 PHP 8.4、pdo_mysql、mbstring 和該版 vendor。不要切換正式站分支、共用正式站的 storage 或 bootstrap/cache、清除正式快取、跑 migration 或啟動 worker。兩支指令只用固定 SELECT，沒有寫回、發布或排程功能。
+在獨立的 V2 CLI 工作目錄執行 PR #231 的版本，保留同一個 shell。使用非 root 的作業系統帳號、現有 PHP 8.4、pdo_mysql、mbstring 和該版 vendor。不要切換正式站分支、共用正式站的 storage 或 bootstrap/cache、清除正式快取、跑 migration 或啟動 worker。兩支指令只用固定 SELECT 讀資料，使用 MySQL root 時另設定該連線的唯讀模式，沒有寫回、發布或排程功能。
 
 ## 執行條件
 
 - Laravel 的 `ppb_schedule.jbot_token` 從現有的 `PPB_JBOT_TOKEN` 取得。確認 CLI 工作目錄也可讀到設定。不要把憑證放在指令、終端輸出或報表。
-- 沿用 `scripts/legacy/export-cutover-snapshot.php` 的 SELECT-only 連線設定。由伺服器在 PHP 程序環境提供 `PPB_LEGACY_EXPORT_DSN`、`PPB_LEGACY_EXPORT_USER`、`PPB_LEGACY_EXPORT_PASSWORD`。DSN 使用 mysql、dbname=pay、charset=utf8mb4。這三項用 getenv 讀取，僅放 Laravel dotenv 不保證生效。只用已授權的舊庫唯讀帳號。程式不修改授權，也不自動使用正式 Laravel DB 或舊站應用帳號。
-- 第一階段需讀 pay_schedule 的 id、recommended_time、matchup、fixture_snapshot、play_type、play_value，以及 pay_analyst_pick 的 id、gid、is_long、is_bonus、recommend_pick。第二階段只需要 pay_analyst_pick 的 id、gid、is_long、is_win。現有 ppb_legacy_ro 固定 reader 的文件未涵蓋推薦文字，若帳號也無該欄位權限就無法執行。不要以 root 或可寫入的帳號替代。
+- 沿用 `scripts/legacy/export-cutover-snapshot.php` 的連線設定。由伺服器在 PHP 程序環境提供 `PPB_LEGACY_EXPORT_DSN`、`PPB_LEGACY_EXPORT_USER`、`PPB_LEGACY_EXPORT_PASSWORD`。DSN 使用 mysql、dbname=pay、charset=utf8mb4。這三項用 getenv 讀取，僅放 Laravel dotenv 不保證生效。程式不自動讀取舊站 db.php，也不修改 .env、資料庫權限或全域設定。
+- 第一階段需讀 pay_schedule 的 id、recommended_time、matchup、fixture_snapshot、play_type、play_value，以及 pay_analyst_pick 的 id、gid、is_long、is_bonus、recommend_pick。第二階段只需要 pay_analyst_pick 的 id、gid、is_long、is_win。本次確認 ppb_legacy_ro 缺少部分必要欄位的權限。
+- 僅限本次盲測，以下兩支 CLI 指令可分別加上 `--allow-legacy-admin-readonly` 使用已授權的舊系統 MySQL root。旗標預設關閉，第一階段另須 `--dry-run`。使用一般唯讀帳號時省略新旗標。
+- 每次 root 連線先執行 `SET SESSION TRANSACTION READ ONLY`，再查 `SELECT @@session.transaction_read_only`。只有 MySQL 錯誤 1193 才改查 `SELECT @@session.tx_read_only`。設定失敗、查詢失敗或值不等於 1 就中止，連資料庫名稱都不會先查。唯讀設定僅影響該次非持久連線，不會撤銷帳號本身的權限。
+- 失敗時查看 stderr 的階段、例外類別和遮蔽後訊息。不要開啟 shell trace 或列印環境變數。若唯讀驗證失敗，請停止執行，不要跳過驗證或修改權限。
 - JBOT 方案上限每日 300 次，與正式站共用。先確認剩餘額度。每批預設最多 30 次請求，同 sport 和台北日期只取一次，至少間隔 5 秒。本地額度及鎖只寫入此工作目錄的 storage/framework/jbot-dry-run，無法同步其他主機的即時用量。若 API 回傳 user.day_used 會向上修正。傳輸、授權、配額或格式錯誤會停止，請勿連續重試。
 
 ## 第一階段：只推算
@@ -14,7 +17,8 @@
 ```bash
 umask 077
 run_dir=$(mktemp -d /tmp/ppb-jbot.XXXXXXXX)
-php artisan ppb:jbot-judge --dry-run --before=751 --n=30 --max-calls=30 \
+php artisan ppb:jbot-judge --dry-run --allow-legacy-admin-readonly \
+  --before=751 --n=30 --max-calls=30 \
   --output="$run_dir/predictions.json"
 ```
 
@@ -28,7 +32,8 @@ php artisan ppb:jbot-judge --dry-run --before=751 --n=30 --max-calls=30 \
 
 ```bash
 read -r -p 'SHA256: ' digest
-php artisan ppb:jbot-report --input="$run_dir/predictions.json" --sha256="$digest"
+php artisan ppb:jbot-report --allow-legacy-admin-readonly \
+  --input="$run_dir/predictions.json" --sha256="$digest"
 ```
 
 報表驗證檔案後才連線，以 gid 與 pick_id 比對人工狀態，不呼叫 JBOT、不重跑解析。呈現整體、實際玩法、short、bonus 的一致率及所有 MISMATCH、ABSTAIN、UNJUDGED。分母只計雙方皆有勝負的推薦。人工缺漏及自動棄判分列，另列整場人工判完數，僅涵蓋本批非空短文和 BONUS。人工未判不換場，不因結果調整 parser。兩次 SELECT 之間若有人更改人工結果，報表以第二階段讀到的值為準。
