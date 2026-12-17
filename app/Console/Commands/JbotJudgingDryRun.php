@@ -34,11 +34,12 @@ final class JbotJudgingDryRun extends Command
             $step = 'read-only legacy connection';
             $pdo = $connection->open($this);
             $step = 'legacy SELECT or JBOT lookup';
-            $batch = $judge->run($source->games($pdo, $before), $n, $budget);
-            foreach ($batch['skipped'] as $skip) {
-                $this->line("gid={$skip['gid']} excluded: {$skip['reason']}");
-            }
-            if (! $batch['finished']) {
+            $batch = $judge->run($source->games($pdo, $before), $n, $budget, static function (array $skip): void {
+                fwrite(STDERR, "gid={$skip['gid']} excluded: {$skip['reason']}".PHP_EOL);
+            });
+            if ($batch['stopped'] !== null) {
+                fwrite(STDERR, $batch['stopped'].PHP_EOL);
+            } elseif (! $batch['finished']) {
                 $this->error('No matched Final games.');
 
                 return self::FAILURE;
@@ -48,9 +49,10 @@ final class JbotJudgingDryRun extends Command
             foreach ($batch['rows'] as $row) {
                 $this->line(PredictionFile::describe($row));
             }
+            $this->line('Skipped gids: '.(implode(',', array_column($batch['skipped'], 'gid')) ?: 'none'));
             $this->line("Final games={$batch['finished']}/$n  SHA256=$digest");
 
-            return $batch['finished'] === $n ? self::SUCCESS : self::FAILURE;
+            return $batch['stopped'] === null && $batch['finished'] === $n ? self::SUCCESS : self::FAILURE;
         } catch (Throwable $e) {
             JbotDiagnostic::write($step, $e);
 

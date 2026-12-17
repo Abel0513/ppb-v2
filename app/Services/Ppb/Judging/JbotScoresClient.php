@@ -33,7 +33,7 @@ final class JbotScoresClient
         return $this->reason;
     }
 
-    public function finalFor(string $sport, string $date, string $league, string $away, string $home): ?array
+    public function finalFor(string $sport, string $date, string $league, string $away, string $home, ?string $lotteryNo = null): ?array
     {
         $this->reason = 'missing identity or sport mapping';
         if (! preg_match('/^[A-Z]{2,8}$/D', $sport) || ! preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $date, $m)
@@ -49,6 +49,16 @@ final class JbotScoresClient
         }
         $matches = array_filter($rows, static fn ($row) => is_array($row) && ($row['league'] ?? null) === $league
             && ($row['away'] ?? null) === $away && ($row['home'] ?? null) === $home);
+        if ($lotteryNo !== null && $matches) {
+            // /scores need not expose the lottery number. Do not assume an opaque id is that number.
+            $matches = array_filter($matches, static fn ($row) => ! array_key_exists('lottery_no', $row)
+                || ((is_int($row['lottery_no']) || is_string($row['lottery_no'])) && (string) $row['lottery_no'] === $lotteryNo));
+            if (! $matches) {
+                $this->reason = 'JBOT lottery_no mismatch';
+
+                return null;
+            }
+        }
         if (count($matches) !== 1) {
             $this->reason = $matches ? 'ambiguous match' : 'no exact match';
 
@@ -89,7 +99,7 @@ final class JbotScoresClient
         for ($attempt = 1; ; $attempt++) {
             $context = sprintf('sport=%s date=%s request=%d attempt=%d', $sport, $date, $this->requests + 1, $attempt);
             if ($this->requests >= $this->budget) {
-                throw new RuntimeException("JBOT_RUN_BUDGET $context max={$this->budget}");
+                throw new JbotRunBudgetExceeded("JBOT_RUN_BUDGET $context max={$this->budget}");
             }
             $response = $this->request($cache, $sport, $date, $token, $context);
             if ($response->status() !== 429) {

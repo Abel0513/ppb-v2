@@ -6,7 +6,7 @@
 
 - Laravel 的 `ppb_schedule.jbot_token` 從現有的 `PPB_JBOT_TOKEN` 取得。確認 CLI 工作目錄也可讀到設定。不要把憑證放在指令、終端輸出或報表。
 - 沿用 `scripts/legacy/export-cutover-snapshot.php` 的連線設定。由伺服器在 PHP 程序環境提供 `PPB_LEGACY_EXPORT_DSN`、`PPB_LEGACY_EXPORT_USER`、`PPB_LEGACY_EXPORT_PASSWORD`。DSN 使用 mysql、dbname=pay、charset=utf8mb4。這三項用 getenv 讀取，僅放 Laravel dotenv 不保證生效。程式不自動讀取舊站 db.php，也不修改 .env、資料庫權限或全域設定。
-- 第一階段需讀 pay_schedule 的 id、recommended_time、matchup、fixture_snapshot、play_type、play_value，以及 pay_analyst_pick 的 id、gid、is_long、is_bonus、recommend_pick。第二階段只需要 pay_analyst_pick 的 id、gid、is_long、is_win。本次確認 ppb_legacy_ro 缺少部分必要欄位的權限。
+- 第一階段需讀 pay_schedule 的 id、lottery_no、fixture_snapshot、play_type、play_value，以及 pay_analyst_pick 的 id、gid、is_long、is_bonus、recommend_pick。第二階段只需要 pay_analyst_pick 的 id、gid、is_long、is_win。本次確認 ppb_legacy_ro 缺少部分必要欄位的權限。
 - 僅限本次盲測，以下兩支 CLI 指令可分別加上 `--allow-legacy-admin-readonly` 使用已授權的舊系統 MySQL root。旗標預設關閉，第一階段另須 `--dry-run`。使用一般唯讀帳號時省略新旗標。
 - 每次 root 連線先執行 `SET SESSION TRANSACTION READ ONLY`，再查 `SELECT @@session.transaction_read_only`。只有 MySQL 錯誤 1193 才改查 `SELECT @@session.tx_read_only`。設定失敗、查詢失敗或值不等於 1 就中止，連資料庫名稱都不會先查。唯讀設定僅影響該次非持久連線，不會撤銷帳號本身的權限。
 - 失敗時查看 stderr 的階段、例外類別和遮蔽後訊息。不要開啟 shell trace 或列印環境變數。若唯讀驗證失敗，請停止執行，不要跳過驗證或修改權限。
@@ -17,7 +17,7 @@
 - `JBOT_HTTP_429` 表示 JBOT 回傳 HTTP 429，單憑此碼無法判斷每日配額是否用完。stderr 每次列出 sport、date、全批請求序號 request、同一查詢的嘗試序號 attempt、Retry-After 及遮蔽後的回應預覽（最多 300 字）。請保留 stderr 以利診斷，避免公開原始紀錄。
 - 工具依 Retry-After 的秒數或 HTTP 日期等待，缺少或無法解析時等 60 秒，同時遵守原本的最短呼叫間隔。等待時釋放額度鎖，其他使用同一暫存目錄的盲測程序也遵守冷卻時間。同一 sport/date 最多再試兩次，第三次仍是 429 就停止。若尚未完成批次，不產生核對檔。
 - `JBOT_LOCAL_CAP` 表示本機當日計數 used 已達 cap。此時 request 是準備發出的序號，sent=no，沒有 HTTP 回應，Retry-After 和 body 顯示 N/A。每日計數按台北日期區分，包含所有已送出的重試及依上游回報向上修正的用量。
-- `JBOT_RUN_BUDGET` 表示本批已達 `--max-calls`，包含 429。兩種上限都會在下一次送出前停止，優先於重試。30 次請求不保證能取得 30 場。請依當日可用額度選擇預算，不要刪除暫存繞過額度。
+- `JBOT_RUN_BUDGET` 表示本批已達 `--max-calls`，包含 429。兩種上限都會在下一次送出前停止，優先於重試。只有本批預算用完會保存部分結果，詳見下方。30 次請求不保證能取得 30 場。請依當日可用額度選擇預算，不要刪除暫存繞過額度。
 - 未對照聯賽、無相符賽事、空清單、HTTP 204／404／410、明確指出球種／聯賽／日期無資料或不支援的 200／400／422、無有效完賽比分，都列為 excluded 並往前找。同一 sport/date 查無資料也會在本批記住。認證失敗、傳輸失敗、伺服器錯誤及無法辨識的回應仍會中止。
 
 ## 第一階段：只推算
@@ -25,14 +25,26 @@
 ```bash
 umask 077
 run_dir=$(mktemp -d /tmp/ppb-jbot.XXXXXXXX)
-php artisan ppb:jbot-judge --dry-run --allow-legacy-admin-readonly \
+PPB_JBOT_MIN_INTERVAL_SECONDS=8 php artisan ppb:jbot-judge --dry-run --allow-legacy-admin-readonly \
   --before=751 --n=30 --max-calls=30 \
   --output="$run_dir/predictions.json"
 ```
 
-從 pay_schedule.id < 751 依 id 遞減，取已到 recommended_time 且有非空短文或 BONUS 的賽事。依 docs/LEGACY_SNAPSHOT_CUTOVER.md 第 78–84、90–97、123–125 行解讀欄位。台北查詢日取 recommended_time 的日期，聯賽依 ppb_schedule.jbot_sport_map.leagues 並補韓國職籃 BSK 和英超 FTB。無對照、未完賽、聯賽及主客隊無法唯一吻合的場次列為 excluded，繼續往前找。只有 /v2/scores 的 Final 納入。未確認實際 API 外層 JSON 及歷史聯賽覆蓋率。若不足 30 場，會標明實際場數並傳回非零狀態。若觸發上述中止條件，不產生完成檔。
+若工作目錄有 Laravel 的設定快取，請確認 CLI 已載入 8 秒間隔，命令列環境變數未必能覆蓋快取值。請勿清除正式站快取。
 
-每筆列出 gid、pick_id、短文或 BONUS、解析玩法、主客方向、盤口、全場客主比分及 auto（1 勝、2 敗、abstain 無法判定）。第一階段不讀人工答案，不能保證 30 場皆已由人工判完。結尾記下 SHA256，保留原輸出。檔案只建立一次，權限 0400。摘要可確認兩次使用相同檔案，無法證明產生者身分。
+### 場次識別
+
+1. 從 `pay_schedule.id < 751` 依 id 遞減，取有非空短文或 BONUS 的場次。以該列的 `lottery_no` 為準，保留前導零，缺號、格式錯誤或保留值 8888 就排除。
+2. 只讀同列的 `fixture_snapshot`。單一物件由該列關聯，若物件也帶有 `lottery_no` 必須一致。多筆陣列只接受一筆編號完全吻合的物件，也支援以編號為鍵的物件。缺少快照、編號衝突、無法唯一選取或缺少聯賽、客隊、主隊、開賽時間時，列為 excluded，不查 JBOT。不讀 `recommended_time` 或 `matchup` 補值。
+3. 取快照的 `game_time` 或 `start` 作為官方開賽時間。無時區的日期時間以台北解讀，有 Z 或時區偏移則轉為 Asia/Taipei，取 YYYY-MM-DD。球種使用既有聯賽對照（含韓國職籃 BSK、英超 FTB）或快照 sport 的既有球種對照。
+4. 用 sport 與上述日期查 `/v2/scores`，依快照的 league、away、home 精確匹配。若回應提供 `lottery_no`，編號也必須一致。不假定 `id` 等同運彩編號。只接受唯一的 Final。每場排除時 stderr 只印一行 gid 及原因，不列候選，不另查相鄰日期。
+5. `tests/Fixtures/legacy/jbot-20261217.json` 有 10 場的台北開賽時間、隊伍、比分及 60 筆推薦，但沒有原始舊庫快照或真實運彩編號。測試以合成編號與快照包裝驗證流程。實際快照時間鍵名與 JBOT 回應的編號欄位仍待伺服器驗證。
+
+### 結果與部分批次
+
+`JBOT_RUN_BUDGET` 會停止取得新資料，輸出已判好的預測檔、SHA256、已排除的 gid 清單以及實際場數，結束碼為 1。JSON 中 `stopped` 記錄預算中止位置，`skipped` 記錄已排除的場次和原因。未送出的下一場不列為已排除。若已判定至少一場，可用原 SHA256 執行第二階段，只核對該批現有預測。若預算中止時 finished=0，仍保存空 rows 和排除清單供查閱，不能用於核對。若 shell 有 set -e，請注意非零結束碼。其他例外仍停止且不產生核對檔。
+
+每筆列出 gid、lottery_no、pick_id、短文或 BONUS、解析玩法、主客方向、盤口、全場客主比分及 auto（1 勝、2 敗、abstain 無法判定）。第一階段不讀人工答案，不能保證 30 場皆已由人工判完。結尾記下 SHA256，保留原輸出。檔案只建立一次，權限 0400。摘要可確認兩次使用相同檔案，無法證明產生者身分。
 
 ## 第二階段：獨立核對
 

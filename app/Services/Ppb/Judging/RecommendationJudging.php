@@ -12,16 +12,26 @@ final class RecommendationJudging
         private readonly FinalScoreJudge $judge,
     ) {}
 
-    public function run(iterable $games, int $limit, int $budget): array
+    public function run(iterable $games, int $limit, int $budget, callable $onSkip): array
     {
         $rows = [];
         $this->client->setBudget($budget);
         $skipped = [];
         $finished = 0;
+        $stopped = null;
         foreach ($games as $game) {
-            $score = $this->client->finalFor($game['sport'], $game['date'], $game['league'], $game['away'], $game['home']);
+            try {
+                $score = isset($game['excluded']) ? null : $this->client->finalFor(
+                    $game['sport'], $game['date'], $game['league'], $game['away'], $game['home'], $game['lottery_no']
+                );
+            } catch (JbotRunBudgetExceeded $e) {
+                $stopped = $e->getMessage().' gid='.$game['gid'];
+                break;
+            }
             if ($score === null) {
-                $skipped[] = ['gid' => $game['gid'], 'reason' => $this->client->reason()];
+                $skip = ['gid' => $game['gid'], 'reason' => $game['excluded'] ?? $this->client->reason()];
+                $skipped[] = $skip;
+                $onSkip($skip);
 
                 continue;
             }
@@ -31,7 +41,7 @@ final class RecommendationJudging
             }
         }
 
-        return ['requested' => $limit, 'finished' => $finished, 'skipped' => $skipped, 'rows' => $rows];
+        return ['requested' => $limit, 'finished' => $finished, 'stopped' => $stopped, 'skipped' => $skipped, 'rows' => $rows];
     }
 
     public function predictions(array $game, array $score): array
@@ -42,7 +52,7 @@ final class RecommendationJudging
             $pick = $this->parser->parse($context, $row['recommend_pick']);
             $result = $this->judge->judge($pick, $game['sport'], $score);
             $rows[] = [
-                'gid' => $game['gid'], 'pick_id' => $row['pick_id'], 'kind' => $row['kind'],
+                'gid' => $game['gid'], 'lottery_no' => $game['lottery_no'] ?? null, 'pick_id' => $row['pick_id'], 'kind' => $row['kind'],
                 'market' => $pick['market'] ?? '其他', 'period' => $pick['period'] ?? '—',
                 'side' => $pick['side'] ?? '—', 'choice' => $pick['choice'] ?? '—', 'line' => $pick['line'] ?? '—',
                 'score' => $score['result']['away']['score'].'-'.$score['result']['home']['score'],

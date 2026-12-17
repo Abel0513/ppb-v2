@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\Ppb\Judging;
 
+use DateTimeImmutable;
+use DateTimeZone;
 use PDO;
 
 final class LegacyRecommendations
@@ -11,13 +13,12 @@ final class LegacyRecommendations
     /** Keyset paging; finish each SELECT before waiting on external HTTP. */
     public function games(PDO $pdo, int $before): iterable
     {
-        $games = $pdo->prepare('SELECT id, recommended_time, matchup, fixture_snapshot, play_type, play_value
-            FROM pay_schedule WHERE id < ? AND recommended_time <= ? ORDER BY id DESC LIMIT 30');
+        $games = $pdo->prepare('SELECT id, lottery_no, fixture_snapshot, play_type, play_value
+            FROM pay_schedule WHERE id < ? ORDER BY id DESC LIMIT 30');
         $picks = $pdo->prepare("SELECT id AS pick_id, is_bonus, recommend_pick FROM pay_analyst_pick
             WHERE gid = ? AND is_long = 0 AND recommend_pick IS NOT NULL AND TRIM(recommend_pick) <> '' ORDER BY id");
-        $cutoff = now('Asia/Taipei')->toDateTimeString();
         do {
-            $games->execute([$before, $cutoff]);
+            $games->execute([$before]);
             $page = $games->fetchAll();
             foreach ($page as $row) {
                 $before = (int) $row['id'];
@@ -26,12 +27,7 @@ final class LegacyRecommendations
                 if (! $rows) {
                     continue;
                 }
-                $teams = $this->teams($row);
-                $sport = config('ppb_schedule.jbot_sport_map.leagues', [])[$teams['league']] ?? match ($teams['league']) {
-                    '韓國職籃' => 'BSK','英超' => 'FTB',default => '',
-                };
-                yield $teams + [
-                    'gid' => $before, 'date' => substr($row['recommended_time'], 0, 10), 'sport' => $sport,
+                yield ['gid' => $before] + $this->fixture($row) + [
                     'play_type' => (int) $row['play_type'], 'play_value' => $row['play_value'] === null ? null : (string) $row['play_value'],
                     'picks' => array_map(static fn ($p) => ['pick_id' => (int) $p['pick_id'], 'kind' => (int) $p['is_bonus'] === 1 ? 'bonus' : 'short',
                         'recommend_pick' => $p['recommend_pick']], $rows),
@@ -40,19 +36,75 @@ final class LegacyRecommendations
         } while (count($page) === 30);
     }
 
-    private function teams(array $row): array
+    /** Keep lottery numbers as strings, including leading zeros. Never borrow another schedule's fixture. */
+    public function fixture(array $row): array
     {
-        $fixture = json_decode((string) $row['fixture_snapshot'], true);
-        $empty = ['league' => '', 'away' => '', 'home' => ''];
-        if (is_array($fixture) && ! array_diff_key($empty, $fixture)) {
-            $teams = array_intersect_key($fixture, $empty);
-
-            return count(array_filter($teams, 'is_string')) === 3 ? $teams : $empty;
+        $number = trim((string) ($row['lottery_no'] ?? ''));
+        if (! preg_match('/^[0-9]{1,10}$/D', $number) || $number === '8888') {
+            return ['excluded' => 'missing or invalid lottery_no'];
         }
-        if (! preg_match('/^(\S+)\s+([^\s@]+)\s*@\s*([^@]+)$/uD', trim($row['matchup'] ?? ''), $m)) {
-            return $empty;
+        $snapshot = json_decode((string) ($row['fixture_snapshot'] ?? ''), true);
+        if (! is_array($snapshot) || ! $snapshot) {
+            return ['excluded' => 'missing fixture_snapshot'];
         }
 
-        return ['league' => $m[1], 'away' => $m[2], 'home' => $m[3]];
+        // A single snapshot belongs to this pay_schedule row. For a collection,
+        // require a unique explicit number or an exact number key.
+        if (array_is_list($snapshot)) {
+            $matches = array_filter($snapshot, static fn ($item) => is_array($item) && self::numberMatches($item, $number));
+            if (count($matches) !== 1) {
+                return ['excluded' => 'no unique snapshot for lottery_no'];
+            }
+            $snapshot = reset($matches);
+        } elseif (isset($snapshot[$number]) && is_array($snapshot[$number])) {
+            $snapshot = $snapshot[$number];
+        }
+        if (array_key_exists('lottery_no', $snapshot) && ! self::numberMatches($snapshot, $number)) {
+            return ['excluded' => 'snapshot lottery_no mismatch'];
+        }
+        foreach (['league', 'away', 'home'] as $key) {
+            if (! is_string($snapshot[$key] ?? null) || trim($snapshot[$key]) === '') {
+                return ['excluded' => "missing snapshot $key"];
+            }
+        }
+        $date = $this->taipeiDate($snapshot['game_time'] ?? $snapshot['start'] ?? null);
+        if ($date === null) {
+            return ['excluded' => 'missing or invalid snapshot start time'];
+        }
+        $league = $snapshot['league'];
+        $sport = config('ppb_schedule.jbot_sport_map.leagues', [])[$league] ?? match ($league) {
+            '韓國職籃' => 'BSK', '英超' => 'FTB', default => '',
+        };
+        if ($sport === '' && is_string($snapshot['sport'] ?? null)) {
+            $sport = config('ppb_schedule.jbot_sport_map.sports', [])[$snapshot['sport']] ?? '';
+        }
+
+        return ['lottery_no' => $number, 'date' => $date, 'sport' => $sport, 'league' => $league,
+            'away' => $snapshot['away'], 'home' => $snapshot['home']];
+    }
+
+    private static function numberMatches(array $fixture, string $number): bool
+    {
+        $value = $fixture['lottery_no'] ?? null;
+
+        return (is_string($value) || is_int($value)) && (string) $value === $number;
+    }
+
+    private function taipeiDate(mixed $value): ?string
+    {
+        if (! is_string($value) || ! preg_match('/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d)?$/D', $value)) {
+            return null;
+        }
+        $zone = new DateTimeZone('Asia/Taipei');
+        try {
+            $start = new DateTimeImmutable($value, $zone);
+        } catch (\DateMalformedStringException) {
+            return null;
+        }
+        if (DateTimeImmutable::getLastErrors() !== false) {
+            return null;
+        }
+
+        return $start->setTimezone($zone)->format('Y-m-d');
     }
 }
