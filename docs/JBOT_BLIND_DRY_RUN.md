@@ -10,7 +10,15 @@
 - 僅限本次盲測，以下兩支 CLI 指令可分別加上 `--allow-legacy-admin-readonly` 使用已授權的舊系統 MySQL root。旗標預設關閉，第一階段另須 `--dry-run`。使用一般唯讀帳號時省略新旗標。
 - 每次 root 連線先執行 `SET SESSION TRANSACTION READ ONLY`，再查 `SELECT @@session.transaction_read_only`。只有 MySQL 錯誤 1193 才改查 `SELECT @@session.tx_read_only`。設定失敗、查詢失敗或值不等於 1 就中止，連資料庫名稱都不會先查。唯讀設定僅影響該次非持久連線，不會撤銷帳號本身的權限。
 - 失敗時查看 stderr 的階段、例外類別和遮蔽後訊息。不要開啟 shell trace 或列印環境變數。若唯讀驗證失敗，請停止執行，不要跳過驗證或修改權限。
-- JBOT 方案上限每日 300 次，與正式站共用。先確認剩餘額度。每批預設最多 30 次請求，同 sport 和台北日期只取一次，至少間隔 5 秒。本地額度及鎖只寫入此工作目錄的 storage/framework/jbot-dry-run，無法同步其他主機的即時用量。若 API 回傳 user.day_used 會向上修正。傳輸、授權、配額或格式錯誤會停止，請勿連續重試。
+- JBOT 方案上限每日 300 次，與正式站共用。先確認剩餘額度。每批預設最多 30 次請求，同 sport 和台北日期共用查詢結果，429 重試也占用請求次數，至少間隔 5 秒。本地額度及鎖只寫入此工作目錄的 storage/framework/jbot-dry-run，無法同步其他主機的即時用量。若 API 回傳 user.day_used 會向上修正。傳輸、授權、配額或格式錯誤會停止，請勿連續重試。
+
+## 查分失敗、額度與重試
+
+- `JBOT_HTTP_429` 表示 JBOT 回傳 HTTP 429，單憑此碼無法判斷每日配額是否用完。stderr 每次列出 sport、date、全批請求序號 request、同一查詢的嘗試序號 attempt、Retry-After 及遮蔽後的回應預覽（最多 300 字）。請保留 stderr 以利診斷，避免公開原始紀錄。
+- 工具依 Retry-After 的秒數或 HTTP 日期等待，缺少或無法解析時等 60 秒，同時遵守原本的最短呼叫間隔。等待時釋放額度鎖，其他使用同一暫存目錄的盲測程序也遵守冷卻時間。同一 sport/date 最多再試兩次，第三次仍是 429 就停止。若尚未完成批次，不產生核對檔。
+- `JBOT_LOCAL_CAP` 表示本機當日計數 used 已達 cap。此時 request 是準備發出的序號，sent=no，沒有 HTTP 回應，Retry-After 和 body 顯示 N/A。每日計數按台北日期區分，包含所有已送出的重試及依上游回報向上修正的用量。
+- `JBOT_RUN_BUDGET` 表示本批已達 `--max-calls`，包含 429。兩種上限都會在下一次送出前停止，優先於重試。30 次請求不保證能取得 30 場。請依當日可用額度選擇預算，不要刪除暫存繞過額度。
+- 未對照聯賽、無相符賽事、空清單、HTTP 204／404／410、明確指出球種／聯賽／日期無資料或不支援的 200／400／422、無有效完賽比分，都列為 excluded 並往前找。同一 sport/date 查無資料也會在本批記住。認證失敗、傳輸失敗、伺服器錯誤及無法辨識的回應仍會中止。
 
 ## 第一階段：只推算
 
@@ -22,7 +30,7 @@ php artisan ppb:jbot-judge --dry-run --allow-legacy-admin-readonly \
   --output="$run_dir/predictions.json"
 ```
 
-從 pay_schedule.id < 751 依 id 遞減，取已到 recommended_time 且有非空短文或 BONUS 的賽事。依 docs/LEGACY_SNAPSHOT_CUTOVER.md 第 78–84、90–97、123–125 行解讀欄位。台北查詢日取 recommended_time 的日期，聯賽依 ppb_schedule.jbot_sport_map.leagues 並補韓國職籃 BSK 和英超 FTB。無對照、未完賽、聯賽及主客隊無法唯一吻合的場次列為 excluded，繼續往前找。只有 /v2/scores 的 Final 納入。未確認實際 API 外層 JSON 及歷史聯賽覆蓋率。若不足 30 場，會標明實際場數並傳回非零狀態。若 API 失敗，不產生完成檔。
+從 pay_schedule.id < 751 依 id 遞減，取已到 recommended_time 且有非空短文或 BONUS 的賽事。依 docs/LEGACY_SNAPSHOT_CUTOVER.md 第 78–84、90–97、123–125 行解讀欄位。台北查詢日取 recommended_time 的日期，聯賽依 ppb_schedule.jbot_sport_map.leagues 並補韓國職籃 BSK 和英超 FTB。無對照、未完賽、聯賽及主客隊無法唯一吻合的場次列為 excluded，繼續往前找。只有 /v2/scores 的 Final 納入。未確認實際 API 外層 JSON 及歷史聯賽覆蓋率。若不足 30 場，會標明實際場數並傳回非零狀態。若觸發上述中止條件，不產生完成檔。
 
 每筆列出 gid、pick_id、短文或 BONUS、解析玩法、主客方向、盤口、全場客主比分及 auto（1 勝、2 敗、abstain 無法判定）。第一階段不讀人工答案，不能保證 30 場皆已由人工判完。結尾記下 SHA256，保留原輸出。檔案只建立一次，權限 0400。摘要可確認兩次使用相同檔案，無法證明產生者身分。
 
