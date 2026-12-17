@@ -32,7 +32,7 @@ class JbotSuggestionTest extends TestCase
     }
     public function test_global_min_interval_and_date_sport_keys_prevent_duplicate_id_cross_matching():void
     {
-        $this->setupJbot();$this->fixture(2,['starts_at'=>'2026-12-11 04:00:00']);Http::fake(fn($r)=>Http::response(['data'=>[str_contains($r->url(),'2026-12-11')?$this->match(['away'=>'Other','time'=>'2026-12-11 12:00:00']):$this->match()]]));self::assertSame('ok',$this->suggest()['status']);self::assertSame('busy',$this->suggest(2)['status']);Http::assertSentCount(1);$this->travel(5)->seconds();self::assertSame('no_match',$this->suggest(2)['status']);self::assertSame('ok',$this->suggest()['status']);Http::assertSentCount(2);
+        $this->setupJbot();$this->fixture(2,['starts_at'=>'2026-12-11 04:00:00']);Http::fake(fn($r)=>Http::response(['data'=>[str_contains($r->url(),'2026-12-11')?$this->match(['away'=>'Other','time'=>'2026-12-11 12:00:00']):$this->match()]]));self::assertSame('ok',$this->suggest()['status']);self::assertSame('busy',$this->suggest(2)['status']);Http::assertSentCount(1);$this->travel(7)->seconds();self::assertSame('busy',$this->suggest(2)['status']);$this->travel(1)->seconds();self::assertSame('no_match',$this->suggest(2)['status']);self::assertSame('ok',$this->suggest()['status']);Http::assertSentCount(2);
     }
     public function test_429_backoff_blocks_retries_for_three_hundred_seconds():void
     {
@@ -46,7 +46,7 @@ class JbotSuggestionTest extends TestCase
     }
     public function test_early_morning_fallback_obeys_global_limit_and_then_uses_previous_date():void
     {
-        $this->setupJbot();DB::table('ppb_sport_fixtures')->where('id',1)->update(['starts_at'=>'2026-12-09 18:00:00']);Http::fake(fn($r)=>Http::response(['data'=>str_contains($r->url(),'date=2026-12-09')?[$this->match(['time'=>'2026-12-10 02:00:00'])]:[]]));self::assertSame('busy',$this->suggest()['status']);Http::assertSentCount(1);$this->travel(5)->seconds();self::assertSame('ok',$this->suggest()['status']);Http::assertSentCount(2);
+        $this->setupJbot();DB::table('ppb_sport_fixtures')->where('id',1)->update(['starts_at'=>'2026-12-09 18:00:00']);Http::fake(fn($r)=>Http::response(['data'=>str_contains($r->url(),'date=2026-12-09')?[$this->match(['time'=>'2026-12-10 02:00:00'])]:[]]));self::assertSame('busy',$this->suggest()['status']);Http::assertSentCount(1);$this->travel(8)->seconds();self::assertSame('ok',$this->suggest()['status']);Http::assertSentCount(2);
     }
     public function test_aliases_are_applied_after_normalization_and_lock_contention_does_not_call_api():void
     {

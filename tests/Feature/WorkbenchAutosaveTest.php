@@ -12,7 +12,7 @@ class WorkbenchAutosaveTest extends TestCase
     {
         $this->businessDatabase();DB::table('ppb_games')->where('id',1)->update(['starts_at'=>now('UTC')->addHours(2),'recommended_at'=>now('UTC')->subDays(2),'wp_locked_at'=>now()]);
         DB::table('ppb_manuscript_drafts')->insert(['assignment_id'=>3,'analyst_id'=>7,'draft_seq'=>1,'base_revision'=>$this->token(3),'body'=>'舊草稿不可蓋回正式稿']);
-        config(['ppb_line.gpt_scoring_enabled'=>true,'ppb_line.gpt_adjustment_enabled'=>true,'ppb_line.wp_publish_enabled'=>true,'ppb_line.wp_expert_publish_enabled'=>true]);
+        config(['ppb_line.gpt_scoring_enabled'=>true,'ppb_line.gpt_adjustment_enabled'=>true,'ppb_line.wp_publish_enabled'=>true]);
         $this->mock(\App\Services\Ppb\Line\LineManuscriptEffects::class,function($mock){$mock->shouldNotReceive('run');$mock->shouldNotReceive('renderInput');});
         $this->mock(\App\Services\Ppb\Line\ExpertPublisher::class,function($mock){$mock->shouldNotReceive('publish');$mock->shouldNotReceive('republishExisting');});
         $beforeEvents=DB::table('ppb_schedule_events')->get()->toJson();$response=$this->save()->assertOk()->assertJsonPath('saved',true);

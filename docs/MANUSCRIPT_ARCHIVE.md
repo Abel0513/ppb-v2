@@ -28,7 +28,7 @@ TODO(owner)，依本次規格明示假設，尚需確認：
 
 ## 短文與 BONUS Experts
 
-`ppb_expert_publications` 專存 expert ID，一般 post ID 仍存既有 publications／line manuscript state 或 standalone post。WpId 型別及兩個 recorder 拒收交叉類型。Experts 與一般文章發布共用 wp_publish_enabled 總閘，另需 `PPB_LINE_WP_EXPERT_PUBLISH_ENABLED`（預設 false）及 `PPB_LINE_WP_EXPERT_REST_BASE`（預設空白）。test 模式禁止 WP／GPT。短文／BONUS 永不走 clone-from-template。
+`ppb_expert_publications` 專存 expert ID，一般 post ID 仍存既有 publications／line manuscript state 或 standalone post。WpId 型別及兩個 recorder 拒收交叉類型。後台 Expert 重發與一般文章發布共用 wp_publish_enabled 總閘。Expert 需設定 `PPB_LINE_WP_EXPERT_REST_BASE`（預設空白）。[寶塔 Expert 指令](BT_CRON.md)只查目標及憑證，test 模式也可發布。短文／BONUS 永不走 clone-from-template。
 
 TODO(owner)：提供的舊 LIFF 控制器唯讀副本不含 publishExpert 實作，無法核實真實 endpoint 和 ACF schema。依本次明示假設集中在 ExpertPublisher::payload：REST `/wp-json/wp/v2/{rest_base}`，acf keys=game_number/recommend_pick/analysis_text/is_bonus；作者取 WP author_id。送出後 GET 驗證 id/status/author/type；已知 WordPress post_type=expert，REST base 可能是複數或自訂字串，不能將兩者硬視為相同。確認 REST base／欄位／編號語意前不可開啟。設定禁止指向 posts/pages 等內建 REST 集合，避免誤把短文發成一般文章。durable claim 避免盲目重送；結果不明鎖住賽事調整，成功發布維持 WP 鎖。
 

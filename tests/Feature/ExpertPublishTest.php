@@ -15,7 +15,7 @@ class ExpertPublishTest extends TestCase
     private function production():void
     {
         config(['ppb_line.mode'=>'production','ppb_line.provider_id'=>'200','ppb_line.channel_id'=>'201','ppb_line.production_analyst_ids'=>[7],
-            'ppb_line.wp_publish_enabled'=>true,'ppb_line.wp_expert_publish_enabled'=>true,'ppb_line.wp_expert_rest_base'=>'expert',
+            'ppb_line.wp_publish_enabled'=>true,'ppb_line.wp_expert_rest_base'=>'expert',
             'ppb_line.wp_site'=>'https://csdatw.com','ppb_line.wp_user'=>'synthetic','ppb_line.wp_app_password'=>'synthetic','ppb_line.gpt_api_key'=>'synthetic']);
     }
     private function fake(?string $gpt=null,int $createStatus=201):void
@@ -25,11 +25,11 @@ class ExpertPublishTest extends TestCase
             return Http::response(['id'=>321],$request->method()==='POST'&&str_ends_with($request->url(),'/wp/v2/expert')?$createStatus:200);
         }));
     }
-    public static function gates():array{return [[false,true,'expert'],[true,false,'expert'],[true,true,''],[true,true,'../posts'],[true,true,'posts']];}
+    public static function gates():array{return [[false,'expert'],[true,''],[true,'../posts'],[true,'posts']];}
     #[\PHPUnit\Framework\Attributes\DataProvider('gates')]
-    public function test_both_flags_and_verified_rest_base_are_required(bool $master,bool $expert,string $base):void
+    public function test_master_and_verified_rest_base_are_required(bool $master,string $base):void
     {
-        $this->businessDatabase();$this->production();config(['ppb_line.wp_publish_enabled'=>$master,'ppb_line.wp_expert_publish_enabled'=>$expert,'ppb_line.wp_expert_rest_base'=>$base]);
+        $this->businessDatabase();$this->production();config(['ppb_line.wp_publish_enabled'=>$master,'ppb_line.wp_expert_rest_base'=>$base]);
         app(ExpertPublisher::class)->publish(PpbGame::find(1));Http::assertNothingSent();self::assertSame(0,DB::table('ppb_game_expert_publications')->count());
     }
     public static function kinds():array{return [['pick'],['bonus']];}

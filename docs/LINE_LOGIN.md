@@ -510,4 +510,4 @@ LINE 回覆／推播而不碰 WP／GPT。每案使用新 Http fake，避免吞 s
 
 ### 投稿入口補齊（000023，尚未部署）
 
-新增不綁賽事長文 `/liff/longtext?mode=standalone`、短文草稿與私有原稿版本；詳見 [MANUSCRIPT_ARCHIVE.md](MANUSCRIPT_ARCHIVE.md)。新設定名稱：`PPB_LINE_STANDALONE_AUTHOR_PICKER_IDS`、`PPB_LINE_WP_EXPERT_PUBLISH_ENABLED`、`PPB_LINE_WP_EXPERT_REST_BASE`。Experts REST base 預設空白，新開關 false；WP 總閘仍關閉，test 模式不呼叫 WP／GPT。新 migration 只 create，維持 migrate=false，不曾在正式執行。
+新增不綁賽事長文 `/liff/longtext?mode=standalone`、短文草稿與私有原稿版本；詳見 [MANUSCRIPT_ARCHIVE.md](MANUSCRIPT_ARCHIVE.md)。新設定名稱：`PPB_LINE_STANDALONE_AUTHOR_PICKER_IDS`、`PPB_LINE_WP_EXPERT_REST_BASE`。Expert REST base 預設空白。LINE 路徑仍受原有開關控制，另見[寶塔指令例外](BT_CRON.md)。新 migration 只 create，維持 migrate=false，不曾在正式執行。

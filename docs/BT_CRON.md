@@ -22,7 +22,9 @@ su -s /bin/sh ppb-v2 -c 'cd /www/wwwroot/ppbaos.com && /www/server/php/84/bin/ph
 
 ## 3. D21 Expert 發布
 
-每日 11:00、16:00（`0 11,16 * * *`）。仍須通過 ExpertPublisher 的正式模式、站台、帳號和發布檢查。
+每日 11:00、16:00（`0 11,16 * * *`）。寶塔是此指令唯一的啟停控制。指令只檢查 REST base 為 `expert`、站台為 `https://csdatw.com` 且 WP 使用者與應用程式密碼非空白。
+
+**即使 LINE 關閉、處於測試模式或 WP 發布總開關關閉，手動執行也可能正式發文。** 切換前不要執行。後台存檔重發仍受 LINE、正式模式、LinePolicy 及 WP 發布總開關限制。
 
 ```sh
 su -s /bin/sh ppb-v2 -c 'cd /www/wwwroot/ppbaos.com && /www/server/php/84/bin/php artisan ppb:expert-window-publish'

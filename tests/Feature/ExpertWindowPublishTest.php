@@ -20,8 +20,7 @@ class ExpertWindowPublishTest extends TestCase
         // Taipei midnight boundary makes a mistaken local-as-UTC comparison fail.
         $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-12 00:30:00','Asia/Taipei'));
         config(['ppb_line.mode'=>'production','ppb_line.provider_id'=>'200','ppb_line.channel_id'=>'201',
-            'ppb_line.wp_publish_enabled'=>true,'ppb_line.wp_expert_publish_enabled'=>true,
-            'ppb_line.wp_expert_rest_base'=>'expert','ppb_line.wp_site'=>'https://csdatw.com',
+            'ppb_line.wp_publish_enabled'=>true,'ppb_line.wp_expert_rest_base'=>'expert','ppb_line.wp_site'=>'https://csdatw.com',
             'ppb_line.wp_user'=>'synthetic','ppb_line.wp_app_password'=>'synthetic']);
         DB::table('ppb_games')->delete();
     }
@@ -61,8 +60,7 @@ class ExpertWindowPublishTest extends TestCase
     }
     public static function closedGates():array
     {
-        return [['enabled',false],['mode','test'],['provider_id','other'],['channel_id','other'],
-            ['wp_publish_enabled',false],['wp_expert_publish_enabled',false],['wp_expert_rest_base','posts'],
+        return [['wp_expert_rest_base','posts'],['wp_user','  '],['wp_app_password','  '],
             ['wp_site','https://other.invalid'],['wp_user',''],['wp_app_password','']];
     }
     #[DataProvider('closedGates')]
@@ -72,16 +70,35 @@ class ExpertWindowPublishTest extends TestCase
         $this->artisan('ppb:expert-window-publish')->assertSuccessful();Http::assertNothingSent();
         self::assertSame(0,DB::table('ppb_game_expert_publications')->count());
     }
+    public static function masterGates():array
+    {
+        return [['enabled',false],['mode','test'],['provider_id','other'],['channel_id','other'],['wp_publish_enabled',false]];
+    }
+    #[DataProvider('masterGates')]
+    public function test_only_window_command_bypasses_master_gates(string $key,mixed $value):void
+    {
+        $this->prepare();$this->game(1,0);$this->fake();
+        config(['ppb_line.'.$key=>$value]);
+        $this->artisan('ppb:expert-window-publish')->assertSuccessful();
+        Http::assertSentCount(2);
+        $game=\App\Models\PpbGame::findOrFail(1);
+        $publisher=app(ExpertPublisher::class);
+        self::assertFalse($publisher->enabled());
+        $publisher->republishExisting($game);
+        Http::assertSentCount(2);
+        $this->artisan('ppb:expert-window-publish')->assertSuccessful();
+        Http::assertSentCount(4);
+    }
     public function test_one_throwing_game_does_not_prevent_the_next_game():void
     {
         $this->prepare();$this->game(1,-1);$this->game(2,0);$this->fake();
         $publisher=new class extends ExpertPublisher {
             public array $visited=[];
-            public function publish(\App\Models\PpbGame|\App\Models\PpbAssignment $hint):void
+            public function publishWindowGame(\App\Models\PpbGame $hint):void
             {
                 $this->visited[]=$hint->id;
                 if($hint->id===1)throw new \RuntimeException('SYNTHETIC_ERROR_NOT_FOR_OUTPUT');
-                parent::publish($hint);
+                parent::publishWindowGame($hint);
             }
         };
         $this->app->instance(ExpertPublisher::class,$publisher);

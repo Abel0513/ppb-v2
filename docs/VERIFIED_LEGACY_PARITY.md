@@ -73,7 +73,7 @@ Expert：POST `/wp/v2/expert` 須 201；更新用 PUT；再 POST `/acf/v3/expert
 
 原先 LongPostRules 的推測分類期望已由來源 oracle 取代，全部原對抗案例仍執行，另保留 3000 次隨機比對、冪等與 HTML 跳脫。LLF 前五行、推薦 index>5、PHP trim 與 D16 的實際行為，以來源為準；不再以先前提案的「守恆／錨定」規則作為驗收。
 
-新增／分流的設定名稱：`PPB_LINE_WP_DELETE_ENABLED`、`PPB_LINE_GPT_SCORING_LIFF_MODEL`、`PPB_LINE_GPT_SCORING_MESSAGE_MODEL`。沿用 `PPB_LINE_GPT_ADJUSTMENT_MODEL`、`PPB_LINE_WP_EXPERT_REST_BASE`、`PPB_LINE_WP_EXPERT_PUBLISH_ENABLED` 及既有身分／WP 憑證設定。文件不列任何實際憑證值。
+新增／分流的設定名稱：`PPB_LINE_WP_DELETE_ENABLED`、`PPB_LINE_GPT_SCORING_LIFF_MODEL`、`PPB_LINE_GPT_SCORING_MESSAGE_MODEL`。沿用 `PPB_LINE_GPT_ADJUSTMENT_MODEL`、`PPB_LINE_WP_EXPERT_REST_BASE` 及既有身分／WP 憑證設定。文件不列任何實際憑證值。
 
 ## PR #178 審查修正 B1–B4
 

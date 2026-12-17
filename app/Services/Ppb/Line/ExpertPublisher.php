@@ -16,12 +16,22 @@ class ExpertPublisher
         $id=DB::table('ppb_game_expert_publications')->where('game_id',$game->id)->value('wp_expert_id');
         return $id===null?null:(int)$id;
     }
+    public function configured(): bool
+    {
+        return config('ppb_line.wp_expert_rest_base') === 'expert'
+            && config('ppb_line.wp_site') === 'https://csdatw.com'
+            && trim((string) config('ppb_line.wp_user')) !== ''
+            && trim((string) config('ppb_line.wp_app_password')) !== '';
+    }
     public function enabled(): bool
     {
         return config('ppb_line.enabled') && config('ppb_line.mode')==='production' && app(LinePolicy::class)->ready()
-            && config('ppb_line.wp_publish_enabled') && config('ppb_line.wp_expert_publish_enabled')
-            && config('ppb_line.wp_expert_rest_base')==='expert' && config('ppb_line.wp_site')==='https://csdatw.com'
-            && config('ppb_line.wp_user') && config('ppb_line.wp_app_password');
+            && config('ppb_line.wp_publish_enabled') && $this->configured();
+    }
+    /** Entry point exclusively for ppb:expert-window-publish, controlled by BaoTa. */
+    public function publishWindowGame(PpbGame $game): void
+    {
+        if ($this->configured()) $this->send($game);
     }
     public function republishExisting(PpbGame $game): void
     {
@@ -30,7 +40,10 @@ class ExpertPublisher
     }
     public function publish(PpbGame|PpbAssignment $hint): void
     {
-        if(!$this->enabled())return;
+        if ($this->enabled()) $this->send($hint);
+    }
+    private function send(PpbGame|PpbAssignment $hint): void
+    {
         $gameId=$hint instanceof PpbAssignment?$hint->game_id:$hint->id;
         $job=DB::transaction(function()use($gameId){
             $game=PpbGame::whereKey($gameId)->lockForUpdate()->firstOrFail();

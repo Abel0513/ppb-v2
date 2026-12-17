@@ -45,7 +45,7 @@ class JbotSuggester
                 $used=(int)Cache::get($dailyKey,0);
                 $cap=max(0,min(300,(int)config('ppb_schedule.jbot_daily_call_cap',300)));
                 if($used >= $cap)return Cache::get($key.':stale')??['status'=>'daily_limit'];
-                if($last!==null&&$now-(float)$last<max(5,(int)config('ppb_schedule.jbot_min_interval_seconds',5)))return Cache::get($key.':stale')??['status'=>'busy'];
+                if($last!==null&&$now-(float)$last<max(5,(int)config('ppb_schedule.jbot_min_interval_seconds',8)))return Cache::get($key.':stale')??['status'=>'busy'];
                 // One shared cache lock covers reservation, HTTP and usage reconciliation.
                 // Production uses CACHE_STORE=database; tests use their isolated in-memory store.
                 Cache::put($dailyKey,$used+1,172800);

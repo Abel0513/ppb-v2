@@ -909,7 +909,7 @@ class LongNumberSwapTest extends TestCase
     private function expertAfterSwap(): void
     {
         Schema::table('ppb_sport_fixtures',function(Blueprint $t){$t->dateTime('starts_at')->nullable();$t->string('away_team')->nullable();$t->string('home_team')->nullable();});
-        config(['ppb_line.wp_expert_publish_enabled'=>true,'ppb_line.wp_expert_rest_base'=>'expert',
+        config(['ppb_line.wp_expert_rest_base'=>'expert',
             'ppb_line.wp_site'=>'https://csdatw.com','ppb_line.wp_user'=>'synthetic','ppb_line.wp_app_password'=>'synthetic']);
         DB::table('ppb_game_expert_publications')->insert(['game_id'=>1,'wp_site'=>'https://csdatw.com','wp_expert_id'=>321,'status'=>'published']);
         Http::fake(function($r){
@@ -963,9 +963,9 @@ class LongNumberSwapTest extends TestCase
         self::assertSame(1,$this->wp->pushes);Http::assertNothingSent();
     }
 
-    public function test_swap_success_with_expert_flag_off_has_zero_expert_http(): void
+    public function test_swap_success_with_invalid_expert_base_has_zero_expert_http(): void
     {
-        $this->publishedMatchupFixture();$this->expertAfterSwap();config(['ppb_line.wp_expert_publish_enabled'=>false]);
+        $this->publishedMatchupFixture();$this->expertAfterSwap();config(['ppb_line.wp_expert_rest_base'=>'posts']);
         $this->form('335')->assertRedirect()->assertSessionHasNoErrors();
         self::assertSame(1,$this->wp->pushes);Http::assertNothingSent();
         self::assertSame('published',DB::table('ppb_game_expert_publications')->sole()->status);

@@ -13,9 +13,9 @@ class PpbExpertWindowPublish extends Command
 
     public function handle(ExpertPublisher $publisher): int
     {
-        // Reuse every publisher gate before querying/claiming; disabled means no HTTP or publication writes.
-        if (!$publisher->enabled()) {
-            $this->line('Expert 發布未啟用，未執行。');
+        // BaoTa controls execution. Validate the fixed target and credentials before querying.
+        if (!$publisher->configured()) {
+            $this->line('Expert 發布設定不完整或目標不符，未執行。');
             return self::SUCCESS;
         }
 
@@ -29,7 +29,7 @@ class PpbExpertWindowPublish extends Command
         foreach ($games as $game) {
             try {
                 // D8: the publisher claims per game and reuses an existing Expert id via PUT.
-                $publisher->publish($game);
+                $publisher->publishWindowGame($game);
             } catch (\Throwable $error) {
                 // Isolate each game, never print response bodies, credentials or exception details.
                 $failed++;
