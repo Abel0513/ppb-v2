@@ -24,3 +24,7 @@ foreach (['11:15','16:15'] as $time) {
     \Illuminate\Support\Facades\Schedule::command('ppb:record-late')->dailyAt($time)
         ->timezone('Asia/Taipei')->withoutOverlapping()->when(fn () => (bool) config('ppb_line.enabled'));
 }
+
+\Illuminate\Support\Facades\Schedule::command('ppb:auto-judge')->hourly()
+    ->when(fn () => config('ppb_schedule.auto_judge_enabled') === true)
+    ->withoutOverlapping()->runInBackground();
