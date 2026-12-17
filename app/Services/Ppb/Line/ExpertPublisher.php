@@ -84,7 +84,7 @@ class ExpertPublisher
             if($retry!==null)LineAudit::event($gameId,$retry?'line.expert_retry_pending':'line.expert_uncertain',[]);
         }
     }
-    private function picks(PpbGame $game): array
+    public function picks(PpbGame $game): array
     {
         $seen=[];
         return DB::table('ppb_assignments as a')->leftJoin('ppb_submissions as s','s.assignment_id','=','a.id')
@@ -131,13 +131,27 @@ class ExpertPublisher
     }
     public function payload(PpbGame $game): array
     {
-        $all=$this->picks($game);$normal=array_values(array_filter($all,fn($p)=>$p->kind==='pick'));
+        $all=$this->picks($game);
+        app(\App\Services\Ppb\Substitute\Drafts::class)->overlay($game,$all);
+        $normal=array_values(array_filter($all,fn($p)=>$p->kind==='pick'));
         $recs=$this->recommends($game,$normal);$items=[];$seen=[];
+        foreach ($normal as $index => $slot) {
+            if (isset($slot->generatedLabel)) {
+                $recs['analyst'.($index+1)]=['recommend'=>$slot->generatedLabel,'recommend_pick'=>$slot->recommend_pick];
+            }
+        }
+        if (array_filter($normal,fn($p)=>isset($p->generatedLabel))) {
+            $recs=ExpertRecommendConsensus::apply(['matchup'=>$game->matchup_text,'play_type'=>$game->play_type,'market_type'=>$game->market_type,'play_value'=>$game->play_value],array_column($normal,'recommend_pick'),$recs);
+        }
         for($i=0;$i<5;$i++){
             $p=$normal[$i]??null;
             // D17 / WPF:422-430: an unassigned slot never reads GPT recommendations.
             if(!$p){$items[]=['name'=>'','photo'=>'','recommend'=>'','recommend_pick'=>'','short_analysis'=>'','is_empty'=>true,'index'=>$i];continue;}
             $rec=$recs['analyst'.($i+1)]??['recommend'=>'','recommend_pick'=>''];
+            if (isset($p->generatedLabel)) {
+                $items[]=['name'=>'AI 補稿','photo'=>'','recommend'=>$p->generatedLabel,'recommend_pick'=>$p->recommend_pick,'short_analysis'=>$p->analysis_text,'is_empty'=>false,'index'=>$i];
+                continue;
+            }
             $profile=PpbAnalyst::find($p->current_analyst_id);
             // WPF:373-401: replacement only for is_substitute >1 and duplicate same-analyst picks.
             $completed=(int)$p->current_analyst_id!==(int)$p->original_analyst_id;
@@ -163,8 +177,8 @@ class ExpertPublisher
         $fields=['賽事編號'=>$number,'日期'=>$start?->tz('Asia/Taipei')->format('Y-m-d H:i:s')??'','聯盟'=>$fixture?->league??'','賽事主隊'=>$fixture?->home_team??$home,'賽事客隊'=>$fixture?->away_team??$away];
         foreach($items as $i=>$item){$n=$i+1;foreach([''=>'name','照片'=>'photo','推薦'=>'recommend','推薦投注'=>'recommend_pick','推薦短文'=>'short_analysis'] as $suffix=>$key)$fields['分析師'.$n.$suffix]=$item[$key];$fields['分析師'.$n.'狀態']='正常';}
         $fields['合盤推薦']=$recs['majority']??'特殊玩法';$bonus=current(array_filter($all,fn($p)=>$p->kind==='bonus'))?:null;
-        $b=$bonus?PpbAnalyst::find($bonus->current_analyst_id):null;
-        $fields+=['分析師Bonus'=>$b?->name??'','分析師bonus照片'=>(string)($b?->wp_photo??''),'分析師bonus狀態'=>'連勝中','Bonus推薦投注'=>(string)($bonus?->recommend_pick??''),'Bonus推薦短文'=>(string)($bonus?->analysis_text??'')];
+        $b=$bonus&&!isset($bonus->generatedLabel)?PpbAnalyst::find($bonus->current_analyst_id):null;
+        $fields+=['分析師Bonus'=>isset($bonus->generatedLabel)?'AI 補稿':($b?->name??''),'分析師bonus照片'=>(string)($b?->wp_photo??''),'分析師bonus狀態'=>isset($bonus->generatedLabel)?'正常':'連勝中','Bonus推薦投注'=>(string)($bonus?->recommend_pick??''),'Bonus推薦短文'=>(string)($bonus?->analysis_text??'')];
         $long=current(array_filter($all,fn($p)=>$p->kind==='long'))?:null;$fields['有長文']=$long?1:0;
         if($long)$fields['長文連結']=(string)$long->recommend_pick;
         return ['post'=>['title'=>now('Asia/Taipei')->format('Ymd').'_'.$number,'status'=>'publish','content'=>''],'fields'=>$fields];

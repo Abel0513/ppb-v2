@@ -51,7 +51,7 @@ final class JbotScoresClient
         return ['score' => ['status' => 'Final', 'result' => $result]];
     }
 
-    private function fetch(string $sport, string $date): array
+    public function fetch(string $sport, string $date, bool $odds = false): array
     {
         $token = config('ppb_schedule.jbot_token');
         if (! is_string($token) || trim($token) === '') {
@@ -60,7 +60,7 @@ final class JbotScoresClient
         // Share the odds suggester's reservation, cooldown and reconciliation lock.
         try {
             do {
-                $out = Cache::lock('ppb:jbot:quota-lock', 15)->block(10, function () use ($sport, $date, $token) {
+                $out = Cache::lock('ppb:jbot:quota-lock', 15)->block(10, function () use ($sport, $date, $token, $odds) {
                     if (Cache::has('ppb:jbot:backoff')) {
                         return ['error' => 'JBOT backoff'];
                     }
@@ -78,7 +78,7 @@ final class JbotScoresClient
                     Cache::put($key, $used + 1, 172800);
                     Cache::put('ppb:jbot:last-call', $seconds, 86400);
                     $response = Http::withHeaders(['X-JBot-Token' => $token])->withoutRedirecting()->timeout(8)
-                        ->get('https://api.sportsbot.tech/v2/scores', compact('sport', 'date'));
+                        ->get('https://api.sportsbot.tech/v2/'.($odds ? 'odds' : 'scores'), compact('sport', 'date'));
                     if ($response->status() === 429) {
                         Cache::put('ppb:jbot:backoff', true, 300);
                     }

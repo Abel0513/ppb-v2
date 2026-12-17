@@ -1,0 +1,178 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\PpbGame;
+use App\Services\Ppb\Line\ExpertPublisher;
+use App\Services\Ppb\Substitute\Drafts;
+use App\Services\Ppb\Substitute\Form;
+use App\Services\Ppb\Substitute\Markets;
+use App\Services\Ppb\Substitute\Writer;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Tests\Support\LineBusinessFixture;
+use Tests\TestCase;
+
+class SubstituteTest extends TestCase
+{
+    use LineBusinessFixture;
+
+    private const BODY = '湖人這趟作客灰狼，兩邊實力接近，勝負很可能得等到最後才見分曉，看好湖人受讓過盤。';
+
+    private const BONUS = '灰狼在主場迎戰湖人，開局有機會掌握主動權，支持灰狼拿下勝利。';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->businessDatabase();
+        Http::preventStrayRequests();
+        config(['cache.default' => 'array', 'ppb_schedule.jbot_token' => '', 'ppb_line.gpt_api_key' => 'test']);
+        DB::statement('ALTER TABLE ppb_games ADD COLUMN fixture_id INTEGER');
+        DB::statement('CREATE TABLE ppb_sport_fixtures (id INTEGER PRIMARY KEY,starts_at DATETIME,sport TEXT,league TEXT,away_team TEXT,home_team TEXT)');
+        DB::table('ppb_sport_fixtures')->insert(['id' => 1, 'starts_at' => '2027-01-02 01:00:00', 'sport' => '籃球', 'league' => '美國職籃', 'away_team' => '洛杉磯湖人', 'home_team' => '明尼蘇達灰狼']);
+        DB::table('ppb_games')->update(['fixture_id' => 1, 'play_value' => '-2.5', 'matchup_text' => '洛杉磯湖人 @ 明尼蘇達灰狼', 'notes' => '{"lottery_no":"123"}']);
+        DB::table('ppb_submissions')->where('id', 3)->delete();
+    }
+
+    private function answer(array $data)
+    {
+        return Http::response(['choices' => [['finish_reason' => 'stop', 'message' => ['content' => json_encode($data)]]]]);
+    }
+
+    private function gpt($req)
+    {
+        $data = json_decode($req['messages'][1]['content'], true);
+        if (isset($data['valid'])) {
+            return $this->answer(['index' => 0, 'code' => 'OK']);
+        }
+
+        return $this->answer(['drafts' => [str_contains($data['pick'] ?? '', '不讓分') ? self::BONUS : self::BODY]]);
+    }
+
+    public function test_missing_sources_still_prepare_once_and_late_human_takes_priority(): void
+    {
+        Http::fake(fn ($r) => $this->gpt($r));
+        for ($i = 0; $i < 2; $i++) {
+            $this->artisan('ppb:substitute --game=1')->assertSuccessful();
+        }
+        Http::assertSentCount(2);
+        self::assertFalse(DB::table('ppb_submissions')->where('assignment_id', 3)->exists());
+        $publisher = app(ExpertPublisher::class);
+        $game = PpbGame::find(1);
+        $fields = $publisher->payload($game)['fields'];
+        self::assertSame(self::BODY, $fields['分析師1推薦短文']);
+        self::assertSame('AI 補稿', $fields['分析師1']);
+        self::assertSame('推 全場讓分 洛杉磯湖人+2.5', $fields['分析師1推薦投注']);
+        $game->play_value = '-3.5';
+        self::assertEmpty($publisher->payload($game)['fields']['分析師1推薦短文']);
+        DB::table('ppb_submissions')->insert(['assignment_id' => 3, 'game_id' => 1, 'kind' => 'pick', 'submitted_analyst_id' => 7, 'status' => 'submitted', 'analysis_text' => '人工', 'recommend_pick' => '湖人']);
+        self::assertSame('人工', $publisher->payload($game->refresh())['fields']['分析師1推薦短文']);
+        $this->assertDatabaseCount('ppb_evaluation_attendance', 0);
+    }
+
+    public function test_preview_never_stages_and_one_peer_can_support_injury(): void
+    {
+        DB::table('ppb_assignments')->where('id', 2)->update(['kind' => 'pick']);
+        DB::table('ppb_submissions')->where('id', 2)->update(['kind' => 'pick', 'status' => 'submitted', 'analysis_text' => 'Synthetic 8 灰狼中鋒確定缺陣，因此看好湖人受讓。']);
+        Http::fake(function ($r) {
+            $x = json_decode($r['messages'][1]['content'], true);
+            if (isset($x['src'])) {
+                return $this->answer(['facts' => [['fact' => '灰狼中鋒缺陣', 'quotes' => ['S1' => '灰狼中鋒確定缺陣']]]]);
+            }
+
+            return $this->gpt($r);
+        });
+        $this->artisan('ppb:substitute --game=1 --dry-run')->expectsOutputToContain(self::BODY)->assertSuccessful();
+        Http::assertSentCount(3);
+        Http::assertNotSent(fn ($r) => str_contains($r->body(), 'Synthetic') || str_contains($r->url(), 'sportsbot'));
+        Http::assertSent(fn ($r) => (json_decode($r['messages'][1]['content'], true)['background'] ?? []) === ['灰狼中鋒缺陣'] && ! str_contains($r['messages'][1]['content'], '因此看好'));
+        self::assertFalse(Cache::has('ppb:prepared:1'));
+    }
+
+    public function test_bonus_when_daily_budget_exhausted(): void
+    {
+        DB::table('ppb_assignments')->where('id', 3)->update(['kind' => 'bonus']);
+        config(['ppb_schedule.jbot_token' => 'fake']);
+        Cache::put('ppb:jbot:daily:2026-12-31', 300);
+        Http::fake(fn ($r) => $this->gpt($r));
+        $this->artisan('ppb:substitute --game=1 --dry-run')->expectsOutputToContain(self::BONUS)->assertSuccessful();
+        Http::assertSentCount(2);
+        Http::assertNotSent(fn ($r) => str_contains($r->url(), 'sportsbot'));
+    }
+
+    public function test_history_only_uses_previous_finals_and_shared_cache(): void
+    {
+        $this->travel(1)->day();
+        $form = app(Form::class);
+        $g = app(Drafts::class)->context(PpbGame::find(1));
+        $row = ['league' => '美國職籃', 'away' => $g['away'], 'home' => $g['home'], 'status' => 'Final', 'result' => ['home' => ['score' => 102], 'away' => ['score' => 106]]];
+        for ($i = 1; $i <= 5; $i++) {
+            Cache::put('ppb:substitute:history:NBA:'.$g['start']->subDays($i)->toDateString(), [$row, ['status' => 'Live'] + $row, ['league' => 'other'] + $row]);
+        }
+        $stats = $form->recent($g);
+        self::assertEquals(4, $stats['湖人']['平均淨分差']);
+        self::assertEquals(5, $stats['湖人']['客場子集']['勝']);
+        self::assertEquals(106, $stats['灰狼']['場均失']);
+        Http::assertNothingSent();
+    }
+
+    public function test_bonus_queries_current_odds_and_skips_primary_market(): void
+    {
+        config(['ppb_schedule.jbot_token' => 'fake']);
+        $g = app(Drafts::class)->context(PpbGame::find(1));
+        $g['type'] = 2;
+        Http::fake(['api.sportsbot.tech/v2/odds*' => Http::response(['data' => [['league' => $g['league'], 'id' => '123', 'away' => $g['away'], 'home' => $g['home'], 'odds' => [['normal' => ['s' => 1, 'h' => 1.1], 'total_home' => ['111.5' => ['s' => 1, 'o' => 1.6, 'u' => 1.8]]]]]]])]);
+        $pick = app(Markets::class)->choose($g, [], app(Form::class)->odds($g));
+        self::assertSame('推 灰狼單隊總分 111.5 大', $pick['title']);
+        Http::assertSent(fn ($r) => ! str_contains($r->url(), 'mode=close'));
+    }
+
+    public function test_reject_copy_system_phrasing_and_unsourced_numbers(): void
+    {
+        $peer = '湖人這場做客面對灰狼攻守兩端都具備相當明顯優勢，尤其進攻表現突出。';
+        Http::fake(function ($r) use ($peer) {
+            $x = json_decode($r['messages'][1]['content'], true);
+            if (isset($x['valid'])) {
+                return $this->answer(['index' => 0, 'code' => 'OK']);
+            }
+
+            return $this->answer(['drafts' => empty($x['reason']) ? [$peer, '湖人近兩次可查作客對上灰狼表現亮眼，看好湖人受讓過盤。'] : ['湖人作客挑戰灰狼，本場比賽受讓2.5分值得支持。', self::BODY]]);
+        });
+        self::assertSame(self::BODY, app(Writer::class)->write(['away' => '湖人', 'home' => '灰狼', 'stats' => [], 'background' => [], 'sport' => '籃球', 'pick' => '湖人受讓'], [$peer]));
+        Http::assertSentCount(3);
+    }
+
+    public function test_preview_excludes_simulated_author_and_preserves_live_manuscript(): void
+    {
+        DB::table('ppb_submissions')->insert(['assignment_id' => 3, 'game_id' => 1, 'kind' => 'pick', 'submitted_analyst_id' => 7, 'status' => 'submitted', 'analysis_text' => '禁止透露的原稿', 'recommend_pick' => '原來的推薦']);
+        Http::fake(fn ($r) => $this->gpt($r));
+        $this->artisan('ppb:substitute --game=1 --assignment=3')->assertExitCode(2);
+        $this->artisan('ppb:substitute --game=1 --assignment=3 --dry-run')->expectsOutputToContain(self::BODY)->assertSuccessful();
+        Http::assertSentCount(2);
+        Http::assertNotSent(fn ($r) => str_contains($r['messages'][1]['content'], '原稿'));
+        self::assertFalse(Cache::has('ppb:prepared:1'));
+    }
+
+    public function test_failed_jbot_still_produces_bonus_in_acf_and_no_false_win_streak(): void
+    {
+        DB::table('ppb_assignments')->where('id', 3)->update(['kind' => 'bonus']);
+        config(['ppb_schedule.jbot_token' => 'fake']);
+        Http::fake(fn ($r) => str_contains($r->url(), 'sportsbot') ? Http::response([], 429) : $this->gpt($r));
+        $this->artisan('ppb:substitute --game=1')->expectsOutputToContain('source=unpriced')->assertSuccessful();
+        $fields = app(ExpertPublisher::class)->payload(PpbGame::find(1))['fields'];
+        self::assertSame(self::BONUS, $fields['Bonus推薦短文']);
+        self::assertSame('AI 補稿', $fields['分析師Bonus']);
+        self::assertSame('正常', $fields['分析師bonus狀態']);
+        Http::assertNotSent(fn ($r) => str_contains($r->url(), 'scores'));
+    }
+
+    public function test_single_unsourced_or_tentative_injury_is_not_forwarded(): void
+    {
+        Http::fake(fn () => $this->answer(['facts' => [
+            ['fact' => '湖人前鋒缺陣', 'quotes' => ['S1' => '湖人前鋒出賽存疑']],
+            ['fact' => '灰狼中鋒輪休', 'quotes' => ['S1' => '灰狼中鋒輪休']],
+        ]]));
+        self::assertSame([], app(Writer::class)->background(['S1' => '湖人前鋒出賽存疑'], '湖人', '灰狼'));
+    }
+}
