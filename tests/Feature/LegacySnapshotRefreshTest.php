@@ -588,16 +588,52 @@ class LegacySnapshotRefreshTest extends TestCase
         self::assertSame(1,DB::table('ppb_evaluation_attendance')->count());self::assertSame(9,(int)DB::table('ppb_evaluation_attendance')->value('revision'));self::assertSame($tombstones,DB::table('ppb_attendance_deletions')->get()->toJson());
     }
 
+    private function prepareFullHistorySchema(): void
+    {
+        foreach (['000012','000013','000019','000023','000027','000028','000029','000032'] as $number) {
+            (require glob(database_path("migrations/*_{$number}_*.php"))[0])->up();
+        }
+        (require glob(database_path('migrations/*_000018_*.php'))[0])->createTable();
+        (require glob(database_path('migrations/*_000016_*.php'))[0])->createTables();
+    }
+
+    public function test_full_history_skips_only_the_line_id_owned_by_another_analyst(): void
+    {
+        $this->prepareFullHistorySchema();
+        $shared = 'synthetic-shared-line-id';
+        DB::table('ppb_analysts')->insert(['id' => 42, 'name' => 'Existing Owner', 'line_id' => $shared]);
+        $fields = ['wp_photo' => 15950, 'author_id' => 73, 'rating_level' => 0, 'analyst_level' => 1,
+            'background' => '#010203', 'color' => '#aabbcc', 'sort_id' => 0, 'line_name' => 'Sample LINE name'];
+        $this->fixture = array_fill_keys(['games', 'picks', 'scores', 'videos', 'fixtures', 'attendance', 'evaluations', 'monthly'], []);
+        $this->fixture['analysts'] = [['id' => 3, 'name' => 'Existing Owner'], ['id' => 18, 'name' => 'Sample Analyst']];
+        $this->fixture['profiles'] = [
+            ['id' => 3, 'user_type' => 0, 'line_id' => $shared] + array_fill_keys(array_keys($fields), null),
+            ['id' => 18, 'user_type' => 0, 'line_id' => $shared] + $fields,
+        ];
+        $this->writeSnapshot();
+        $options = ['dir' => $this->fixtureDirectory, '--full-history' => true, '--import-attendance' => true, '--import-expert-ids' => true];
+        $apply = ['--apply' => true, '--backup-receipt' => $this->backup(), '--confirm-v2-backup' => true,
+            '--confirm-attendance' => true, '--confirm-expert-ids' => true];
+
+        foreach ([[], $apply, $apply] as $flags) {
+            $exit = \Illuminate\Support\Facades\Artisan::call('ppb:import-legacy-snapshot', $options + $flags);
+            $json = \Illuminate\Support\Facades\Artisan::output();
+            self::assertSame(0, $exit, $json);
+            self::assertStringNotContainsString($shared, $json);
+            $counts = json_decode($json, true, 512, JSON_THROW_ON_ERROR)['tables']['ppb_analysts'];
+            self::assertSame(1, $counts['duplicate_line_ids_skipped']);
+            self::assertSame([['legacy_analyst_id' => 18, 'analyst_id' => 7]], $counts['duplicate_line_id_analysts']);
+            $this->assertDatabaseHas('ppb_analysts', ['id' => 42, 'line_id' => $shared]);
+            $this->assertDatabaseHas('ppb_analysts', ['id' => 7, 'line_id' => null] + ($flags ? $fields : ['wp_photo' => null]));
+        }
+    }
+
     public function test_full_history_round_trip_and_offline_operations(): void
     {
         $this->app->bind(LegacyReader::class,fn()=>throw new RuntimeException('socket offline'));
         \Illuminate\Support\Facades\Http::preventStrayRequests();
         config(['ppb_line.enabled'=>false,'ppb_line.gpt_api_key'=>null,'ppb_line.standalone_author_picker_analyst_ids'=>[18]]);
-        foreach (['000012','000013','000019','000023','000027','000028','000032'] as $number) {
-            (require glob(database_path("migrations/*_{$number}_*.php"))[0])->up();
-        }
-        (require glob(database_path('migrations/*_000018_*.php'))[0])->createTable();
-        (require glob(database_path('migrations/*_000016_*.php'))[0])->createTables();
+        $this->prepareFullHistorySchema();
         $pdo = $this->sourcePDO();
         foreach (['author_id','wp_photo','rating_level','analyst_level','sort_id','background','color'] as $field) {
             $pdo->exec("ALTER TABLE pay_analyst_profiles ADD COLUMN $field TEXT");

@@ -71,7 +71,9 @@ FROM ppb_game_expert_publications p JOIN ppb_games g ON g.id=p.game_id
 WHERE p.wp_site='https://csdatw.com' AND p.wp_expert_id>0;
 ```
 
-以凍結來源逐鍵比對九欄、各月評鑑及評級、稿件評分、出缺勤狀態、賽事與文章 ID。需求提供的基準是 39 人、24 個作者與 32 個照片，#18 照片為 15950 且有 LINE ID，#35、#36 有 LINE 名稱。以當次來源及核准保留的 V2 值為準。已在 V2 刪除的出缺勤不得復活，逐筆核實刪除事件。任何未解釋的差異都阻擋關庫。
+以凍結來源逐鍵比對九欄、各月評鑑及評級、稿件評分、出缺勤狀態、賽事與文章 ID。需求提供的基準是 39 人、24 個作者與 32 個照片，#35、#36 有 LINE 名稱。以當次來源及核准保留的 V2 值為準。已在 V2 刪除的出缺勤不得復活，逐筆核實刪除事件。任何未解釋的差異都阻擋關庫。
+
+舊庫 #3 子乃花與 #18 潔西共用同一個 `line_id`。V2 的唯一索引保留既有持有者 #3 的綁定，#18 應為 `line_id=NULL`、`wp_photo=15950`，其餘欄位照常回補。預覽與套用均須核對 JSON 的 `tables.ppb_analysts`，本次預期 `duplicate_line_ids_skipped=1`，`duplicate_line_id_analysts` 僅列出 `legacy_analyst_id=18` 和對應的 V2 `analyst_id`。重跑仍會列出這筆略過紀錄，不含 LINE ID 明文。
 
 ## 5. 斷線演練及復原
 
