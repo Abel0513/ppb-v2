@@ -611,6 +611,65 @@ class LegacySnapshotRefreshTest extends TestCase
         return $pdo;
     }
 
+    public function test_full_history_skips_deleted_profiles_only_for_monthly_history(): void
+    {
+        $this->prepareFullHistorySchema();
+        $pdo = $this->fullHistorySource();
+        $this->sourceInsert($pdo, 'pay_analyst_profiles', ['id'=>20, 'analyst_name'=>'Sample Analyst', 'user_type'=>0]);
+        $manual = app(\App\Services\Ppb\Evaluation\EvaluationReport::class)->defaults('2026-05');
+        $id = 0;
+        foreach ([23=>6, 30=>7, 43=>1, 50=>3, 51=>1, 60=>1, 20=>1] as $analyst => $months) {
+            foreach (range(1, $months) as $month) {
+                $this->sourceInsert($pdo, 'pay_analyst_monthly_evaluation', ['id'=>++$id, 'analyst_id'=>$analyst,
+                    'eval_month'=>sprintf('2026-%02d', $month)] + $manual);
+            }
+        }
+        foreach ([23=>9, 30=>9, 50=>2, 51=>1, 20=>1] as $analyst => $months) {
+            foreach (range(1, $months) as $month) {
+                $this->sourceInsert($pdo, 'pay_analyst_monthly_rating', ['analyst_id'=>$analyst,
+                    'rating_month'=>sprintf('2026-%02d', $month), 'rating_level'=>2]);
+            }
+        }
+        $dir = $this->fixtureDirectory.'/history';
+        \CutoverSnapshotExport::export($pdo, $dir, full:true);
+        $refresh = app(\App\Services\Ppb\LegacySnapshot\SnapshotRefresh::class);
+        foreach ([false, true, true] as $step => $apply) {
+            $report = $refresh->run($dir, $apply, $apply ? $this->backup() : null, $apply,
+                importExpertIds:true, confirmExpertIds:$apply, importAttendance:true, confirmAttendance:$apply, full:true);
+            self::assertSame([], $report['conflicts']);
+            foreach (['evaluations'=>19, 'monthly'=>21] as $set => $orphans) {
+                $counts = $report['tables'][$set];
+                self::assertSame($orphans, $counts['orphan_profile']);
+                self::assertSame($orphans, $counts['skipped']);
+                self::assertSame($step === 2 ? 0 : 1, $counts['inserted']);
+                self::assertSame($step === 2 ? 1 : 0, $counts['existing']);
+            }
+            $this->assertDatabaseCount('ppb_analysts', 1);
+            foreach (['ppb_evaluations', 'ppb_evaluation_ratings'] as $table) {
+                $this->assertDatabaseCount($table, $apply ? 1 : 0);
+                if ($apply) $this->assertDatabaseHas($table, ['subject_type'=>'legacy', 'subject_id'=>20]);
+            }
+        }
+    }
+
+    public function test_full_history_rejects_a_score_without_a_profile(): void
+    {
+        $this->prepareFullHistorySchema();
+        $pdo = $this->fullHistorySource();
+        $this->sourceInsert($pdo, 'pay_analyst_profiles', ['id'=>20, 'analyst_name'=>'Sample Analyst', 'user_type'=>0]);
+        $this->sourceInsert($pdo, 'pay_schedule', $this->sourceGame(['reviewer'=>20]));
+        $this->sourceInsert($pdo, 'pay_analyst_pick', $this->sourcePick(['analyst_name'=>20, 'recommended_time'=>'2026-11-08 11:00:00']));
+        $this->fixture = \CutoverSnapshotExport::read($pdo, full:true);
+        $this->fixture['scores'][0]['analyst_id'] = 23;
+        foreach ([20, 23] as $pickAuthor) {
+            $this->fixture['picks'][0]['analyst_id'] = $pickAuthor;
+            $this->writeSnapshot();
+            $this->artisan('ppb:import-legacy-snapshot', ['dir'=>$this->fixtureDirectory, '--full-history'=>true,
+                '--import-attendance'=>true, '--import-expert-ids'=>true])
+                ->expectsOutputToContain('V2_HISTORY_PROFILE_MISSING')->assertFailed();
+        }
+    }
+
     public function test_full_history_skips_only_attendance_for_games_absent_from_the_snapshot(): void
     {
         $this->prepareFullHistorySchema();

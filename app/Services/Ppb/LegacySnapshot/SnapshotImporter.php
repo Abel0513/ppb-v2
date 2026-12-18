@@ -133,6 +133,9 @@ final class SnapshotImporter
                 $gameIds[$game['id']]=$gameId;
                 foreach ($gamePicks as $pick) {
                     if ($this->full) {
+                        if (!isset($analystNames[$pick['analyst_id']])) {
+                            throw new RuntimeException('V2_HISTORY_PROFILE_MISSING');
+                        }
                         $pick['recommended_time'] = $pickTimes[$pick['id']] ?? throw new RuntimeException('V2_PICK_TIME_MISSING');
                     }
                     $this->importPick($pick, $game, $gameId, $mapping, $analystNames[$pick['analyst_id']], $counts);
