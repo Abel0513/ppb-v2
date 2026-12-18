@@ -87,6 +87,7 @@ final class SnapshotImporter
                 foreach (($detail['source_pick_ids'] ?? []) as $id) if (is_int($id) && $id > 0) $this->removed[$id] = true;
             }
             $counts = array_fill_keys(self::TABLES, ['inserted' => 0, 'updated' => 0, 'skipped' => 0]);
+            if ($this->full) $counts['ppb_games']['duplicate_slot_games_without_active_number'] = 0;
             $this->lockScheduleScopes($snapshot['games']);
             [$mapping, $nativeNames] = $this->analystMapping($snapshot['analysts']);
             if ($this->full) {
@@ -253,16 +254,27 @@ final class SnapshotImporter
         $type = $source['game_type'];
         $number = $source['game_number'];
         $scope = $this->db->table('ppb_games')->where('month_key', $month)->where('game_type', $type);
-        $matches = (clone $scope)->where('game_number', $number)->where('recommended_at', $time)
-            ->lockForUpdate()->get()->filter(fn ($game) =>
-                json_decode((string) $game->notes, true)['_ppb_legacy_game_v1'] ?? false);
         $legacyId = $source['id'];
-        if ($matches->count() > 1) {
-            throw $this->skip("Ambiguous imported V2 game for legacy schedule {$legacyId}");
-        }
-        $old = $matches->first();
-        if ($existingIds->isNotEmpty() && ($existingIds->count() !== 1 || $existingIds->first()->id !== $old?->id)) {
-            throw $this->skip("Legacy schedule {$legacyId} no longer matches its linked V2 game");
+        $tuple = (clone $scope)->where('game_number', $number)->where('recommended_at', $time);
+        if ($existingIds->isNotEmpty()) {
+            // The source key distinguishes even simultaneous games with the same display number.
+            // Incremental refreshes retain their existing schedule-drift guard.
+            $linked = $this->full ? $this->db->table('ppb_games') : $tuple;
+            $old = $linked->where('id', $existingIds->first()->id)->lockForUpdate()->first();
+            $notes = json_decode((string) ($old->notes ?? ''), true);
+            if ($existingIds->count() !== 1 || (int) ($notes['legacy_source_schedule_id'] ?? 0) !== $legacyId) {
+                throw $this->skip("Legacy schedule {$legacyId} no longer matches its linked V2 game");
+            }
+        } else {
+            // Only older, unlinked imports can be adopted by tuple.
+            $matches = $tuple->lockForUpdate()->get()->filter(function ($game) {
+                $notes = json_decode((string) $game->notes, true);
+                return !empty($notes['_ppb_legacy_game_v1']) && !isset($notes['legacy_source_schedule_id']);
+            });
+            if ($matches->count() > 1) {
+                throw $this->skip("Ambiguous imported V2 game for legacy schedule {$legacyId}");
+            }
+            $old = $matches->first();
         }
         $play = [
             'play_type' => $source['play_type'], 'play_value' => $source['play_value'],
@@ -271,11 +283,12 @@ final class SnapshotImporter
         $reviewer = $mapping[$source['reviewer_id']] ?? null;
 
         if ($old) {
-            $notes = json_decode($old->notes, true, 512, JSON_THROW_ON_ERROR);
-            if (isset($notes['legacy_source_schedule_id']) && (int) $notes['legacy_source_schedule_id'] !== $legacyId) {
-                throw $this->skip("V2 game {$old->id} is linked to a different legacy schedule");
+            if ($this->full && $old->active_number === null && $old->status !== 'cancelled') {
+                ++$count['duplicate_slot_games_without_active_number'];
             }
-            $merged = $notes + ['legacy_source_schedule_id' => $legacyId];
+            $notes = json_decode($old->notes, true, 512, JSON_THROW_ON_ERROR);
+            $merged = $notes;
+            $merged['legacy_source_schedule_id'] = $legacyId;
             if (trim((string) ($notes['lottery_no'] ?? '')) === '' && $source['lottery_no'] !== null) {
                 $merged['lottery_no'] = $source['lottery_no'];
             }
@@ -304,9 +317,14 @@ final class SnapshotImporter
             return (int) $old->id;
         }
 
+        $activeNumber = $number;
         if ((clone $scope)->where('active_number', $number)->lockForUpdate()->first()) {
-            $code = ($type === 1 ? 'G' : 'E').$number;
-            throw $this->skip("Legacy schedule {$legacyId} conflicts with occupied V2 slot {$month} {$code}");
+            if (!$this->full) {
+                $code = ($type === 1 ? 'G' : 'E').$number;
+                throw $this->skip("Legacy schedule {$legacyId} conflicts with occupied V2 slot {$month} {$code}");
+            }
+            $activeNumber = null;
+            ++$count['duplicate_slot_games_without_active_number'];
         }
 
         // Owner decision: legacy import cancellation flag stays in the format, but cannot cancel a new V2 game.
@@ -324,7 +342,7 @@ final class SnapshotImporter
         ++$count['inserted'];
         return (int) $this->db->table('ppb_games')->insertGetId($identity + $play + [
             'month_key' => $month, 'game_type' => $type, 'game_number' => $number,
-            'active_number' => $number,
+            'active_number' => $activeNumber,
             'recommended_at' => $time, 'starts_at' => $fixture?->starts_at,
             'status' => $completed ? 'completed' : 'scheduled',
             'notes' => $this->json($notes), 'reviewer_analyst_id' => $reviewer,

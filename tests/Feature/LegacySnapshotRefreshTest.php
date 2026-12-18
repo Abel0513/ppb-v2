@@ -597,6 +597,115 @@ class LegacySnapshotRefreshTest extends TestCase
         (require glob(database_path('migrations/*_000016_*.php'))[0])->createTables();
     }
 
+    private function fullHistorySource(): \PDO
+    {
+        $pdo = $this->sourcePDO();
+        foreach (['author_id','wp_photo','rating_level','analyst_level','sort_id','background','color'] as $field) {
+            $pdo->exec("ALTER TABLE pay_analyst_profiles ADD COLUMN $field TEXT");
+        }
+        $manual = app(\App\Services\Ppb\Evaluation\EvaluationReport::class)->defaults('2026-05');
+        $pdo->exec('CREATE TABLE pay_analyst_monthly_evaluation(id INTEGER,analyst_id INTEGER,eval_month TEXT,updated_at TEXT,'.implode(',',array_keys($manual)).')');
+        $pdo->exec('CREATE TABLE pay_analyst_monthly_rating(analyst_id INTEGER,rating_month TEXT,rating_level INTEGER)');
+        $scores = array_fill_keys(\App\Services\Ppb\Evaluation\LegacyScheduleCalculator::RATING_FIELDS, 10);
+        foreach (['recommended_time',...array_keys($scores)] as $field) $pdo->exec("ALTER TABLE pay_analyst_pick ADD COLUMN $field TEXT");
+        return $pdo;
+    }
+
+    public function test_full_history_keeps_all_duplicate_schedule_numbers_and_their_own_children(): void
+    {
+        $this->prepareFullHistorySchema();
+        (require glob(database_path('migrations/*_000021_*.php'))[0])->up();
+        $pdo = $this->fullHistorySource();
+        $this->sourceInsert($pdo, 'pay_analyst_profiles', ['id'=>51, 'analyst_name'=>'Sample Analyst', 'user_type'=>0]);
+        // 34 repeated labels, including one triple, with both different and identical times.
+        $numbers = [52=>1, 53=>1, 65=>7, 66=>7, 108=>40, 110=>40, 111=>40];
+        foreach (range(0, 30) as $i) $numbers[200+2*$i] = $numbers[201+2*$i] = 41+$i;
+        $scores = array_fill_keys(\App\Services\Ppb\Evaluation\LegacyScheduleCalculator::RATING_FIELDS, 10);
+        $expected = [];
+        foreach (range(1, 704) as $id) {
+            $number = $numbers[$id] ?? 100+$id;
+            $time = match ($id) {
+                52 => '2026-05-01 11:00:00', 53 => '2026-05-01 16:00:00',
+                108 => '2026-05-17 11:00:00', 110,111 => '2026-05-16 16:00:00',
+                default => '2026-05-03 16:00:00',
+            };
+            $this->sourceInsert($pdo, 'pay_schedule', $this->sourceGame(['id'=>$id, 'game_type'=>1,
+                'game_id'=>$number, 'recommended_time'=>$time, 'expert_id'=>20000+$id]));
+            $this->sourceInsert($pdo, 'pay_analyst_pick', $this->sourcePick(['id'=>30000+$id, 'gid'=>$id,
+                'game_id'=>$number, 'recommended_time'=>$time] + $scores));
+            $this->sourceInsert($pdo, 'pay_attendance_record', ['id'=>40000+$id, 'gid'=>$id, 'uid'=>51, 'attendance_status'=>1]);
+            $expected[$id] = [$number, 30000+$id, 30000+$id, 40000+$id, 20000+$id];
+        }
+        $dir = $this->fixtureDirectory.'/history';
+        \CutoverSnapshotExport::export($pdo, $dir, full:true);
+        $refresh = app(\App\Services\Ppb\LegacySnapshot\SnapshotRefresh::class);
+        foreach ([false, true, false, true] as $step => $apply) {
+            $report = $refresh->run($dir, $apply, $apply ? $this->backup() : null, $apply,
+                importExpertIds:true, confirmExpertIds:$apply, importAttendance:true, confirmAttendance:$apply, full:true);
+            self::assertSame([], $report['conflicts']);
+            $games = $report['tables']['ppb_games'];
+            self::assertSame(35, $games['duplicate_slot_games_without_active_number']);
+            self::assertSame($step < 2 ? 704 : 0, $games['inserted']);
+            self::assertSame(0, $games['updated']);
+            $this->assertDatabaseCount('ppb_games', $step === 0 ? 0 : 704);
+            if (!$apply) continue;
+
+            $rows = DB::table('ppb_games as g')
+                ->join('ppb_legacy_pick_contents as p', 'p.game_id', '=', 'g.id')
+                ->join('ppb_submissions as s', 's.game_id', '=', 'g.id')
+                ->join('ppb_evaluation_attendance as a', 'a.game_id', '=', 'g.id')
+                ->join('ppb_game_expert_publications as e', 'e.game_id', '=', 'g.id')
+                ->get(['g.notes','g.game_number','p.source_pick_id','s.legacy_source_pick_id','a.legacy_record_id','e.wp_expert_id']);
+            self::assertCount(704, $rows);
+            $actual = $rows->mapWithKeys(fn ($r) => [json_decode($r->notes, true)['legacy_source_schedule_id'] =>
+                [$r->game_number, $r->source_pick_id, $r->legacy_source_pick_id, $r->legacy_record_id, $r->wp_expert_id]]);
+            self::assertSame($expected, $actual->sortKeys()->all());
+            self::assertSame(35, DB::table('ppb_games')->whereNull('active_number')->count());
+        }
+        $rotation = app(\App\Services\Ppb\PublicPages\AnalystRotation::class)->page(['match_no'=>'G40']);
+        self::assertSame(['G40','G40','G40'], $rotation['cards']->pluck('game.display_code')->all());
+        $records = app(\App\Services\Ppb\Evaluation\LocalEvaluationData::class)->records();
+        self::assertCount(704, $records);
+        self::assertCount(2, $records->where('_display_code', 'G7'));
+        $subject = app(\App\Services\Ppb\Evaluation\EvaluationSubjects::class)->get('legacy', 51);
+        $evaluation = app(\App\Services\Ppb\Evaluation\EvaluationService::class)->load($subject, '2026-05');
+        self::assertSame(704, $evaluation['current']['performance']['month']['wins']);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-05-31', 'Asia/Taipei'), function () {
+            $ranking = app(\App\Services\Ppb\PublicPages\AnalystResults::class)->page('2026-05');
+            self::assertSame(704, $ranking['analysts'][0]['month']['wins']);
+        });
+    }
+
+    public function test_incremental_refresh_adopts_only_unlinked_legacy_rows_and_still_rejects_occupied_slots(): void
+    {
+        $data = ['month_key'=>'2026-11','game_type'=>2,'game_number'=>17,'recommended_at'=>'2026-11-08 03:00:00',
+            'sport'=>'other','league'=>'Synthetic','home_team'=>'Home','away_team'=>'Away'];
+        DB::table('ppb_games')->insert($data + ['id'=>12, 'active_number'=>17,
+            'notes'=>'{"_ppb_legacy_game_v1":true,"legacy_source_schedule_id":99}']);
+        self::assertSame(1, $this->refresh(true)['conflicts']['games']);
+        DB::table('ppb_games')->insert($data + ['id'=>13, 'active_number'=>null, 'notes'=>'{"_ppb_legacy_game_v1":true}']);
+        self::assertSame([], $this->refresh(true)['conflicts']);
+        self::assertSame([], $this->refresh(true)['conflicts']);
+        $this->assertDatabaseHas('ppb_legacy_pick_contents', ['source_pick_id'=>11001,'game_id'=>13]);
+        $this->assertDatabaseCount('ppb_games', 2);
+    }
+
+    public function test_schedule_append_and_insert_respect_history_without_an_active_number(): void
+    {
+        $data = ['month_key'=>'2026-05','game_type'=>1,'recommended_at'=>'2026-05-01 03:00:00',
+            'sport'=>'other','league'=>'Synthetic','home_team'=>'Home','away_team'=>'Away'];
+        DB::table('ppb_games')->insert($data + ['game_number'=>2,'active_number'=>null,'status'=>'completed']);
+        $manager = app(\App\Services\Ppb\ScheduleManager::class);
+        $appended = $manager->create($data, []);
+        self::assertSame(3, $appended->game_number);
+        $owner = \App\Models\PpbGame::create($data + ['game_number'=>2,'active_number'=>2,'status'=>'scheduled']);
+        $manager->delete($owner->fresh());
+        self::assertSame(3, $appended->fresh()->game_number);
+        $anchor = DB::table('ppb_games')->insertGetId($data + ['game_number'=>1,'active_number'=>1,'status'=>'scheduled']);
+        $this->expectException(\Illuminate\Validation\ValidationException::class);
+        $manager->create($data, [], 'after', $anchor);
+    }
+
     public function test_full_history_skips_only_the_line_id_owned_by_another_analyst(): void
     {
         $this->prepareFullHistorySchema();
@@ -634,16 +743,10 @@ class LegacySnapshotRefreshTest extends TestCase
         \Illuminate\Support\Facades\Http::preventStrayRequests();
         config(['ppb_line.enabled'=>false,'ppb_line.gpt_api_key'=>null,'ppb_line.standalone_author_picker_analyst_ids'=>[18]]);
         $this->prepareFullHistorySchema();
-        $pdo = $this->sourcePDO();
-        foreach (['author_id','wp_photo','rating_level','analyst_level','sort_id','background','color'] as $field) {
-            $pdo->exec("ALTER TABLE pay_analyst_profiles ADD COLUMN $field TEXT");
-        }
+        $pdo = $this->fullHistorySource();
         $manual = app(\App\Services\Ppb\Evaluation\EvaluationReport::class)->defaults('2026-05');
         $manual['score_extra_adjustment'] = -5;
-        $pdo->exec('CREATE TABLE pay_analyst_monthly_evaluation(id INTEGER,analyst_id INTEGER,eval_month TEXT,updated_at TEXT,'.implode(',',array_keys($manual)).')');
-        $pdo->exec('CREATE TABLE pay_analyst_monthly_rating(analyst_id INTEGER,rating_month TEXT,rating_level INTEGER)');
         $scores = array_fill_keys(\App\Services\Ppb\Evaluation\LegacyScheduleCalculator::RATING_FIELDS, 10);
-        foreach (['recommended_time',...array_keys($scores)] as $field) $pdo->exec("ALTER TABLE pay_analyst_pick ADD COLUMN $field TEXT");
         $fields=['author_id'=>73,'wp_photo'=>15950,'rating_level'=>0,'analyst_level'=>1,'background'=>'#010203',
             'color'=>'#aabbcc','sort_id'=>0,'line_id'=>'synthetic-id','line_name'=>'synthetic-name'];
         $this->sourceInsert($pdo,'pay_analyst_profiles',$fields+['id'=>18,'analyst_name'=>'Sample Analyst','user_type'=>0]);
