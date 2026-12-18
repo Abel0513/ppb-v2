@@ -33,6 +33,13 @@ class EvaluationController extends Controller
         $identity = $this->subjects->forNative((int) $assignment->current_analyst_id);
         $subject = $data->roster()[$identity['type'].':'.$identity['id']] ?? null;
         if (!$subject) return response()->json(['pick' => null]);
+        // An imported pick may fall on the opposite side of midnight from its schedule.
+        $slot = $data->records(gameId: (int) $game->id)
+            ->where('_assignment_id', (int) $assignment->id)
+            ->where('_author_key', $identity['type'].':'.$identity['id']);
+        if ($slot->count() === 1 && $slot->first()['_source_type'] === 'legacy') {
+            $month = substr($slot->first()['recommended_time'], 0, 7);
+        }
         $report = $this->service->loadLocal($subject, $month);
         $records = collect($report['current']['selected']['records'])
             ->filter(fn ($pick) => $pick['_game_id'] === (int) $game->id && $pick['_assignment_id'] === (int) $assignment->id);

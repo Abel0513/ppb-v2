@@ -31,6 +31,7 @@ class LineAttributionMysql57Test extends TestCase
             // while every SQL read, SHA2/JSON_ARRAY and attribution decision is real MySQL.
             \Tests\Support\ManuscriptSchema::temporary();
             \Illuminate\Support\Facades\Schema::partialMock()->shouldReceive('hasTable')->andReturnUsing(fn($t)=>$t==='ppb_legacy_analyst_links');
+            \Illuminate\Support\Facades\Schema::shouldReceive('hasColumn')->with('ppb_legacy_pick_contents','legacy_recommended_time')->andReturn(false);
             DB::table('ppb_legacy_analyst_links')->insert(['legacy_analyst_id'=>90,'analyst_id'=>8]);
             foreach([[1,7,'pick',1],[2,8,'pick',2],[3,8,'pick',1],[4,8,'pick',2],[5,7,'bonus',2],[6,8,'bonus',1],[7,7,'long',1]] as [$id,$original,$kind,$result]) {
                 DB::table('ppb_games')->insert(['id'=>$id,'recommended_at'=>'2026-12-'.str_pad((string)$id,2,'0',STR_PAD_LEFT).' 00:00:00']);

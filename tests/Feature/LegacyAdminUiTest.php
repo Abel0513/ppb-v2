@@ -2105,7 +2105,14 @@ class LegacyAdminUiTest extends TestCase
             $response=$this->get(self::HOST.$path)->assertOk()->assertDontSeeText('舊系統出缺勤暫時無法讀取')->assertDontSeeText('讀取失敗');
             if (str_starts_with($path,'/analysts/performance/')) $response->assertJsonPath('code',1);
         }
-        $this->getJson(self::HOST."/admin/games/15/assignments/$assignment/rating")->assertOk()->assertJsonPath('pick._source_id',9001);
+        DB::table('ppb_legacy_pick_contents')->where('source_pick_id',9001)->update(['legacy_recommended_time'=>'2026-10-31 23:59:59']);
+        $rating=$this->getJson(self::HOST."/admin/games/15/assignments/$assignment/rating")->assertOk()
+            ->assertJsonPath('pick._source_id',9001)->assertJsonPath('month','2026-10')->json();
+        $scores=array_combine(LegacyScheduleCalculator::RATING_FIELDS,[60,60,60,20,20,20,20,10,0]);
+        $this->postJson(self::HOST.$rating['save_url'],$scores+['month'=>$rating['month'],'operation'=>'rate',
+            'schedule_scope'=>'rating','source_type'=>'legacy','source_id'=>9001,'revision'=>$rating['revision'],
+            'source_sha256'=>$rating['source_sha256'],'request_id'=>(string)Str::uuid()])->assertOk();
+        $this->assertDatabaseHas('ppb_evaluation_ratings',['source_type'=>'legacy','source_id'=>9001,'month'=>'2026-10']);
         $receipt=$this->getJson(self::HOST.'/admin/schedule/videos/receipt/legacy/4?month=2026-11')->assertOk()->json();
         $this->postJson(self::HOST.$receipt['save_url'],$receipt+['request_id'=>(string)Str::uuid(),'month'=>'2026-11','operation'=>'input',
             'schedule_scope'=>'video','input_kind'=>'video','scheduled_at'=>'2026-11-20T12:30','guest_1'=>'legacy:4','cancelled'=>false])
