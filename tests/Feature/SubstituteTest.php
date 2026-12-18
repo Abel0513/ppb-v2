@@ -368,6 +368,61 @@ class SubstituteTest extends TestCase
         self::assertFalse($form->diagnostics()[1]['quota_reported']);
         self::assertSame('history gap', collect($form->diagnostics())->last()['stop']);
         self::assertSame(250, Cache::get('ppb:jbot:daily:2026-12-31'));
-        self::assertNotEmpty(app(Markets::class)->choose($g,$stats,null)['title']);
+        self::assertNotEmpty(app(Markets::class)->choose($g, $stats, null)['title']);
+    }
+
+    public function test_final_review_does_not_reject_process_or_habit_style(): void
+    {
+        $texts = ['湖人作客灰狼，掌握的資訊有限，仍看好湖人受讓。', '灰狼通常會先求穩，湖人有機會咬住比分，看好湖人受讓。'];
+        $round = 0;
+        Http::fake(function ($r) use (&$round, $texts) {
+            $data = json_decode($r['messages'][1]['content'], true);
+            if (isset($data['候選稿'])) {
+                self::assertSame(3, $round);
+                self::assertSame($texts, $data['候選稿']);
+                self::assertStringContainsString('只核對安全性', $r['messages'][0]['content']);
+                self::assertStringNotContainsString('排除欄位名', $r['messages'][0]['content']);
+
+                return $this->answer(['index' => 1, 'code' => 'OK']);
+            }
+            $round++;
+
+            return $this->answer(['drafts' => $texts]);
+        });
+        $this->artisan('ppb:substitute --game=1 --dry-run')->expectsOutputToContain($texts[1])->assertSuccessful();
+        Http::assertSentCount(4);
+    }
+
+    public function test_only_approved_field_names_filter_candidates_in_strict_rounds(): void
+    {
+        $good = '湖人與灰狼的近況資料分析 home away draft reason valid，看好湖人受讓。';
+        $fields = ['pick', 'stats', 'background', 'drafts', 'JSON', 'prompt'];
+        Http::fake(function ($r) use (&$fields, $good) {
+            $data = json_decode($r['messages'][1]['content'], true);
+            if (isset($data['候選稿'])) {
+                self::assertSame([$good], $data['候選稿']);
+
+                return $this->answer(['index' => 0, 'code' => 'OK']);
+            }
+
+            return $this->answer(['drafts' => [array_shift($fields).self::BODY, $good]]);
+        });
+        foreach ($fields as $field) {
+            self::assertSame($good, app(Writer::class)->write(['away' => '湖人', 'home' => '灰狼', 'sport' => '籃球', 'stats' => [], 'background' => [], 'pick' => '湖人受讓'], []), $field);
+        }
+        Http::assertSentCount(12);
+    }
+
+    public function test_peer_words_with_yi_are_not_stats_but_one_win_is(): void
+    {
+        $src = ['S1' => '湖人球員一起參加訓練', 'S2' => '灰狼一般安排合練', 'S3' => '湖人有一定的防守強度', 'S4' => '灰狼防守步調一致', 'S5' => '湖人近戰僅一勝', 'S6' => '灰狼輸了一場'];
+        $facts = [];
+        foreach ($src as $id => $fact) {
+            $facts[] = compact('fact') + ['quotes' => [$id => $fact]];
+        }
+        Http::fake(fn () => $this->answer(['facts' => $facts]));
+        $writer = app(Writer::class);
+        self::assertSame(array_slice(array_values($src), 0, 4), $writer->background($src, '湖人', '灰狼'));
+        self::assertSame(['number' => 2], $writer->diagnostics()['rejected']);
     }
 }

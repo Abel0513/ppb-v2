@@ -99,7 +99,7 @@ final class Writer
         if (mb_strlen($fact) > 60) {
             return 'length';
         }
-        $numeric = fn ($s) => preg_match('/[\p{N}零〇一二兩三四五六七八九十百千萬億壹貳參肆伍陸柒捌玖拾%％]/u', str_replace($teams, '', $s));
+        $numeric = fn ($s) => preg_match('/[\p{N}零〇二兩三四五六七八九十百千萬億壹貳肆伍陸柒捌玖拾%％]|一(?!定|般|起|致|直|向|同|旦|樣|再|度|帶|貫)|參(?!加|與|考|賽)/u', str_replace($teams, '', $s));
         if ($numeric($fact)) {
             return 'number';
         }
@@ -197,10 +197,10 @@ final class Writer
             }
         }
         $z = str_replace($teams, '', $s);
-        if (preg_match('/(?<![a-z])(?:pick|stats|background|drafts?|home|away|json|reason|valid)(?![a-z])|(?:資料|資訊|數據|樣本).{0,6}(?:不足|不多|缺乏|有限|較少|不全|不夠)|(?:缺少|沒有|根據提供|從現有|掌握的).{0,5}(?:資料|資訊|數據)|取材|其他分析師|同場稿/iu', $s)) {
+        if (! $basic && preg_match('/(?<![a-z])(?:pick|stats|background|drafts|json|prompt)(?![a-z])|(?:資料|資訊|數據|樣本).{0,6}(?:不足|不多|缺乏|有限|較少|不全|不夠)|(?:缺少|沒有|根據提供|從現有|掌握的).{0,5}(?:資料|資訊|數據)|取材|其他分析師|同場稿/iu', $s)) {
             return 'PROCESS';
         }
-        if (! $ctx['stats'] && ! $ctx['background'] && preg_match('/一向|向來|通常|歷來|慣於|本季|近況|近[一二兩三四五六七八九十]+戰/u', $z)) {
+        if (! $basic && ! $ctx['stats'] && ! $ctx['background'] && preg_match('/一向|向來|通常|歷來|慣於|本季|近[一二兩三四五六七八九十]+戰/u', $z)) {
             return 'HABIT';
         }
         if (preg_match('/可查|我|本人|筆者|主隊|客隊|先看|畢竟|其實|老實說|說穿|預期|盤面|盤感|盤勢|訊號|受注|盤口|賠率|指定時段|持球點|弱側|肘區|第二落點/u', $s)) {
@@ -286,7 +286,7 @@ final class Writer
                 if ($line !== null && preg_match('/(?:讓|大小|大分|小分|總分線|讓分|受讓)\s*[+-]?'.preg_quote((string) abs($line), '/').'(?![.0-9])/u', mb_convert_kana($s, 'as'))) {
                     $reason = 'LINE';
                 }
-                if (! $basic && in_array($reason, ['FORMAT', 'OPEN'], true)) {
+                if (! $basic && in_array($reason, ['FORMAT', 'OPEN', 'PROCESS', 'HABIT'], true)) {
                     $reserve[] = $s;
                 }
                 if ($reason || in_array($s, $valid, true)) {
@@ -301,7 +301,9 @@ final class Writer
             $review = $basic
                 ? '只核對安全性。選出符合 推薦方向 的隊名、主客、方向、玩法與時段，無捏造、盤線或抄稿的候選。不要因開頭、字數、語氣、缺乏統計或文風拒絕。回 {"index":0,"code":"OK"}，index 從 0 開始。全部不安全才回 index=-1 及 code TEAM、LINE 或 FACT。'
                 : '獨立審稿，選自然清楚且符合推薦方向的完整稿，優先用真數據者。背景只准採用背景明示的事實，傷勢不可升級，不得抄句。逐項查賽前統計球隊、數字、得失、正負號、主客子集與全場範圍。容許中文數詞和正常四捨五入。禁編造傷病戰績、盤口線數字、跨運動及碎戰術。不可把失分多直接當成小分理由。不因沒引用統計、不用固定結尾或風格偏好拒絕。結論方向正確即可。回 {"index":0,"code":"OK"}，index從0開始。都錯時index為-1，code為TEAM、LINE、FACT或FORMAT。';
-            $review .= '排除欄位名、取材或缺資料描述、把單場當趨勢或把推測寫成球隊慣例的稿件。允許單純賽前推論。';
+            if (! $basic) {
+                $review .= '排除欄位名、取材或缺資料描述、把單場當趨勢或把推測寫成球隊慣例的稿件。允許單純賽前推論。';
+            }
             $r = $this->ask($review, $this->context($ctx) + ['候選稿' => $valid]);
             $j = $r['index'] ?? null;
             $v = $r['code'] ?? '';
