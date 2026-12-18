@@ -75,6 +75,8 @@ WHERE p.wp_site='https://csdatw.com' AND p.wp_expert_id>0;
 
 舊庫 #3 子乃花與 #18 潔西共用同一個 `line_id`。V2 的唯一索引保留既有持有者 #3 的綁定，#18 應為 `line_id=NULL`、`wp_photo=15950`，其餘欄位照常回補。預覽與套用均須核對 JSON 的 `tables.ppb_analysts`，本次預期 `duplicate_line_ids_skipped=1`，`duplicate_line_id_analysts` 僅列出 `legacy_analyst_id=18` 和對應的 V2 `analyst_id`。重跑仍會列出這筆略過紀錄，不含 LINE ID 明文。
 
+同月同類型的歷史賽事可能同號，甚至同時開賽。請用 `legacy_source_schedule_id` 逐場核對稿件、出缺勤和 Expert ID。全量匯入保留原 `game_number`，已占號的後續場次設為 `active_number=NULL`。預覽與套用的 `tables.ppb_games.duplicate_slot_games_without_active_number` 依場次計數，包含重跑時已匯入的重號場次。例如三場 G40 共用一個現行編號時，此欄計入兩場。
+
 ## 5. 斷線演練及復原
 
 隔離舊庫與 reader socket，重啟長駐程序。核對後台總表、評級薪資、分析師列表與明細、出缺勤、班表評分、影片回執、長文作者和專家照片。確認 /analysts/performance、/analysts/performance/months、/analysts/performance/data 與 /eveonline_AdminSchedule_analyststatsLiff.html?id=18 有正確資料。新增、存檔、刪除及重建請在隔離副本驗證。確認 ±90 分鐘內每筆已發賽事對應同一 wp_expert_id 且已鎖號。禁止用正式 ppb:expert-window-publish 做試跑，該命令會對外發文。

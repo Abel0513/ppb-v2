@@ -34,6 +34,11 @@ class ScheduleManager
         return PpbGame::where('month_key',$month)->where('game_type',$type)
             ->whereNotNull('active_number');
     }
+    // Historical duplicates keep their display number even if the active owner is deleted.
+    private function reservedNumbers(string $month,int $type) {
+        return PpbGame::where('month_key',$month)->where('game_type',$type)
+            ->where(fn($q)=>$q->whereNotNull('active_number')->orWhere('status','!=','cancelled'));
+    }
     // Current reads are required even when a caller already opened a
     // REPEATABLE READ transaction before invoking this nested service.
     private function verifiedWp(PpbGame $game): bool {
@@ -97,6 +102,10 @@ class ScheduleManager
             $toShift[]=$game;
             $cursor++;
         }
+        if ($this->reservedNumbers($month,$type)->whereNull('active_number')
+            ->whereBetween('game_number',[$target,$cursor])->lockForUpdate()->first(['id'])) {
+            $this->reject('插入位置與歷史賽事編號重複，請新增至最後。');
+        }
         // Descending updates keep unique(month,type,active_number) satisfied.
         for ($n=count($toShift)-1;$n>=0;$n--) {
             $item=$toShift[$n]; $from=(int)$item->game_number;
@@ -107,7 +116,7 @@ class ScheduleManager
     /** Pull the next contiguous non-WP entry into a vacated slot; stop at gaps or locks. */
     private function compactAfter(string $month,int $type,int $vacated): void {
         for ($target=$vacated;$target<100000;$target++) {
-            if ($this->active($month,$type)->where('active_number',$target)->exists()) break;
+            if ($this->reservedNumbers($month,$type)->where('game_number',$target)->lockForUpdate()->first(['id'])) break;
             $next=$this->active($month,$type)->where('active_number',$target+1)->lockForUpdate()->first();
             if (!$next || $this->verifiedWp($next) || $this->unresolvedWp($next)
                 || $this->attachedHistory($next)) break; // PPB INS1: preserve all attached history.
@@ -117,8 +126,8 @@ class ScheduleManager
         }
     }
     private function nextNumber(string $month,int $type): int {
-        $last=$this->active($month,$type)->orderByDesc('active_number')->lockForUpdate()->first(['active_number']);
-        return 1+(int)($last?->active_number ?? 0);
+        $last=$this->reservedNumbers($month,$type)->orderByDesc('game_number')->lockForUpdate()->first(['game_number']);
+        return 1+(int)($last?->game_number ?? 0);
     }
     private function resolveNumber(string $month,int $type,string $position,?int $anchorId): int {
         if ($position==='append') return $this->nextNumber($month,$type);
