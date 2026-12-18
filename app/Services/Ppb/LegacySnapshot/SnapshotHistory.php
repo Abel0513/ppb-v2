@@ -21,6 +21,8 @@ final class SnapshotHistory
         if (! $profiles || array_diff_key($profiles, $names) || array_diff_key($names, $profiles)) {
             throw new RuntimeException('V2_PROFILE_COVERAGE_INVALID');
         }
+        $counts['duplicate_line_ids_skipped'] = 0;
+        $counts['duplicate_line_id_analysts'] = [];
         foreach ($profiles as $id => $profile) {
             if ($id < 1 || array_diff([...self::FIELDS, 'user_type'], array_keys($profile))) {
                 throw new RuntimeException('V2_PROFILE_FIELDS_INVALID');
@@ -53,6 +55,13 @@ final class SnapshotHistory
                 }
                 $counts['source_nonempty'][$field] = ($counts['source_nonempty'][$field] ?? 0) + 1;
                 if (trim((string) $old->$field) === '') {
+                    if ($field === 'line_id' && $this->db->table('ppb_analysts')
+                        ->where('line_id', $value)->where('id', '!=', $native)->exists()) {
+                        $counts['duplicate_line_ids_skipped']++;
+                        $counts['duplicate_line_id_analysts'][] = ['legacy_analyst_id' => $id, 'analyst_id' => $native];
+
+                        continue;
+                    }
                     $changes[$field] = $value;
                 } elseif ((string) $old->$field !== (string) $value) {
                     $counts['preserved'][$field] = ($counts['preserved'][$field] ?? 0) + 1;
