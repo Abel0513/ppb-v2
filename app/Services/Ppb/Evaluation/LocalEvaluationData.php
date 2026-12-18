@@ -14,6 +14,11 @@ class LocalEvaluationData
 {
     public function __construct(private EvaluationSubjects $subjects) {}
 
+    public function mappings(): array
+    {
+        return $this->subjects->mappings();
+    }
+
     public function roster(): array
     {
         $maps = $this->subjects->mappings();
@@ -122,6 +127,7 @@ class LocalEvaluationData
             '_source_type' => $type, '_source_id' => $id, '_author_key' => $author, '_absence_key' => $absent,
             '_is_substitution' => $substitute, '_schedule_key' => 'v2:'.$row->game_id, '_game_id' => (int) $row->game_id,
             '_assignment_id' => (int) $row->assignment_id, '_kind' => $row->kind,
+            '_display_code' => ((int) $row->game_type === 1 ? 'G' : 'E').$row->game_number,
             '_game_code' => ((int) $row->game_type === 1 ? 'G' : 'E').$row->game_number,
             '_manuscript_sha256' => $hash, 'market_type' => (int) $row->market_type,
             'recommended_time' => CarbonImmutable::parse($row->recommended_at, 'UTC')->tz('Asia/Taipei')->toDateTimeString(),
@@ -142,17 +148,32 @@ class LocalEvaluationData
     {
         $start = $date->subMonths(2);
         $end = $date->addMonth();
-        $records = $this->records(null, $end)->groupBy('_author_key');
+        $all = $this->records($start, $end);
+
         $monthRecords = $this->records($start, $end, true);
         $corrections = $this->corrections($start, $end);
         $waived = $corrections->whereNull('attendance_status')->whereNotNull('waived_submission_id')
             ->concat(AttendanceWaivers::rows())->keyBy(fn ($row) => $row->subject_type.':'.$row->subject_id.':'.$row->waived_submission_id);
+        $all = $all->map(function ($row) use ($waived) {
+            if ($row['_source_type']==='v2' && $waived->has($row['_absence_key'].':'.$row['_source_id'])) {
+                $row['_is_substitution']=false;
+                $row['_absence_key']=null;
+            }
+            return $row;
+        });
+        $absences = $all->filter(fn($r)=>$r['_absence_key'] && $r['_absence_key']!==$r['_author_key'])->groupBy('_absence_key');
         return [
-            'records' => $records,
+            'records' => $all->groupBy('_author_key'), 'absences'=>$absences,
             'attendance' => collect((new EvaluationInputs)->attendanceRows($monthRecords, $corrections))
                 ->groupBy(fn ($row) => $row['subject_type'].':'.$row['subject_id']),
             'waived' => $waived,
-            'ratings' => DB::table('ppb_evaluation_ratings')->orderBy('id')->get()->groupBy(fn ($row) => $row->subject_type.':'.$row->subject_id),
+            'ratings' => DB::table('ppb_evaluation_ratings')->where('source_type', 'monthly')
+                ->orWhere(function ($query) use ($all) {
+                    foreach (['legacy','v2'] as $type) {
+                        $ids = $all->where('_source_type', $type)->pluck('_source_id')->all();
+                        $query->orWhere(fn ($q) => $q->where('source_type', $type)->whereIntegerInRaw('source_id', $ids));
+                    }
+                })->orderBy('id')->get()->groupBy(fn ($row) => $row->subject_type.':'.$row->subject_id),
             'evaluations' => PpbEvaluation::whereBetween('month', [$date->subMonths(3)->format('Y-m'), $date->format('Y-m')])
                 ->orderBy('month')->get()->groupBy(fn ($row) => $row->subject_type.':'.$row->subject_id),
             'videos' => DB::table('ppb_evaluation_videos')->where('scheduled_at', '>=', $start->utc()->toDateTimeString())

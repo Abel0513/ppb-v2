@@ -12,7 +12,7 @@ class PpbAnalyst extends Model
     protected $fillable = ['account_id', 'name', 'display_name', 'status', 'internal_notes','user_type','color','background','wp_photo','author_id','line_id','line_name','rating_level','analyst_level'];
     protected $hidden = ['line_id','line_name'];
 
-    protected function casts(): array { return ['user_type'=>'integer','wp_photo'=>'integer','author_id'=>'integer','rating_level'=>'integer','analyst_level'=>'integer']; }
+    protected function casts(): array { return ['user_type'=>'integer','sort_id'=>'integer','wp_photo'=>'integer','author_id'=>'integer','rating_level'=>'integer','analyst_level'=>'integer']; }
     /** Only validated CSS; preserve the existing reviewed palette when absent. */
     public function scheduleColors(?array $legacyFallback=null): ?array
     {

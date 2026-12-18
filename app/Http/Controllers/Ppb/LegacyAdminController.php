@@ -5,18 +5,14 @@ namespace App\Http\Controllers\Ppb;
 use App\Http\Controllers\Controller;
 use App\Models\PpbAnalyst;
 use App\Models\PpbGame;
-use App\Services\Ppb\Evaluation\AttendanceDeletions;
 use App\Services\Ppb\Evaluation\EvaluationInputs;
 use App\Services\Ppb\Evaluation\EvaluationService;
 use App\Services\Ppb\Evaluation\EvaluationSubjects;
-use App\Services\Ppb\Evaluation\LegacyAttendanceSource;
-use App\Services\Ppb\Evaluation\LegacyReader;
 use App\Services\Ppb\Evaluation\LocalEvaluationData;
 use App\Services\Ppb\LegacyDisplayLabels;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
@@ -107,47 +103,22 @@ class LegacyAdminController extends Controller
         ]);
     }
 
-    public function attendance(Request $request, LocalEvaluationData $data, EvaluationInputs $inputs, LegacyAttendanceSource $source)
+    public function attendance(Request $request, LocalEvaluationData $data, EvaluationInputs $inputs)
     {
         if(!$request->route()->defaults['standalone'])return response()->view('ppb.legacy-admin.frame',['frameTitle'=>'出缺勤紀錄表','frameUrl'=>route('ppb.schedule.attendance.page',$request->query())])->header('Cache-Control','private, no-store');
         $requestedMonth = $request->has('month') ? $this->month($request) : null;
         $ready = Schema::hasTable('ppb_evaluation_attendance');
         $roster = collect($data->roster());
-        // ADM:537-567: a missing LOCAL mapping is not proof the old profile is absent.
-        try{$legacyProfileIds=array_fill_keys(array_map(fn($p)=>(int)$p['id'],app(\App\Services\Ppb\Evaluation\LegacyReader::class)->profiles()),true);}catch(\RuntimeException $e){$legacyProfileIds=[];}
+        $legacyProfileIds = app(EvaluationSubjects::class)->mappings();
         $native = $ready ? collect($inputs->attendanceRows($data->records(attendanceOnly: true), $data->corrections())) : collect();
 
         $unavailable = false;
-        try {
-            $legacy = collect($source->rows());
-        } catch (\Exception $error) {
-            report($error);
-            $legacy = collect();
-            $unavailable = true;
-        }
-
-        $games = PpbGame::whereIntegerInRaw('id', $native->concat($legacy)->pluck('gid')->unique()->all())->get()->keyBy('id');
-        $imported = collect();
-        if ($legacy->isNotEmpty()) {
-            $requestedIds = $legacy->pluck('gid')->flip();
-            $imported = PpbGame::where('notes', 'like', '%"legacy_source_schedule_id"%')->get()
-                ->groupBy(fn ($game) => json_decode($game->notes, true)['legacy_source_schedule_id'] ?? 0)
-                ->filter(fn ($games, $id) => $requestedIds->has($id));
-        }
-        $key = fn ($row, $gameId = null) => ($gameId ?? $row['gid']).':'.$row['subject_type'].':'.$row['subject_id'];
-        $nativeKeys = $native->keyBy(fn ($row) => $key($row));
-        $legacy = $legacy->unique(fn ($row) => $key($row))->map(function ($row) use ($games, $imported, $source) {
-            $linked = $imported->get($row['gid']);
-            $game = $linked === null ? $games->get($row['gid']) : ($linked->count() === 1 ? $linked->first() : null);
-
-            return $row + ['game' => $source->matchesImportedGame($row, $game) ? $game : null];
-        })->reject(fn ($row) => $row['game'] && $nativeKeys->has($key($row, $row['game']->id)));
-
-        $byMonth = $legacy->concat($native->map(function ($row) use ($games) {
+        $games = PpbGame::whereIntegerInRaw('id', $native->pluck('gid')->unique()->all())->get()->keyBy('id');
+        $byMonth = $native->map(function ($row) use ($games) {
             $game = $games->get($row['gid']);
 
             return $row + ['game' => $game, 'code' => $game->display_code];
-        }))->groupBy(fn ($row) => substr($row['recommended_time'], 0, 7));
+        })->groupBy(fn ($row) => substr($row['recommended_time'], 0, 7));
 
         $current = now('Asia/Taipei')->format('Y-m');
         $months=$byMonth->keys()->reject(fn($m)=>$m===$current)->sortDesc()->values();
@@ -191,38 +162,11 @@ class LegacyAdminController extends Controller
             $roster = collect();
             $unavailable = true;
         }
-        $context = $roster->contains('type', 'v2') && $data->ready()
-            ? $data->context(CarbonImmutable::createFromFormat('!Y-m', $month, 'Asia/Taipei'))
-            : null;
-        $legacySubjects = $roster->where('type', 'legacy');
-        $cacheVersion = $legacySubjects->isEmpty() ? '' : (new AttendanceDeletions)->reportCacheVersion();
-        $cacheKeys = $legacySubjects->flatMap(fn ($subject) => [
-            $this->summaryCacheKey($subject, $month, $cacheVersion), $this->lastSummaryCacheKey($subject, $month, $cacheVersion),
-        ]);
-        try {
-            $cached = $cacheKeys->isEmpty() ? [] : Cache::many($cacheKeys->values()->all());
-        } catch (\Throwable $error) {
-            report($error);
-            $cached = [];
-        }
-        $values = $roster->mapWithKeys(function (array $subject) use ($service, $context, $month, $isPay, $cached, $cacheVersion) {
+        $context = $data->ready() ? $data->context(CarbonImmutable::createFromFormat('!Y-m', $month, 'Asia/Taipei')) : null;
+        $values = $roster->mapWithKeys(function (array $subject) use ($service, $context, $month, $isPay) {
             $key = $subject['type'].':'.$subject['id'];
-            if ($subject['type'] === 'legacy') {
-                $summary = $cached[$this->summaryCacheKey($subject, $month, $cacheVersion)] ?? null;
-                if ($summary === null) {
-                    // Show the last known values at once and let the browser refresh them;
-                    // only a never-loaded row starts as 載入中.
-                    $last = $cached[$this->lastSummaryCacheKey($subject, $month, $cacheVersion)] ?? null;
-                    return [$key => is_array($last)
-                        ? $this->reportCells($last[$isPay ? 'rating' : 'schedule'], $isPay) + ['_stale' => true]
-                        : null];
-                }
-            } elseif ($context === null) {
-                return [$key => ['failed' => true]];
-            } else {
-                $summary = $this->reportSummary($service->loadLocal($subject, $month, $context), $subject, $month);
-            }
-
+            if ($context === null) return [$key => ['failed' => true]];
+            $summary = $this->reportSummary($service->loadLocal($subject, $month, $context), $subject, $month);
             return [$key => $this->reportCells($summary[$isPay ? 'rating' : 'schedule'], $isPay)];
         });
         $canSeeLineName = $kind === 'analyst-list'
@@ -262,11 +206,11 @@ class LegacyAdminController extends Controller
         $nativeNames=Schema::hasColumn('ppb_analysts','line_name')?DB::table('ppb_analysts')->pluck('line_name','id')->all():[];
         $legacyNames=Schema::hasTable('ppb_legacy_analyst_profiles')?DB::table('ppb_legacy_analyst_profiles')->pluck('line_name','legacy_analyst_id')->all():[];
         foreach($roster as $subject){
-            $report=$subject['type']==='legacy'?$service->load($subject,$currentMonth,false,false):$service->loadLocal($subject,$currentMonth,$context);
-            if($subject['type']==='legacy')foreach(app(LegacyReader::class)->availableMonths($subject['id']) as $m)$months[]=is_array($m)?($m['month']??$m['value']??''):$m;
-            $list[]=['id'=>$subject['id'],'type'=>$subject['type'],'name'=>$subject['label'],'line_name'=>$subject['type']==='legacy'?($legacyNames[$subject['id']]??$nativeNames[$subject['native_id']??0]??''):($nativeNames[$subject['native_id']]??''),'month_rate'=>$report['current']['performance']['month']['rate'],'total_score'=>\App\Services\Ppb\Evaluation\AnalystListScore::fromReport($report),'rank_label'=>[0=>'C',1=>'B',2=>'A',3=>'S'][$subject['rating_level']??-1]??'-','level_label'=>(int)($subject['analyst_level']??0)===1?'資深分析師':'新銳分析師'];
+            $report=$service->loadLocal($subject,$currentMonth,$context);
+            $list[]=['id'=>$subject['id'],'type'=>$subject['type'],'name'=>$subject['label'],'line_name'=>$subject['type']==='legacy'?($nativeNames[$subject['native_id']??0]??$legacyNames[$subject['id']]??''):($nativeNames[$subject['native_id']]??''),'month_rate'=>$report['current']['performance']['month']['rate'],'total_score'=>\App\Services\Ppb\Evaluation\AnalystListScore::fromReport($report),'rank_label'=>[0=>'C',1=>'B',2=>'A',3=>'S'][$subject['rating_level']??-1]??'-','level_label'=>(int)($subject['analyst_level']??0)===1?'資深分析師':'新銳分析師'];
         }
-        foreach($data->records() as $p)$months[]=substr($p['recommended_time'],0,7);
+        $now=CarbonImmutable::now('Asia/Taipei')->startOfMonth();
+        foreach($data->records($now->subMonths(6), $now->addMonth()) as $p)$months[]=substr($p['recommended_time'],0,7);
         $now=CarbonImmutable::now('Asia/Taipei');$months=array_values(array_unique(array_filter($months,fn($m)=>$m>=$now->subMonthsNoOverflow(6)->startOfMonth()->format('Y-m')&&$m<=$now->format('Y-m'))));rsort($months);$months=array_slice($months,0,6);
         $monthList=array_map(fn($m)=>['value'=>$m,'label'=>substr($m,0,4).'/'.(int)substr($m,5).'月'],$months);
         return response()->view('ppb.legacy-admin.analyst-list',compact('list','monthList','currentMonth'))->header('Cache-Control','private, no-store');
@@ -274,13 +218,11 @@ class LegacyAdminController extends Controller
 
     public function performanceRows(Request $request,EvaluationSubjects $subjects,LocalEvaluationData $data,EvaluationService $service)
     {
-        // Same summary/cache/reader and EvaluationPerformance as the original admin report.
-        // This route defaults kind=schedule, exactly like ppb.performance.summary (retained).
         $rows=[];
+        $month = $this->month($request);
+        $context = $data->context(CarbonImmutable::createFromFormat('!Y-m', $month, 'Asia/Taipei'));
         foreach($subjects->all() as $subject){
-            $response=$this->summary($request,$subject['type'],(int)$subject['id'],$subjects,$data,$service);
-            if($response->getStatusCode()!==200)return response()->json(['code'=>0,'msg'=>'讀取失敗','data'=>[]],503,['Cache-Control'=>'private, no-store']);
-            $summary=$response->getData(true);
+            $summary=$this->reportSummary($service->loadLocal($subject,$month,$context),$subject,$month)['schedule'];
             $rows[]=\App\Services\Ppb\PublicPages\RankingJson::row((string)$subject['id'],$subject['label'],$summary['performance']);
         }
         return response()->json(['code'=>1,'msg'=>'獲取成功','data'=>$rows],200,['Cache-Control'=>'private, no-store']);
@@ -292,13 +234,7 @@ class LegacyAdminController extends Controller
         $month = $this->month($request, $kind === 'rating');
         try {
             $subject = $subjects->get($type, $id);
-            if ($subject['type'] === 'legacy') {
-                $cacheVersion = (new AttendanceDeletions)->reportCacheVersion();
-                $ttl = $month === now('Asia/Taipei')->format('Y-m') ? 300 : 600;
-                $summary = Cache::remember($this->summaryCacheKey($subject, $month, $cacheVersion), $ttl,
-                    fn () => $this->reportSummary($service->load($subject, $month), $subject, $month));
-                Cache::put($this->lastSummaryCacheKey($subject, $month, $cacheVersion), $summary, now()->addDays(2));
-            } elseif ($data->ready()) {
+            if ($data->ready()) {
                 $summary = $this->reportSummary($service->loadLocal($subject, $month), $subject, $month);
             }
         } catch (\Exception $error) {
@@ -317,16 +253,6 @@ class LegacyAdminController extends Controller
         $values = $summary[$kind];
         $values['cells'] = $this->reportCells($values, $kind === 'rating');
         return response()->json($values, 200, $headers);
-    }
-
-    private function lastSummaryCacheKey(array $subject, string $month, string $cacheVersion): string
-    {
-        return 'ppb:report:last:v1:'.LegacyReader::SNAPSHOT_FORMAT.':'.$subject['type'].':'.$subject['id'].':'.$month.':'.$cacheVersion;
-    }
-
-    private function summaryCacheKey(array $subject, string $month, string $cacheVersion): string
-    {
-        return 'ppb:report:v1:'.LegacyReader::SNAPSHOT_FORMAT.':'.$subject['type'].':'.$subject['id'].':'.$month.':'.$cacheVersion;
     }
 
     private function reportSummary(array $report, array $subject, string $month): array

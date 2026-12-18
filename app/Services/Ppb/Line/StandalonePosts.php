@@ -8,6 +8,11 @@ class StandalonePosts
 {
     /** TODO(owner): picker IDs denote legacy analysts, mapped explicitly; category accepts any positive ID.
      * author_analyst_id is a V2 analyst key, never a raw WP author key. */
+    public function authors()
+    {
+        return PpbAnalyst::where('status','active')->where('author_id','>',0)->whereIn('user_type',[0,1])->orderBy('id')->get();
+    }
+
     public function mayChooseAuthor(int $id): bool
     {
         $legacy=config('ppb_line.standalone_author_picker_analyst_ids',[]);

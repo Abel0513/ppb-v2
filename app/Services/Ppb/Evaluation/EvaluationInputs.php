@@ -37,29 +37,7 @@ class EvaluationInputs
         return $attendance;
     }
 
-    public function read(array $subject,string $month,array $nativeRows): array
-    {
-        $date=CarbonImmutable::createFromFormat('!Y-m',$month,'Asia/Taipei');$key=$subject['type'].':'.$subject['id'];
-        $games=$this->games($subject,$date);
-        $overrides=DB::table('ppb_evaluation_attendance')->where('subject_type',$subject['type'])->where('subject_id',$subject['id'])->whereIn('game_id',array_keys($games))->orderBy('game_id')->get();
-        $overrides = $overrides->map(fn ($row) => (object) ((array) $row + [
-            'recommended_at' => CarbonImmutable::parse($games[$row->game_id]['recommended_time'], 'Asia/Taipei')->utc()->toDateTimeString(),
-        ]));
-        $attendance = $this->attendanceRows(array_filter($nativeRows, fn ($pick) =>
-            $pick['_absence_key'] === $key && substr($pick['recommended_time'], 0, 7) === $month), $overrides);
-        $attendance = array_map(fn ($row) => array_diff_key($row, array_flip(['subject_type', 'subject_id'])), $attendance);
-        $overrides = $overrides->map(function ($row) { unset($row->recommended_at); return $row; });
-        $start=$date->startOfMonth()->utc()->format('Y-m-d H:i:s');$end=$date->endOfMonth()->utc()->format('Y-m-d H:i:s');
-        $videos=DB::table('ppb_evaluation_videos')->where(fn($q)=>$q->where('guest_1',$key)->orWhere('guest_2',$key)->orWhere('guest_3',$key))->whereBetween('scheduled_at',[$start,$end])->orderBy('scheduled_at')->orderBy('id')->limit(1001)->get()->map(fn($r)=>(array)$r)->all();
-        if(count($videos)>1000)throw new \RuntimeException('V2_VIDEO_COVERAGE_LIMIT');
-        // The bridge already counts legacy video attendance. Retain snapshot
-        // cards for V2 local reports and exclude their weekly keys here.
-        $snapshotKeys = $subject['type'] === 'legacy' && $videos ? VideoOrigins::snapshotKeys() : [];
-        $videoCount = count(array_filter($videos, fn ($video) => !isset($snapshotKeys[$video['scheduled_at'].':'.($video['week_no'] ?? '')])));
-        return ['attendance'=>$attendance,'games'=>$games,'overrides'=>$overrides->map(fn($r)=>(array)$r)->all(),'videos'=>$videos,'video_count'=>$videoCount];
-    }
-
-    private function games(array $subject,CarbonImmutable $date): array
+    public function games(array $subject,CarbonImmutable $date): array
     {
         if(($subject['native_id']??null)===null)return [];
         $id=(int)$subject['native_id'];

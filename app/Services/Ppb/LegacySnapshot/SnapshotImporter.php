@@ -11,7 +11,7 @@ use RuntimeException;
 /** Extracted from frozen migration 000015; no schema or external-service operations. */
 final class SnapshotImporter
 {
-    public function __construct(private ConnectionInterface $db, private bool $updateChangedVideos = false, private bool $importExpertIds = false, private bool $importAttendance = false) {}
+    public function __construct(private ConnectionInterface $db, private bool $updateChangedVideos = false, private bool $importExpertIds = false, private bool $importAttendance = false, private bool $full = false) {}
     private const TABLES = [
         'ppb_games', 'ppb_assignments', 'ppb_submissions', 'ppb_legacy_pick_contents',
         'ppb_evaluation_videos', 'ppb_sport_fixtures', 'ppb_legacy_analyst_profiles', 'ppb_analysts', 'ppb_schedule_events',
@@ -28,8 +28,11 @@ final class SnapshotImporter
     public function importSnapshot(string $directory): array
     {
         $manifest = $this->readJson($directory.'/manifest.json');
+        if (isset($manifest['profiles.json']) !== $this->full || ($this->full && (!$this->importAttendance || !$this->importExpertIds))) {
+            throw new RuntimeException('V2_FULL_OPTIONS_REQUIRED');
+        }
         $snapshot = [];
-        foreach (['games', 'picks', 'videos', 'fixtures', 'analysts'] as $name) {
+        foreach (['games', 'picks', 'videos', 'fixtures', 'analysts', ...($this->full ? ['profiles','evaluations','monthly','scores'] : [])] as $name) {
             $file = $name.'.json';
             $bytes = $this->readFile($directory.'/'.$file);
             $entry = $manifest[$file] ?? [];
@@ -67,7 +70,7 @@ final class SnapshotImporter
         }
         foreach ($snapshot['games'] as $game) {
             $at = CarbonImmutable::createFromFormat('!Y-m-d H:i:s', $game['recommended_time'], 'Asia/Taipei');
-            if (!$at || $at->format('Y-m-d H:i:s') !== $game['recommended_time'] || $at->format('Y-m-d') < '2026-07-01') {
+            if (!$at || $at->format('Y-m-d H:i:s') !== $game['recommended_time'] || (!$this->full && $at->format('Y-m-d') < '2026-07-01')) {
                 throw new RuntimeException('V2_SNAPSHOT_DATE_OUTSIDE_OWNER_SCOPE');
             }
         }
@@ -86,6 +89,10 @@ final class SnapshotImporter
             $counts = array_fill_keys(self::TABLES, ['inserted' => 0, 'updated' => 0, 'skipped' => 0]);
             $this->lockScheduleScopes($snapshot['games']);
             [$mapping, $nativeNames] = $this->analystMapping($snapshot['analysts']);
+            if ($this->full) {
+                $history = new SnapshotHistory($this->db);
+                $history->profiles($snapshot, $mapping, $counts['ppb_analysts']);
+            }
             $this->lineNames($snapshot, $mapping, $counts);
             $fixtureIds = $this->importFixtures($snapshot['fixtures'], $counts['ppb_sport_fixtures']);
 
@@ -138,6 +145,25 @@ final class SnapshotImporter
                 } catch (RuntimeException $conflict) {
                     $this->skipOrFail($conflict, 'videos', $counts['ppb_evaluation_videos']);
                 }
+            }
+            if ($this->full) {
+                if (count($gameIds) !== count($snapshot['games']) || $counts['ppb_evaluation_attendance']['unmapped_game']
+                    || array_intersect_key($this->conflicts, array_flip(['games','videos','picks_skipped_lineage','picks_removed_in_v2']))) {
+                    throw new RuntimeException('V2_HISTORY_COVERAGE_INCOMPLETE');
+                }
+                foreach ($expertPlan as $source => $item) {
+                    if ($item['reason'] === 'field_missing') throw new RuntimeException('V2_EXPERT_FIELD_MISSING');
+                    if ($item['expert_id'] && !$this->db->table('ppb_game_expert_publications')
+                        ->where('game_id',$gameIds[$source])->where('wp_site','https://csdatw.com')
+                        ->where('wp_expert_id',$item['expert_id'])->exists()) throw new RuntimeException('V2_EXPERT_MAPPING_CONFLICT');
+                    if ($item['expert_id']) {
+                        // An already published Expert also freezes its display number.
+                        $locked = $this->db->table('ppb_games')->where('id',$gameIds[$source])
+                            ->whereNull('wp_locked_at')->update(['wp_locked_at'=>now()]);
+                        $counts['expert_number_locks'] = ($counts['expert_number_locks'] ?? 0) + $locked;
+                    }
+                }
+                $history->import($snapshot, $counts);
             }
             $counts['ppb_schedule_events']['inserted'] = $this->eventInserts;
             return $counts;

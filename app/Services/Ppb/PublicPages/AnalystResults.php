@@ -50,7 +50,7 @@ class AnalystResults
         $months=$rows->pluck('month')->filter(fn($m)=>$m>=$now->subMonthsNoOverflow(6)->startOfMonth()->format('Y-m')&&$m<=$now->format('Y-m'))
             ->unique()->sortDesc()->take(6)->values();
         $selected=$month??$months->first();abort_if($month!==null&&!$months->contains($month),404);
-        // sort_id is not a V2 analyst column: reuse the existing read-only subject roster, never guess it.
+        // Same local ordering and identities as the evaluation roster.
         $subjects=app(EvaluationSubjects::class)->all();$analysts=[];
         foreach($subjects as $subject){
             if(!in_array((int)$subject['user_type'],[0,1],true))continue;

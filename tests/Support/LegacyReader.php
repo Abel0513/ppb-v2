@@ -1,51 +1,12 @@
 <?php
 declare(strict_types=1);
-namespace App\Services\Ppb\Evaluation;
+namespace Tests\Support;
 
-/** Same fixed reader used by SSM. No old DB credentials, shell or URL in V2. */
-class LegacyReader
+/** Retired protocol retained only for legacy fixture tests. */
+abstract class LegacyReader
 {
     public const SNAPSHOT_FORMAT = 'ppb-evaluation-source-v1';
-
-    public function query(array $query): array
-    {
-        $path = '/run/ppb-v2-legacy-reader.sock';
-        $st = @lstat($path);
-        if (!$st || ($st['mode'] & 0170000) !== 0140000 || $st['uid'] !== 0 || ($st['mode'] & 0007) !== 0) {
-            throw new \RuntimeException('LEGACY_READER_SOCKET_NOT_VERIFIED');
-        }
-        $request = json_encode($query, JSON_THROW_ON_ERROR)."\n";
-        if (strlen($request) > 12000) throw new \RuntimeException('LEGACY_READER_REQUEST_LIMIT');
-        $stream = @stream_socket_client('unix://'.$path, $errno, $error, 5, STREAM_CLIENT_CONNECT);
-        if (!$stream) throw new \RuntimeException('LEGACY_READER_UNAVAILABLE');
-        try {
-            stream_set_timeout($stream, 30);
-            $offset = 0;
-            while ($offset < strlen($request)) {
-                $written = @fwrite($stream, substr($request, $offset));
-                if (!$written) throw new \RuntimeException('LEGACY_READER_REQUEST_INCOMPLETE');
-                $offset += $written;
-            }
-            $raw = '';
-            while (!str_contains($raw, "\n")) {
-                $part = @fread($stream, 65536);
-                if ($part === false || $part === '' || strlen($raw) + strlen($part) > 1048576) {
-                    throw new \RuntimeException('LEGACY_READER_RESPONSE_INCOMPLETE');
-                }
-                $raw .= $part;
-            }
-            $value = json_decode($raw, true, 64, JSON_THROW_ON_ERROR);
-            $data = $value['data'] ?? [];
-            if (($value['result'] ?? '') !== 'PASS' || ($data['db_actor'] ?? '') !== 'ppb_legacy_ro@localhost'
-                || ($data['transaction_readonly'] ?? false) !== true || ($data['old_db_write_grants'] ?? true) !== false
-                || ($data['global_privileges'] ?? true) !== false || ($data['database_writes'] ?? 1) !== 0) {
-                throw new \RuntimeException('LEGACY_READER_BOUNDARY_NOT_PROVEN');
-            }
-            return $data;
-        } finally {
-            fclose($stream);
-        }
-    }
+    abstract public function query(array $query): array;
 
     public function snapshot(int $id,string $month): array
     {

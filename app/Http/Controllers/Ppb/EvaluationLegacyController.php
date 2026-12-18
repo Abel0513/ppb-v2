@@ -1,7 +1,7 @@
 <?php
 namespace App\Http\Controllers\Ppb;
 
-use App\Services\Ppb\Evaluation\{EvaluationSubjects,EvaluationService,EvaluationWriter,LegacyReader,LegacyScheduleCalculator,EvaluationRatingLookup};
+use App\Services\Ppb\Evaluation\{EvaluationSubjects,EvaluationService,EvaluationWriter,LegacyScheduleCalculator,EvaluationRatingLookup};
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -29,10 +29,10 @@ final class EvaluationLegacyController
     }
     private function monthsData(Request $request,string $type,int $id)
     {
-        $subject=$this->subjects->get($type,$id);$months=$type==='legacy'?app(LegacyReader::class)->availableMonths($id):[];
+        $subject=$this->subjects->get($type,$id);$months=[];
         $clock=CarbonImmutable::now('Asia/Taipei');$now=$clock->startOfMonth();$start=$clock->subMonthsWithOverflow(6)->startOfMonth();
         // Preserve the same overflow-derived window; only read authored timestamps.
-        $months=array_merge($months,$this->lookup->nativeMonths($subject,$start,$now->addMonth()));
+        $months=$this->lookup->months($subject,$start,$now->addMonth());
         $months=array_unique($months);rsort($months);$months=array_slice($months,0,6);
         return $this->json(['code'=>$months?1:0,'msg'=>$months?'成功':'無可用月份','data'=>array_map(fn($m)=>['value'=>$m,'label'=>CarbonImmutable::parse($m.'-01')->format('Y/n').'月'],$months)]);
     }

@@ -27,6 +27,13 @@ class EvaluationWriter
             abort_unless(hash_equals($report['source_sha256'],$sourceHash),409,'來源資料已變更，請重新讀取後再評鑑。');
             return DB::transaction(function()use(&$resultChanged,$subject,$month,$operation,$payload,$requestId,$revision,$sourceHash,$actor,$fingerprint,$report,$assertHeld,$load,$local){
                 $assertHeld();
+                // Recheck after locking the game, before creating the evaluation or changing its rating.
+                if ($operation==='rate' && array_key_exists('result_state',$payload) && $payload['source_type']==='v2' && Schema::hasTable('ppb_pick_results')) {
+                    $target=collect($report['current']['selected']['records'])->first(fn($p)=>$p['_source_type']==='v2' && $p['_source_id']===(int)$payload['source_id']);
+                    abort_unless($target,422);
+                    DB::table('ppb_games')->where('id',$target['_game_id'])->lockForUpdate()->firstOrFail();
+                    abort_unless(hash_equals($load()['source_sha256'],$sourceHash),409,'來源資料已變更，請重新讀取後再評鑑。');
+                }
                 // Unique request and subject/month indexes close concurrent-create races.
                 DB::table('ppb_evaluations')->insertOrIgnore(['subject_type'=>$subject['type'],'subject_id'=>$subject['id'],'month'=>$month,'revision'=>0,'source_sha256'=>$sourceHash,'created_at'=>now(),'updated_at'=>now()]);
                 $evaluation=PpbEvaluation::where('subject_type',$subject['type'])->where('subject_id',$subject['id'])->where('month',$month)->lockForUpdate()->firstOrFail();
@@ -61,15 +68,11 @@ class EvaluationWriter
                     if(array_key_exists('result_state',$payload))$values['result_state']=$payload['result_state'];
                     $row=DB::table('ppb_evaluation_ratings')->where('source_type',$payload['source_type'])->where('source_id',$payload['source_id'])->first();
                     $values['revision']=$row?(int)$row->revision+1:1;
-                    if($row)DB::table('ppb_evaluation_ratings')->where('id',$row->id)->update($values);
-                    else DB::table('ppb_evaluation_ratings')->insert($values+['source_type'=>$payload['source_type'],'source_id'=>$payload['source_id'],'created_at'=>now()]);
                     // Keep the single 勝負 source (PickResults) in step with a result chosen in the rating modal.
                     if(array_key_exists('result_state',$payload)&&$payload['source_type']==='v2'&&!empty($pick['_assignment_id'])&&Schema::hasTable('ppb_pick_results')){
                         // M3/M4: same game lock as PickResultToggle, then re-check the source hash so a toggle committed
                         // while this save waited cannot be overwritten by the window's older result_state.
                         $gameId=(int)($pick['_game_id']??explode(':',(string)$pick['_schedule_key'])[1]??0);
-                        if(!$local)DB::table('ppb_games')->where('id',$gameId)->lockForUpdate()->first(['id']);
-                        abort_unless(hash_equals($load()['source_sha256'],$sourceHash),409,'來源資料已變更，請重新讀取後再評鑑。');
                         $slot=DB::table('ppb_pick_results')->where('source_type','assignment')->where('source_id',(int)$pick['_assignment_id'])->lockForUpdate()->first();
                         $state=(int)($payload['result_state']??0);
                         $before=$slot?(int)$slot->result_state:(int)($pick['is_win']??0);
@@ -85,6 +88,8 @@ class EvaluationWriter
                                 'before'=>$before,'after'=>$state,'revision'=>$resultRevision],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),'created_at'=>now()]);
                         $resultChanged=true;
                     }
+                    if($row)DB::table('ppb_evaluation_ratings')->where('id',$row->id)->update($values);
+                    else DB::table('ppb_evaluation_ratings')->insert($values+['source_type'=>$payload['source_type'],'source_id'=>$payload['source_id'],'created_at'=>now()]);
                     // The full evaluation cache may include source periods outside the V2 copy.
                     if (!$local) {
                         $fresh=$load();

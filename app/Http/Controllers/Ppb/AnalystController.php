@@ -91,7 +91,7 @@ class AnalystController extends Controller
         $data = $this->validated($request, null);
         // Owner L1: allocate on explicit analyst creation, never on a public GET.
         $identityReady=\Illuminate\Support\Facades\Schema::hasTable('ppb_public_analyst_ids');
-        $profiles=$identityReady?app(\App\Services\Ppb\Evaluation\LegacyReader::class)->profiles():[];
+        $profiles=$identityReady?app(\App\Services\Ppb\Evaluation\PublicAnalystIdentity::class)->reservations():[];
         try{$analyst = $this->write(function () use ($request, $data,$identityReady,$profiles) {
             $analyst = PpbAnalyst::create(\Illuminate\Support\Arr::except($data,['line_id']));
             $this->lineWrite($data,$analyst);

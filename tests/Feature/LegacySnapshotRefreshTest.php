@@ -587,4 +587,81 @@ class LegacySnapshotRefreshTest extends TestCase
         self::assertSame(1,$out['tables']['ppb_evaluation_attendance']['deleted']);self::assertSame(1,$out['tables']['ppb_evaluation_attendance']['existing']);
         self::assertSame(1,DB::table('ppb_evaluation_attendance')->count());self::assertSame(9,(int)DB::table('ppb_evaluation_attendance')->value('revision'));self::assertSame($tombstones,DB::table('ppb_attendance_deletions')->get()->toJson());
     }
+
+    public function test_full_history_round_trip_and_offline_operations(): void
+    {
+        $this->app->bind(LegacyReader::class,fn()=>throw new RuntimeException('socket offline'));
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        config(['ppb_line.enabled'=>false,'ppb_line.gpt_api_key'=>null,'ppb_line.standalone_author_picker_analyst_ids'=>[18]]);
+        foreach (['000012','000013','000019','000023','000027','000028','000032'] as $number) {
+            (require glob(database_path("migrations/*_{$number}_*.php"))[0])->up();
+        }
+        (require glob(database_path('migrations/*_000018_*.php'))[0])->createTable();
+        (require glob(database_path('migrations/*_000016_*.php'))[0])->createTables();
+        $pdo = $this->sourcePDO();
+        foreach (['author_id','wp_photo','rating_level','analyst_level','sort_id','background','color'] as $field) {
+            $pdo->exec("ALTER TABLE pay_analyst_profiles ADD COLUMN $field TEXT");
+        }
+        $manual = app(\App\Services\Ppb\Evaluation\EvaluationReport::class)->defaults('2026-05');
+        $manual['score_extra_adjustment'] = -5;
+        $pdo->exec('CREATE TABLE pay_analyst_monthly_evaluation(id INTEGER,analyst_id INTEGER,eval_month TEXT,updated_at TEXT,'.implode(',',array_keys($manual)).')');
+        $pdo->exec('CREATE TABLE pay_analyst_monthly_rating(analyst_id INTEGER,rating_month TEXT,rating_level INTEGER)');
+        $scores = array_fill_keys(\App\Services\Ppb\Evaluation\LegacyScheduleCalculator::RATING_FIELDS, 10);
+        foreach (['recommended_time',...array_keys($scores)] as $field) $pdo->exec("ALTER TABLE pay_analyst_pick ADD COLUMN $field TEXT");
+        $fields=['author_id'=>73,'wp_photo'=>15950,'rating_level'=>0,'analyst_level'=>1,'background'=>'#010203',
+            'color'=>'#aabbcc','sort_id'=>0,'line_id'=>'synthetic-id','line_name'=>'synthetic-name'];
+        $this->sourceInsert($pdo,'pay_analyst_profiles',$fields+['id'=>18,'analyst_name'=>'Sample Analyst','user_type'=>0]);
+        $at='2026-05-01 00:05:00';
+        $this->sourceInsert($pdo,'pay_schedule',$this->sourceGame(['recommended_time'=>$at,'expert_id'=>76543,'reviewer'=>18]));
+        $this->sourceInsert($pdo,'pay_analyst_pick',$this->sourcePick(['analyst_name'=>18,'recommended_time'=>$at])+$scores);
+        $this->sourceInsert($pdo,'pay_attendance_record',['id'=>17,'gid'=>8100,'uid'=>18,'attendance_status'=>1]);
+        $this->sourceInsert($pdo,'pay_analyst_monthly_evaluation',['id'=>9,'analyst_id'=>18,'eval_month'=>'2026-05']+$manual);
+        $this->sourceInsert($pdo,'pay_analyst_monthly_rating',['analyst_id'=>18,'rating_month'=>'2026-05','rating_level'=>3]);
+        $dir=$this->fixtureDirectory.'/full';
+        \CutoverSnapshotExport::export($pdo,$dir,full:true);
+        $refresh=app(\App\Services\Ppb\LegacySnapshot\SnapshotRefresh::class);
+        $run=fn($apply)=>$refresh->run($dir,$apply,$apply?$this->backup():null,$apply,false,true,true,true,true,true);
+        $flags=['dir'=>$dir,'--full-history'=>true,'--import-expert-ids'=>true,'--import-attendance'=>true];
+        $this->artisan('ppb:import-legacy-snapshot',$flags)->assertSuccessful();
+        $this->artisan('ppb:import-legacy-snapshot',$flags+['--apply'=>true])->assertFailed();
+        $this->assertDatabaseCount('ppb_evaluations',0);
+        $this->artisan('ppb:import-legacy-snapshot',$flags+['--apply'=>true,'--backup-receipt'=>$this->backup(),
+            '--confirm-v2-backup'=>true,'--confirm-attendance'=>true,'--confirm-expert-ids'=>true])->assertSuccessful();
+        $this->assertDatabaseHas('ppb_analysts',['id'=>7]+$fields);
+        DB::table('ppb_analysts')->where('id',7)->update(['line_name'=>'V2']);
+        $run(true);
+        $this->assertDatabaseHas('ppb_analysts',['id'=>7,'line_name'=>'V2']);
+        $this->assertDatabaseCount('ppb_evaluation_ratings',2);
+        $this->assertDatabaseHas('ppb_evaluations',['subject_id'=>18,'month'=>'2026-05','score_extra_adjustment'=>-5]);
+        $this->assertDatabaseHas('ppb_evaluation_attendance',['subject_id'=>18,'legacy_record_id'=>17]);
+        $game=\App\Models\PpbGame::sole();
+        $publisher=app(\App\Services\Ppb\Line\ExpertPublisher::class);
+        self::assertNotNull($game->wp_locked_at);
+        self::assertSame(76543,$publisher->existing($game));
+        self::assertSame('15950',$publisher->payload($game)['fields']['分析師1照片']);
+        $posts=app(\App\Services\Ppb\Line\StandalonePosts::class);
+        self::assertTrue($posts->mayChooseAuthor(7));
+        self::assertSame(73,$posts->authors()->sole()->author_id);
+        $post=$posts->submit(7,['category'=>376,'author_analyst_id'=>7,'request_id'=>(string)Str::uuid()],"Title\nBody","Title\nBody");
+        self::assertSame(73,\App\Models\PpbAnalyst::findOrFail($post->author_analyst_id)->author_id);
+        $subject=app(\App\Services\Ppb\Evaluation\EvaluationSubjects::class)->get('legacy',18);
+        $report=app(\App\Services\Ppb\Evaluation\EvaluationService::class)->load($subject,'2026-05');
+        self::assertSame(3,$report['current']['level']);
+        self::assertSame(10,$report['current']['selected']['records'][0]['score_delivery_time']);
+        $this->artisan('ppb:allocate-public-analyst-ids',['--confirm'=>true])->assertSuccessful();
+        $this->artisan('ppb:rating-export',['--months'=>'2026-05'])->assertSuccessful();
+        DB::table('ppb_evaluation_attendance')->delete();
+        DB::table('ppb_schedule_events')->insert(['event'=>'attendance_deleted','game_id'=>$game->id,'detail_json'=>json_encode(['legacy_record_id'=>17]),'created_at'=>now()]);
+        $run(true);
+        $this->assertDatabaseCount('ppb_evaluation_attendance',0);
+        DB::table('ppb_evaluations')->update(['score_extra_adjustment'=>7]);
+        DB::table('ppb_analysts')->where('id',7)->update(['color'=>null]);
+        try {
+            $run(true);
+            self::fail('Conflicting monthly history must roll back all changes');
+        } catch (RuntimeException $e) {
+            self::assertSame('V2_HISTORY_CONFLICT',$e->getMessage());
+        }
+        $this->assertDatabaseHas('ppb_analysts',['id'=>7,'color'=>null]);
+    }
 }
