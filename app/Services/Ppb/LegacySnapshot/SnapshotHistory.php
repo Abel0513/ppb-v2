@@ -98,7 +98,8 @@ final class SnapshotHistory
                     if (array_diff_key($manual, $row)) {
                         throw new RuntimeException('V2_EVALUATION_INCOMPLETE');
                     }
-                    $values = array_intersect_key($row, $manual) + ['legacy_evaluation_id' => $row['id']];
+                    $values = array_intersect_key($row, $manual) + ['legacy_evaluation_id' => $row['id'],
+                        'legacy_updated_at' => $row['updated_at']];
                     foreach (['score_interaction_feedback', 'score_initiative', 'score_winrate_bonus', 'score_extra_adjustment'] as $field) {
                         $values[$field] ??= 0;
                     }

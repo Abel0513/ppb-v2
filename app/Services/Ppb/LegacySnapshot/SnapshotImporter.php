@@ -93,9 +93,13 @@ final class SnapshotImporter
                 $history = new SnapshotHistory($this->db);
                 $history->profiles($snapshot, $mapping, $counts['ppb_analysts']);
             }
+            if ($this->full && array_diff(array_column($snapshot['attendance'], 'uid'), array_column($snapshot['profiles'], 'id'))) {
+                throw new RuntimeException('V2_ATTENDANCE_PROFILE_MISSING');
+            }
             $this->lineNames($snapshot, $mapping, $counts);
             $fixtureIds = $this->importFixtures($snapshot['fixtures'], $counts['ppb_sport_fixtures']);
 
+            $pickTimes = $this->full ? array_column($snapshot['scores'], 'recommended_time', 'id') : [];
             $picks = collect($snapshot['picks'])->groupBy('game_id');
             $analystNames = array_column($snapshot['analysts'], 'name', 'id');
             $games = [];
@@ -125,6 +129,9 @@ final class SnapshotImporter
                 }
                 $gameIds[$game['id']]=$gameId;
                 foreach ($gamePicks as $pick) {
+                    if ($this->full) {
+                        $pick['recommended_time'] = $pickTimes[$pick['id']] ?? throw new RuntimeException('V2_PICK_TIME_MISSING');
+                    }
                     $this->importPick($pick, $game, $gameId, $mapping, $analystNames[$pick['analyst_id']], $counts);
                 }
             }
@@ -148,7 +155,7 @@ final class SnapshotImporter
             }
             if ($this->full) {
                 if (count($gameIds) !== count($snapshot['games']) || $counts['ppb_evaluation_attendance']['unmapped_game']
-                    || array_intersect_key($this->conflicts, array_flip(['games','videos','picks_skipped_lineage','picks_removed_in_v2']))) {
+                    || array_intersect_key($this->conflicts, array_flip(['games','videos','picks_skipped_lineage','picks_removed_in_v2','picks_reconciled_author']))) {
                     throw new RuntimeException('V2_HISTORY_COVERAGE_INCOMPLETE');
                 }
                 foreach ($expertPlan as $source => $item) {
@@ -439,7 +446,7 @@ final class SnapshotImporter
             'recommend_pick' => $pick['long_url'] ?? $pick['recommend'],
             'short_analysis' => $kind === 'long' ? ($archive?->short_analysis ?? $pick['analysis']) : $pick['analysis'],
             'legacy_is_substitute' => $pick['is_substitute'], 'legacy_is_win' => $pick['is_win'],
-            'legacy_recommended_time' => $game['recommended_time'],
+            'legacy_recommended_time' => $pick['recommended_time'] ?? $game['recommended_time'],
         ]+$code;
         $archiveChanged = !$archive || $this->changes($archive, $values) !== [];
         if ($archiveChanged) {
@@ -455,6 +462,9 @@ final class SnapshotImporter
             ++$counts['ppb_assignments']['skipped'];
             $body = json_decode((string) $submission->content_body, true);
             $changes = [];
+            if ($this->full && $submission->submitted_analyst_id === null) {
+                $changes['submitted_analyst_id'] = $native;
+            }
             if ($archiveChanged && $archive && ($body['_ppb_legacy_pick_v1'] ?? false)) {
                 foreach (['recommend_pick' => 'recommend_pick', 'short_analysis' => 'short_analysis', 'is_win' => 'legacy_is_win'] as $key => $column) {
                     if (array_key_exists($key, $body) && $this->sameValue($body[$key], $archive->$column)

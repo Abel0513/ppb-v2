@@ -2102,7 +2102,8 @@ class LegacyAdminUiTest extends TestCase
         foreach (['/admin/analyst-list/page','/admin/rating/index/page','/admin/rating/salary/page','/admin/evaluations/legacy/4',
             '/admin/schedule/attendance/page','/analysts/performance','/analysts/performance/months','/analysts/performance/data',
             '/eveonline_AdminSchedule_analyststatsLiff.html?id=4'] as $path) {
-            $this->get(self::HOST.$path)->assertOk()->assertDontSeeText('舊系統出缺勤暫時無法讀取');
+            $response=$this->get(self::HOST.$path)->assertOk()->assertDontSeeText('舊系統出缺勤暫時無法讀取')->assertDontSeeText('讀取失敗');
+            if (str_starts_with($path,'/analysts/performance/')) $response->assertJsonPath('code',1);
         }
         $this->getJson(self::HOST."/admin/games/15/assignments/$assignment/rating")->assertOk()->assertJsonPath('pick._source_id',9001);
         $receipt=$this->getJson(self::HOST.'/admin/schedule/videos/receipt/legacy/4?month=2026-11')->assertOk()->json();

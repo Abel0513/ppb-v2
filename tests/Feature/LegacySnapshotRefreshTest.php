@@ -612,10 +612,10 @@ class LegacySnapshotRefreshTest extends TestCase
             'color'=>'#aabbcc','sort_id'=>0,'line_id'=>'synthetic-id','line_name'=>'synthetic-name'];
         $this->sourceInsert($pdo,'pay_analyst_profiles',$fields+['id'=>18,'analyst_name'=>'Sample Analyst','user_type'=>0]);
         $at='2026-05-01 00:05:00';
-        $this->sourceInsert($pdo,'pay_schedule',$this->sourceGame(['recommended_time'=>$at,'expert_id'=>76543,'reviewer'=>18]));
+        $this->sourceInsert($pdo,'pay_schedule',$this->sourceGame(['recommended_time'=>'2026-04-30 23:55:00','expert_id'=>76543,'reviewer'=>18]));
         $this->sourceInsert($pdo,'pay_analyst_pick',$this->sourcePick(['analyst_name'=>18,'recommended_time'=>$at])+$scores);
         $this->sourceInsert($pdo,'pay_attendance_record',['id'=>17,'gid'=>8100,'uid'=>18,'attendance_status'=>1]);
-        $this->sourceInsert($pdo,'pay_analyst_monthly_evaluation',['id'=>9,'analyst_id'=>18,'eval_month'=>'2026-05']+$manual);
+        $this->sourceInsert($pdo,'pay_analyst_monthly_evaluation',['id'=>9,'analyst_id'=>18,'eval_month'=>'2026-05','updated_at'=>'2026-05-31 20:00:00']+$manual);
         $this->sourceInsert($pdo,'pay_analyst_monthly_rating',['analyst_id'=>18,'rating_month'=>'2026-05','rating_level'=>3]);
         $dir=$this->fixtureDirectory.'/full';
         \CutoverSnapshotExport::export($pdo,$dir,full:true);
@@ -632,7 +632,7 @@ class LegacySnapshotRefreshTest extends TestCase
         $run(true);
         $this->assertDatabaseHas('ppb_analysts',['id'=>7,'line_name'=>'V2']);
         $this->assertDatabaseCount('ppb_evaluation_ratings',2);
-        $this->assertDatabaseHas('ppb_evaluations',['subject_id'=>18,'month'=>'2026-05','score_extra_adjustment'=>-5]);
+        $this->assertDatabaseHas('ppb_evaluations',['subject_id'=>18,'month'=>'2026-05','score_extra_adjustment'=>-5,'legacy_updated_at'=>'2026-05-31 20:00:00']);
         $this->assertDatabaseHas('ppb_evaluation_attendance',['subject_id'=>18,'legacy_record_id'=>17]);
         $game=\App\Models\PpbGame::sole();
         $publisher=app(\App\Services\Ppb\Line\ExpertPublisher::class);
@@ -647,6 +647,8 @@ class LegacySnapshotRefreshTest extends TestCase
         $subject=app(\App\Services\Ppb\Evaluation\EvaluationSubjects::class)->get('legacy',18);
         $report=app(\App\Services\Ppb\Evaluation\EvaluationService::class)->load($subject,'2026-05');
         self::assertSame(3,$report['current']['level']);
+        self::assertSame($at,$report['current']['selected']['records'][0]['recommended_time']);
+        self::assertEmpty($report['history']['2026-04']['selected']['records']);
         self::assertSame(10,$report['current']['selected']['records'][0]['score_delivery_time']);
         $this->artisan('ppb:allocate-public-analyst-ids',['--confirm'=>true])->assertSuccessful();
         $this->artisan('ppb:rating-export',['--months'=>'2026-05'])->assertSuccessful();

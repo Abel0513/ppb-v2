@@ -129,6 +129,8 @@ class EvaluationService
         $removed = RemovedManuscripts::legacyIds();
         $stored = app(PickResults::class)->available();
         $result = $stored ? 'COALESCE(pr.result_state, p.legacy_is_win)' : 'p.legacy_is_win';
+        $time = $this->data->archiveTimeExpression();
+
         return DB::table('ppb_legacy_pick_contents as p')
             ->join('ppb_games as g', 'g.id', '=', 'p.game_id')
             ->when($stored, fn ($q) => $q->leftJoin('ppb_pick_results as pr', fn ($j) => $j
@@ -139,10 +141,10 @@ class EvaluationService
             ->when(RequestMemo::hasTable('ppb_line_manuscript_states'), fn ($q) => $q
                 ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('ppb_line_manuscript_states as lm')
                     ->whereColumn('lm.legacy_source_pick_id', 'p.source_pick_id')->whereNotNull('lm.content_sha256')))
-            ->orderByDesc('g.recommended_at')->orderByDesc('p.source_pick_id')->limit(20)
-            ->get(['p.source_pick_id', 'g.recommended_at', DB::raw("$result as is_win")])
+            ->orderByDesc(DB::raw($time))->orderByDesc('p.source_pick_id')->limit(20)
+            ->get(['p.source_pick_id', DB::raw("$time as pick_time"), DB::raw("$result as is_win")])
             ->map(fn ($row) => ['id' => (int) $row->source_pick_id, '_source_type' => 'legacy',
-                'recommended_time' => CarbonImmutable::parse($row->recommended_at, 'UTC')->tz('Asia/Taipei')->toDateTimeString(),
+                'recommended_time' => $row->pick_time,
                 'is_win' => (int) $row->is_win])->all();
     }
 
