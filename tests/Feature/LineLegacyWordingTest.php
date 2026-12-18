@@ -70,7 +70,10 @@ class LineLegacyWordingTest extends TestCase
     }
     public function test_menu_paging_keeps_cancel_last_under_thirteen_and_cancel_invalidates_only_sender_menu(): void
     {
-        $this->setupBot();DB::table('ppb_submissions')->delete();DB::table('ppb_assignments')->delete();
+        $this->setupBot();
+        // Exercise pagination while the morning assignments are still open.
+        $this->travelTo(CarbonImmutable::parse('2026-12-10 11:20:00', 'Asia/Taipei'));
+        DB::table('ppb_submissions')->delete();DB::table('ppb_assignments')->delete();
         foreach(range(10,34) as $id)DB::table('ppb_assignments')->insert(['id'=>$id,'game_id'=>1,'current_analyst_id'=>7,'original_analyst_id'=>7,'kind'=>'pick','slot_no'=>$id,'status'=>'active']);
         $this->send();self::assertSame('請選擇要上傳的場次：',$this->replyText());$old=$this->messages->replies[0]['quickReply']['items'][0]['action']['data'];
         foreach([12,13,7] as $page=>$count){
