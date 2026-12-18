@@ -88,6 +88,9 @@ final class SnapshotHistory
         foreach (['evaluations', 'monthly', 'scores'] as $set) {
             $table = $set === 'evaluations' ? 'ppb_evaluations' : 'ppb_evaluation_ratings';
             $counts[$set] = ['inserted' => 0, 'existing' => 0];
+            if ($set !== 'scores') {
+                $counts[$set] += ['orphan_profile' => 0, 'skipped' => 0];
+            }
             $seen = [];
             foreach ($snapshot[$set] as $row) {
                 $month = match ($set) {
@@ -99,7 +102,14 @@ final class SnapshotHistory
                     throw new RuntimeException('V2_HISTORY_KEY_INVALID');
                 }
                 if (! isset($profiles[$row['analyst_id']])) {
-                    throw new RuntimeException('V2_HISTORY_PROFILE_MISSING');
+                    if ($set === 'scores') {
+                        throw new RuntimeException('V2_HISTORY_PROFILE_MISSING');
+                    }
+                    // Deleted profiles can leave monthly history without a current analyst.
+                    $counts[$set]['orphan_profile']++;
+                    $counts[$set]['skipped']++;
+
+                    continue;
                 }
                 $subject = ['subject_type' => 'legacy', 'subject_id' => $row['analyst_id'], 'month' => $month];
                 if ($set === 'evaluations') {
