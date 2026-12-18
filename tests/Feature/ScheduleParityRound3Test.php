@@ -52,22 +52,11 @@ class ScheduleParityRound3Test extends TestCase
         if(!Schema::hasColumn('ppb_legacy_pick_contents','legacy_recommended_time'))Schema::table('ppb_legacy_pick_contents',fn(Blueprint $t)=>$t->dateTime('legacy_recommended_time')->nullable());
         foreach(range(1,22) as $d)$this->archive(1100+$d,$d%2?1:2);
         $this->archive(1123,0);
-        $reader=Mockery::mock(LegacyReader::class);
-        $reader->shouldReceive('ratingHistory')->andReturn([])->byDefault();
-        $reader->shouldReceive('profiles')->andReturn([['id'=>4,'sort_id'=>4,'user_type'=>0,'rating_level'=>1,'analyst_level'=>1]])->byDefault();
-        $reader->shouldReceive('availableMonths')->andReturn(['2026-11'])->byDefault();
-        foreach(['2026-11','2026-10'] as $m)$reader->shouldReceive('snapshot')->with(4,$m)->andReturn($this->snapshot($m))->byDefault();
-        $this->app->instance(LegacyReader::class,$reader);
-    }
-
-    private function snapshot(string $month): array
-    {
-        $prior=CarbonImmutable::createFromFormat('!Y-m',$month)->subMonth()->format('Y-m');
-        $columns=['id','gid','analyst_name','recommended_time','is_win','is_bonus','is_long','is_substitute'];
-        // Same shape as evaluation-snapshot.php:69: settled only, newest first, LIMIT 20.
-        $recent=[];foreach(range(22,3) as $d)$recent[]=['id'=>1100+$d,'is_win'=>$d%2?1:2,'recommended_time'=>sprintf('2026-11-%02d 11:00:00',$d)];
-        return ['picks'=>[],'pick_columns'=>$columns,'schedules'=>[],'attendance'=>[],'evaluations'=>[],'ratings'=>[],
-            'video_counts'=>[$prior=>0,$month=>0],'recent'=>$recent,'source_sha256'=>str_repeat('a',64),'profile'=>['id'=>4,'rating_level'=>1]];
+        Schema::table('ppb_analysts',fn($t)=>$t->integer('user_type')->default(0));
+        Schema::table('ppb_legacy_pick_contents',fn($t)=>$t->string('source_sha256')->nullable());
+        Schema::create('ppb_legacy_analyst_links',function($t){$t->integer('legacy_analyst_id');$t->integer('analyst_id');});
+        DB::table('ppb_legacy_analyst_links')->insert(['legacy_analyst_id'=>4,'analyst_id'=>7]);
+        foreach(range(1,23) as $day) DB::table('ppb_games')->insert(['id'=>2100+$day,'game_type'=>1,'recommended_at'=>sprintf('2026-11-%02d 03:00:00',$day)]);
     }
 
     private function recentIds(): array

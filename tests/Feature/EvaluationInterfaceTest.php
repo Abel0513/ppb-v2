@@ -108,7 +108,7 @@ class EvaluationInterfaceTest extends TestCase
         $service=Mockery::mock(EvaluationService::class);$service->shouldReceive('load')->andReturn($report);$this->app->instance(EvaluationService::class,$service);
         $lookup=Mockery::mock(\App\Services\Ppb\Evaluation\EvaluationRatingLookup::class);
         $lookup->shouldReceive('find')->andReturnUsing(function($subject,$month,$key)use($report){$p=collect($report['current']['selected']['records'])->first(fn($p)=>$p['_source_type'].':'.$p['_source_id']===$key);return $p?array_intersect_key($p,array_flip(LegacyScheduleCalculator::RATING_FIELDS)):null;});
-        $lookup->shouldReceive('nativeMonths')->andReturn([])->byDefault();$this->app->instance(\App\Services\Ppb\Evaluation\EvaluationRatingLookup::class,$lookup);return $report;
+        $lookup->shouldReceive('months')->andReturn([])->byDefault();$this->app->instance(\App\Services\Ppb\Evaluation\EvaluationRatingLookup::class,$lookup);return $report;
     }
     public function test_three_return_paths_old_template_css_and_standalone_contract():void
     {
@@ -149,7 +149,7 @@ class EvaluationInterfaceTest extends TestCase
     public function test_legacy_month_reader_selects_actual_months_and_keeps_old_overflow_date_window():void
     {
         $this->travelTo(\Carbon\CarbonImmutable::parse('2026-08-31 12:00','Asia/Taipei'));
-        $reader=Mockery::mock(\App\Services\Ppb\Evaluation\LegacyReader::class)->makePartial();
+        $reader=Mockery::mock(\Tests\Support\LegacyReader::class)->makePartial();
         $reader->shouldReceive('query')->once()->withArgs(fn($q)=>$q['operation']==='select'&&$q['columns']===['id','recommended_time']&&$q['filters']===[['column'=>'analyst_name','op'=>'=','value'=>2],['column'=>'recommended_time','op'=>'>=','value'=>'2026-03-01 00:00:00'],['column'=>'recommended_time','op'=>'<=','value'=>'2026-08-31 23:59:59']])->andReturn(['rows'=>[['id'=>1,'recommended_time'=>'2026-07-02 11:00:00'],['id'=>2,'recommended_time'=>'2026-05-01 11:00:00'],['id'=>3,'recommended_time'=>'2026-07-01 11:00:00']]]);
         self::assertSame(['2026-07','2026-05'],$reader->availableMonths(2));
     }
@@ -157,8 +157,7 @@ class EvaluationInterfaceTest extends TestCase
     {
         $this->actor();$this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-12','Asia/Taipei'));$this->bindPageReport();
         $service=$this->app->make(EvaluationService::class);$service->shouldNotReceive('loadLocal');
-        $lookup=$this->app->make(\App\Services\Ppb\Evaluation\EvaluationRatingLookup::class);$lookup->shouldReceive('nativeMonths')->once()->withArgs(fn($subject,$start,$end)=>$start->format('Y-m-d')==='2026-06-01'&&$end->format('Y-m-d')==='2027-01-01')->andReturn([]);
-        $reader=Mockery::mock(\App\Services\Ppb\Evaluation\LegacyReader::class);$reader->shouldReceive('availableMonths')->once()->with(2)->andReturn(['2026-11','2026-08']);$this->app->instance(\App\Services\Ppb\Evaluation\LegacyReader::class,$reader);
+        $lookup=$this->app->make(\App\Services\Ppb\Evaluation\EvaluationRatingLookup::class);$lookup->shouldReceive('months')->once()->withArgs(fn($subject,$start,$end)=>$start->format('Y-m-d')==='2026-06-01'&&$end->format('Y-m-d')==='2027-01-01')->andReturn(['2026-11','2026-08']);
         $this->getJson('https://v2.csdatw.xyz/admin/evaluations/legacy/2/months?analyst_id=legacy:2')->assertExactJson(['code'=>1,'msg'=>'成功','data'=>[['value'=>'2026-11','label'=>'2026/11月'],['value'=>'2026-08','label'=>'2026/8月']]]);
         foreach(['index'=>'index','salary'=>'salary','rating'=>'change'] as $old=>$new)foreach(['','.html'] as $suffix)$this->get('https://v2.csdatw.xyz/Admin/AnalystRating/'.$old.$suffix.'?month=2026-05')->assertRedirect('https://v2.csdatw.xyz/admin/rating/'.$new.'?month=2026-05');
     }

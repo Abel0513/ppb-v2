@@ -47,10 +47,27 @@ final class CutoverSnapshotExport
         ];
     }
 
+    /** Full cutover is explicitly selected because this bundle contains private LINE identifiers. */
+    public static function fullQueries(): array
+    {
+        $queries = self::queries();
+        $queries['attendance'] = 'SELECT id,gid,uid,attendance_status FROM pay_attendance_record ORDER BY id';
+        $queries['games'] = str_replace(' WHERE s.recommended_time >= :start', '', $queries['games']);
+        $queries['picks'] = str_replace(' INNER JOIN pay_schedule s ON s.id = p.gid WHERE s.recommended_time >= :start', '', $queries['picks']);
+        $queries['videos'] = str_replace(' WHERE schedule_date >= :videos_start', '', $queries['videos']);
+        $queries['analysts'] = 'SELECT id, analyst_name AS name FROM pay_analyst_profiles ORDER BY id';
+        $queries['profiles'] = 'SELECT id,user_type,author_id,wp_photo,rating_level,analyst_level,background,color,sort_id,line_id,line_name FROM pay_analyst_profiles ORDER BY id';
+        $queries['evaluations'] = 'SELECT id,analyst_id,eval_month,score_delivery_time,score_compliance,score_professionalism,score_interaction_w1,score_interaction_w2,score_interaction_w3,score_interaction_w4,score_interaction_w5,score_interaction_avg,score_interaction_feedback,score_initiative,score_winrate_bonus,score_extra_adjustment,updated_at FROM pay_analyst_monthly_evaluation ORDER BY id';
+        $queries['monthly'] = 'SELECT analyst_id,rating_month,rating_level FROM pay_analyst_monthly_rating ORDER BY analyst_id,rating_month';
+        $queries['scores'] = 'SELECT id,analyst_name AS analyst_id,recommended_time,score_delivery_time,score_word_count,score_format,score_typos,score_semantic_clarity,score_reference_accuracy,score_logic_consistency,score_language_appropriateness,score_professional_bonus FROM pay_analyst_pick ORDER BY id';
+        return $queries;
+    }
+
     public static function query(string $sql): void
     {
         $queries = self::queries();
         $allowed = array_values($queries);
+        $allowed = array_merge($allowed, array_values(self::fullQueries()));
         if (!in_array($sql, $allowed, true)) throw new RuntimeException('EXPORT_SELECT_NOT_BUILT_IN');
     }
 
@@ -59,17 +76,25 @@ final class CutoverSnapshotExport
         if ($month !== null && !preg_match('/^[0-9]{4}-(?:0[1-9]|1[0-2])$/D', $month)) throw new RuntimeException('EXPORT_VIDEOS_FROM_INVALID');
     }
 
-    public static function read(PDO $pdo, array $acceptMatchupSplit = [], ?string $videosFrom = null): array
+    public static function read(PDO $pdo, array $acceptMatchupSplit = [], ?string $videosFrom = null, bool $full = false): array
     {
         $videosFrom ??= self::DEFAULT_VIDEOS_FROM;
         $data = [];
-        foreach (self::queries($videosFrom) as $name => $sql) {
+        foreach (($full ? self::fullQueries() : self::queries($videosFrom)) as $name => $sql) {
             self::query($sql);
             $statement = $pdo->prepare($sql);
             $params = str_contains($sql, ':start') ? ['start' => self::START] : [];
             if (str_contains($sql, ':videos_start')) $params['videos_start'] = $videosFrom.'-01 00:00:00';
             $statement->execute($params);
             $rows = self::normalizeRows($name, $statement->fetchAll(PDO::FETCH_ASSOC));
+            if ($name === 'monthly') {
+                foreach ($rows as &$rating) {
+                    if (!is_string($rating['rating_month'])) throw new RuntimeException('EXPORT_MONTH_INVALID');
+                    self::validateMonth($rating['rating_month']);
+                    $rating['id'] = $rating['analyst_id'] * 1000000 + (int)str_replace('-', '', $rating['rating_month']);
+                }
+                unset($rating);
+            }
             $data[$name] = match ($name) {
                 'games' => self::games($rows, $acceptMatchupSplit),
                 'picks' => self::picks($rows),
@@ -152,9 +177,9 @@ final class CutoverSnapshotExport
         return $rows;
     }
 
-    public static function export(PDO $pdo, string $directory, array $acceptMatchupSplit = [], ?string $videosFrom = null): array
+    public static function export(PDO $pdo, string $directory, array $acceptMatchupSplit = [], ?string $videosFrom = null, bool $full = false): array
     {
-        $data = self::read($pdo, $acceptMatchupSplit, $videosFrom);
+        $data = self::read($pdo, $acceptMatchupSplit, $videosFrom, $full);
         $missing = [];
         foreach (self::UNVERIFIED as $name => $fields) {
             if ($data[$name]) foreach ($fields as $field) $missing[] = $name.'.'.$field;
@@ -195,10 +220,10 @@ final class CutoverSnapshotExport
     /** Match the frozen 11/26 JSON types, independent of PDO numeric-string settings. */
     public static function normalizeRows(string $name, array $rows): array
     {
-        $integers = ['gid','uid','attendance_status','id','legacy_analyst_id','game_id','game_type','game_number','play_type','market_type',
+        $integers = ['user_type','author_id','wp_photo','rating_level','analyst_level','sort_id','gid','uid','attendance_status','id','legacy_analyst_id','game_id','game_type','game_number','play_type','market_type',
             'reviewer_id','expert_id','slot','analyst_id','is_substitute','is_win','is_bonus','is_long'];
         foreach ($rows as &$row) {
-            foreach (['market_type','play_value','lottery_no','expert_id'] as $field) if (array_key_exists($field, $row) && $row[$field] === '') $row[$field] = null;
+            foreach (['market_type','play_value','lottery_no','expert_id','author_id','wp_photo','rating_level','analyst_level','sort_id'] as $field) if (array_key_exists($field, $row) && $row[$field] === '') $row[$field] = null;
             foreach ($integers as $field) {
                 if (!array_key_exists($field, $row) || $row[$field] === null) continue;
                 $value = $row[$field];
@@ -243,12 +268,17 @@ final class CutoverSnapshotExport
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
     umask(0077);
     try {
-        [$directory, $accept, $from] = CutoverSnapshotExport::options(array_slice($argv, 1));
+        $full = in_array('--full-history', $argv, true);
+        [$directory, $accept, $from] = CutoverSnapshotExport::options(array_diff(array_slice($argv, 1), ['--full-history']));
         $dsn = getenv('PPB_LEGACY_EXPORT_DSN') ?: '';
         // The owner confirmed database pay. DSN stays in environment, never stdout/argv/log.
         if (!str_starts_with($dsn, 'mysql:') || !preg_match('/(?:^|;)dbname=pay(?:;|$)/', substr($dsn, 6))) throw new RuntimeException('EXPORT_DATABASE_NOT_VERIFIED');
         $pdo = new PDO($dsn, getenv('PPB_LEGACY_EXPORT_USER') ?: '', getenv('PPB_LEGACY_EXPORT_PASSWORD') ?: '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]);
-        echo json_encode(['rows' => CutoverSnapshotExport::export($pdo, $directory, $accept, $from)], JSON_THROW_ON_ERROR).PHP_EOL;
+        $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+        $pdo->beginTransaction();
+        $counts = CutoverSnapshotExport::export($pdo, $directory, $accept, $from, $full);
+        $pdo->rollBack();
+        echo json_encode(['rows' => $counts], JSON_THROW_ON_ERROR).PHP_EOL;
     } catch (Throwable $error) {
         $message = $error->getMessage();
         fwrite(STDERR, (str_starts_with($message, 'EXPORT_UNVERIFIED_FIELDS:') || preg_match('/^EXPORT_UNVERIFIED_MATCHUP_SPLIT:[0-9,]+$/D', $message) || $message === 'EXPORT_UNVERIFIED_EMPTY_VALUE:reviewer') ? $message."\n" : "EXPORT_FAILED_VERIFY_READONLY_ACCESS\n");

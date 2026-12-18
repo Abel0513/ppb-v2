@@ -8,7 +8,6 @@ use App\Http\Controllers\Controller;
 use App\Services\Ppb\Evaluation\AttendanceDeletions;
 use App\Services\Ppb\Evaluation\EvaluationInputs;
 use App\Services\Ppb\Evaluation\EvaluationWriteLock;
-use App\Services\Ppb\Evaluation\LegacyAttendanceSource;
 use App\Services\Ppb\Evaluation\LocalEvaluationData;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -19,61 +18,62 @@ final class AttendanceDeleteController extends Controller
 {
     private const NATIVE_RECEIPT = 'attendance_deleted';
 
-    public function __invoke(Request $request, LegacyAttendanceSource $source, LocalEvaluationData $data, EvaluationInputs $inputs): JsonResponse
+    public function __invoke(Request $request, LocalEvaluationData $data, EvaluationInputs $inputs): JsonResponse
     {
         $base = $request->validate(['source' => 'required|string|in:legacy,v2', 'request_id' => 'required|string|uuid']);
-        $legacy = $base['source'] === 'legacy';
         $positiveId = ['required', 'integer', 'min:1', static function ($attribute, $value, $fail): void {
             if (!is_int($value) && !is_string($value)) {
                 $fail('The :attribute field must be an integer.');
             }
         }];
-        $target = $request->validate($legacy ? [
+        $target = $request->validate($base['source'] === 'legacy' ? [
             'legacy_record_id' => $positiveId,
-            'subject_type' => 'missing', 'subject_id' => 'missing', 'game_id' => 'missing',
+            'subject_type'=>'missing', 'subject_id'=>'missing', 'game_id'=>'missing',
         ] : [
             'subject_type' => 'required|string|in:legacy,v2',
             'subject_id' => $positiveId, 'game_id' => $positiveId,
             'legacy_record_id' => 'missing',
         ]);
-        // D2: live legacy rows cannot be deleted before cutover; absolutely no receipt/tombstone writes.
-        if($legacy)return response()->json(['status'=>0,'msg'=>'舊資料轉入後才能刪除']);
         $requestId = strtolower($base['request_id']);
         $actor = (int) $request->user('ppb')->getAuthIdentifier();
 
-        $delete = function (callable $assertHeld) use ($request, $legacy, $target, $requestId, $actor, $source, $data, $inputs): array {
+        $delete = function (callable $assertHeld) use ($request, $target, $requestId, $actor, $data, $inputs): array {
             $assertHeld();
             // The evaluation lock serializes receipt creation. Read the JSON
             // lookup without locking unrelated schedule event rows or gaps.
             $nativeReceipt = DB::table('ppb_schedule_events')->where('event', self::NATIVE_RECEIPT)
                 ->where('detail_json->request_id', $requestId)->first();
 
-            return DB::transaction(function () use ($assertHeld, $request, $legacy, $target, $requestId, $actor, $source, $data, $inputs, $nativeReceipt): array {
+            return DB::transaction(function () use ($assertHeld, $request, $target, $requestId, $actor, $data, $inputs, $nativeReceipt): array {
                 $assertHeld();
                 $tableReady = Schema::hasTable(AttendanceDeletions::TABLE);
-                abort_if($legacy && !$tableReady, 503, '出缺勤刪除功能尚未就緒。');
-
                 $legacyReceipt = $tableReady ? DB::table(AttendanceDeletions::TABLE)
                     ->where('request_id', $requestId)->lockForUpdate()->first() : null;
                 if ($legacyReceipt) {
-                    abort_unless($legacy && (int) $legacyReceipt->legacy_record_id === (int) $target['legacy_record_id']
-                        && (int) $legacyReceipt->actor_id === $actor, 409, '此請求編號已使用。');
-
-                    return ['request_id' => $requestId];
+                    abort(409, '此請求編號已使用。');
                 }
-
+                if (isset($target['legacy_record_id'])) {
+                    $recordId = (int)$target['legacy_record_id'];
+                    if ($nativeReceipt) {
+                        $receipt = json_decode($nativeReceipt->detail_json,true,flags:JSON_THROW_ON_ERROR);
+                        abort_unless((int)$nativeReceipt->actor_id === $actor && (int)($receipt['legacy_record_id'] ?? 0) === $recordId,409);
+                        return ['request_id'=>$requestId];
+                    }
+                    abort_unless(Schema::hasColumn('ppb_evaluation_attendance','legacy_record_id'),422);
+                    $row = DB::table('ppb_evaluation_attendance')->where('legacy_record_id',$recordId)->lockForUpdate()->first();
+                    abort_unless($row,404);
+                    $target = ['game_id'=>$row->game_id,'subject_type'=>$row->subject_type,'subject_id'=>$row->subject_id];
+                }
                 if ($nativeReceipt) {
                     $receipt = json_decode($nativeReceipt->detail_json, true, flags: JSON_THROW_ON_ERROR);
-                    abort_unless(!$legacy && (int) $nativeReceipt->game_id === (int) $target['game_id']
+                    abort_unless((int) $nativeReceipt->game_id === (int) $target['game_id']
                         && (int) $nativeReceipt->actor_id === $actor && $receipt['subject_type'] === $target['subject_type']
                         && $receipt['subject_id'] === (int) $target['subject_id'], 409, '此請求編號已使用。');
 
                     return ['request_id' => $requestId];
                 }
 
-                $event = $legacy
-                    ? throw new \LogicException('LEGACY_DELETE_FORBIDDEN')
-                    : $this->deleteNative($target, $requestId, $actor, $data, $inputs);
+                $event = $this->deleteNative($target, $requestId, $actor, $data, $inputs);
 
                 DB::table('ppb_auth_audits')->insert([
                     'account_id' => $actor, 'event' => $event,
@@ -110,6 +110,7 @@ final class AttendanceDeleteController extends Controller
         abort_unless(collect($rows)->contains(fn ($row) => $row['subject_type'] === $type && $row['subject_id'] === $id),
             404, '找不到出缺勤紀錄。');
 
+        $legacyId = $corrections->where('subject_type',$type)->firstWhere('subject_id',$id)?->legacy_record_id ?? null;
         $selected=collect($rows)->first(fn($row)=>$row['subject_type']===$type&&(int)$row['subject_id']===$id);
         // D2 / ADM:621-636: physical removal; late never cancels a derived absence.
         if((int)$selected['attendance_status']===2){
@@ -145,7 +146,7 @@ final class AttendanceDeleteController extends Controller
         DB::table('ppb_schedule_events')->insert([
             'game_id' => $gameId, 'actor_id' => $actor, 'event' => self::NATIVE_RECEIPT,
             'detail_json' => json_encode([
-                'request_id' => $requestId, 'subject_type' => $type, 'subject_id' => $id,
+                'legacy_record_id'=>$legacyId, 'request_id' => $requestId, 'subject_type' => $type, 'subject_id' => $id,
             ], JSON_THROW_ON_ERROR),
             'created_at' => now(),
         ]);

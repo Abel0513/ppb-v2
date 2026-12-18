@@ -14,6 +14,11 @@ class LocalEvaluationData
 {
     public function __construct(private EvaluationSubjects $subjects) {}
 
+    public function mappings(): array
+    {
+        return $this->subjects->mappings();
+    }
+
     public function roster(): array
     {
         $maps = $this->subjects->mappings();
@@ -42,6 +47,16 @@ class LocalEvaluationData
             && Schema::hasTable('ppb_evaluation_videos') && Schema::hasTable('ppb_evaluation_ratings');
     }
 
+    // Imported picks are dated in Taipei. Native game times are stored in UTC.
+    public function archiveTimeExpression(): string
+    {
+        $hasTime = \App\Support\Ppb\RequestMemo::remember('evaluation.archive_time', fn () =>
+            Schema::hasColumn('ppb_legacy_pick_contents', 'legacy_recommended_time'));
+        $gameTime = DB::getDriverName() === 'sqlite'
+            ? "datetime(g.recommended_at, '+8 hours')" : 'DATE_ADD(g.recommended_at, INTERVAL 8 HOUR)';
+        return $hasTime ? "COALESCE(p.legacy_recommended_time, $gameTime)" : $gameTime;
+    }
+
     public function records(?CarbonImmutable $start = null, ?CarbonImmutable $end = null, bool $attendanceOnly = false, ?int $gameId = null, ?array $longSubject = null)
     {
         $range = fn ($query) => $query->when($gameId !== null, fn ($q) => $q->where('g.id', $gameId))
@@ -66,14 +81,17 @@ class LocalEvaluationData
                 'p.status', 'p.submitted_at', ...($attendanceOnly ? [] : ['p.recommend_pick', 'p.analysis_text', 'p.content_body']),
                 'a.original_analyst_id', 'g.recommended_at', 'g.game_type', 'g.game_number', 'g.market_type']);
         $removed=$attendanceOnly?[]:RemovedManuscripts::legacyIds();
-        $legacy = $attendanceOnly ? collect() : $range(DB::table('ppb_legacy_pick_contents as p')
+        $legacy = $attendanceOnly ? collect() : DB::table('ppb_legacy_pick_contents as p')
+            ->when($gameId !== null, fn ($q) => $q->where('g.id', $gameId))
+            ->when($start, fn ($q) => $q->where(DB::raw($this->archiveTimeExpression()), '>=', $start->tz('Asia/Taipei')->toDateTimeString()))
+            ->when($end, fn ($q) => $q->where(DB::raw($this->archiveTimeExpression()), '<', $end->tz('Asia/Taipei')->toDateTimeString()))
             ->when($longSubject!==null,fn($q)=>$q->where('p.kind','long')->when(($longSubject['type']??null)==='legacy',fn($q)=>$q->where('p.legacy_analyst_id',$longSubject['id']),fn($q)=>$q->whereRaw('1 = 0')))
             ->when($removed,fn($q)=>$q->whereIntegerNotInRaw('p.source_pick_id',$removed))
             ->join('ppb_games as g', 'g.id', '=', 'p.game_id')
             ->when($lineMetadata, fn ($q) => $q->whereNotExists(fn ($q) => $q->selectRaw('1')->from('ppb_line_manuscript_states as lm')
                 ->whereColumn('lm.legacy_source_pick_id', 'p.source_pick_id')->whereNotNull('lm.content_sha256')))
             ->leftJoin('ppb_submissions as s', fn ($q) => $q->on('s.legacy_source_pick_id', '=', 'p.source_pick_id')
-                ->on('s.game_id', '=', 'p.game_id')->on('s.kind', '=', 'p.kind')->where('s.status', 'legacy_imported')))
+                ->on('s.game_id', '=', 'p.game_id')->on('s.kind', '=', 'p.kind')->where('s.status', 'legacy_imported'))
             ->orderBy('p.source_pick_id')->get(['p.*', 's.content_body', 's.assignment_id', 's.id as waiver_submission_id', 'g.recommended_at',
                 'g.game_type', 'g.game_number', 'g.market_type']);
         $reverse = array_flip($this->subjects->mappings());
@@ -122,9 +140,10 @@ class LocalEvaluationData
             '_source_type' => $type, '_source_id' => $id, '_author_key' => $author, '_absence_key' => $absent,
             '_is_substitution' => $substitute, '_schedule_key' => 'v2:'.$row->game_id, '_game_id' => (int) $row->game_id,
             '_assignment_id' => (int) $row->assignment_id, '_kind' => $row->kind,
+            '_display_code' => ((int) $row->game_type === 1 ? 'G' : 'E').$row->game_number,
             '_game_code' => ((int) $row->game_type === 1 ? 'G' : 'E').$row->game_number,
             '_manuscript_sha256' => $hash, 'market_type' => (int) $row->market_type,
-            'recommended_time' => CarbonImmutable::parse($row->recommended_at, 'UTC')->tz('Asia/Taipei')->toDateTimeString(),
+            'recommended_time' => $row->legacy_recommended_time ?? CarbonImmutable::parse($row->recommended_at, 'UTC')->tz('Asia/Taipei')->toDateTimeString(),
             'is_long' => (int) ($row->kind === 'long'), 'is_bonus' => (int) ($row->kind === 'bonus'), 'is_win' => $result,
         ];
     }
@@ -142,17 +161,32 @@ class LocalEvaluationData
     {
         $start = $date->subMonths(2);
         $end = $date->addMonth();
-        $records = $this->records(null, $end)->groupBy('_author_key');
+        $all = $this->records($start, $end);
+
         $monthRecords = $this->records($start, $end, true);
         $corrections = $this->corrections($start, $end);
         $waived = $corrections->whereNull('attendance_status')->whereNotNull('waived_submission_id')
             ->concat(AttendanceWaivers::rows())->keyBy(fn ($row) => $row->subject_type.':'.$row->subject_id.':'.$row->waived_submission_id);
+        $all = $all->map(function ($row) use ($waived) {
+            if ($row['_source_type']==='v2' && $waived->has($row['_absence_key'].':'.$row['_source_id'])) {
+                $row['_is_substitution']=false;
+                $row['_absence_key']=null;
+            }
+            return $row;
+        });
+        $absences = $all->filter(fn($r)=>$r['_absence_key'] && $r['_absence_key']!==$r['_author_key'])->groupBy('_absence_key');
         return [
-            'records' => $records,
+            'records' => $all->groupBy('_author_key'), 'absences'=>$absences,
             'attendance' => collect((new EvaluationInputs)->attendanceRows($monthRecords, $corrections))
                 ->groupBy(fn ($row) => $row['subject_type'].':'.$row['subject_id']),
             'waived' => $waived,
-            'ratings' => DB::table('ppb_evaluation_ratings')->orderBy('id')->get()->groupBy(fn ($row) => $row->subject_type.':'.$row->subject_id),
+            'ratings' => DB::table('ppb_evaluation_ratings')->where('source_type', 'monthly')
+                ->orWhere(function ($query) use ($all) {
+                    foreach (['legacy','v2'] as $type) {
+                        $ids = $all->where('_source_type', $type)->pluck('_source_id')->all();
+                        $query->orWhere(fn ($q) => $q->where('source_type', $type)->whereIntegerInRaw('source_id', $ids));
+                    }
+                })->orderBy('id')->get()->groupBy(fn ($row) => $row->subject_type.':'.$row->subject_id),
             'evaluations' => PpbEvaluation::whereBetween('month', [$date->subMonths(3)->format('Y-m'), $date->format('Y-m')])
                 ->orderBy('month')->get()->groupBy(fn ($row) => $row->subject_type.':'.$row->subject_id),
             'videos' => DB::table('ppb_evaluation_videos')->where('scheduled_at', '>=', $start->utc()->toDateTimeString())

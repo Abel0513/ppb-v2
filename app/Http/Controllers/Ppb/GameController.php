@@ -6,7 +6,6 @@ use App\Models\PpbAnalyst;
 use App\Models\PpbGame;
 use App\Services\Ppb\Evaluation\EvaluationInputs;
 use App\Services\Ppb\Evaluation\EvaluationSubjects;
-use App\Services\Ppb\Evaluation\LegacyPickRows;
 use App\Services\Ppb\Evaluation\LocalEvaluationData;
 use App\Services\Ppb\LegacyUnsettledCount;
 use App\Services\Ppb\ScheduleManager;
@@ -16,7 +15,6 @@ use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
@@ -409,40 +407,10 @@ class GameController extends Controller
             $data = app(LocalEvaluationData::class);
             $inputs = app(EvaluationInputs::class);
             $native = collect($inputs->attendanceRows($data->records($start, $end, true), $data->corrections($start, $end)));
-            $games = PpbGame::query()->whereIntegerInRaw('id', $native->pluck('gid')->unique()->all())
-                ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('ppb_legacy_pick_contents as archive')
-                    ->whereColumn('archive.game_id', 'ppb_games.id'))
-                ->get(['id', 'notes'])->reject(fn ($game) => json_decode((string) $game->notes, true)['_ppb_legacy_game_v1'] ?? false)
-                ->keyBy('id');
             $normalize = fn ($row) => $row['subject_type'] === 'v2' ? $row['subject_id'] : ($maps[$row['subject_id']] ?? null);
-            $counts = $native->filter(fn ($row) => $games->has($row['gid']) && $normalize($row) !== null)
+            $counts = $native->filter(fn ($row) => $normalize($row) !== null)
                 ->keyBy(fn ($row) => $row['gid'].':'.$normalize($row))
                 ->filter(fn ($row) => $row['attendance_status'] === 2)->countBy($normalize)->all();
-        }
-
-        try {
-            $legacy = Cache::remember('ppb:legacy-pick-absences:v1:'.$start->format('Y-m'), 300, function () use ($start, $end) {
-                $counts = [];
-                foreach (app(LegacyPickRows::class)->select(['is_substitute'], [
-                    ['column' => 'recommended_time', 'op' => '>=', 'value' => $start->toDateTimeString()],
-                    ['column' => 'recommended_time', 'op' => '<=', 'value' => $end->subSecond()->toDateTimeString()],
-                    ['column' => 'is_substitute', 'op' => '>', 'value' => 1],
-                ]) as $row) {
-                    $id = (int) $row['is_substitute'];
-                    $counts[$id] = ($counts[$id] ?? 0) + 1;
-                }
-
-                return $counts;
-            });
-        } catch (\Throwable $error) {
-            report($error);
-
-            return $counts;
-        }
-
-        foreach (array_intersect_key($legacy, $maps) as $legacyId => $count) {
-            $id = $maps[$legacyId];
-            $counts[$id] = ($counts[$id] ?? 0) + $count;
         }
 
         return $counts;

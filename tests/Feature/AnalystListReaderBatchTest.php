@@ -1,7 +1,7 @@
 <?php
 namespace Tests\Feature;
 
-use App\Services\Ppb\Evaluation\LegacyReader;
+use Tests\Support\LegacyReader;
 use Carbon\CarbonImmutable;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;

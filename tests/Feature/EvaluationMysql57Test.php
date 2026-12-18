@@ -1,7 +1,7 @@
 <?php
 namespace Tests\Feature;
 
-use App\Services\Ppb\Evaluation\{EvaluationService,EvaluationWriter,LegacyInteractionCalculator,EvaluationReport,LegacyScheduleCalculator,LegacyRatingCalculator,LegacyMonthSelector,LegacyReader,EvaluationSubjects};
+use App\Services\Ppb\Evaluation\{EvaluationService,EvaluationWriter,LegacyInteractionCalculator,EvaluationReport,LegacyScheduleCalculator,LegacyRatingCalculator,LegacyMonthSelector,LocalEvaluationData,EvaluationSubjects};
 use Illuminate\Support\Facades\DB;
 use Mockery;
 use Symfony\Component\Process\Process;
@@ -62,21 +62,19 @@ class EvaluationMysql57Test extends TestCase
             self::assertSame(0,(int)DB::selectOne("SELECT COUNT(*) n FROM information_schema.TABLES WHERE TABLE_SCHEMA='mysql' AND TABLE_NAME LIKE 'ppb_evaluation%'")->n);
             $again=$writer->save($subject,'2026-05','rebuild',[],'683f084d-b85d-437b-9d9c-b280ce473e86',3,$hash,71);
             self::assertSame(4,$again['revision']);self::assertSame(1,DB::table('ppb_evaluations')->count());
-            DB::statement('CREATE TEMPORARY TABLE ppb_legacy_pick_contents (source_pick_id BIGINT PRIMARY KEY,game_id BIGINT,legacy_analyst_id BIGINT,kind VARCHAR(16)) ENGINE=InnoDB');
+            DB::statement('CREATE TEMPORARY TABLE ppb_legacy_pick_contents (source_pick_id BIGINT PRIMARY KEY,game_id BIGINT,legacy_analyst_id BIGINT,kind VARCHAR(16),legacy_is_win INT,legacy_is_substitute INT,source_sha256 CHAR(64)) ENGINE=InnoDB');
             // Exercise the real service's UTC month selection and imported/draft
             // exclusions through the same live MySQL session, never a mock SQL DB.
             DB::statement('CREATE TEMPORARY TABLE ppb_games (id BIGINT PRIMARY KEY,recommended_at DATETIME,market_type INT,game_type INT DEFAULT 1,game_number INT DEFAULT 9) ENGINE=InnoDB');
-            DB::statement('CREATE TEMPORARY TABLE ppb_assignments (id BIGINT PRIMARY KEY,game_id BIGINT,kind VARCHAR(16),original_analyst_id BIGINT,current_analyst_id BIGINT) ENGINE=InnoDB');
+            DB::statement('CREATE TEMPORARY TABLE ppb_assignments (id BIGINT PRIMARY KEY,game_id BIGINT,kind VARCHAR(16),original_analyst_id BIGINT,current_analyst_id BIGINT,status VARCHAR(16) DEFAULT \'active\') ENGINE=InnoDB');
             DB::statement('CREATE TEMPORARY TABLE ppb_submissions (id BIGINT PRIMARY KEY,game_id BIGINT,assignment_id BIGINT,submitted_analyst_id BIGINT,recommend_pick TEXT NULL,analysis_text LONGTEXT NULL,content_body LONGTEXT NULL,kind VARCHAR(16),status VARCHAR(32) DEFAULT \'submitted\',submitted_at DATETIME NULL,legacy_source_pick_id BIGINT NULL) ENGINE=InnoDB');
             DB::table('ppb_games')->insert([['id'=>1,'recommended_at'=>'2026-04-30 16:00:00','market_type'=>1,'game_number'=>9],['id'=>2,'recommended_at'=>'2026-05-31 15:59:59','market_type'=>2,'game_number'=>10],['id'=>3,'recommended_at'=>'2026-05-31 16:00:00','market_type'=>1,'game_number'=>11]]);
             foreach([1,2,3] as $gid)DB::table('ppb_assignments')->insert(['id'=>$gid,'game_id'=>$gid,'kind'=>'pick','original_analyst_id'=>9,'current_analyst_id'=>9]);
             foreach([[1,1,null,'2026-05-01 00:00:00'],[2,2,null,'2026-05-01 00:00:00'],[3,3,null,'2026-05-01 00:00:00'],[4,1,333,'2026-05-01 00:00:00'],[5,1,null,null]] as [$pid,$gid,$legacy,$submitted])DB::table('ppb_submissions')->insert(['id'=>$pid,'game_id'=>$gid,'assignment_id'=>$gid,'submitted_analyst_id'=>9,'kind'=>'pick','submitted_at'=>$submitted,'legacy_source_pick_id'=>$legacy]);
             DB::table('ppb_submissions')->insert([['id'=>7,'game_id'=>1,'assignment_id'=>1,'submitted_analyst_id'=>9,'kind'=>'pick','status'=>'legacy_imported','submitted_at'=>'2026-05-01 00:00:00','legacy_source_pick_id'=>null],['id'=>8,'game_id'=>1,'assignment_id'=>1,'submitted_analyst_id'=>9,'kind'=>'pick','status'=>'draft','submitted_at'=>'2026-05-01 00:00:00','legacy_source_pick_id'=>null]]);
-            $snapshot=['picks'=>[],'pick_columns'=>[],'schedules'=>[],'attendance'=>[],'evaluations'=>[],'ratings'=>[],'video_counts'=>[],'recent'=>[],'source_sha256'=>str_repeat('b',64),'profile'=>['id'=>4,'rating_level'=>1]];
-            $reader=Mockery::mock(LegacyReader::class)->makePartial();$reader->shouldReceive('ratingHistory')->andReturn([]);$reader->shouldReceive('query')->andReturnUsing(fn($query)=>['transaction_isolation'=>'REPEATABLE-READ','snapshot'=>array_replace($snapshot,['format'=>'ppb-evaluation-source-v1','analyst_id'=>$query['analyst_id'],'month'=>$query['month'],'previous_month'=>(new \DateTimeImmutable($query['month'].'-01'))->modify('-1 month')->format('Y-m'),'video_counts'=>[$query['month']=>0,(new \DateTimeImmutable($query['month'].'-01'))->modify('-1 month')->format('Y-m')=>0],'transactional_tables_verified'=>7])]);
             $subjects=Mockery::mock(EvaluationSubjects::class);$subjects->shouldReceive('mappings')->andReturn([4=>9]);
-            $realService=new EvaluationService($reader,$subjects,new LegacyMonthSelector,$reporter,new LegacyRatingCalculator);
-            $writes=0;$loaded=$realService->load(['type'=>'legacy','id'=>4,'native_id'=>9],'2026-05');
+            $realService=new EvaluationService(new LocalEvaluationData($subjects),new LegacyMonthSelector,$reporter,new LegacyRatingCalculator);
+            $writes=0;$loaded=$realService->load(['type'=>'legacy','id'=>4,'native_id'=>9,'rating_level'=>1],'2026-05');
             self::assertSame(0,$writes,'Loading an evaluation must never create rows.');
             self::assertSame(2,$loaded['current']['counts']['records']);self::assertCount(3,$loaded['history']);self::assertSame(['G9','G10'],array_column($loaded['current']['selected']['records'],'_game_code'));
             self::assertSame(['2026-05-01 00:00:00','2026-05-31 23:59:59'],array_column($loaded['current']['selected']['records'],'recommended_time'));
@@ -84,7 +82,7 @@ class EvaluationMysql57Test extends TestCase
             self::assertSame(1,$loaded['current']['next_rating']['rating_level'],'Missing monthly grade falls back to source profile, not salary default2.');
             // Real input writes use the same revision/UUID journal as rating writes.
             DB::table('ppb_submissions')->insert(['id'=>6,'game_id'=>1,'assignment_id'=>1,'submitted_analyst_id'=>10,'kind'=>'pick','submitted_at'=>'2026-05-01 00:00:00','legacy_source_pick_id'=>null]);
-            $origin=['type'=>'legacy','id'=>4,'native_id'=>9];$realWriter=new EvaluationWriter($realService,new LegacyInteractionCalculator);
+            $origin=['type'=>'legacy','id'=>4,'native_id'=>9,'rating_level'=>1];$realWriter=new EvaluationWriter($realService,new LegacyInteractionCalculator);
             $beforeInput=$realService->load($origin,'2026-05');self::assertSame(1,$beforeInput['current']['counts']['absences']);self::assertSame(-100,$beforeInput['current']['salary']['absent']);
             $waive=['input_kind'=>'attendance','game_id'=>1,'attendance_status'=>null];
             $waiveId='683f084d-b85d-437b-9d9c-b280ce473e91';$saved=$realWriter->save($origin,'2026-05','input',$waive,$waiveId,0,$beforeInput['source_sha256'],71);self::assertSame(1,$saved['revision']);
@@ -104,7 +102,7 @@ class EvaluationMysql57Test extends TestCase
             $subReport=$realService->load($substitute,'2026-05');self::assertSame(100,$subReport['current']['salary']['short']);self::assertSame(['outcome'=>1,'count'=>1],$subReport['current']['performance']['streak']);
             // The no-archive-map query branch must also be valid MySQL5.7 SQL.
             $emptySubjects=Mockery::mock(EvaluationSubjects::class);$emptySubjects->shouldReceive('mappings')->andReturn([]);
-            $unmappedService=new EvaluationService($reader,$emptySubjects,new LegacyMonthSelector,$reporter,new LegacyRatingCalculator);
+            $unmappedService=new EvaluationService(new LocalEvaluationData($emptySubjects),new LegacyMonthSelector,$reporter,new LegacyRatingCalculator);
             self::assertSame(0,$unmappedService->load($substitute,'2026-05')['current']['salary']['short']);
             // Freeze a month calculation in the existing append-only audit event.
             $salaryId='683f084d-b85d-437b-9d9c-b280ce473e95';
@@ -136,10 +134,9 @@ class EvaluationMysql57Test extends TestCase
                 DB::table('ppb_legacy_pick_contents')->insert(['source_pick_id'=>$source,'game_id'=>1,'legacy_analyst_id'=>$legacy,'kind'=>$sourceKind]);
                 DB::table('ppb_submissions')->insert(['id'=>$source,'game_id'=>$game,'assignment_id'=>1,'submitted_analyst_id'=>$native,'kind'=>$kind,'status'=>'legacy_imported','submitted_at'=>'2026-05-01 00:00:00','legacy_source_pick_id'=>$source]);
             }
-            $actualSubjects=new EvaluationSubjects($reader);self::assertSame([4=>9],$actualSubjects->mappings());
+            $actualSubjects=new EvaluationSubjects();self::assertSame([4=>9],$actualSubjects->mappings());
             DB::statement('CREATE TEMPORARY TABLE ppb_analysts (id BIGINT PRIMARY KEY,name VARCHAR(100),display_name VARCHAR(100) NULL,status VARCHAR(20),user_type INT,account_id BIGINT NULL) ENGINE=InnoDB');
             foreach([[9,'active',0],[10,'inactive',0],[11,'active',2],[12,'active',3]] as [$native,$status,$type])DB::table('ppb_analysts')->insert(['id'=>$native,'name'=>'NativeFixture'.$native,'display_name'=>null,'status'=>$status,'user_type'=>$type,'account_id'=>null]);
-            $reader->shouldReceive('profiles')->andReturn([['id'=>4,'sort_id'=>1,'user_type'=>0,'rating_level'=>1]]);
             $subjectsList=$actualSubjects->all();self::assertCount(2,$subjectsList);self::assertSame('legacy',$subjectsList[0]['type']);self::assertSame(9,$subjectsList[0]['native_id']);self::assertSame('v2',$subjectsList[1]['type']);self::assertSame(10,$subjectsList[1]['id']);self::assertSame('inactive',$subjectsList[1]['status']);
 
             // A three-month report must retain the earliest month's V2 ratings.
@@ -268,7 +265,7 @@ class EvaluationMysql57Test extends TestCase
             self::assertSame(['outcome'=>1,'count'=>1],$realService->load($origin,'2026-05')['current']['performance']['streak']);
 
             // New single-pick read must match full load on real 5.7, without MySQL-only report SQL.
-            $lookup=new \App\Services\Ppb\Evaluation\EvaluationRatingLookup($reader,$subjects);
+            $lookup=new \App\Services\Ppb\Evaluation\EvaluationRatingLookup(new LocalEvaluationData($subjects));
             foreach([[$origin,1],[$substitute,6]] as [$who,$pickId]){
                 $report=$realService->load($who,'2026-05');$pick=collect($report['current']['selected']['records'])->first(fn($p)=>$p['_source_type']==='v2'&&$p['_source_id']===$pickId);
                 self::assertSame($pick?array_intersect_key($pick,array_flip(LegacyScheduleCalculator::RATING_FIELDS)):null,$lookup->find($who,'2026-05','v2:'.$pickId));

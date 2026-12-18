@@ -11,7 +11,7 @@ use RuntimeException;
 /** Extracted from frozen migration 000015; no schema or external-service operations. */
 final class SnapshotImporter
 {
-    public function __construct(private ConnectionInterface $db, private bool $updateChangedVideos = false, private bool $importExpertIds = false, private bool $importAttendance = false) {}
+    public function __construct(private ConnectionInterface $db, private bool $updateChangedVideos = false, private bool $importExpertIds = false, private bool $importAttendance = false, private bool $full = false) {}
     private const TABLES = [
         'ppb_games', 'ppb_assignments', 'ppb_submissions', 'ppb_legacy_pick_contents',
         'ppb_evaluation_videos', 'ppb_sport_fixtures', 'ppb_legacy_analyst_profiles', 'ppb_analysts', 'ppb_schedule_events',
@@ -28,8 +28,11 @@ final class SnapshotImporter
     public function importSnapshot(string $directory): array
     {
         $manifest = $this->readJson($directory.'/manifest.json');
+        if (isset($manifest['profiles.json']) !== $this->full || ($this->full && (!$this->importAttendance || !$this->importExpertIds))) {
+            throw new RuntimeException('V2_FULL_OPTIONS_REQUIRED');
+        }
         $snapshot = [];
-        foreach (['games', 'picks', 'videos', 'fixtures', 'analysts'] as $name) {
+        foreach (['games', 'picks', 'videos', 'fixtures', 'analysts', ...($this->full ? ['profiles','evaluations','monthly','scores'] : [])] as $name) {
             $file = $name.'.json';
             $bytes = $this->readFile($directory.'/'.$file);
             $entry = $manifest[$file] ?? [];
@@ -67,7 +70,7 @@ final class SnapshotImporter
         }
         foreach ($snapshot['games'] as $game) {
             $at = CarbonImmutable::createFromFormat('!Y-m-d H:i:s', $game['recommended_time'], 'Asia/Taipei');
-            if (!$at || $at->format('Y-m-d H:i:s') !== $game['recommended_time'] || $at->format('Y-m-d') < '2026-07-01') {
+            if (!$at || $at->format('Y-m-d H:i:s') !== $game['recommended_time'] || (!$this->full && $at->format('Y-m-d') < '2026-07-01')) {
                 throw new RuntimeException('V2_SNAPSHOT_DATE_OUTSIDE_OWNER_SCOPE');
             }
         }
@@ -86,9 +89,17 @@ final class SnapshotImporter
             $counts = array_fill_keys(self::TABLES, ['inserted' => 0, 'updated' => 0, 'skipped' => 0]);
             $this->lockScheduleScopes($snapshot['games']);
             [$mapping, $nativeNames] = $this->analystMapping($snapshot['analysts']);
+            if ($this->full) {
+                $history = new SnapshotHistory($this->db);
+                $history->profiles($snapshot, $mapping, $counts['ppb_analysts']);
+            }
+            if ($this->full && array_diff(array_column($snapshot['attendance'], 'uid'), array_column($snapshot['profiles'], 'id'))) {
+                throw new RuntimeException('V2_ATTENDANCE_PROFILE_MISSING');
+            }
             $this->lineNames($snapshot, $mapping, $counts);
             $fixtureIds = $this->importFixtures($snapshot['fixtures'], $counts['ppb_sport_fixtures']);
 
+            $pickTimes = $this->full ? array_column($snapshot['scores'], 'recommended_time', 'id') : [];
             $picks = collect($snapshot['picks'])->groupBy('game_id');
             $analystNames = array_column($snapshot['analysts'], 'name', 'id');
             $games = [];
@@ -118,6 +129,9 @@ final class SnapshotImporter
                 }
                 $gameIds[$game['id']]=$gameId;
                 foreach ($gamePicks as $pick) {
+                    if ($this->full) {
+                        $pick['recommended_time'] = $pickTimes[$pick['id']] ?? throw new RuntimeException('V2_PICK_TIME_MISSING');
+                    }
                     $this->importPick($pick, $game, $gameId, $mapping, $analystNames[$pick['analyst_id']], $counts);
                 }
             }
@@ -138,6 +152,25 @@ final class SnapshotImporter
                 } catch (RuntimeException $conflict) {
                     $this->skipOrFail($conflict, 'videos', $counts['ppb_evaluation_videos']);
                 }
+            }
+            if ($this->full) {
+                if (count($gameIds) !== count($snapshot['games']) || $counts['ppb_evaluation_attendance']['unmapped_game']
+                    || array_intersect_key($this->conflicts, array_flip(['games','videos','picks_skipped_lineage','picks_removed_in_v2','picks_reconciled_author']))) {
+                    throw new RuntimeException('V2_HISTORY_COVERAGE_INCOMPLETE');
+                }
+                foreach ($expertPlan as $source => $item) {
+                    if ($item['reason'] === 'field_missing') throw new RuntimeException('V2_EXPERT_FIELD_MISSING');
+                    if ($item['expert_id'] && !$this->db->table('ppb_game_expert_publications')
+                        ->where('game_id',$gameIds[$source])->where('wp_site','https://csdatw.com')
+                        ->where('wp_expert_id',$item['expert_id'])->exists()) throw new RuntimeException('V2_EXPERT_MAPPING_CONFLICT');
+                    if ($item['expert_id']) {
+                        // An already published Expert also freezes its display number.
+                        $locked = $this->db->table('ppb_games')->where('id',$gameIds[$source])
+                            ->whereNull('wp_locked_at')->update(['wp_locked_at'=>now()]);
+                        $counts['expert_number_locks'] = ($counts['expert_number_locks'] ?? 0) + $locked;
+                    }
+                }
+                $history->import($snapshot, $counts);
             }
             $counts['ppb_schedule_events']['inserted'] = $this->eventInserts;
             return $counts;
@@ -413,7 +446,7 @@ final class SnapshotImporter
             'recommend_pick' => $pick['long_url'] ?? $pick['recommend'],
             'short_analysis' => $kind === 'long' ? ($archive?->short_analysis ?? $pick['analysis']) : $pick['analysis'],
             'legacy_is_substitute' => $pick['is_substitute'], 'legacy_is_win' => $pick['is_win'],
-            'legacy_recommended_time' => $game['recommended_time'],
+            'legacy_recommended_time' => $pick['recommended_time'] ?? $game['recommended_time'],
         ]+$code;
         $archiveChanged = !$archive || $this->changes($archive, $values) !== [];
         if ($archiveChanged) {
@@ -429,6 +462,9 @@ final class SnapshotImporter
             ++$counts['ppb_assignments']['skipped'];
             $body = json_decode((string) $submission->content_body, true);
             $changes = [];
+            if ($this->full && $submission->submitted_analyst_id === null) {
+                $changes['submitted_analyst_id'] = $native;
+            }
             if ($archiveChanged && $archive && ($body['_ppb_legacy_pick_v1'] ?? false)) {
                 foreach (['recommend_pick' => 'recommend_pick', 'short_analysis' => 'short_analysis', 'is_win' => 'legacy_is_win'] as $key => $column) {
                     if (array_key_exists($key, $body) && $this->sameValue($body[$key], $archive->$column)

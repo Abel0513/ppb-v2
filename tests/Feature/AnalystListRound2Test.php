@@ -44,38 +44,14 @@ class AnalystListRound2Test extends TestCase
         $this->actingAs($actor, 'ppb');
     }
 
-    private function snapshot(int $id, string $month): array
-    {
-        $prior = CarbonImmutable::createFromFormat('!Y-m', $month)->subMonth()->format('Y-m');
-        $cols = ['id', 'gid', 'analyst_name', 'recommended_time', 'is_win', 'is_bonus', 'is_long', 'is_substitute'];
-        $p = ['format' => 'ppb-evaluation-source-v1', 'analyst_id' => $id, 'month' => $month, 'previous_month' => $prior,
-            'transactional_tables_verified' => 7, 'profile' => ['id' => $id, 'sort_id' => 0, 'user_type' => 0, 'rating_level' => 2, 'analyst_level' => null],
-            'pick_columns' => $cols, 'picks' => [], 'schedules' => [], 'attendance' => [], 'evaluations' => [], 'ratings' => [],
-            'recent' => [], 'video_counts' => [$prior => 0, $month => 0]];
-        $p['source_sha256'] = hash('sha256', json_encode($p));
-        return $p;
-    }
-
-    public function test_analyst_list_reads_one_snapshot_per_legacy_analyst_and_evaluation_page_still_reads_two(): void
+    public function test_list_and_detail_use_only_local_profiles(): void
     {
         $this->actor();
-        $months = [];
-        $reader = Mockery::mock(LegacyReader::class);
-        $reader->shouldReceive('availableMonths')->andReturn([])->byDefault();
-        $reader->shouldReceive('ratingHistory')->andReturn([])->byDefault();
-        $reader->shouldReceive('profiles')->andReturn([
-            ['id' => 4, 'sort_id' => 4, 'user_type' => 0, 'rating_level' => 1, 'analyst_level' => 1],
-            ['id' => 6, 'sort_id' => 6, 'user_type' => 0, 'rating_level' => 2, 'analyst_level' => 0],
-        ]);
-        $reader->shouldReceive('snapshot')->andReturnUsing(function ($id, $month) use (&$months) { $months[] = $month; return $this->snapshot((int) $id, $month); });
-        $this->app->instance(LegacyReader::class, $reader);
-
-        $this->get(self::HOST.'/admin/analyst-list/page?month=2026-11')->assertOk();
-        self::assertSame(['2026-11', '2026-11'], $months, 'analyst list: one snapshot (the selected month) per legacy analyst');
-
-        $months = [];
-        $this->get(self::HOST.'/admin/evaluations/legacy/4?month=2026-11')->assertOk();
-        self::assertContains('2026-10', $months, 'evaluation page keeps the older snapshot');
+        $this->app->bind(LegacyReader::class,fn()=>throw new \RuntimeException('offline'));
+        DB::table('ppb_analysts')->insert(['id'=>904,'name'=>'Local author','user_type'=>0]);
+        DB::table('ppb_legacy_analyst_links')->insert(['legacy_analyst_id'=>904,'analyst_id'=>904,'source'=>'fixture']);
+        $this->get(self::HOST.'/admin/analyst-list/page?month=2026-11')->assertOk()->assertSee('Local author');
+        $this->get(self::HOST.'/admin/evaluations/legacy/904?month=2026-11')->assertOk()->assertSee('Local author');
     }
 
     public function test_request_memo_remembers_schema_checks_within_one_request_only(): void

@@ -72,9 +72,8 @@ class LegacyEntryRedirectTest extends TestCase
         DB::table('ppb_analysts')->insert([['id' => 4, 'name' => 'Legacy Four', 'user_type' => 0], ['id' => 1041, 'name' => 'Native', 'user_type' => 0]]);
         (require database_path('migrations/2026_12_15_000028_create_ppb_public_analyst_ids.php'))->up();
         DB::table('ppb_public_analyst_ids')->insert([['public_id' => 4, 'subject_type' => 'legacy', 'subject_id' => 4], ['public_id' => 73, 'subject_type' => 'v2', 'subject_id' => 1041]]);
-        $reader = Mockery::mock(LegacyReader::class);
-        $reader->shouldReceive('profiles')->andReturn([['id' => 4, 'sort_id' => 1, 'user_type' => 0, 'rating_level' => 1, 'analyst_level' => 0]]);
-        $this->app->instance(LegacyReader::class, $reader);
+        Schema::create('ppb_legacy_analyst_links',function($t){$t->integer('legacy_analyst_id');$t->integer('analyst_id');});
+        DB::table('ppb_legacy_analyst_links')->insert(['legacy_analyst_id'=>4,'analyst_id'=>4]);
 
         $this->get(self::HOST.'/eveonline_AdminSchedule_analyststats.html?id=4&month=2026-11')->assertStatus(302)
             ->assertRedirect(self::HOST.'/admin/evaluations/legacy/4?month=2026-11');

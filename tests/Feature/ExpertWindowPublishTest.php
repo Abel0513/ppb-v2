@@ -49,6 +49,22 @@ class ExpertWindowPublishTest extends TestCase
         self::assertSame(['20261212_3','20261212_5','20261212_2'],$creates->map(fn($r)=>$r[0]['title'])->values()->all());
         self::assertSame([2,3,5],DB::table('ppb_game_expert_publications')->orderBy('game_id')->pluck('game_id')->all());Http::assertSentCount(6);
     }
+    public function test_cutover_window_uses_imported_expert_id_even_when_game_keys_differ(): void
+    {
+        $this->prepare();
+        $this->game(3,-5400);
+        $this->game(4,5400);
+        $importer = new \App\Services\Ppb\LegacySnapshot\SnapshotExpertIdentities(DB::connection());
+        $plan = $importer->prepare([['id'=>70,'expert_id'=>770],['id'=>80,'expert_id'=>880]]);
+        DB::transaction(fn()=>$importer->import($plan,[70=>3,80=>4]));
+        $this->fake();
+        $this->artisan('ppb:expert-window-publish')->assertSuccessful();
+        Http::assertNotSent(fn($r)=>str_ends_with($r->url(),'/wp/v2/expert'));
+        foreach ([770,880] as $id) {
+            Http::assertSent(fn($r)=>$r->method()==='PUT' && str_ends_with($r->url(),'/wp/v2/expert/'.$id));
+        }
+    }
+
     public function test_second_window_run_puts_first_expert_id_without_another_create():void
     {
         $this->prepare();$this->game(1,0);$this->fake();

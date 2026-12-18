@@ -20,7 +20,9 @@ class LineAttributionMysql57Test extends TestCase
                 'ppb_games (id BIGINT PRIMARY KEY,recommended_at DATETIME,game_type INT DEFAULT 1,game_number INT DEFAULT 1,market_type INT DEFAULT 1)',
                 'ppb_assignments (id BIGINT PRIMARY KEY,game_id BIGINT,kind VARCHAR(16),original_analyst_id BIGINT,current_analyst_id BIGINT)',
                 'ppb_submissions (id BIGINT PRIMARY KEY,assignment_id BIGINT,game_id BIGINT,submitted_analyst_id BIGINT,kind VARCHAR(16),status VARCHAR(24),submitted_at DATETIME,legacy_source_pick_id BIGINT NULL,recommend_pick TEXT,analysis_text TEXT,content_body TEXT)',
-                'ppb_evaluation_ratings (source_id BIGINT PRIMARY KEY,source_type VARCHAR(12),subject_type VARCHAR(12),subject_id BIGINT,result_state TINYINT)',
+                'ppb_evaluations (id BIGINT PRIMARY KEY,month CHAR(7),subject_type VARCHAR(12),subject_id BIGINT)',
+                'ppb_evaluation_videos (id BIGINT PRIMARY KEY,scheduled_at DATETIME)',
+                'ppb_evaluation_ratings (id BIGINT AUTO_INCREMENT UNIQUE,source_id BIGINT PRIMARY KEY,source_type VARCHAR(12),subject_type VARCHAR(12),subject_id BIGINT,result_state TINYINT)',
                 'ppb_evaluation_attendance (id BIGINT PRIMARY KEY,game_id BIGINT,subject_type VARCHAR(12),subject_id BIGINT,waived_submission_id BIGINT,attendance_status TINYINT NULL)',
                 'ppb_legacy_pick_contents (source_pick_id BIGINT PRIMARY KEY,game_id BIGINT,kind VARCHAR(16),legacy_analyst_id BIGINT,legacy_is_substitute INT,legacy_is_win INT)',
                 'ppb_legacy_analyst_links (legacy_analyst_id BIGINT PRIMARY KEY,analyst_id BIGINT)',
@@ -29,6 +31,7 @@ class LineAttributionMysql57Test extends TestCase
             // while every SQL read, SHA2/JSON_ARRAY and attribution decision is real MySQL.
             \Tests\Support\ManuscriptSchema::temporary();
             \Illuminate\Support\Facades\Schema::partialMock()->shouldReceive('hasTable')->andReturnUsing(fn($t)=>$t==='ppb_legacy_analyst_links');
+            \Illuminate\Support\Facades\Schema::shouldReceive('hasColumn')->with('ppb_legacy_pick_contents','legacy_recommended_time')->andReturn(false);
             DB::table('ppb_legacy_analyst_links')->insert(['legacy_analyst_id'=>90,'analyst_id'=>8]);
             foreach([[1,7,'pick',1],[2,8,'pick',2],[3,8,'pick',1],[4,8,'pick',2],[5,7,'bonus',2],[6,8,'bonus',1],[7,7,'long',1]] as [$id,$original,$kind,$result]) {
                 DB::table('ppb_games')->insert(['id'=>$id,'recommended_at'=>'2026-12-'.str_pad((string)$id,2,'0',STR_PAD_LEFT).' 00:00:00']);
@@ -38,7 +41,8 @@ class LineAttributionMysql57Test extends TestCase
             }
             foreach([[1,2,'legacy',90,2],[2,3,'v2',8,3],[3,99,'legacy',90,4],[4,6,'legacy',90,6]] as [$id,$game,$type,$subject,$submission]) DB::table('ppb_evaluation_attendance')->insert(['id'=>$id,'game_id'=>$game,'subject_type'=>$type,'subject_id'=>$subject,'waived_submission_id'=>$submission]);
             $service=app(EvaluationService::class);$subject=['type'=>'v2','id'=>7,'native_id'=>7];
-            $monthly=(new \ReflectionMethod($service,'nativeRows'))->invoke($service,CarbonImmutable::parse('2026-12-01','Asia/Taipei'),$subject)[0];
+            $monthly=app(\App\Services\Ppb\Evaluation\LocalEvaluationData::class)
+                ->context(CarbonImmutable::parse('2026-12-01','Asia/Taipei'))['records']->get('v2:7')->all();
             $monthPicks=array_values(array_filter($monthly,fn($r)=>$r['_author_key']==='v2:7'&&!$r['_is_substitution']&&!$r['is_long']&&!$r['is_bonus']));
             self::assertSame([1,2],array_column($monthPicks,'_source_id'));self::assertNull($monthPicks[1]['_absence_key']);self::assertSame(64,strlen($monthPicks[0]['_manuscript_sha256']));
             $recent=(new \ReflectionMethod($service,'nativeRecent'))->invoke($service,$subject);self::assertSame([2,1],array_column($recent,'id'));self::assertSame([2,1],array_column($recent,'is_win'));
