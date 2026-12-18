@@ -91,6 +91,8 @@ final class SnapshotImporter
             $this->lockScheduleScopes($snapshot['games']);
             [$mapping, $nativeNames] = $this->analystMapping($snapshot['analysts']);
             if ($this->full) {
+                $counts['picks_author_synced'] = 0;
+                $counts['picks_author_changes'] = [];
                 $history = new SnapshotHistory($this->db);
                 $history->profiles($snapshot, $mapping, $counts['ppb_analysts']);
             }
@@ -382,9 +384,11 @@ final class SnapshotImporter
             ++$counts['ppb_legacy_pick_contents']['skipped'];
             return;
         }
+        // The lineage guard above excludes native and edited submissions. Only cutover follows a reassignment.
+        $syncAuthor = $this->full && $archive && $submission && (int) $archive->legacy_analyst_id !== $analystId;
         $authorCorrected = false;
         // Owner-verified 000016 REASSIGN / 000017 SLOTS, not a new name/ID inference.
-        $corrections = [3988 => [15, 4], 4008 => [11, 5]];
+        $corrections = $syncAuthor ? [] : [3988 => [15, 4], 4008 => [11, 5]];
         if ($archive && (int) $archive->legacy_analyst_id === 24
             && isset($corrections[$pick['id']]) && $analystId === $corrections[$pick['id']][0]
             && $submission && $submission->status === 'legacy_imported') {
@@ -431,7 +435,7 @@ final class SnapshotImporter
                 }
             }
         }
-        if ($archive && !$authorCorrected && (int) $archive->legacy_analyst_id !== $analystId) {
+        if ($archive && !$syncAuthor && !$authorCorrected && (int) $archive->legacy_analyst_id !== $analystId) {
             // Same legacy pick ID, game and kind, but the legacy author was reassigned
             // after the earlier import. Keep the existing V2 attribution, links and
             // numbers; refresh only the text and record the reconciliation.
@@ -462,7 +466,8 @@ final class SnapshotImporter
             'game_id' => $gameId, 'legacy_analyst_id' => $analystId, 'kind' => $kind,
             'legacy_game_code' => ($game['game_type'] === 1 ? 'G' : 'E').$game['game_number'],
             'recommend_pick' => $pick['long_url'] ?? $pick['recommend'],
-            'short_analysis' => $kind === 'long' ? ($archive?->short_analysis ?? $pick['analysis']) : $pick['analysis'],
+            'short_analysis' => $kind === 'long' && (!$syncAuthor || $pick['analysis'] === null)
+                ? ($archive?->short_analysis ?? $pick['analysis']) : $pick['analysis'],
             'legacy_is_substitute' => $pick['is_substitute'], 'legacy_is_win' => $pick['is_win'],
             'legacy_recommended_time' => $pick['recommended_time'] ?? $game['recommended_time'],
         ]+$code;
@@ -477,15 +482,29 @@ final class SnapshotImporter
 
         $native = $mapping[$analystId] ?? null;
         if ($submission) {
-            ++$counts['ppb_assignments']['skipped'];
             $body = json_decode((string) $submission->content_body, true);
             $changes = [];
-            if ($this->full && $submission->submitted_analyst_id === null) {
+            if ($syncAuthor) {
+                $from = (int) $archive->legacy_analyst_id;
                 $changes['submitted_analyst_id'] = $native;
+                $changes['assignment_id'] = $this->syncImportedAssignment($submission, $pick, $mapping, $from, $counts['ppb_assignments']);
+                if ($body['_ppb_legacy_pick_v1'] ?? false) {
+                    if ($changes['assignment_id'] === null) $body['legacy_slot_no'] = $pick['slot'];
+                    if ($changes['assignment_id'] === null || isset($body['legacy_analyst_label'])) $body['legacy_analyst_label'] = $analystName;
+                    if (array_key_exists('is_substitute', $body)) $body['is_substitute'] = $pick['is_substitute'];
+                    $changes['content_body'] = $this->json($body);
+                }
+                ++$counts['picks_author_synced'];
+                $counts['picks_author_changes'][$pick['id']] = ['from' => $from, 'to' => $analystId];
+            } else {
+                ++$counts['ppb_assignments']['skipped'];
+                if ($this->full && $submission->submitted_analyst_id === null) {
+                    $changes['submitted_analyst_id'] = $native;
+                }
             }
             if ($archiveChanged && $archive && ($body['_ppb_legacy_pick_v1'] ?? false)) {
                 foreach (['recommend_pick' => 'recommend_pick', 'short_analysis' => 'short_analysis', 'is_win' => 'legacy_is_win'] as $key => $column) {
-                    if (array_key_exists($key, $body) && $this->sameValue($body[$key], $archive->$column)
+                    if (array_key_exists($key, $body) && ($syncAuthor || $this->sameValue($body[$key], $archive->$column))
                         && !$this->sameValue($body[$key], $values[$column])) {
                         $body[$key] = $values[$column];
                         $changes['content_body'] = $this->json($body);
@@ -515,6 +534,39 @@ final class SnapshotImporter
             'assignment_id' => $assignmentId, 'submitted_analyst_id' => $native,
             'content_body' => $this->json($body),
         ], $counts['ppb_submissions']);
+    }
+
+    /** Only an untouched imported submission can move its own slot at cutover. */
+    private function syncImportedAssignment(object $submission, array $pick, array $mapping, int $from, array &$count): ?int
+    {
+        $native = $mapping[$pick['analyst_id']] ?? throw new RuntimeException('V2_HISTORY_PROFILE_MISSING');
+        $previous = $mapping[$from] ?? null;
+        if ($submission->last_edited_by_account_id !== null || ($submission->submitted_analyst_id !== null
+            && !in_array((int) $submission->submitted_analyst_id, [$previous, $native], true))) {
+            throw new RuntimeException('V2_PICK_AUTHOR_CONFLICT');
+        }
+        $original = $pick['is_substitute'] > 1 ? ($mapping[$pick['is_substitute']] ?? $native) : $native;
+        $slots = $this->db->table('ppb_assignments')->where('game_id', $submission->game_id)->where('kind', $submission->kind);
+        $slot = (clone $slots)->where($submission->assignment_id === null ? 'slot_no' : 'id',
+            $submission->assignment_id ?? $pick['slot'])->lockForUpdate()->first();
+        if (!$slot && $submission->assignment_id === null) {
+            return $this->assignment($submission->game_id, $submission->kind, $pick['slot'], $original, $native, $count);
+        }
+        if (!$slot || $slot->status !== 'active' || !in_array((int) $slot->current_analyst_id, [$previous, $native], true)
+            || $this->db->table('ppb_submissions')->where('assignment_id', $slot->id)->where('id', '!=', $submission->id)->exists()) {
+            // Unlinked historical exceptions must not take another submission's slot.
+            if ($submission->assignment_id === null) {
+                ++$count['skipped'];
+                return null;
+            }
+            throw new RuntimeException('V2_PICK_AUTHOR_CONFLICT');
+        }
+        // Same rule as migration 000017: retain the slot and its origin if another slot owns the target origin.
+        $values = ['current_analyst_id' => $native];
+        if (!$slots->where('id', '!=', $slot->id)->where('original_analyst_id', $original)->lockForUpdate()->first()) {
+            $values['original_analyst_id'] = $original;
+        }
+        return $this->save('ppb_assignments', ['id' => $slot->id], $slot, $values, $count);
     }
 
     private function assignment(int $gameId, string $kind, int $slot, ?int $original, ?int $native, array &$count): ?int
