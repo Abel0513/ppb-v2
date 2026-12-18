@@ -137,6 +137,16 @@ final class SnapshotHistory
                 $query = $this->db->table($table)->where($key);
                 $existing = $query->lockForUpdate()->first();
                 if ($existing) {
+                    // A prior full snapshot may already have imported this pick's scores.
+                    $change = $set === 'scores' ? ($counts['picks_author_changes'][$row['id']] ?? null) : null;
+                    if ($change && $existing->subject_type === 'legacy' && (int) $existing->subject_id === $change['from']
+                        && $existing->actor_id === null && (int) $existing->revision === 1 && $existing->result_state === null) {
+                        $query->update($subject + $values + ['source_sha256' => hash('sha256', json_encode($row, JSON_THROW_ON_ERROR)),
+                            'updated_at' => now()]);
+                        $counts[$set]['updated'] = ($counts[$set]['updated'] ?? 0) + 1;
+
+                        continue;
+                    }
                     foreach ($subject + $values as $field => $value) {
                         if ((string) $existing->$field !== (string) $value && ! (is_numeric($value) && is_numeric($existing->$field) && $value == $existing->$field)) {
                             throw new RuntimeException('V2_HISTORY_CONFLICT');

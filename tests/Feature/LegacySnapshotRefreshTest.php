@@ -611,6 +611,99 @@ class LegacySnapshotRefreshTest extends TestCase
         return $pdo;
     }
 
+    public static function authorChanges(): array
+    {
+        return [
+            'earlier incremental import' => [false, false, false],
+            'prior full import with scores' => [true, false, false],
+            'target origin already reserved' => [false, true, false],
+            'unlinked imported submission' => [false, false, true],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('authorChanges')]
+    public function test_full_history_syncs_changed_pick_author_and_evaluation(bool $priorFull, bool $occupied, bool $unlinked): void
+    {
+        $this->prepareFullHistorySchema();
+        DB::table('ppb_analysts')->insert(['id'=>9, 'name'=>'Replacement']);
+        $pdo = $this->fullHistorySource();
+        foreach ([13=>'Sample Analyst', 15=>'Replacement'] as $id=>$name) {
+            $this->sourceInsert($pdo, 'pay_analyst_profiles', ['id'=>$id, 'analyst_name'=>$name, 'user_type'=>0]);
+        }
+        $this->sourceInsert($pdo, 'pay_schedule', $this->sourceGame(['reviewer'=>13]));
+        $scores = array_fill_keys(\App\Services\Ppb\Evaluation\LegacyScheduleCalculator::RATING_FIELDS, 10);
+        $this->sourceInsert($pdo, 'pay_analyst_pick', $this->sourcePick(['id'=>4352, 'analyst_name'=>13,
+            'recommended_time'=>'2026-11-08 11:00:00'] + $scores));
+        $refresh = app(\App\Services\Ppb\LegacySnapshot\SnapshotRefresh::class);
+        $run = fn($dir, $apply, $full=true) => $refresh->run($dir, $apply, $apply ? $this->backup() : null, $apply,
+            importExpertIds:$full, confirmExpertIds:$full && $apply, importAttendance:$full, confirmAttendance:$full && $apply, full:$full);
+        $initial = $this->fixtureDirectory.'/initial';
+        \CutoverSnapshotExport::export($pdo, $initial, full:$priorFull);
+        $run($initial, true, $priorFull);
+        $slot = DB::table('ppb_assignments')->sole();
+        $body = ['_ppb_legacy_pick_v1'=>true, 'recommend_pick'=>'Synthetic Pick', 'short_analysis'=>'Synthetic Analysis',
+            'is_win'=>1, 'is_substitute'=>0, 'legacy_analyst_label'=>'Sample Analyst'];
+        DB::table('ppb_submissions')->update(['content_body'=>json_encode($body), 'assignment_id'=>$unlinked ? null : $slot->id]);
+        if ($occupied) {
+            DB::table('ppb_assignments')->insert(['game_id'=>$slot->game_id, 'kind'=>'pick', 'slot_no'=>2,
+                'original_analyst_id'=>9, 'current_analyst_id'=>9, 'status'=>'active']);
+        }
+        $pdo->exec("UPDATE pay_analyst_pick SET analyst_name=15, is_win=2, is_substitute=1, recommend_pick='Latest',
+            short_analysis='Latest analysis', recommended_time='2026-11-08 12:00:00', score_delivery_time=60");
+        $incremental = $this->fixtureDirectory.'/incremental';
+        \CutoverSnapshotExport::export($pdo, $incremental);
+        self::assertSame(1, $run($incremental, true, false)['conflicts']['picks_reconciled_author']);
+        $this->assertDatabaseHas('ppb_submissions', ['legacy_source_pick_id'=>4352, 'submitted_analyst_id'=>7]);
+        $this->assertDatabaseHas('ppb_assignments', ['id'=>$slot->id, 'current_analyst_id'=>7]);
+        $oldHash = DB::table('ppb_legacy_pick_contents')->value('source_sha256');
+        $dir = $this->fixtureDirectory.'/changed';
+        \CutoverSnapshotExport::export($pdo, $dir, full:true);
+        if ($priorFull) {
+            DB::table('ppb_evaluation_ratings')->update(['revision'=>2]);
+            try {
+                $run($dir, true);
+                self::fail('An edited V2 rating must block reassignment.');
+            } catch (RuntimeException $e) {
+                self::assertSame('V2_HISTORY_CONFLICT', $e->getMessage());
+            }
+            $this->assertDatabaseHas('ppb_assignments', ['id'=>$slot->id, 'current_analyst_id'=>7]);
+            $this->assertDatabaseHas('ppb_submissions', ['legacy_source_pick_id'=>4352, 'submitted_analyst_id'=>7]);
+            DB::table('ppb_evaluation_ratings')->update(['revision'=>1]);
+        }
+        $preview = $run($dir, false);
+        self::assertSame([], $preview['conflicts']);
+        self::assertSame(1, $preview['tables']['picks_author_synced']);
+        self::assertSame(['from'=>13, 'to'=>15], $preview['tables']['picks_author_changes'][4352]);
+        $this->assertDatabaseHas('ppb_legacy_pick_contents', ['source_pick_id'=>4352, 'legacy_analyst_id'=>13]);
+        self::assertSame($preview, $run($dir, true));
+        $this->assertDatabaseHas('ppb_legacy_pick_contents', ['source_pick_id'=>4352, 'legacy_analyst_id'=>15,
+            'legacy_is_win'=>2, 'legacy_is_substitute'=>1, 'legacy_recommended_time'=>'2026-11-08 12:00:00',
+            'recommend_pick'=>'Latest', 'short_analysis'=>'Latest analysis']);
+        $hash = DB::table('ppb_legacy_pick_contents')->value('source_sha256');
+        self::assertNotSame($oldHash, $hash);
+        $synced = json_decode(DB::table('ppb_submissions')->value('content_body'), true);
+        self::assertSame(['Latest','Latest analysis',2,1,'Replacement'], [$synced['recommend_pick'],
+            $synced['short_analysis'], $synced['is_win'], $synced['is_substitute'], $synced['legacy_analyst_label']]);
+        $this->assertDatabaseHas('ppb_submissions', ['legacy_source_pick_id'=>4352, 'submitted_analyst_id'=>9,
+            'assignment_id'=>$slot->id, 'status'=>'legacy_imported']);
+        $this->assertDatabaseHas('ppb_assignments', ['id'=>$slot->id, 'slot_no'=>1, 'current_analyst_id'=>9, 'original_analyst_id'=>$occupied ? 7 : 9]);
+        $this->assertDatabaseCount('ppb_assignments', $occupied ? 2 : 1);
+        $this->assertDatabaseHas('ppb_evaluation_ratings', ['source_type'=>'legacy', 'source_id'=>4352, 'subject_id'=>15, 'score_delivery_time'=>60]);
+        $subjects = app(\App\Services\Ppb\Evaluation\EvaluationSubjects::class);
+        $service = app(\App\Services\Ppb\Evaluation\EvaluationService::class);
+        $records = fn($id) => $service->load($subjects->get('legacy', $id), '2026-11')['current']['selected']['records'];
+        self::assertSame([], $records(13));
+        self::assertSame([4352], array_column($records(15), '_source_id'));
+        self::assertSame(2, $records(15)[0]['is_win']);
+        $again = $run($dir, true);
+        self::assertSame([], $again['conflicts']);
+        self::assertSame(0, $again['tables']['picks_author_synced']);
+        foreach (['ppb_assignments','ppb_submissions','ppb_legacy_pick_contents'] as $table) {
+            self::assertSame(0, $again['tables'][$table]['updated']);
+        }
+        self::assertSame($hash, DB::table('ppb_legacy_pick_contents')->value('source_sha256'));
+    }
+
     public function test_full_history_keeps_all_duplicate_schedule_numbers_and_their_own_children(): void
     {
         $this->prepareFullHistorySchema();
