@@ -17,6 +17,7 @@ final class WorkbenchAutosave
             // ULF:739-741 identity; D7 owner decision additionally applies the shared kickoff gate.
             app(\App\Services\Ppb\GameStartTime::class)->assertUploadOpen($game,lock:true);
             abort_unless($a->status==='active'&&(int)$a->current_analyst_id===$analyst&&in_array($a->kind,['pick','bonus'],true),404);
+            app(SubmissionDeadline::class)->assertOpen($a, $game, $analyst);
             $row=app(AssignmentManuscripts::class)->row($a,true);
             if($row)abort_unless((int)$row->game_id===(int)$game->id&&$row->kind===$a->kind&&(int)$row->submitted_analyst_id===$analyst,409,'LINE_SUBMISSION_CONFLICT');
             if($row&&$row->assignment_id===null)DB::table('ppb_submissions')->where('id',$row->id)->whereNull('assignment_id')->update(['assignment_id'=>$a->id]);

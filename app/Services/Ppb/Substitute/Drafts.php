@@ -54,7 +54,7 @@ final class Drafts
     public function vacant(object $p): bool
     {
         return in_array($p->kind, ['pick', 'bonus'], true) && $p->current_analyst_id &&
-        in_array($p->submission_status, [null, 'draft', 'legacy_imported'], true) &&
+        in_array($p->submission_status, [null, 'draft', 'legacy_imported', 'submitted'], true) &&
         trim((string) $p->recommend_pick) === '' && trim((string) $p->analysis_text) === '';
     }
 

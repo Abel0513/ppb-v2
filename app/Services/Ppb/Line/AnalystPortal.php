@@ -54,7 +54,7 @@ class AnalystPortal
     {
         $now = CarbonImmutable::now('UTC');
         return !app(GameStartTime::class)->hasStarted($game) && $assignment->status === 'active' && $game->status === 'scheduled' && $game->recommended_at
-            && $game->recommended_at->gte($now->subHour())
+            && $game->recommended_at->gte(SubmissionDeadline::lowerBound($now))
             && ($uploadKind !== 'short' || $game->recommended_at->lte($now->addDay())); // LLF:53; long keeps only its lower bound.
     }
 
@@ -70,7 +70,7 @@ class AnalystPortal
             // The schedule page joins ppb_games once (a correlated order subquery would reference a MySQL temporary table twice).
             ->when($page === 'schedule', fn ($q) => $q->join('ppb_games as sched_game', 'sched_game.id', '=', 'ppb_assignments.game_id')
                 ->where('sched_game.recommended_at', '>', $now->subHour())->orderBy('sched_game.recommended_at'))
-            ->when($page !== 'schedule', fn ($q) => $q->whereHas('game', fn ($g) => $g->where('recommended_at', '>=', $now->subHour())
+            ->when($page !== 'schedule', fn ($q) => $q->whereHas('game', fn ($g) => $g->where('recommended_at', '>=', SubmissionDeadline::lowerBound($now))
                 ->when($page === 'upload', fn ($u) => $u->where('status','scheduled')->where('recommended_at','<=',$now->addDay()))))
             ->orderBy('game_id')->orderBy('kind')->orderBy('slot_no')->get();
         $out = [];
@@ -84,6 +84,7 @@ class AnalystPortal
                 ? DB::table('ppb_legacy_pick_contents')->where('source_pick_id', $row->legacy_source_pick_id)->where('game_id', $a->game_id)->where('kind', $a->kind)->first() : null;
             $revision=$this->version($a,$row,$game);
             $draft = \Illuminate\Support\Facades\Schema::hasTable('ppb_manuscript_drafts') ? DB::table('ppb_manuscript_drafts')->where('assignment_id',$a->id)->where('analyst_id',$id)->first() : null;
+            $locked = app(SubmissionDeadline::class)->locked($a, $game, $id);
             $out[] = ['pick_id' => $a->id, 'gid' => $game->id, 'kind' => $a->kind, 'slot_no' => $a->slot_no,
                 'date_label' => $game->recommended_at->timezone('Asia/Taipei')->format('m/d H:i'),
                 'recommended_time' => $game->recommended_at->timezone('Asia/Taipei')->format('Y-m-d H:i'),
@@ -99,7 +100,7 @@ class AnalystPortal
                 'play_type' => [1 => '讓分', 2 => '不讓分', 3 => '大小分', 4 => '特殊玩法', 5 => '手動填寫'][$game->play_type] ?? '',
                 'play_value' => $game->play_value,
                 'publication_status' => DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->value('wp_status') ?? 'pending',
-                'editable' => $own && $this->editable($a, $game, $row, $page === 'upload' ? 'short' : 'long'),
+                'locked' => $locked, 'editable' => ! $locked && $own && $this->editable($a, $game, $row, $page === 'upload' ? 'short' : 'long'),
                 'revision_token' => $revision, 'draft' => $draft ? ['recommend_pick'=>$draft->recommend_pick,'short_analysis'=>$draft->body,'seq'=>(int)$draft->draft_seq,'stale'=>$draft->base_revision!==$revision] : null];
         }
         usort($out, fn ($a, $b) => [$a['recommended_time'], $a['gid'], $a['kind'], $a['slot_no']] <=> [$b['recommended_time'], $b['gid'], $b['kind'], $b['slot_no']]);
@@ -185,7 +186,9 @@ class AnalystPortal
         // PIP:619-631,699-706,776-812: message offers also include own open short rows.
         if ($a->status !== 'active' || !($kind==='long'?$a->kind==='long':in_array($a->kind,['pick','bonus'],true)) || app(GameStartTime::class)->hasStarted($a->game) || $a->game->status !== 'scheduled' || !$a->game->recommended_at) return false;
         $now = CarbonImmutable::now('UTC'); $time = $a->game->recommended_at;
-        if (!$time->gt($now->subHour())) return false;
+        $lower = SubmissionDeadline::lowerBound($now);
+        if ($time->lt($lower) || $time->equalTo($now->subHour()) && $lower->equalTo($now->subHour())) return false;
+        if (app(SubmissionDeadline::class)->locked($a, $a->game, $id)) return false;
         if ($kind === 'long') return (int) $a->current_analyst_id === $id;
         return $this->open($a) || ((int)$a->current_analyst_id === $id && $time->lte($now->addDay()));
     }
@@ -194,7 +197,7 @@ class AnalystPortal
     {
         $out = [];
         $rows = PpbAssignment::with('game')->where('status', 'active')->whereIn('kind', $kind === 'long' ? ['long'] : ['pick','bonus'])
-            ->whereHas('game', fn ($q) => $q->where('status', 'scheduled')->where('recommended_at', '>', CarbonImmutable::now('UTC')->subHour()))
+            ->whereHas('game', fn ($q) => $q->where('status', 'scheduled')->where('recommended_at', '>=', SubmissionDeadline::lowerBound(CarbonImmutable::now('UTC'))))
             ->orderBy('game_id')->orderBy('kind')->orderBy('slot_no')->get();
         $counts=[];$indices=[];
         foreach ($rows as $row) if($row->kind==='pick' && (int)$row->current_analyst_id===$id && !$this->open($row)) $counts[$row->game_id]=($counts[$row->game_id]??0)+1;
@@ -246,6 +249,7 @@ class AnalystPortal
                 abort_unless(hash_equals($receipt['payload_sha256'], $hash), 409, 'LINE_REQUEST_CONFLICT');
                 return;
             }
+            app(SubmissionDeadline::class)->assertOpen($a, $game, $id);
             // Current locking read uses the same game->assignment->submission order as W2.
             $rows = DB::table('ppb_submissions')->where('assignment_id', $a->id)->orderBy('id')->lockForUpdate()->limit(2)->get();
             abort_unless($rows->count() <= 1 && $this->owns($rows->first(), $a, (int) $a->current_analyst_id), 409, 'LINE_SUBMISSION_CONFLICT');

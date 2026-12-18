@@ -18,6 +18,12 @@
                     try {
                         const response = await fetch(form.action, {method: 'POST', headers: {'Content-Type':'application/json', Accept:'application/json', 'X-CSRF-TOKEN':form.querySelector('[name="_token"]').value}, body:JSON.stringify(payload)});
                         const result = await response.json();
+                        if (response.status === 423) {
+                            rec.disabled = text.disabled = true;
+                            clearTimeout(timers.get(id));
+                            setStatus('error', '已曠職，上稿已鎖定。');
+                            return;
+                        }
                         if (!response.ok) throw new Error(result.message || '儲存失敗');
                         if (generations.get(id) === generation) {setStatus('saved','✓ 已儲存');setTimeout(()=>{if(generations.get(id)===generation)setStatus('','');},2000);}
                     } catch (error) {

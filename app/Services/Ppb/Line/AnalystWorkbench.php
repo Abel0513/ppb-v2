@@ -22,6 +22,7 @@ class AnalystWorkbench
             $manuscripts=app(AssignmentManuscripts::class);$slots=$manuscripts->forGame($g->id);
             foreach($slots as &$slot){
                 $assignment=\App\Models\PpbAssignment::findOrFail($slot['assignment_id']);
+                $slot['locked']=app(SubmissionDeadline::class)->locked($assignment,$g,(int)$slot['analyst_id']);
                 $slot['revision_token']=app(AnalystPortal::class)->version($assignment,$manuscripts->row($assignment),$g);
             }unset($slot);
             return ['game'=>$g,'slots'=>$slots];
