@@ -30,7 +30,7 @@
 <div class="card"><label class="field-label" for="game-select">選擇場次</label><select id="game-select" name="pick_id" required><option value="">— {{ count($picks)?'請選擇場次':($page==='longtext'?'目前沒有長文場次':'目前沒有可上傳場次') }} —</option>
 @php $counts=[];$indices=[];foreach($picks as $p)if(!$p['is_bonus'])$counts[$p['gid']]=($counts[$p['gid']]??0)+1; @endphp
 @foreach($picks as $pick)@php $suffix='';if(!$pick['is_bonus']&&($counts[$pick['gid']]??0)>1){$indices[$pick['gid']]=($indices[$pick['gid']]??0)+1;$suffix=['','(一)','(二)','(三)'][$indices[$pick['gid']]]??'('.$indices[$pick['gid']].')';} @endphp
-<option value="{{ $pick['pick_id'] }}" @selected($page==='longtext'&&(string)request()->query('pick_id')===(string)$pick['pick_id'])>{{ $pick['date_label'].' '.$pick['matchup'].($pick['is_bonus']?'【BONUS】':'').($pick['is_substitute']?'【代班】':'').$suffix.'【'.($pick['publication_status']==='published'?'已發布':($pick['publication_status']==='uncertain'?'發布待核對':'待發布')).'】' }}</option>@endforeach</select>
+<option value="{{ $pick['pick_id'] }}" @disabled($pick['locked']) @selected(!$pick['locked']&&$page==='longtext'&&(string)request()->query('pick_id')===(string)$pick['pick_id'])>{{ ($pick['locked']?'【上稿已鎖定】':'').$pick['date_label'].' '.$pick['matchup'].($pick['is_bonus']?'【BONUS】':'').($pick['is_substitute']?'【代班】':'').$suffix.'【'.($pick['publication_status']==='published'?'已發布':($pick['publication_status']==='uncertain'?'發布待核對':'待發布')).'】' }}</option>@endforeach</select>
 <p id="play-type-text"></p><div class="divider"></div>
 @endif
 @if($page==='upload')<label class="field-label" for="recommend-pick">推薦投注</label><input type="text" name="recommend_pick" id="recommend-pick" required maxlength="3000" placeholder="例如：推 大分 52.5"><div class="divider"></div>
@@ -45,7 +45,7 @@
 <div id="panel-file" hidden><label class="field-label" for="file-input">上傳檔案（docx / odt / txt / pdf）</label><input type="file" name="file" id="file-input" accept=".docx,.odt,.txt,.pdf" disabled><p>最多 5 MiB；轉為純文字呈現；原始檔於私有儲存留存。</p></div>
 @endif
 </div>
-<div class="btn-row"><button type="reset" class="btn btn-cancel">取消</button><button type="submit" class="btn btn-submit" id="submit-button">確認上傳</button></div>
+<div class="btn-row"><button type="reset" class="btn btn-cancel">取消</button><button type="submit" class="btn btn-submit" id="submit-button" @disabled(!$standalone && count($picks) && !collect($picks)->contains("editable",true))>確認上傳</button></div>
 {{-- Old liff_upload.html:91 / liff_longtext.html:101: the notice text only. --}}
 <p class="notice">上傳後將由系統自動發佈，請確認內容無誤</p>
 </form>
@@ -64,7 +64,15 @@ const payload={pick_id:selected,recommend_pick:rec.value,short_analysis:text.val
 const show=message=>{if(select.value===selected)document.getElementById('draft-status').textContent=message;};
 autosaveTimers.set(selected,setTimeout(()=>{show('儲存中...');const previous=autosaveQueues.get(selected)||Promise.resolve();
 const job=previous.catch(()=>{}).then(async()=>{try{const response=await fetch({{ Illuminate\Support\Js::from(route('ppb.line.upload.autosave')) }},{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-TOKEN':form.querySelector('input[name="_token"]').value},body:JSON.stringify(payload)});
-const result=await response.json();if(!response.ok)throw new Error(result.message||'儲存失敗');
+const result=await response.json();
+if(response.status===423){
+    const option=Array.from(select.options).find(item=>item.value===selected);
+    if(option&&!option.disabled){option.disabled=true;option.textContent='【上稿已鎖定】'+option.textContent;}
+    if(select.value===selected){show('已曠職，上稿已鎖定。');select.value='';}
+    document.getElementById('submit-button').disabled=!Array.from(select.options).some(item=>item.value&&!item.disabled);
+    return;
+}
+if(!response.ok)throw new Error(result.message||'儲存失敗');
 const pick=picks.find(p=>String(p.pick_id)===selected);if(pick){pick.recommend_pick=payload.recommend_pick.trim();pick.short_analysis=payload.short_analysis.trim();pick.draft=null;pick.revision_token=result.revision_token;}
 if(select.value===selected)document.getElementById('revision-token').value=result.revision_token;show('✓ 已儲存');
 }catch(e){show('✗ '+(e.message||'儲存失敗'));}});autosaveQueues.set(selected,job);},AUTOSAVE_DEBOUNCE_MS));};

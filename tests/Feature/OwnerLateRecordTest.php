@@ -25,7 +25,7 @@ class OwnerLateRecordTest extends TestCase
     #[DataProvider('windows')]
     public function test_d22_between_includes_both_5400_second_edges(int $offset,bool $write):void
     {
-        $this->prepare();DB::table('ppb_games')->where('id',1)->update(['recommended_at'=>now('UTC')->addSeconds($offset)]);
+        $this->prepare();DB::table('ppb_games')->where('id',1)->update(['recommended_at'=>now('UTC')->startOfHour()->addSeconds($offset)]);
         $this->artisan('ppb:record-late')->assertSuccessful();self::assertSame($write?2:0,DB::table('ppb_evaluation_attendance')->count());
     }
     public static function contents():array{return [[null,null,true],['','',true],[" \t\n","\r\n ",true],['0','',false],['','0',false],['推薦','',false],['','內容',false]];}
@@ -51,7 +51,7 @@ class OwnerLateRecordTest extends TestCase
         }
         $this->artisan('ppb:record-late')->assertSuccessful();self::assertSame(0,DB::table('ppb_evaluation_attendance')->count());
     }
-    public function test_d22_overwrites_absence_including_cancelled_games_but_preserves_manual_waiver():void
+    public function test_d22_preserves_absence_and_manual_waiver_and_skips_cancelled_games():void
     {
         $this->prepare();
         DB::table('ppb_evaluation_attendance')->insert([
@@ -59,14 +59,14 @@ class OwnerLateRecordTest extends TestCase
             ['game_id'=>1,'subject_type'=>'v2','subject_id'=>8,'attendance_status'=>null,'revision'=>4,'waived_submission_id'=>2],
         ]);
         $this->artisan('ppb:record-late')->assertSuccessful();
-        self::assertSame(1,DB::table('ppb_evaluation_attendance')->where('subject_id',7)->value('attendance_status'));
+        self::assertSame(2,DB::table('ppb_evaluation_attendance')->where('subject_id',7)->value('attendance_status'));
         $waiver=DB::table('ppb_evaluation_attendance')->where('subject_id',8)->sole();self::assertNull($waiver->attendance_status);self::assertSame(4,$waiver->revision);
         self::assertSame('WAIVER_UNVERIFIED',json_decode(DB::table('ppb_schedule_events')->where('event','late.skipped')->value('detail_json'),true)['code']);
         DB::table('ppb_games')->where('id',1)->update(['status'=>'cancelled']);$before=(array)$waiver;
         $this->artisan('ppb:record-late')->assertSuccessful();self::assertSame($before,(array)DB::table('ppb_evaluation_attendance')->where('subject_id',8)->sole());
-        self::assertSame(1,DB::table('ppb_evaluation_attendance')->where('subject_id',7)->value('attendance_status'));
-        self::assertSame(7,DB::table('ppb_evaluation_attendance')->where('subject_id',7)->value('revision'));
-        self::assertSame(4,DB::table('ppb_schedule_events')->where('event','late.recorded')->count());
+        self::assertSame(2,DB::table('ppb_evaluation_attendance')->where('subject_id',7)->value('attendance_status'));
+        self::assertSame(3,DB::table('ppb_evaluation_attendance')->where('subject_id',7)->value('revision'));
+        self::assertSame(0,DB::table('ppb_schedule_events')->where('event','late.recorded')->count());
         self::assertSame(0,DB::table('ppb_schedule_events')->where('detail_json','like','%CANCELLED_UNVERIFIED%')->count());Http::assertNothingSent();
     }
     public function test_d22_missing_submission_counts_empty_but_imported_nonempty_content_does_not():void

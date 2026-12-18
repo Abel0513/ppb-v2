@@ -15,7 +15,7 @@ use Symfony\Component\Console\Output\OutputInterface;
 
 final class PpbSubstitute extends Command
 {
-    protected $signature = 'ppb:substitute {--game= : V2 game id} {--dry-run : Preview only} {--assignment= : Simulate a missing assignment in preview}';
+    protected $signature = 'ppb:substitute {--game= : V2 game id} {--only=* : Restrict preparation to these assignment IDs} {--dry-run : Preview only} {--assignment= : Simulate a missing assignment in preview}';
 
     protected $description = 'Prepare missing Expert picks and BONUS without changing attendance or publishing';
 
@@ -46,6 +46,9 @@ final class PpbSubstitute extends Command
                 }
                 $rows = $publisher->picks($game);
                 $slots = array_filter($rows, fn ($p) => $target ? ($p->id == (int) $target && in_array($p->kind, ['pick', 'bonus'], true)) : $drafts->vacant($p));
+                if ($only = $this->option('only')) {
+                    $slots = array_filter($slots, fn ($slot) => in_array((string) $slot->id, $only, true));
+                }
                 if (! $slots) {
                     continue;
                 }

@@ -8,16 +8,181 @@ use App\Services\Ppb\Substitute\Drafts;
 use App\Services\Ppb\Substitute\Form;
 use App\Services\Ppb\Substitute\Markets;
 use App\Services\Ppb\Substitute\Writer;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\LineBusinessFixture;
 use Tests\TestCase;
 
 class SubstituteTest extends TestCase
 {
     use LineBusinessFixture;
+
+    private function batch(int $hour, string $kind = 'pick'): void
+    {
+        $time = CarbonImmutable::parse("2026-12-31 $hour:00", 'Asia/Taipei');
+        $this->travelTo($time);
+        DB::table('ppb_games')->update(['recommended_at' => $time->utc()]);
+        DB::table('ppb_assignments')->where('id', 3)->update(['kind' => $kind]);
+        DB::table('ppb_analysts')->where('id', 7)->update(['line_id' => 'U'.str_repeat('a', 32)]);
+        DB::statement('DROP TABLE ppb_line_bindings');
+        config(['ppb_line.mode' => 'production', 'ppb_line.provider_id' => '200', 'ppb_line.channel_id' => '201',
+            'ppb_line.webhook_enabled' => true, 'ppb_line.messaging_send_enabled' => true,
+            'ppb_line.messaging_channel_id' => '202', 'ppb_line.production_messaging_channel_id' => '202',
+            'ppb_line.messaging_api_token' => 'synthetic', 'ppb_line.wp_publish_enabled' => true,
+            'ppb_line.wp_expert_rest_base' => 'expert', 'ppb_line.wp_site' => 'https://csdatw.com',
+            'ppb_line.wp_user' => 'synthetic', 'ppb_line.wp_app_password' => 'synthetic']);
+        $this->withSession(['ppb_line_identity' => $this->lineIdentity()]);
+        Http::fake(function ($r) {
+            if (str_contains($r->url(), 'api.line.me') || str_contains($r->url(), '/acf/')) {
+                return Http::response([]);
+            }
+            if (str_ends_with($r->url(), '/wp/v2/expert')) {
+                return Http::response(['id' => 321], 201);
+            }
+            if (str_contains($r->url(), 'csdatw.com')) {
+                return Http::response([]);
+            }
+
+            return $this->gpt($r);
+        });
+    }
+
+    private function messages(): array
+    {
+        return Http::recorded(fn ($r) => str_contains($r->url(), 'api.line.me'))->map(function ($pair) {
+            self::assertSame('U'.str_repeat('a', 32), $pair[0]['to']);
+
+            return $pair[0]['messages'][0]['text'];
+        })->values()->all();
+    }
+
+    public static function batches(): array
+    {
+        return [[11, 'pick'], [16, 'bonus']];
+    }
+
+    #[DataProvider('batches')]
+    public function test_taipei_stages_lock_and_publish(int $hour, string $kind): void
+    {
+        $this->batch($hour, $kind);
+        $this->travel(-30)->minutes();
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        $expected = ["🆘請於時限前{$hour}點前 盡速上傳!"];
+        self::assertSame($expected, $this->messages());
+        $this->assertDatabaseCount('ppb_evaluation_attendance', 0);
+        $this->travel(45)->minutes();
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        $expected[] = '🆘已遲到，請盡快上稿，逾期未上稿將記曠職並安排代班人員上稿。';
+        self::assertSame($expected, $this->messages());
+        Http::assertSentCount(2);
+        self::assertFalse(Cache::has('ppb:prepared:1'));
+        $this->assertDatabaseHas('ppb_evaluation_attendance', ['subject_id' => 7, 'attendance_status' => 1]);
+        self::assertTrue($this->get('https://v2.csdatw.xyz/liff/upload')->assertOk()->viewData('picks')[0]['editable']);
+        $this->travel(15)->minutes();
+        $this->sendManuscript(3)->assertStatus(423);
+        $this->artisan('ppb:record-late')->expectsOutputToContain('ready=1 failed=0')->assertSuccessful();
+        $expected[] = '🆘已曠職，已安排代班人員上稿。';
+        self::assertSame($expected, $this->messages());
+        $this->assertDatabaseHas('ppb_evaluation_attendance', ['subject_id' => 7, 'attendance_status' => 2, 'revision' => 2]);
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        self::assertSame($expected, $this->messages());
+        self::assertCount(1, Http::recorded(fn ($r) => str_ends_with($r->url(), '/acf/v3/expert/321')));
+        $this->travel(2)->minutes();
+        $this->get('https://v2.csdatw.xyz/liff/upload')->assertOk()->assertSee('上稿已鎖定')
+            ->assertSee('value="3" disabled', false)->assertSee('id="submit-button" disabled', false);
+        $this->sendManuscript(3)->assertStatus(423);
+        $this->sendMessageManuscript(3)->assertNotFound();
+        $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave', ['pick_id' => 3, 'recommend_pick' => 'new', 'short_analysis' => 'new'])->assertStatus(423);
+        $this->postJson('https://v2.csdatw.xyz/liff/upload/draft', ['pick_id' => 3, 'revision_token' => $this->token(3), 'draft_seq' => 1, 'short_analysis' => 'new'])->assertStatus(423);
+        $this->assertDatabaseMissing('ppb_submissions', ['assignment_id' => 3]);
+        $name = $kind === 'pick' ? '分析師1' : '分析師Bonus';
+        $photo = $kind === 'pick' ? '分析師1照片' : '分析師bonus照片';
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/acf/v3/expert/321') && $r['fields'][$name] === '潔西' && $r['fields'][$photo] === '15950');
+        DB::table('ppb_analysts')->where('id', 18)->update(['name' => '新署名', 'wp_photo' => '123']);
+        $fields = app(ExpertPublisher::class)->payload(PpbGame::find(1))['fields'];
+        self::assertSame('新署名', $fields[$name]);
+        self::assertSame('123', $fields[$photo]);
+        DB::table('ppb_analysts')->where('id', 18)->update(['wp_photo' => ' ']);
+        self::assertSame('15950', app(ExpertPublisher::class)->payload(PpbGame::find(1))['fields'][$photo]);
+    }
+
+    #[DataProvider('batches')]
+    public function test_grace_period_submission_keeps_only_late(int $hour, string $kind): void
+    {
+        $this->batch($hour, $kind);
+        config(['ppb_line.gpt_api_key' => '', 'ppb_line.wp_publish_enabled' => false]);
+        $this->travel(15)->minutes();
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        $this->travel(14)->minutes();
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        $this->sendManuscript(3)->assertOk();
+        $this->travel(1)->minute();
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        $this->assertDatabaseHas('ppb_evaluation_attendance', ['subject_id' => 7, 'attendance_status' => 1, 'revision' => 1]);
+        self::assertFalse(Cache::has('ppb:prepared:1'));
+        self::assertCount(1, $this->messages());
+    }
+
+    public function test_old_times_cancelled_started_outside_and_complete_are_silent(): void
+    {
+        $this->batch(11);
+        foreach (['10:00', '11:00', '15:00', '16:00'] as $time) {
+            $this->travelTo(CarbonImmutable::parse('2026-12-31 '.$time, 'Asia/Taipei'));
+            DB::table('ppb_games')->update(['recommended_at' => now('UTC')]);
+            $this->artisan('ppb:record-late')->assertSuccessful();
+        }
+        foreach (['10:30', '11:15', '11:30'] as $time) {
+            $this->travelTo(CarbonImmutable::parse('2026-12-31 '.$time, 'Asia/Taipei'));
+            foreach ([['status' => 'cancelled'], ['starts_at' => now('UTC')], ['recommended_at' => '2026-12-31 04:30:01']] as $changes) {
+                DB::table('ppb_games')->update($changes + ['recommended_at' => '2026-12-31 03:00:00', 'status' => 'scheduled', 'starts_at' => null]);
+                $this->artisan('ppb:record-late')->assertSuccessful();
+            }
+        }
+        DB::table('ppb_games')->update(['recommended_at' => '2026-12-31 03:00:00']);
+        DB::table('ppb_submissions')->insert(['assignment_id' => 3, 'game_id' => 1, 'kind' => 'pick', 'submitted_analyst_id' => 7, 'status' => 'submitted', 'analysis_text' => '完成']);
+        foreach (['10:30', '11:15', '11:30'] as $time) {
+            $this->travelTo(CarbonImmutable::parse('2026-12-31 '.$time, 'Asia/Taipei'));
+            $this->artisan('ppb:record-late')->assertSuccessful();
+        }
+        Http::assertNothingSent();
+        $this->assertDatabaseCount('ppb_evaluation_attendance', 0);
+    }
+
+    public function test_multiple_missing_assignments_notify_once_and_blank_autosave_is_vacant(): void
+    {
+        $this->batch(11);
+        DB::table('ppb_submissions')->where('id', 1)->update(['recommend_pick' => null, 'analysis_text' => null]);
+        $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave', ['pick_id' => 3, 'recommend_pick' => '', 'short_analysis' => ''])->assertOk();
+        foreach ([-30, 45, 15] as $minutes) {
+            $this->travel($minutes)->minutes();
+            $this->artisan('ppb:record-late')->assertSuccessful();
+            $this->artisan('ppb:record-late')->assertSuccessful();
+        }
+        self::assertCount(3, $this->messages());
+        $this->assertDatabaseCount('ppb_evaluation_attendance', 1);
+        self::assertSame(2, DB::table('ppb_schedule_events')->where('event', 'absence.recorded')->count());
+        $this->sendManuscript(1, true)->assertStatus(423);
+        self::assertTrue(Cache::has('ppb:prepared:1'));
+    }
+
+    public function test_one_second_before_late_at_earliest_window_boundary_is_on_time(): void
+    {
+        $this->batch(11);
+        config(['ppb_line.gpt_api_key' => '']);
+        DB::table('ppb_games')->update(['recommended_at' => now('UTC')->subMinutes(90)]);
+        $this->travel(899)->seconds();
+        $this->sendManuscript(3)->assertOk();
+        $this->travel(1)->second();
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        $this->travel(15)->minutes();
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        $this->assertDatabaseCount('ppb_evaluation_attendance', 0);
+        Http::assertNothingSent();
+    }
 
     private const BODY = '湖人這趟作客灰狼，兩邊實力接近，勝負很可能得等到最後才見分曉，看好湖人受讓過盤。';
 
@@ -29,6 +194,8 @@ class SubstituteTest extends TestCase
         $this->businessDatabase();
         Http::preventStrayRequests();
         config(['cache.default' => 'array', 'ppb_schedule.jbot_token' => '', 'ppb_line.gpt_api_key' => 'test']);
+        DB::statement('ALTER TABLE ppb_analysts ADD COLUMN wp_photo TEXT');
+        DB::table('ppb_analysts')->insert(['id' => 18, 'name' => '潔西', 'wp_photo' => '15950']);
         DB::statement('ALTER TABLE ppb_games ADD COLUMN fixture_id INTEGER');
         DB::statement('CREATE TABLE ppb_sport_fixtures (id INTEGER PRIMARY KEY,starts_at DATETIME,sport TEXT,league TEXT,away_team TEXT,home_team TEXT)');
         DB::table('ppb_sport_fixtures')->insert(['id' => 1, 'starts_at' => '2027-01-02 01:00:00', 'sport' => '籃球', 'league' => '美國職籃', 'away_team' => '洛杉磯湖人', 'home_team' => '明尼蘇達灰狼']);
@@ -63,7 +230,8 @@ class SubstituteTest extends TestCase
         $game = PpbGame::find(1);
         $fields = $publisher->payload($game)['fields'];
         self::assertSame(self::BODY, $fields['分析師1推薦短文']);
-        self::assertSame('AI 補稿', $fields['分析師1']);
+        self::assertSame('潔西', $fields['分析師1']);
+        self::assertSame('15950', $fields['分析師1照片']);
         self::assertSame('推 全場讓分 洛杉磯湖人+2.5', $fields['分析師1推薦投注']);
         $game->play_value = '-3.5';
         self::assertEmpty($publisher->payload($game)['fields']['分析師1推薦短文']);
@@ -163,7 +331,8 @@ class SubstituteTest extends TestCase
         $this->artisan('ppb:substitute --game=1')->expectsOutputToContain('source=unpriced')->assertSuccessful();
         $fields = app(ExpertPublisher::class)->payload(PpbGame::find(1))['fields'];
         self::assertSame(self::BONUS, $fields['Bonus推薦短文']);
-        self::assertSame('AI 補稿', $fields['分析師Bonus']);
+        self::assertSame('潔西', $fields['分析師Bonus']);
+        self::assertSame('15950', $fields['分析師bonus照片']);
         self::assertSame('正常', $fields['分析師bonus狀態']);
         Http::assertNotSent(fn ($r) => str_contains($r->url(), 'scores'));
     }

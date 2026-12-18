@@ -15,13 +15,9 @@ php artisan ppb:substitute --dry-run --game=123
 
 ## 寶塔
 
-新增獨立任務，切換前停用。建議先在台北時間 10:00、15:00 分別準備 11:00、16:00 發布窗口，依實測耗時調整。窗口選用該時段整點前後 90 分鐘的 recommended_at。指令不會啟動發布，不另加 Laravel 排程。
+由[截稿考勤任務](BT_CRON.md) 在台北時間 11:30、16:30 觸發，依場次傳入 --game 和缺稿席位 --only。停用原先獨立的預先補稿排程。單獨執行 ppb:substitute 只準備稿件，定時流程另呼叫 Expert 發布。
 
-```sh
-su -s /bin/sh ppb-v2 -c 'cd /www/wwwroot/ppbaos.com && /www/server/php/84/bin/php artisan ppb:substitute'
-```
-
-可用 --game=123 補跑指定未開賽場次。正式執行將審過的稿件暫存於共用 Laravel cache 七天，需與 Expert 使用相同持久化 cache。相同場次、席位、指派、開賽時間與玩法重跑沿用既有稿。發布或重發組裝 payload 時，已有人工內容優先。補稿顯示「AI 補稿」，不冒用個人署名，不建立人工投稿、評鑑、考勤或自動判勝負記錄。快取到期或清除後重新發文不再帶入已失效的稿件。
+可用 --game=123 補跑指定未開賽場次。正式執行將審過的稿件暫存於共用 Laravel cache 七天，需與 Expert 使用相同持久化 cache。相同場次、席位、指派、開賽時間與玩法重跑沿用既有稿。發布或重發組裝 payload 時，已有人工內容優先。補稿署名與照片取自 ppb_analysts.id=18（潔西），照片為空用 15950，不建立人工投稿、評鑑、考勤或自動判勝負記錄。快取到期或清除後重新發文不再帶入已失效的稿件。
 
 ## 取材與限制
 

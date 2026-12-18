@@ -133,6 +133,11 @@ class ExpertPublisher
     {
         $all=$this->picks($game);
         app(\App\Services\Ppb\Substitute\Drafts::class)->overlay($game,$all);
+        if (array_filter($all, fn ($slot) => isset($slot->generatedLabel))) {
+            $profile = PpbAnalyst::find(18);
+            $subName = trim((string) $profile?->name) ?: '潔西';
+            $subPhoto = trim((string) $profile?->wp_photo) ?: '15950';
+        }
         $normal=array_values(array_filter($all,fn($p)=>$p->kind==='pick'));
         $recs=$this->recommends($game,$normal);$items=[];$seen=[];
         foreach ($normal as $index => $slot) {
@@ -149,7 +154,7 @@ class ExpertPublisher
             if(!$p){$items[]=['name'=>'','photo'=>'','recommend'=>'','recommend_pick'=>'','short_analysis'=>'','is_empty'=>true,'index'=>$i];continue;}
             $rec=$recs['analyst'.($i+1)]??['recommend'=>'','recommend_pick'=>''];
             if (isset($p->generatedLabel)) {
-                $items[]=['name'=>'AI 補稿','photo'=>'','recommend'=>$p->generatedLabel,'recommend_pick'=>$p->recommend_pick,'short_analysis'=>$p->analysis_text,'is_empty'=>false,'index'=>$i];
+                $items[]=['name'=>$subName,'photo'=>$subPhoto,'recommend'=>$p->generatedLabel,'recommend_pick'=>$p->recommend_pick,'short_analysis'=>$p->analysis_text,'is_empty'=>false,'index'=>$i];
                 continue;
             }
             $profile=PpbAnalyst::find($p->current_analyst_id);
@@ -178,7 +183,7 @@ class ExpertPublisher
         foreach($items as $i=>$item){$n=$i+1;foreach([''=>'name','照片'=>'photo','推薦'=>'recommend','推薦投注'=>'recommend_pick','推薦短文'=>'short_analysis'] as $suffix=>$key)$fields['分析師'.$n.$suffix]=$item[$key];$fields['分析師'.$n.'狀態']='正常';}
         $fields['合盤推薦']=$recs['majority']??'特殊玩法';$bonus=current(array_filter($all,fn($p)=>$p->kind==='bonus'))?:null;
         $b=$bonus&&!isset($bonus->generatedLabel)?PpbAnalyst::find($bonus->current_analyst_id):null;
-        $fields+=['分析師Bonus'=>isset($bonus->generatedLabel)?'AI 補稿':($b?->name??''),'分析師bonus照片'=>(string)($b?->wp_photo??''),'分析師bonus狀態'=>isset($bonus->generatedLabel)?'正常':'連勝中','Bonus推薦投注'=>(string)($bonus?->recommend_pick??''),'Bonus推薦短文'=>(string)($bonus?->analysis_text??'')];
+        $fields+=['分析師Bonus'=>isset($bonus->generatedLabel)?$subName:($b?->name??''),'分析師bonus照片'=>isset($bonus->generatedLabel)?$subPhoto:(string)($b?->wp_photo??''),'分析師bonus狀態'=>isset($bonus->generatedLabel)?'正常':'連勝中','Bonus推薦投注'=>(string)($bonus?->recommend_pick??''),'Bonus推薦短文'=>(string)($bonus?->analysis_text??'')];
         $long=current(array_filter($all,fn($p)=>$p->kind==='long'))?:null;$fields['有長文']=$long?1:0;
         if($long)$fields['長文連結']=(string)$long->recommend_pick;
         return ['post'=>['title'=>now('Asia/Taipei')->format('Ymd').'_'.$number,'status'=>'publish','content'=>''],'fields'=>$fields];
