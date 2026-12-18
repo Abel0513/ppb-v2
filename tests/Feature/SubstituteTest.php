@@ -11,6 +11,7 @@ use App\Services\Ppb\Substitute\Writer;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Sleep;
 use Tests\Support\LineBusinessFixture;
 use Tests\TestCase;
 
@@ -43,11 +44,11 @@ class SubstituteTest extends TestCase
     private function gpt($req)
     {
         $data = json_decode($req['messages'][1]['content'], true);
-        if (isset($data['valid'])) {
+        if (isset($data['候選稿'])) {
             return $this->answer(['index' => 0, 'code' => 'OK']);
         }
 
-        return $this->answer(['drafts' => [str_contains($data['pick'] ?? '', '不讓分') ? self::BONUS : self::BODY]]);
+        return $this->answer(['drafts' => [str_contains($data['推薦方向'] ?? '', '不讓分') ? self::BONUS : self::BODY]]);
     }
 
     public function test_missing_sources_still_prepare_once_and_late_human_takes_priority(): void
@@ -86,7 +87,7 @@ class SubstituteTest extends TestCase
         $this->artisan('ppb:substitute --game=1 --dry-run')->expectsOutputToContain(self::BODY)->assertSuccessful();
         Http::assertSentCount(3);
         Http::assertNotSent(fn ($r) => str_contains($r->body(), 'Synthetic') || str_contains($r->url(), 'sportsbot'));
-        Http::assertSent(fn ($r) => (json_decode($r['messages'][1]['content'], true)['background'] ?? []) === ['灰狼中鋒缺陣'] && ! str_contains($r['messages'][1]['content'], '因此看好'));
+        Http::assertSent(fn ($r) => (json_decode($r['messages'][1]['content'], true)['背景'] ?? []) === ['灰狼中鋒缺陣'] && ! str_contains($r['messages'][1]['content'], '因此看好'));
         self::assertFalse(Cache::has('ppb:prepared:1'));
     }
 
@@ -133,11 +134,11 @@ class SubstituteTest extends TestCase
         $peer = '湖人這場做客面對灰狼攻守兩端都具備相當明顯優勢，尤其進攻表現突出。';
         Http::fake(function ($r) use ($peer) {
             $x = json_decode($r['messages'][1]['content'], true);
-            if (isset($x['valid'])) {
+            if (isset($x['候選稿'])) {
                 return $this->answer(['index' => 0, 'code' => 'OK']);
             }
 
-            return $this->answer(['drafts' => empty($x['reason']) ? [$peer, '湖人近兩次可查作客對上灰狼表現亮眼，看好湖人受讓過盤。'] : ['湖人作客挑戰灰狼，本場比賽受讓2.5分值得支持。', self::BODY]]);
+            return $this->answer(['drafts' => ! str_contains($r['messages'][0]['content'], '重新獨立') ? [$peer, '湖人近兩次可查作客對上灰狼表現亮眼，看好湖人受讓過盤。'] : ['湖人作客挑戰灰狼，本場比賽受讓2.5分值得支持。', self::BODY]]);
         });
         self::assertSame(self::BODY, app(Writer::class)->write(['away' => '湖人', 'home' => '灰狼', 'stats' => [], 'background' => [], 'sport' => '籃球', 'pick' => '湖人受讓'], [$peer]));
         Http::assertSentCount(3);
@@ -239,7 +240,7 @@ class SubstituteTest extends TestCase
         $short = '湖人作客灰狼，看好湖人受讓。';
         Http::fake(function ($r) use ($short) {
             $x = json_decode($r['messages'][1]['content'], true);
-            if (isset($x['valid'])) {
+            if (isset($x['候選稿'])) {
                 return $this->answer(['index' => 0, 'code' => 'OK']);
             }
 
@@ -257,7 +258,7 @@ class SubstituteTest extends TestCase
         $round = 0;
         Http::fake(function ($r) use (&$round, $copy, $wrong) {
             $x = json_decode($r['messages'][1]['content'], true);
-            if (isset($x['valid'])) {
+            if (isset($x['候選稿'])) {
                 return $this->answer(['index' => -1, 'code' => 'LINE']);
             }
 
@@ -273,7 +274,7 @@ class SubstituteTest extends TestCase
         self::assertNull($writer->write($ctx, [$copy], 2.5));
         Http::assertSentCount(3);
         self::assertNull($writer->write($ctx, [], 2.5));
-        Http::assertSent(fn ($r) => (json_decode($r['messages'][1]['content'], true)['valid'] ?? []) === [$wrong]);
+        Http::assertSent(fn ($r) => (json_decode($r['messages'][1]['content'], true)['候選稿'] ?? []) === [$wrong]);
     }
 
     public function test_last_review_can_recover_earlier_safe_candidate_when_last_generation_is_empty(): void
@@ -282,7 +283,7 @@ class SubstituteTest extends TestCase
         $round = 0;
         Http::fake(function ($r) use ($short, &$round) {
             $x = json_decode($r['messages'][1]['content'], true);
-            if (isset($x['valid'])) {
+            if (isset($x['候選稿'])) {
                 return $this->answer(['index' => 0, 'code' => 'OK']);
             }
 
@@ -290,5 +291,138 @@ class SubstituteTest extends TestCase
         });
         $this->artisan('ppb:substitute --game=1 --dry-run')->expectsOutputToContain($short)->assertSuccessful();
         Http::assertSentCount(4);
+    }
+
+    public function test_g768_clean_before_review_and_do_not_claim_unverified_habits(): void
+    {
+        $body = '高陽天槍作客首爾三星閃電，兩邊有機會先穩住防守。兩邊近況資料不多，攻勢可能偏慢。pick看全場，推薦全場總分小分。';
+        Http::fake(function ($r) use ($body) {
+            $x = json_decode($r['messages'][1]['content'], true);
+            self::assertArrayNotHasKey('pick', $x);
+            self::assertArrayNotHasKey('賽前統計', $x);
+            self::assertArrayNotHasKey('背景', $x);
+            self::assertStringNotContainsString('pick', $r['messages'][0]['content']);
+            if (isset($x['候選稿'])) {
+                self::assertCount(1, $x['候選稿']);
+
+                return $this->answer(['index' => 0, 'code' => 'OK']);
+            }
+
+            return $this->answer(['drafts' => ['高陽天槍作客節奏未必快，首爾三星閃電回到主場通常先把防守站穩。全場看小分。', $body]]);
+        });
+        self::assertSame('高陽天槍作客首爾三星閃電，兩邊有機會先穩住防守。攻勢可能偏慢。推薦全場總分小分。', app(Writer::class)->write(['away' => '高陽天槍', 'home' => '首爾三星閃電', 'sport' => '籃球', 'stats' => [], 'background' => [], 'pick' => '全場小分'], [], 167.5));
+    }
+
+    public function test_peer_alias_excerpt_and_number_exclusion(): void
+    {
+        $long = '三星中鋒確定缺陣，教練已決定調整禁區輪替安排並由替補球員負責籃下防守工作';
+        Http::fake(fn () => $this->answer(['facts' => [
+            ['fact' => $long, 'quotes' => [['source' => 'S1', 'text' => '三星中鋒 確定缺陣 教練已決定調整禁區輪替安排並由替補球員負責籃下防守工作']]],
+            ['fact' => '高陽近五場全勝', 'quotes' => ['S2' => '高陽近五場全勝']],
+            ['fact' => '高陽近５場全勝', 'quotes' => ['S2' => '高陽近５場全勝']],
+            ['fact' => '高陽連勝', 'quotes' => ['S2' => '高陽近五場全勝']],
+            ['fact' => '三星前鋒缺陣', 'quotes' => ['S3' => '三星前鋒缺陣']],
+        ]]));
+        $writer = app(Writer::class);
+        self::assertSame([str_replace('三星', '首爾三星閃電', $long)], $writer->background(['S1' => $long, 'S2' => '高陽近五場全勝', 'S3' => '三星前鋒缺陣尚未確定'], '高陽天槍', '首爾三星閃電'));
+        self::assertSame(['number' => 3, 'uncertain' => 1], $writer->diagnostics()['rejected']);
+        self::assertSame([], $writer->background([], '高陽天槍', '首爾三星閃電'));
+        self::assertSame('no peers', $writer->diagnostics()['status']);
+    }
+
+    private function historyRow(array $g): array
+    {
+        return ['league' => $g['league'], 'away' => $g['away'], 'home' => $g['home'], 'status' => 'Final', 'result' => ['home' => ['score' => 102], 'away' => ['score' => 106]]];
+    }
+
+    public function test_preview_reserves_fifty_and_retains_partial_stats(): void
+    {
+        config(['ppb_schedule.jbot_token' => 'fake']);
+        Cache::put('ppb:jbot:daily:2026-12-31', 250);
+        $g = app(Drafts::class)->context(PpbGame::find(1));
+        foreach (range(0, 2) as $offset) {
+            Cache::put('ppb:substitute:history:NBA:'.today('Asia/Taipei')->subDays($offset)->toDateString(), [$this->historyRow($g)]);
+        }
+        Http::fake(fn ($r) => $this->gpt($r));
+        $this->artisan('ppb:substitute --game=1 --dry-run')->expectsOutputToContain('JBOT preview reserve')->expectsOutputToContain(self::BODY)->assertSuccessful();
+        Http::assertNotSent(fn ($r) => str_contains($r->url(), 'sportsbot'));
+        Http::assertSent(fn ($r) => (json_decode($r['messages'][1]['content'], true)['賽前統計']['湖人']['場次'] ?? 0) === 3);
+    }
+
+    public function test_missing_quota_metadata_and_transient_errors_do_not_discard_history(): void
+    {
+        config(['ppb_schedule.jbot_token' => 'fake']);
+        $g = app(Drafts::class)->context(PpbGame::find(1));
+        $row = $this->historyRow($g);
+        Http::fakeSequence()->push([], 503)->push(['data' => [$row]])->push([], 502)->push([], 502)->push(['data' => [$row], 'user' => ['day_used' => 250]]);
+        $form = app(Form::class);
+        $form->preview(true);
+        Sleep::fake(true, true);
+        try {
+            $stats = $form->recent($g);
+        } finally {
+            Sleep::fake(false);
+        }
+        Http::assertSentCount(5);
+        self::assertCount(2, $stats['湖人']['單場紀錄']);
+        self::assertFalse($form->diagnostics()[1]['quota_reported']);
+        self::assertSame('history gap', collect($form->diagnostics())->last()['stop']);
+        self::assertSame(250, Cache::get('ppb:jbot:daily:2026-12-31'));
+        self::assertNotEmpty(app(Markets::class)->choose($g, $stats, null)['title']);
+    }
+
+    public function test_final_review_does_not_reject_process_or_habit_style(): void
+    {
+        $texts = ['湖人作客灰狼，掌握的資訊有限，仍看好湖人受讓。', '灰狼通常會先求穩，湖人有機會咬住比分，看好湖人受讓。'];
+        $round = 0;
+        Http::fake(function ($r) use (&$round, $texts) {
+            $data = json_decode($r['messages'][1]['content'], true);
+            if (isset($data['候選稿'])) {
+                self::assertSame(3, $round);
+                self::assertSame($texts, $data['候選稿']);
+                self::assertStringContainsString('只核對安全性', $r['messages'][0]['content']);
+                self::assertStringNotContainsString('排除欄位名', $r['messages'][0]['content']);
+
+                return $this->answer(['index' => 1, 'code' => 'OK']);
+            }
+            $round++;
+
+            return $this->answer(['drafts' => $texts]);
+        });
+        $this->artisan('ppb:substitute --game=1 --dry-run')->expectsOutputToContain($texts[1])->assertSuccessful();
+        Http::assertSentCount(4);
+    }
+
+    public function test_only_approved_field_names_filter_candidates_in_strict_rounds(): void
+    {
+        $good = '湖人與灰狼的近況資料分析 home away draft reason valid，看好湖人受讓。';
+        $fields = ['pick', 'stats', 'background', 'drafts', 'JSON', 'prompt'];
+        Http::fake(function ($r) use (&$fields, $good) {
+            $data = json_decode($r['messages'][1]['content'], true);
+            if (isset($data['候選稿'])) {
+                self::assertSame([$good], $data['候選稿']);
+
+                return $this->answer(['index' => 0, 'code' => 'OK']);
+            }
+
+            return $this->answer(['drafts' => [array_shift($fields).self::BODY, $good]]);
+        });
+        foreach ($fields as $field) {
+            self::assertSame($good, app(Writer::class)->write(['away' => '湖人', 'home' => '灰狼', 'sport' => '籃球', 'stats' => [], 'background' => [], 'pick' => '湖人受讓'], []), $field);
+        }
+        Http::assertSentCount(12);
+    }
+
+    public function test_peer_words_with_yi_are_not_stats_but_one_win_is(): void
+    {
+        $src = ['S1' => '湖人球員一起參加訓練', 'S2' => '灰狼一般安排合練', 'S3' => '湖人有一定的防守強度', 'S4' => '灰狼防守步調一致', 'S5' => '湖人近戰僅一勝', 'S6' => '灰狼輸了一場'];
+        $facts = [];
+        foreach ($src as $id => $fact) {
+            $facts[] = compact('fact') + ['quotes' => [$id => $fact]];
+        }
+        Http::fake(fn () => $this->answer(['facts' => $facts]));
+        $writer = app(Writer::class);
+        self::assertSame(array_slice(array_values($src), 0, 4), $writer->background($src, '湖人', '灰狼'));
+        self::assertSame(['number' => 2], $writer->diagnostics()['rejected']);
     }
 }

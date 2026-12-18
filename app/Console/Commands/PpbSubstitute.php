@@ -22,6 +22,7 @@ final class PpbSubstitute extends Command
     public function handle(Drafts $drafts, ExpertPublisher $publisher, Form $form, Markets $markets, Writer $writer): int
     {
         $dry = $this->option('dry-run');
+        $form->preview($dry);
         $id = $this->option('game');
         $target = $this->option('assignment');
         if (($id !== null && (! ctype_digit($id) || ! $id)) || ($target !== null && (! $dry || ! $id || ! ctype_digit($target) || ! $target))) {
@@ -59,6 +60,9 @@ final class PpbSubstitute extends Command
                         } catch (\Throwable) {
                             $odds = [];
                         }
+                        if ($dry) {
+                            $this->line('JBOT '.json_encode($form->diagnostics()));
+                        }
                         break;
                     }
                 }
@@ -80,6 +84,9 @@ final class PpbSubstitute extends Command
                             } catch (\Throwable) {
                                 $stats = [];
                             }
+                            if ($dry) {
+                                $this->line('JBOT '.json_encode($form->diagnostics()));
+                            }
                         }
                         $market = $markets->choose($g, $stats, $p->kind === 'bonus' ? $odds : null);
                         $src = $this->peers($rows, $p);
@@ -89,6 +96,9 @@ final class PpbSubstitute extends Command
                             $background = $writer->background($src, $away, $home);
                         } catch (\Throwable) {
                             $background = [];
+                        }
+                        if ($dry) {
+                            $this->line('BACKGROUND '.json_encode($writer->diagnostics()));
                         }
                         $ctx = compact('stats', 'background', 'away', 'home') + ['sport' => $g['sport'] === 'FTB' ? '足球' : '籃球', 'pick' => $market['pick']];
                         $body = $writer->write($ctx, array_merge($src, $compare), $market['line'] ?? null);

@@ -8,6 +8,10 @@ final class Markets
     {
         $a = $stats[$g['awayShort']] ?? null;
         $h = $stats[$g['homeShort']] ?? null;
+        // Partial samples inform prose only. Keep market selection unchanged.
+        if (($a['場次'] ?? 0) !== 5 || ($h['場次'] ?? 0) !== 5) {
+            $a = $h = null;
+        }
         $margin = $a && $h ? ($h['平均淨分差'] - $a['平均淨分差']) / 2 : 0;
         $total = $a && $h ? ($a['場均得'] + $a['場均失'] + $h['場均得'] + $h['場均失']) / 2 : null;
         $v = $g['line'];
