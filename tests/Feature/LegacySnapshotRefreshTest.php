@@ -611,6 +611,45 @@ class LegacySnapshotRefreshTest extends TestCase
         return $pdo;
     }
 
+    public function test_full_history_skips_only_attendance_for_games_absent_from_the_snapshot(): void
+    {
+        $this->prepareFullHistorySchema();
+        $pdo = $this->fullHistorySource();
+        $this->sourceInsert($pdo, 'pay_analyst_profiles', ['id'=>20, 'analyst_name'=>'Sample Analyst', 'user_type'=>0]);
+        $this->sourceInsert($pdo, 'pay_schedule', $this->sourceGame(['id'=>8100, 'reviewer'=>20]));
+        $this->sourceInsert($pdo, 'pay_attendance_record', ['id'=>25, 'gid'=>17, 'uid'=>20, 'attendance_status'=>2]);
+        $this->sourceInsert($pdo, 'pay_attendance_record', ['id'=>26, 'gid'=>8100, 'uid'=>20, 'attendance_status'=>1]);
+        $dir = $this->fixtureDirectory.'/history';
+        \CutoverSnapshotExport::export($pdo, $dir, full:true);
+
+        // Check both counters independently of the importer's overall game count guard.
+        $rows = json_decode(file_get_contents($dir.'/attendance.json'), true, 512, JSON_THROW_ON_ERROR);
+        $report = (new \App\Services\Ppb\LegacySnapshot\SnapshotAttendance(DB::connection()))->import($rows, [], [8100=>true]);
+        self::assertSame(1, $report['orphan_game']);
+        self::assertSame(1, $report['unmapped_game']);
+
+        // A coincidentally matching V2 primary key must never receive the orphan.
+        DB::table('ppb_games')->insert(['id'=>17, 'month_key'=>'2026-12', 'game_type'=>1, 'game_number'=>1,
+            'active_number'=>1, 'recommended_at'=>'2026-12-01 03:00:00', 'sport'=>'other',
+            'league'=>'Synthetic', 'home_team'=>'Home', 'away_team'=>'Away']);
+        $options = ['dir'=>$dir, '--full-history'=>true, '--import-attendance'=>true, '--import-expert-ids'=>true];
+        $apply = ['--apply'=>true, '--backup-receipt'=>$this->backup(), '--confirm-v2-backup'=>true,
+            '--confirm-attendance'=>true, '--confirm-expert-ids'=>true];
+        foreach ([[], $apply, $apply] as $step => $flags) {
+            $this->artisan('ppb:import-legacy-snapshot', $options + $flags)
+                ->expectsOutputToContain('"orphan_game":1')->assertSuccessful();
+            $this->assertDatabaseCount('ppb_evaluation_attendance', $step === 0 ? 0 : 1);
+        }
+        $this->assertDatabaseHas('ppb_evaluation_attendance', ['legacy_record_id'=>26, 'game_id'=>8100]);
+
+        // Two V2 rows claiming the same included schedule make its mapping ambiguous.
+        DB::table('ppb_games')->where('id', 17)->update(['notes'=>'{"_ppb_legacy_game_v1":true,"legacy_source_schedule_id":8100}']);
+        foreach ([[], $apply] as $flags) {
+            $this->artisan('ppb:import-legacy-snapshot', $options + $flags)
+                ->expectsOutputToContain('V2_HISTORY_COVERAGE_INCOMPLETE')->assertFailed();
+        }
+    }
+
     public static function authorChanges(): array
     {
         return [

@@ -9,17 +9,19 @@ final class SnapshotAttendance
 {
     public function __construct(private ConnectionInterface $db) {}
 
-    public function import(array $rows, array $games, array $mapping): array
+    /** @param array<int,true>|null $snapshotGameIds Complete source ID set, unavailable for partial exports. */
+    public function import(array $rows, array $games, ?array $snapshotGameIds): array
     {
         $plan = [];
-        $report = ['inserted' => 0, 'skipped' => 0, 'unmapped_game' => 0, 'deleted' => 0, 'existing' => 0, 'duplicates' => 0];
+        $report = ['inserted' => 0, 'skipped' => 0, 'unmapped_game' => 0, 'orphan_game' => 0, 'deleted' => 0, 'existing' => 0, 'duplicates' => 0];
         $tracked = $this->db->getSchemaBuilder()->hasColumn('ppb_evaluation_attendance', 'legacy_record_id');
         $deleted = $tracked ? $this->db->table('ppb_schedule_events')->where('event', 'attendance_deleted')->pluck('detail_json')
             ->map(fn ($json) => json_decode($json, true)['legacy_record_id'] ?? null)->filter()->flip() : collect();
         foreach ($rows as $r) {
             $game = $games[(int) $r['gid']] ?? null;
             if (! $game) {
-                $report['unmapped_game']++;
+                $orphan = $snapshotGameIds !== null && ! isset($snapshotGameIds[$r['gid']]);
+                $report[$orphan ? 'orphan_game' : 'unmapped_game']++;
                 $report['skipped']++;
 
                 continue;

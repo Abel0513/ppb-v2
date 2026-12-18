@@ -142,7 +142,11 @@ final class SnapshotImporter
                 throw new RuntimeException('Legacy snapshot contains picks without a source game');
             }
 
-            if($this->importAttendance)$counts['ppb_evaluation_attendance']=(new SnapshotAttendance($this->db))->import($snapshot['attendance'],$gameIds,$mapping);
+            if ($this->importAttendance) {
+                $counts['ppb_evaluation_attendance'] = (new SnapshotAttendance($this->db))->import(
+                    $snapshot['attendance'], $gameIds, $this->full ? $games : null
+                );
+            }
             if($expertImporter){
                 $this->expertReport=$expertImporter->import($expertPlan,$gameIds);
                 $counts['ppb_game_expert_publications']=$this->expertReport['counts'];
