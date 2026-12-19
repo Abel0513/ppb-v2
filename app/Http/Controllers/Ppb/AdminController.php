@@ -4,14 +4,18 @@ namespace App\Http\Controllers\Ppb;
 
 use App\Http\Controllers\Controller;
 use App\Http\Middleware\PpbRequireSecureHost;
+use App\Models\PpbAccount;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\View\View;
 
 class AdminController extends Controller
 {
+    private const LEGACY_PREFIX = 'legacy_md5:';
+
     public function preview(): View
     {
         // Static sample only. Never query real accounts or other business data.
@@ -37,16 +41,25 @@ class AdminController extends Controller
             'remember' => ['sometimes', 'boolean'],
         ]);
 
-        if (!Auth::guard('ppb')->attempt([
-            'username' => strtolower($credentials['username']),
+        $guard = Auth::guard('ppb');
+        $username = strtolower($credentials['username']);
+        $remember = $request->boolean('remember');
+        if (!$guard->attempt([
+            'username' => $username,
             'password' => $credentials['password'],
             'is_active' => 1,
-        ], $request->boolean('remember'))) {
-            return back()->withErrors(['username' => '帳號或密碼不正確，或帳號尚未啟用。'])->onlyInput('username');
+            // Laravel's strict bcrypt verifier throws on a prefixed hash.
+            static fn ($query) => $query->where('password', 'not like', self::LEGACY_PREFIX.'%'),
+        ], $remember)) {
+            $upgraded = $this->upgradeLegacyPassword($username, $credentials['password']);
+            if (!$upgraded) {
+                return back()->withErrors(['username' => '帳號或密碼不正確，或帳號尚未啟用。'])->onlyInput('username');
+            }
+            $guard->login($upgraded, $remember);
         }
 
         $request->session()->regenerate();
-        $account = Auth::guard('ppb')->user();
+        $account = $guard->user();
         $account->forceFill(['last_login_at' => now()])->save();
         DB::table('ppb_auth_audits')->insert([
             'account_id' => $account->id,
@@ -58,6 +71,34 @@ class AdminController extends Controller
 
         // PPB_UI3_20261104 | Preserve protected deep links, default to the live schedule.
         return redirect()->intended(route('ppb.games.index'));
+    }
+
+    private function upgradeLegacyPassword(string $username, #[\SensitiveParameter] string $plain): ?PpbAccount
+    {
+        $account = PpbAccount::where('username', $username)->where('is_active', true)->first();
+        if (!$account || !str_starts_with($account->password, self::LEGACY_PREFIX)) {
+            return null;
+        }
+
+        $wrapped = substr($account->password, strlen(self::LEGACY_PREFIX));
+        if (Hash::info($wrapped)['algoName'] !== 'bcrypt' || !Hash::check(md5($plain), $wrapped)) {
+            return null;
+        }
+
+        // Verify outside the lock, then recheck the exact credential before replacing it.
+        $hash = Hash::make($plain);
+
+        return DB::transaction(function () use ($account, $hash) {
+            $current = PpbAccount::whereKey($account->id)->where('username', $account->username)
+                ->where('is_active', true)->lockForUpdate()->first();
+            if (!$current || !hash_equals($account->password, $current->password)) {
+                return null;
+            }
+
+            $current->password = $hash;
+
+            return $current->save() ? $current : null;
+        });
     }
 
     public function dashboard(): View
