@@ -11,6 +11,19 @@ class LineAnalystAdminTest extends TestCase
     use LineAdminFixture;
     private const URL='https://v2.csdatw.xyz/admin/line-analysts';
     private const INDEX='https://v2.csdatw.xyz/admin/analysts';
+    public function test_analyst_directory_keeps_search_and_binding_table_without_the_top_hints(): void
+    {
+        $this->database();
+        $this->staff();
+
+        $this->get(self::INDEX.'?q=Synthetic%207')->assertOk()
+            ->assertDontSeeText('分析師身分與登入帳號分開管理')
+            ->assertDontSeeText('分析師請先私訊官方帳號，再由此頁綁定既有分析師')
+            ->assertSee('<h1 class="heading">分析師資料管理</h1>', false)
+            ->assertSeeTextInOrder(['分析師綁定總覽', '姓名搜尋', '綁定狀態', 'Synthetic 7'])
+            ->assertViewHas('analysts', fn ($rows) => $rows->total() === 1 && $rows->first()['id'] === 7);
+    }
+
     public function test_directory_and_pending_pagers_preserve_each_others_position_and_safe_filters(): void
     {
         $this->database();

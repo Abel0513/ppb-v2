@@ -19,10 +19,9 @@
 @section('body')
 <div class="admin-layout">@include('ppb.partials.sidebar')
 <div class="admin-main">@include('ppb.partials.topbar')<main class="admin-content"><div class="admin-content-inner{{ $lineOwner ? ' line-admin' : '' }}">
-<div class="eyebrow">ANALYST DIRECTORY</div><h1 class="heading">分析師資料管理</h1><p class="sub">分析師身分與登入帳號分開管理；不使用舊系統混用的識別欄位。</p>
+<div class="eyebrow">ANALYST DIRECTORY</div><h1 class="heading">分析師資料管理</h1>
 @if(session('status'))<div class="notice">{{ session('status') }}</div>@endif
 @if($lineOwner)
-<p class="sub"><strong>{{ config('ppb_line.mode')==='production'?'正式':'測試頻道' }}</strong> — 分析師請先私訊官方帳號，再由此頁綁定既有分析師；綁定不會新增分析師。</p>
 @if($blocked)<div class="notice">{{ ['LINE_PROD_BIND_DISABLED'=>'正式綁定尚未開放','LINE_UNIQUE_INDEX_REQUIRED'=>'正式綁定需要先套用 line_id 唯一索引（gated migration）','LINE_BINDING_HISTORY_REQUIRED'=>'綁定歷史與軟解除 migration 尚未就緒','LINE_PENDING_REALM_REQUIRED'=>'LINE 頻道設定尚未就緒'][$blocked]??'綁定暫未開放' }}</div>@endif
 @endif
 <div class="card">
