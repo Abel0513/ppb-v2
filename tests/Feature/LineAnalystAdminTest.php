@@ -48,6 +48,52 @@ class LineAnalystAdminTest extends TestCase
         }
     }
 
+    public function test_binding_dialog_and_pending_card_share_contacts_without_inline_row_forms(): void
+    {
+        $this->database();
+        $this->staff();
+        $this->get(self::INDEX)->assertOk()
+            ->assertSeeText('目前沒有待綁定 LINE，請先私訊官方帳號')
+            ->assertDontSee('name="contact_id"', false);
+
+        $contact = $this->contact();
+        $version = app(LinePendingContacts::class)->version($contact);
+        $response = $this->get(self::INDEX)->assertOk()
+            ->assertDontSee('formal_name')->assertDontSeeText('正式姓名')
+            ->assertSee('data-version="'.$version.'"', false)
+            ->assertSee('data-bind="'.self::URL.'/contacts/1/bind"', false)
+            ->assertSee('action="'.self::URL.'/contacts/1/bind"', false)
+            ->assertSee('name="revision_token" value="'.$version.'"', false)
+            ->assertSee('data-revision="'.$this->revision(8).'"', false)
+            ->assertSee('form="line-unbind-8"', false);
+
+        $document = new \DOMDocument();
+        $document->loadHTML($response->getContent(), LIBXML_NOERROR);
+        $xpath = new \DOMXPath($document);
+        self::assertSame(0, $xpath->query('(//table)[1]//form | (//table)[1]//select')->length);
+        self::assertSame(1, $xpath->query('//dialog//select[@name="contact_id"]')->length);
+        self::assertSame(1, $xpath->query('(//table)[2]//select[@name="analyst_id"]')->length);
+        foreach ([7 => ['綁定'], 8 => ['換綁', '解除綁定']] as $id => $expected) {
+            $buttons = $xpath->query("//tr[td[1]='#$id']/td[last()]//button");
+            self::assertSame($expected, array_map(fn ($button) => trim($button->textContent), iterator_to_array($buttons)));
+        }
+    }
+
+    public function test_blocked_swap_still_allows_unbind_and_excludes_occupied_contacts(): void
+    {
+        $this->database();
+        $this->staff();
+        $this->production(false);
+        $this->contact();
+        DB::table('ppb_analysts')->where('id', 7)->update(['line_id' => 'U'.str_repeat('d', 32)]);
+        $this->get(self::INDEX)->assertOk()
+            ->assertSeeText('目前沒有待綁定 LINE，請先私訊官方帳號')
+            ->assertSeeText('此 LINE 已綁定給其他分析師')
+            ->assertSee('disabled>換綁</button>', false)
+            ->assertSee('disabled>綁定</button>', false)
+            ->assertDontSee('disabled>解除綁定</button>', false);
+    }
+
     public function test_directory_and_pending_pagers_preserve_each_others_position_and_safe_filters(): void
     {
         $this->database();
@@ -59,7 +105,8 @@ class LineAnalystAdminTest extends TestCase
 
         $identity = 'U'.str_repeat('d', 32);
         $response = $this->get(self::INDEX."?q=Directory&filter=unbound&page=2&pending_page=2&extra=$identity")
-            ->assertOk()->assertSee('Contact 10')->assertDontSee('Contact 30')->assertDontSee($identity);
+            ->assertOk()->assertSee('<td>Contact 10</td>', false)->assertDontSee('<td>Contact 30</td>', false)
+            ->assertSee('Contact 30')->assertDontSee($identity);
         $response->assertViewHas('analysts', fn ($rows) => $rows->total() === 21 && $rows->first()['id'] === 10);
         $response->assertViewHas('linePending', fn ($pending) => $pending['contacts']->currentPage() === 2);
         $response->assertSee(self::INDEX.'?q=Directory&filter=unbound&pending_page=2&page=1')
@@ -164,7 +211,10 @@ class LineAnalystAdminTest extends TestCase
     }
     public function test_test_unbind_swap_and_rebind_retain_rows_and_history_and_revoke_sessions():void
     {
-        $this->database();$this->staff();$d=$this->contact();$e=$this->contact(2,'e');$formal=DB::table('ppb_analysts')->get()->toJson();
+        $this->database();$this->staff();$d=$this->contact();$e=$this->contact(2,'e');
+        config(['ppb_line.temporary_names' => ['Synthetic 7']]);
+        DB::table('ppb_analysts')->where('id', 7)->update(['display_name' => 'Synthetic 7']);
+        $formal=DB::table('ppb_analysts')->get()->toJson();
         $this->bind($d)->assertRedirect(self::INDEX)->assertSessionHas('status','LINE 已綁定至既有分析師。');$bound=DB::table('ppb_line_bindings')->where('analyst_id',7)->first();
         $this->postJson(self::URL.'/7/swap',['revision_token'=>$this->revision(),'contact_id'=>2,'contact_revision'=>app(LinePendingContacts::class)->version($e),'confirm'=>'1'])->assertRedirect(self::INDEX)->assertSessionHas('status','LINE 已換綁，原綁定已保留歷史並返回待綁定清單。');
         self::assertNotNull(DB::table('ppb_line_bindings')->where('id',$bound->id)->value('revoked_at'));self::assertSame('pending',DB::table('ppb_line_pending_contacts')->where('id',1)->value('status'));

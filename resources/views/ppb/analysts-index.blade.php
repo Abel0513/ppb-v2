@@ -11,7 +11,12 @@
 .line-admin .search-row.ppb-list-filters>label>.field{min-width:0}
 .line-admin .data-table{min-width:1150px}
 .line-admin .data-table td:not(:last-child){white-space:nowrap}
-.line-admin .data-table td:last-child{min-width:300px}
+.line-admin section .data-table td:last-child{min-width:300px}
+.line-admin .line-actions{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.line-admin dialog{width:min(400px,85vw);box-sizing:border-box;border:0;border-radius:12px;padding:24px}
+.line-admin dialog::backdrop{background:rgba(15,23,42,.45)}
+.line-admin dialog .field{display:block;width:100%;margin-top:8px}
+.line-admin dialog .line-actions{justify-content:flex-end;margin-top:20px}
 .line-admin .data-table form{display:grid;gap:8px;max-width:330px;margin:8px 0}
 .line-admin .data-table label{display:block}
 .line-admin .data-table .field{display:block;width:100%;box-sizing:border-box}
@@ -42,7 +47,7 @@
 <button class="action" type="submit">搜尋</button></form>
 @if(auth('ppb')->user()->hasPpbPermission('schedules.manage'))<a class="action" href="{{ route('ppb.analysts.create') }}">＋ 新增分析師</a>@endif</div>
 <div class="table-scroll"><table class="data-table"><thead><tr><th>ID</th><th>姓名</th><th>身份</th><th>狀態</th><th></th>
-@if($lineOwner)<th>LINE 顯示名稱</th><th>LINE ID</th><th>綁定狀態</th><th>備註／操作</th>@endif</tr></thead><tbody>
+@if($lineOwner)<th>LINE 顯示名稱</th><th>LINE ID</th><th>綁定狀態</th><th>操作</th>@endif</tr></thead><tbody>
 @forelse($analysts as $row)
 @php($analyst = $lineOwner ? (object) $row : $row)
 <tr><td>#{{ $analyst->id }}</td><td><strong>{{ \App\Support\Ppb\MaskedLineId::redact($analyst->name) }}</strong></td><td>{{ [0=>'分析師',1=>'核稿＋分析師',2=>'核稿',3=>'主持人'][(int)$analyst->user_type] ?? '未定義' }}</td><td><span class="status {{ $analyst->status === 'active' ? 'enabled' : 'disabled' }}">{{ $analyst->status === 'active' ? '啟用' : '停用' }}</span></td><td>@if(auth('ppb')->user()->hasPpbPermission('schedules.manage'))<a class="link" href="{{ route('ppb.analysts.edit',$analyst->id) }}">編輯</a>@endif</td>
@@ -54,6 +59,7 @@
 </tbody></table></div>@include('ppb.legacy-admin.pager', ['paginator' => $analysts])</div>
 
 @if($lineOwner)
+@include('ppb.partials.analyst-line-dialog')
 @include('ppb.partials.line-pending-contacts')
 @endif
 </div></main></div></div>

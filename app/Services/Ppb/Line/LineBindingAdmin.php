@@ -73,8 +73,9 @@ class LineBindingAdmin
     }
     private function formalName(PpbAnalyst $a,?string $name):void
     {
+        if (trim((string) $name) === '') return;
         $changes=[];foreach(['name','display_name'] as $field)if(in_array($a->$field,config('ppb_line.temporary_names',[]),true)){
-            abort_unless(is_string($name)&&trim($name)!==''&&!in_array(trim($name),config('ppb_line.temporary_names',[]),true),422,'LINE_PENDING_FORMAL_NAME_REQUIRED');$changes[$field]=trim($name);
+            abort_unless(!in_array(trim($name),config('ppb_line.temporary_names',[]),true),422,'LINE_PENDING_FORMAL_NAME_REQUIRED');$changes[$field]=trim($name);
         }
         if($changes)DB::table('ppb_analysts')->where('id',$a->id)->update($changes);
     }

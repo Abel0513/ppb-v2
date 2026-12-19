@@ -57,10 +57,9 @@ class LinePendingContactsTest extends TestCase
         $key='ppb-line-dm:'.app(LineWebhook::class)->realm().':'.app(LinePolicy::class)->context().':'.$row->user_hash;$menu=json_decode(Crypt::decryptString(Cache::get($key)),true);
         $send(['type'=>'postback','postback'=>['data'=>'dm:'.$menu['menu'].':s:'.$menu['choices'][0]['token']]])->assertOk();self::assertSame('SAVED',DB::table('ppb_line_webhook_receipts')->orderByDesc('id')->value('result_code'));Http::assertNothingSent();
     }
-    public function test_temporary_names_require_formal_name_and_update_only_that_existing_profile(): void
+    public function test_optional_formal_name_updates_only_that_existing_profile(): void
     {
         $this->database();$this->staff();$row=$this->contact();config(['ppb_line.temporary_names'=>['Synthetic 7']]);DB::table('ppb_analysts')->where('id',7)->update(['display_name'=>'Synthetic 7']);$count=DB::table('ppb_analysts')->count();
-        $this->bind($row)->assertUnprocessable()->assertJsonPath('message','LINE_PENDING_FORMAL_NAME_REQUIRED');
         $this->bind($row,['formal_name'=>'Synthetic 7'])->assertUnprocessable();
         $this->bind($row,['formal_name'=>'Verified name'])->assertRedirect();self::assertSame('Verified name',DB::table('ppb_analysts')->where('id',7)->value('name'));
         self::assertSame('Verified name',DB::table('ppb_analysts')->where('id',7)->value('display_name'));self::assertSame($count,DB::table('ppb_analysts')->count());self::assertNull(DB::table('ppb_analysts')->where('id',7)->value('line_id'));
