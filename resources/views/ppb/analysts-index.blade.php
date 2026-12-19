@@ -6,6 +6,9 @@
 <link rel="stylesheet" href="{{ asset('assets/ppb/ppb-v2-lists.css') }}?v=20261126">
 @if($lineOwner)
 <style>
+.line-admin .search-row.ppb-list-filters{align-items:center;gap:16px;max-width:100%}
+.line-admin .search-row.ppb-list-filters>label{display:inline-flex;align-items:center;gap:8px;max-width:100%;white-space:nowrap}
+.line-admin .search-row.ppb-list-filters>label>.field{min-width:0}
 .line-admin .data-table{min-width:1150px}
 .line-admin .data-table td:not(:last-child){white-space:nowrap}
 .line-admin .data-table td:last-child{min-width:300px}
