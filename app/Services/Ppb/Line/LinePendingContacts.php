@@ -2,6 +2,7 @@
 namespace App\Services\Ppb\Line;
 
 use App\Models\PpbAnalyst;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\{Crypt,DB,Schema};
 
 /** Owner administration while login/webhook/effect flags stay off; writes use mode-specific gates. */
@@ -36,18 +37,27 @@ class LinePendingContacts
     }
     public function listing(): array
     {
-        if(!$this->ready())return ['available'=>false,'contacts'=>null,'targets'=>[]];
-        $contacts=$this->unboundQuery()->select('p.*')->orderByDesc('p.id')->paginate(20,['*'],'pending_page')->withQueryString();
-        $contacts->setCollection($contacts->getCollection()->map(function($row){
+        if (!$this->ready()) return ['available'=>false, 'contacts'=>null, 'targets'=>[], 'choices'=>[]];
+
+        // The dialog spans all pages. Check exact LINE IDs in one lookup rather than one query per contact.
+        $bound = config('ppb_line.mode') === 'production'
+            ? PpbAnalyst::whereNotNull('line_id')->pluck('line_id')->flip()
+            : collect();
+        $rows = $this->unboundQuery()->select('p.*')->orderByDesc('p.id')->cursor()->map(function ($row) use ($bound) {
             $id=$this->identity($row);$name=null;
             try{if($row->line_display_name_encrypted!==null)$name=Crypt::decryptString($row->line_display_name_encrypted);}catch(\Throwable $e){/* ID remains usable; never expose a decryption exception. */}
-            return ['id'=>(int)$row->id,'masked_id'=>\App\Support\Ppb\MaskedLineId::mask($id??''),'name'=>\App\Support\Ppb\MaskedLineId::redact($name),'created_at'=>$row->created_at,'bound'=>$id!==null && config('ppb_line.mode')==='production' && $this->bindings->productionQuery($id)->exists(),'version'=>$id!==null?$this->version($row):null];
-        }));
+            return ['id'=>(int)$row->id,'masked_id'=>\App\Support\Ppb\MaskedLineId::mask($id??''),'name'=>\App\Support\Ppb\MaskedLineId::redact($name),'created_at'=>$row->created_at,'bound'=>$id!==null && $bound->has($id),'version'=>$id!==null?$this->version($row):null];
+        })->collect();
+        $page = LengthAwarePaginator::resolveCurrentPage('pending_page');
+        $contacts = (new LengthAwarePaginator($rows->forPage($page, 20)->values(), $rows->count(), 20, $page, [
+            'path' => LengthAwarePaginator::resolveCurrentPath(), 'pageName' => 'pending_page',
+        ]))->withQueryString();
+        $choices = $rows->filter(fn ($row) => $row['version'] && !$row['bound']);
         $targets=PpbAnalyst::query()->where('status','active');
         if(config('ppb_line.mode')==='test')$targets->whereNotIn('id',$this->bindings->testQuery()->select('analyst_id'));
         $targets->where(fn($q)=>$q->whereNull('line_id')->orWhere('line_id',''));
         $targets=$targets->orderBy('id')->get(['id','name','display_name'])->filter(fn($a)=>config('ppb_line.mode')==='test'||$this->policy->allowed((int)$a->id))->map(function($a){$a->name=\App\Support\Ppb\MaskedLineId::redact($a->name);$a->display_name=\App\Support\Ppb\MaskedLineId::redact($a->display_name);return $a;});
-        return ['available'=>true,'contacts'=>$contacts,'targets'=>$targets];
+        return ['available'=>true,'contacts'=>$contacts,'targets'=>$targets,'choices'=>$choices];
     }
     public function bind(int $contactId,int $analystId,string $version,?string $formalName,int $actor):void
     {
