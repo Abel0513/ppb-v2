@@ -16,9 +16,9 @@ use Illuminate\Support\Facades\Route;
 
 // PPB_V2_ROUTE_GATE_20261104
 // Public previews are retired; preserve named routes.
-Route::redirect('/admin/preview', 'https://v2.csdatw.xyz/admin', 302)->name('ppb.preview');
-Route::redirect('/admin/preview/accounts', 'https://v2.csdatw.xyz/admin/accounts', 302)->name('ppb.preview.accounts');
-Route::redirect('/admin/preview/operations', 'https://v2.csdatw.xyz/admin/games', 302)->name('ppb.preview.operations');
+Route::redirect('/admin/preview', '/admin', 302)->name('ppb.preview');
+Route::redirect('/admin/preview/accounts', '/admin/accounts', 302)->name('ppb.preview.accounts');
+Route::redirect('/admin/preview/operations', '/admin/games', 302)->name('ppb.preview.operations');
 // Public, read-only 賽事排班總覽 (owner request 2026-11-26), same content as the old
 // public eveonline_AdminSchedule_scheduleOverview page. No session, cookies or forms with CSRF.
 Route::get('/schedule-overview', [GameController::class, 'index'])
