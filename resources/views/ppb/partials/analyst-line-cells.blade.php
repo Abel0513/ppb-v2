@@ -1,4 +1,4 @@
-<td>{{ $a['line_name'] }}</td><td>{{ $a['count']?$a['masked_id']:'—' }}</td><td>{{ $a['count']>1?'異常：重複':($a['count']===1?($a['formal']?'已綁定（正式）':'已綁定（測試）'):'未綁定') }}<p class="small-note">正式 line_id：{{ $a['formal']?'有':'無' }}</p></td><td>
+<td>{{ $a['line_name'] }}</td><td>{{ $a['count']?$a['masked_id']:'—' }}</td><td><span class="status {{ $a['count'] > 0 ? 'enabled' : 'disabled' }}">{{ $a['count'] > 0 ? '已綁定' : '未綁定' }}</span></td><td>
 @if($a['count']>=1)
 <form method="post" action="{{ route('ppb.line-analysts.unbind',$a['id']) }}" onsubmit="return confirm('確定解除此分析師的 LINE 綁定？原 LINE 將回到待綁定清單，歷史紀錄會保留。')">@csrf<input type="hidden" name="revision_token" value="{{ $a['revision'] }}"><input type="hidden" name="confirm" value="1"><button class="action" @disabled($unbindBlocked)>解除綁定</button></form>
 @if($a['status']==='active'&&$linePending['contacts'])

@@ -88,7 +88,7 @@ class AnalystMasterMysql57Test extends TestCase
             // Explicit null clears only the requested associations; omission preserves.
             $this->actor(true,true,true);$this->update($id,['account_id'=>51,'wp_photo'=>456,'author_id'=>789,'line_id'=>'U'.str_repeat('b',32),'line_name'=>'Synthetic rebound','rating_level'=>0])->assertRedirect();
             $this->actor();$this->update($id,['display_name'=>'Independent label'])->assertRedirect();$m=PpbAnalyst::findOrFail($id);self::assertSame(51,(int)$m->account_id);self::assertSame(456,$m->wp_photo);self::assertSame(789,$m->author_id);self::assertSame(0,$m->rating_level);self::assertSame('#FFE5A0',$m->background);self::assertSame(1,$m->analyst_level);
-            $this->get(self::HOST.'/admin/analysts')->assertOk()->assertSee('synthetic-optional')->assertDontSee('U'.str_repeat('b',32));
+            $this->get(self::HOST.'/admin/analysts')->assertOk()->assertDontSee('synthetic-optional')->assertDontSee('Independent label')->assertDontSee('U'.str_repeat('b',32));
             foreach([['wp_photo'=>true],['author_id'=>false],['rating_level'=>true],['wp_photo'=>1.2],['wp_photo'=>0],['wp_photo'=>'https://example.invalid/photo'],['author_id'=>-1],['author_id'=>'9223372036854775808'],['rating_level'=>4],['color'=>'red;display:none'],['color'=>'#123'],['id'=>999],['background'=>'Biography'],['background'=>'#123'],['analyst_level'=>2],['analyst_level'=>true],['analyst_level'=>1.5],['name'=>str_repeat('n',101)]] as $invalid){
                 $old=DB::table('ppb_analysts')->where('id',$id)->first();$this->update($id,$invalid)->assertUnprocessable();self::assertEquals($old,DB::table('ppb_analysts')->where('id',$id)->first());
             }

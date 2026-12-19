@@ -41,16 +41,16 @@
 @endif
 <button class="action" type="submit">搜尋</button></form>
 @if(auth('ppb')->user()->hasPpbPermission('schedules.manage'))<a class="action" href="{{ route('ppb.analysts.create') }}">＋ 新增分析師</a>@endif</div>
-<div class="table-scroll"><table class="data-table"><thead><tr><th>ID</th><th>姓名</th><th>對外顯示</th><th>後台帳號（選用）</th><th>身份</th><th>狀態</th><th></th>
+<div class="table-scroll"><table class="data-table"><thead><tr><th>ID</th><th>姓名</th><th>身份</th><th>狀態</th><th></th>
 @if($lineOwner)<th>LINE 顯示名稱</th><th>LINE ID</th><th>綁定狀態</th><th>備註／操作</th>@endif</tr></thead><tbody>
 @forelse($analysts as $row)
 @php($analyst = $lineOwner ? (object) $row : $row)
-<tr><td>#{{ $analyst->id }}</td><td><strong>{{ \App\Support\Ppb\MaskedLineId::redact($analyst->name) }}</strong></td><td>{{ \App\Support\Ppb\MaskedLineId::redact($analyst->display_name) ?: '—' }}</td><td>{{ ($lineOwner ? $analyst->username : $analyst->account?->username) ?: '未綁定' }}</td><td>{{ [0=>'分析師',1=>'核稿＋分析師',2=>'核稿',3=>'主持人'][(int)$analyst->user_type] ?? '未定義' }}</td><td><span class="status {{ $analyst->status === 'active' ? 'enabled' : 'disabled' }}">{{ $analyst->status === 'active' ? '啟用' : '停用' }}</span></td><td>@if(auth('ppb')->user()->hasPpbPermission('schedules.manage'))<a class="link" href="{{ route('ppb.analysts.edit',$analyst->id) }}">編輯</a>@endif</td>
+<tr><td>#{{ $analyst->id }}</td><td><strong>{{ \App\Support\Ppb\MaskedLineId::redact($analyst->name) }}</strong></td><td>{{ [0=>'分析師',1=>'核稿＋分析師',2=>'核稿',3=>'主持人'][(int)$analyst->user_type] ?? '未定義' }}</td><td><span class="status {{ $analyst->status === 'active' ? 'enabled' : 'disabled' }}">{{ $analyst->status === 'active' ? '啟用' : '停用' }}</span></td><td>@if(auth('ppb')->user()->hasPpbPermission('schedules.manage'))<a class="link" href="{{ route('ppb.analysts.edit',$analyst->id) }}">編輯</a>@endif</td>
 @if($lineOwner)
 @include('ppb.partials.analyst-line-cells', ['a' => $row])
 @endif
 </tr>
-@empty<tr><td colspan="{{ $lineOwner ? 11 : 7 }}" class="empty">目前尚無分析師資料。等待正式建立或經核對後遷入。</td></tr>@endforelse
+@empty<tr><td colspan="{{ $lineOwner ? 9 : 5 }}" class="empty">目前尚無分析師資料。等待正式建立或經核對後遷入。</td></tr>@endforelse
 </tbody></table></div>@include('ppb.legacy-admin.pager', ['paginator' => $analysts])</div>
 
 @if($lineOwner)

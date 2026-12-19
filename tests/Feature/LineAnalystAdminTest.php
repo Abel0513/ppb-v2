@@ -24,6 +24,30 @@ class LineAnalystAdminTest extends TestCase
             ->assertViewHas('analysts', fn ($rows) => $rows->total() === 1 && $rows->first()['id'] === 7);
     }
 
+    public function test_directory_hides_optional_columns_but_still_searches_display_names(): void
+    {
+        $this->database();
+        DB::table('ppb_analysts')->where('id', 7)->update(['display_name' => 'Hidden alias']);
+
+        foreach ([true, false] as $owner) {
+            $this->staff(owner: $owner);
+            $columns = $owner ? 9 : 5;
+            $response = $this->get(self::INDEX.'?q=Hidden')->assertOk()
+                ->assertSeeText('Synthetic 7')->assertDontSeeText('Hidden alias')
+                ->assertSee('<th>身份</th>', false)
+                ->assertDontSeeText('對外顯示')->assertDontSeeText('後台帳號（選用）');
+
+            $document = new \DOMDocument();
+            $document->loadHTML($response->getContent(), LIBXML_NOERROR);
+            $xpath = new \DOMXPath($document);
+            self::assertSame($columns, $xpath->query('(//table)[1]/thead/tr/th')->length);
+            self::assertSame($columns, $xpath->query('(//table)[1]/tbody/tr[1]/td')->length);
+
+            $this->get(self::INDEX.'?q=NoSuchAnalyst')->assertOk()
+                ->assertSee('<td colspan="'.$columns.'" class="empty">目前尚無分析師資料', false);
+        }
+    }
+
     public function test_directory_and_pending_pagers_preserve_each_others_position_and_safe_filters(): void
     {
         $this->database();
@@ -66,7 +90,8 @@ class LineAnalystAdminTest extends TestCase
         DB::table('ppb_analysts')->where('id', 7)->update(['line_id' => $formal]);
         $this->get(self::INDEX.'?filter=bound')->assertOk()
             ->assertSee('class="search-row ppb-list-filters"', false)->assertSee('<label>姓名搜尋<input', false)
-            ->assertSee('已綁定（正式）')->assertSee(MaskedLineId::mask($formal))->assertDontSee($formal)
+            ->assertSee('<span class="status enabled">已綁定</span>', false)->assertDontSeeText('已綁定（正式）')
+            ->assertSee(MaskedLineId::mask($formal))->assertDontSee($formal)
             ->assertSee(self::URL.'/7/unbind')->assertSee(self::URL.'/7/swap')
             ->assertViewHas('analysts', fn($rows) => $rows->total() === 2)
             ->assertViewHas('linePending', fn($data) => $data['targets']->isEmpty());
@@ -99,7 +124,7 @@ class LineAnalystAdminTest extends TestCase
         ])->assertRedirect();
         self::assertNull(PpbAnalyst::findOrFail(7)->line_id);
         $analyst->update(['line_id'=>'U'.str_repeat('a',32)]);
-        $this->get(self::INDEX.'?q=Synthetic+7&filter=bound')->assertOk()->assertSee('已綁定（正式）')
+        $this->get(self::INDEX.'?q=Synthetic+7&filter=bound')->assertOk()->assertSee('<span class="status enabled">已綁定</span>', false)
             ->assertViewHas('analysts', fn($rows) => $rows->first()['masked_id'] === 'Uddd…dddd');
         $this->unbind()->assertRedirect();
         self::assertNull(PpbAnalyst::findOrFail(7)->line_id);
@@ -128,7 +153,10 @@ class LineAnalystAdminTest extends TestCase
     {
         $this->database();$this->staff();$row=$this->contact();$this->contact(2,'e',null);
         self::assertSame('••••',MaskedLineId::mask('12345678901'));self::assertSame('1234…9012',MaskedLineId::mask('123456789012'));
-        $res=$this->get(self::INDEX)->assertOk()->assertSee('未綁定')->assertSee('已綁定（測試）')->assertSee('正式 line_id：無');
+        $res=$this->get(self::INDEX)->assertOk()
+            ->assertSee('<span class="status disabled">未綁定</span>', false)
+            ->assertSee('<span class="status enabled">已綁定</span>', false)
+            ->assertDontSeeText('已綁定（測試）')->assertDontSeeText('正式 line_id：');
         self::assertDoesNotMatchRegularExpression('/U[0-9a-f]{32}/',$res->getContent());$res->assertDontSee('顯示完整');self::assertStringContainsString('no-store',$res->headers->get('Cache-Control'));
         $res->assertSee('LINE 待綁定清單')->assertSee('Synthetic LINE contact')->assertSee('解除綁定')->assertSee('換綁')->assertSee('Uddd…dddd');
         DB::table('ppb_analysts')->where('id',8)->update(['status'=>'inactive']);$this->get(self::INDEX.'?filter=inactive')->assertOk()->assertSee('Synthetic 8')->assertDontSee('<td>#7</td>',false);
@@ -155,14 +183,15 @@ class LineAnalystAdminTest extends TestCase
         $before=DB::table('ppb_line_bindings')->get()->toJson();$this->bind($d)->assertRedirect();self::assertSame('U'.str_repeat('d',32),DB::table('ppb_analysts')->where('id',7)->value('line_id'));self::assertSame('Keep existing name',DB::table('ppb_analysts')->where('id',7)->value('line_name'));
         self::assertSame('bound',app(LineBindings::class)->lookup('U'.str_repeat('d',32))['state']);self::assertSame($before,DB::table('ppb_line_bindings')->get()->toJson());
         $e=$this->contact(2,'e');$this->bind($e)->assertConflict();$this->bind($d,['analyst_id'=>8])->assertConflict();
-        $this->get(self::INDEX)->assertOk()->assertSee('已綁定（正式）')->assertDontSee('U'.str_repeat('d',32));
+        $this->get(self::INDEX)->assertOk()->assertSee('<span class="status enabled">已綁定</span>', false)->assertDontSee('U'.str_repeat('d',32));
         $this->unbind()->assertRedirect();self::assertNull(DB::table('ppb_analysts')->where('id',7)->value('line_id'));$d=DB::table('ppb_line_pending_contacts')->where('id',1)->first();$this->bind($d,['analyst_id'=>8])->assertRedirect();self::assertSame('Synthetic LINE contact',DB::table('ppb_analysts')->where('id',8)->value('line_name'));Http::assertNothingSent();
     }
     public function test_production_duplicate_overview_and_realm_isolation():void
     {
         $this->database();$this->staff();$test=$this->contact();$this->production(false);$this->contact(2,'e','Production pending');
         DB::table('ppb_analysts')->update(['line_id'=>'U'.str_repeat('f',32)]);
-        $this->get(self::INDEX.'?filter=anomaly')->assertOk()->assertSee('異常：重複')->assertSee('Production pending')->assertDontSee('Synthetic LINE contact')->assertDontSee('U'.str_repeat('f',32));
+        $this->get(self::INDEX.'?filter=anomaly')->assertOk()->assertSee('<span class="status enabled">已綁定</span>', false)
+            ->assertDontSeeText('異常：重複')->assertSee('Production pending')->assertDontSee('Synthetic LINE contact')->assertDontSee('U'.str_repeat('f',32));
         $this->bind($test)->assertConflict();Http::assertNothingSent();
     }
     public function test_stale_bound_version_confirmation_and_swapped_user_conflict_rollback():void
