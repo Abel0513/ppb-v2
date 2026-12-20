@@ -166,7 +166,7 @@ return [
         'match_date' => '賽事日期', 'match_time' => '推薦時段', 'game_type' => '賽事類型',
         'matchup_mode' => '對戰組合方式', 'fixture_id' => '對戰組合', 'manual_league' => '聯賽', 'manual_matchup' => '對戰組合',
         'play_type' => '玩法類型', 'play_value' => '玩法數值', 'market_type' => '盤口類型',
-        'reviewer_analyst_id' => '核稿人員', 'short' => '短文分析師', 'bonus_id' => 'BOUNS-分析師', 'long_id' => '長文-分析師',
+        'reviewer_analyst_id' => '核稿人員', 'short' => '短文分析師', 'bonus_id' => 'BONUS-分析師', 'long_id' => '長文-分析師',
         'lottery_no' => '台彩賽事編號', 'starts_local' => '實際開賽時間', 'notes' => '備註',
         'pick_id' => '場次', 'recommend_pick' => '推薦投注', 'short_analysis' => '推薦短文', 'text' => '分析文內容',
         'file' => '檔案', 'category' => '文章分類', 'month' => '月份', 'display_name' => '對外顯示名', 'status' => '狀態',
