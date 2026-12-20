@@ -836,7 +836,6 @@ class LongNumberSwapTest extends TestCase
             $t->string('matchup_mode')->nullable();
             $t->unsignedBigInteger('fixture_id')->nullable();
         });
-        Schema::table('ppb_analysts', fn (Blueprint $t) => $t->integer('user_type')->default(0));
         DB::statement('CREATE TABLE ppb_sport_fixtures (id INTEGER PRIMARY KEY,league TEXT,matchup_text TEXT)');
         DB::table('ppb_sport_fixtures')->insert([['id' => 1, 'league' => 'League', 'matchup_text' => 'A @ H'], ['id' => 2, 'league' => 'Other', 'matchup_text' => 'B @ C'], ['id' => 3, 'league' => 'League', 'matchup_text' => 'A @ H']]);
         DB::table('ppb_games')->where('id', 1)->update(['league' => 'League', 'matchup_mode' => $mode, 'fixture_id' => $mode === 'fixture' ? 1 : null, 'matchup_text' => 'League A @ H', 'play_value' => '2.5']);

@@ -61,6 +61,16 @@ try{
             $manuscript->review($request(['decision'=>'changes_requested','review_note'=>'Fixture revision','revision_token'=>$token]),$submission);
             $fresh=$manuscript->tokens(App\Models\PpbGame::findOrFail($gid))[$aid];
             $result=$manuscript->save($request(['mode'=>'submit','revision_token'=>$fresh,'recommend_pick'=>'Fixture choice','analysis_text'=>'Revised fixture body']),App\Models\PpbAssignment::findOrFail($aid));break;
+        case 'change_person':
+            $db->table('ppb_analysts')->where('id', 10)->update($spec['changes']);
+            break;
+        case 'assign_writer':
+            $manager->create(['month_key'=>$game->month_key, 'game_type'=>$game->game_type], ['short'=>[1=>10]]);
+            break;
+        case 'assign_reviewer':
+            $manager->update($game, ['month_key'=>$game->month_key, 'game_type'=>$game->game_type, 'reviewer_analyst_id'=>10],
+                ['short'=>[1=>9, 2=>11]], $version);
+            break;
         case 'substitute':$result=$assignments->substitute($request(['to_analyst_id'=>$spec['target']??10,'reason'=>'Fixture substitute','revision_token'=>$assignmentVersion]),$assignment);break;
         case 'status':$result=$assignments->status($request(['status'=>$spec['status']??'completed','revision_token'=>$assignmentVersion]),$assignment);break;
         case 'delete':$manager->delete($game,$version);break;

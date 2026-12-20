@@ -1,6 +1,7 @@
 <?php
 namespace App\Services\Ppb\Line;
 
+use App\Services\Ppb\AssignmentEligibility;
 use App\Models\{PpbAssignment, PpbGame, PpbAnalyst};
 use App\Services\Ppb\GameStartTime;
 use App\Services\Ppb\Evaluation\{EvaluationPerformance, EvaluationSubjects};
@@ -41,6 +42,11 @@ class AnalystPortal
 
     public function accessible(PpbAssignment $a, int $id, string $kind): bool
     {
+        return AssignmentEligibility::canWrite($id) && $this->ownsOrOpen($a, $id, $kind);
+    }
+
+    private function ownsOrOpen(PpbAssignment $a, int $id, string $kind): bool
+    {
         if ($a->status !== 'active') return false;
         // LLF:225-235: long uploads remain current-analyst only.
         if($kind==='long')return $a->kind==='long' && (int)$a->current_analyst_id===$id;
@@ -62,6 +68,7 @@ class AnalystPortal
 
     public function picks(int $id, string $month, string $page = 'schedule'): array
     {
+        if ($page !== 'schedule' && !AssignmentEligibility::canWrite($id)) return [];
         $now = CarbonImmutable::now('UTC');
         $assignments = PpbAssignment::with('game')->select('ppb_assignments.*')
             ->when(in_array($page, ['upload', 'longtext'], true), fn ($q) => $q->leftJoin('ppb_line_manuscript_states as m', 'm.assignment_id', '=', 'ppb_assignments.id'))
@@ -80,7 +87,7 @@ class AnalystPortal
             $start = app(GameStartTime::class)->actual($a->game);
             if (in_array($page, ['upload', 'longtext'], true) && $start && $now->gte($start)) continue;
             $open = $this->open($a);
-            if ($page === 'schedule' ? ((int) $a->current_analyst_id !== $id || $open) : !$this->accessible($a, $id, $page === 'longtext' ? 'long' : 'short')) continue;
+            if ($page === 'schedule' ? ((int) $a->current_analyst_id !== $id || $open) : !$this->ownsOrOpen($a, $id, $page === 'longtext' ? 'long' : 'short')) continue;
             $rows = $this->rows($a->id); $row = $rows->count() === 1 ? $rows->first() : null; $game = $a->game;
             $own = $rows->count() <= 1 && $this->owns($row, $a, (int) $a->current_analyst_id);
             $archive = $own && $row && $row->status === 'legacy_imported' && $a->kind !== 'long'
@@ -187,6 +194,11 @@ class AnalystPortal
     /** Direct-message policy differs from LIFF; never use client-supplied author/LINE IDs. */
     public function messageAccessible(PpbAssignment $a, int $id, string $kind): bool
     {
+        return AssignmentEligibility::canWrite($id) && $this->messageOffer($a, $id, $kind);
+    }
+
+    private function messageOffer(PpbAssignment $a, int $id, string $kind): bool
+    {
         // PIP:619-631,699-706,776-812: message offers also include own open short rows.
         if ($a->status !== 'active' || !($kind==='long'?$a->kind==='long':in_array($a->kind,['pick','bonus'],true)) || app(GameStartTime::class)->hasStarted($a->game) || $a->game->status !== 'scheduled' || !$a->game->recommended_at) return false;
         $now = CarbonImmutable::now('UTC'); $time = $a->game->recommended_at;
@@ -199,6 +211,7 @@ class AnalystPortal
 
     public function messagePicks(int $id, string $kind): array
     {
+        if (!AssignmentEligibility::canWrite($id)) return [];
         $out = [];
         $rows = PpbAssignment::with('game')->where('status', 'active')->whereIn('kind', $kind === 'long' ? ['long'] : ['pick','bonus'])
             ->whereHas('game', fn ($q) => $q->where('status', 'scheduled')->where('recommended_at', '>=', SubmissionDeadline::lowerBound(CarbonImmutable::now('UTC'))))
@@ -206,7 +219,7 @@ class AnalystPortal
         $counts=[];$indices=[];
         foreach ($rows as $row) if($row->kind==='pick' && (int)$row->current_analyst_id===$id && !$this->open($row)) $counts[$row->game_id]=($counts[$row->game_id]??0)+1;
         foreach ($rows as $a) {
-            if (!$this->messageAccessible($a, $id, $kind)) continue;
+            if (!$this->messageOffer($a, $id, $kind)) continue;
             $submissions = $this->rows($a->id);
             if ($submissions->count() > 1 || !$this->owns($submissions->first(), $a, (int) $a->current_analyst_id)) continue;
             // PIP:681-684,708-734,806-808: legacy labels, with suffix inside the 20-character budget.
@@ -236,6 +249,7 @@ class AnalystPortal
         try { DB::transaction(function () use ($hint, $id, $assignmentId, $kind, $text, $recommend, $revision, $requestId, $hash, $directMessage, $rawText, $rawFile) {
             $game = PpbGame::whereKey($hint->game_id)->lockForUpdate()->firstOrFail();
             $a = PpbAssignment::whereKey($assignmentId)->lockForUpdate()->firstOrFail();
+            AssignmentEligibility::lock([$id], outgoing: [$a->current_analyst_id]);
             $a->setRelation('game', $game);
             app(GameStartTime::class)->assertUploadOpen($game, lock: true);
             abort_unless(($directMessage ? $this->messageAccessible($a, $id, $kind) : $this->accessible($a, $id, $kind)) && $a->game_id === $game->id, 404);

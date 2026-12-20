@@ -38,7 +38,6 @@ class LongNumberSyncLegacyParityTest extends TestCase
         foreach (['has_long_article' => 'INTEGER DEFAULT 1', 'matchup_mode' => 'TEXT', 'fixture_id' => 'INT', 'sport' => 'TEXT', 'league' => 'TEXT', 'reviewer_analyst_id' => 'INT'] as $c => $type) {
             DB::statement('ALTER TABLE ppb_games ADD COLUMN '.$c.' '.$type);
         }
-        DB::statement('ALTER TABLE ppb_analysts ADD COLUMN user_type INT DEFAULT 0');
         // Old edit modal requires analyst_name1-5, analyst_nameb and reviewer (edit 95-343).
         foreach ([11, 12, 13, 14] as $id) { DB::table('ppb_analysts')->insert(['id' => $id, 'name' => 'Fixture analyst '.$id, 'status' => 'active', 'user_type' => 0]); }
         DB::table('ppb_analysts')->insert(['id' => 21, 'name' => 'Fixture reviewer', 'status' => 'active', 'user_type' => 1]);

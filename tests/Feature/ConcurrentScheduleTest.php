@@ -82,8 +82,27 @@ class ConcurrentScheduleTest extends TestCase
             $this->snapshotPair('old_snapshot_submitted_insert',['op'=>'insert_before','game'=>2,'assignment'=>3,'outer_snapshot'=>true],['op'=>'save','game'=>2,'assignment'=>3],422,'snapshot');
             self::assertSame(2,(int)$this->scalar('SELECT game_number FROM ppb_games WHERE id=2'));
             $this->clear();$this->snapshotPair('old_snapshot_duplicate_target',['op'=>'substitute','assignment'=>2,'target'=>10,'outer_snapshot'=>true],['op'=>'substitute','target'=>10],422,'snapshot');
-            $this->clear();$this->pair('submit_then_substitute',['op'=>'save'],['op'=>'substitute','target'=>10],302,302);
-            self::assertSame(9,(int)$this->scalar('SELECT submitted_analyst_id FROM ppb_submissions'));self::assertSame(10,(int)$this->scalar('SELECT current_analyst_id FROM ppb_assignments WHERE id=1'));
+            foreach ([
+                ['assign_writer', ['status'=>'inactive']],
+                ['assign_reviewer', ['user_type'=>0]],
+                ['substitute', ['user_type'=>2]],
+                ['substitute', ['user_type'=>3]],
+                ['substitute', ['status'=>'inactive']],
+            ] as [$operation, $changes]) {
+                $this->clear();
+                $before = $this->state();
+                $this->snapshotPair($operation.'_after_'.implode('_', $changes),
+                    ['op'=>$operation, 'outer_snapshot'=>true], ['op'=>'change_person', 'changes'=>$changes], 422, 'snapshot');
+                self::assertSame($before, $this->state());
+            }
+            $this->clear();
+            $this->observer->exec("INSERT INTO ppb_manuscript_drafts (assignment_id, analyst_id, body) VALUES (1,9,'Draft')");
+            $this->snapshotPair('draft_blocks_substitution', ['op'=>'substitute', 'outer_snapshot'=>true],
+                ['op'=>'change_person', 'changes'=>['user_type'=>0]], 422, 'snapshot');
+            self::assertSame('Draft', $this->scalar('SELECT body FROM ppb_manuscript_drafts'));
+            self::assertSame(0, (int) $this->scalar('SELECT COUNT(*) FROM ppb_substitutions'));
+            $this->clear();$this->pair('submit_then_substitute',['op'=>'save'],['op'=>'substitute','target'=>10],302,422);
+            self::assertSame(9,(int)$this->scalar('SELECT submitted_analyst_id FROM ppb_submissions'));self::assertSame(9,(int)$this->scalar('SELECT current_analyst_id FROM ppb_assignments WHERE id=1'));
             $this->clear();$this->pair('substitute_then_submit',['op'=>'substitute','target'=>10],['op'=>'save'],302,409);
             self::assertSame(0,(int)$this->scalar('SELECT COUNT(*) FROM ppb_submissions'));
             $this->clear();$this->seedSubmission();$this->pair('review_then_complete',['op'=>'review'],['op'=>'status','status'=>'completed'],302,302);

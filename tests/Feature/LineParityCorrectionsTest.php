@@ -12,6 +12,36 @@ use Tests\TestCase;
 class LineParityCorrectionsTest extends TestCase
 {
     use LineBusinessFixture;
+    public static function ineligibleWriters(): array
+    {
+        return [[2, 'active', 'pick'], [3, 'active', 'bonus'], [0, 'inactive', 'pick']];
+    }
+
+    #[DataProvider('ineligibleWriters')]
+    public function test_ineligible_writer_cannot_use_open_seat_or_stale_menu(int $type, string $status, string $kind): void
+    {
+        $this->businessDatabase();
+        $portal = app(AnalystPortal::class);
+        DB::table('ppb_assignments')->where('id', 3)->update(['kind'=>$kind, 'original_analyst_id'=>8, 'current_analyst_id'=>8]);
+        DB::table('ppb_submissions')->where('id', 3)->update(['kind'=>$kind, 'submitted_analyst_id'=>8]);
+        DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>3, 'open_substitute'=>1]);
+        DB::table('ppb_analysts')->where('id', 7)->update(['user_type'=>1]);
+        self::assertContains(3, array_column($portal->picks(7, '2026-12', 'upload'), 'pick_id'));
+        self::assertContains(3, array_column($portal->messagePicks(7, 'short'), 'id'));
+        $token = $this->token(3);
+
+        DB::table('ppb_analysts')->where('id', 7)->update(['status'=>$status, 'user_type'=>$type]);
+        self::assertSame([], $portal->picks(7, '2026-12', 'upload'));
+        self::assertSame([], $portal->messagePicks(7, 'short'));
+        $this->sendMessageManuscript(3, false, ['revision_token'=>$token])->assertNotFound();
+        $this->sendManuscript(3, false, ['revision_token'=>$token])->assertClientError();
+        $this->assertDatabaseHas('ppb_assignments', ['id'=>3, 'current_analyst_id'=>8]);
+        $this->assertDatabaseHas('ppb_submissions', ['id'=>3, 'submitted_analyst_id'=>8]);
+        $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id'=>3, 'open_substitute'=>1]);
+        $this->assertDatabaseCount('ppb_substitutions', 0);
+        $this->assertDatabaseCount('ppb_evaluation_attendance', 0);
+    }
+
     public function test_liff_and_message_include_own_open_short_while_long_remains_own_only(): void
     {
         $this->businessDatabase();$portal=app(AnalystPortal::class);

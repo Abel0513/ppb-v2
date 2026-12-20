@@ -1,5 +1,6 @@
 <?php
 namespace App\Services\Ppb\Line;
+use App\Services\Ppb\AssignmentEligibility;
 use App\Models\{PpbAssignment,PpbGame};
 use App\Services\Ppb\GameStartTime;
 use Illuminate\Support\Facades\DB;
@@ -13,6 +14,7 @@ final class ManuscriptDrafts
         try { return DB::transaction(function()use($hint,$analyst,$data,$portal){
             $game=PpbGame::whereKey($hint->game_id)->lockForUpdate()->firstOrFail();
             $a=PpbAssignment::whereKey($hint->id)->lockForUpdate()->firstOrFail();$a->setRelation('game',$game);
+            AssignmentEligibility::lock([$analyst]);
             abort_unless($portal->accessible($a,$analyst,'short'),404);app(GameStartTime::class)->assertUploadOpen($game,true);
             app(SubmissionDeadline::class)->assertOpen($a, $game, $analyst);
             $query=DB::table('ppb_manuscript_drafts')->where('assignment_id',$a->id)->where('analyst_id',$analyst);$old=$query->lockForUpdate()->first();

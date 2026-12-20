@@ -103,7 +103,6 @@ class AnalystWorkbenchTest extends TestCase
     public function test_workbench_author_picker_uses_only_the_verified_four_legacy_ids_and_eligible_ordered_authors():void
     {
         $this->prepare();
-        DB::statement('ALTER TABLE ppb_analysts ADD COLUMN user_type INT');
         DB::statement('CREATE TABLE ppb_legacy_analyst_links (legacy_analyst_id INT,analyst_id INT)');
         DB::table('ppb_analysts')->where('id',7)->update(['user_type'=>0]);
         DB::table('ppb_analysts')->where('id',8)->update(['user_type'=>1,'author_id'=>18]);

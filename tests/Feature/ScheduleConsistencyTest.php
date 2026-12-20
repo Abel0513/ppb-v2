@@ -41,6 +41,7 @@ class ScheduleConsistencyTest extends TestCase
             DB::statement('CREATE TEMPORARY TABLE ppb_assignments (id BIGINT AUTO_INCREMENT PRIMARY KEY,game_id BIGINT,original_analyst_id BIGINT,current_analyst_id BIGINT,kind VARCHAR(20),slot_no INT,status VARCHAR(24),notes TEXT NULL,created_at DATETIME NULL,updated_at DATETIME NULL,UNIQUE(game_id,kind,slot_no),UNIQUE(game_id,original_analyst_id,kind)) ENGINE=InnoDB');
             DB::statement('CREATE TEMPORARY TABLE ppb_analysts (id BIGINT PRIMARY KEY,account_id BIGINT NULL,name VARCHAR(80),display_name VARCHAR(80),status VARCHAR(24),user_type INT) ENGINE=InnoDB');
             DB::statement('CREATE TEMPORARY TABLE ppb_substitutions (id BIGINT AUTO_INCREMENT PRIMARY KEY,assignment_id BIGINT,from_analyst_id BIGINT,to_analyst_id BIGINT,performed_by_account_id BIGINT,reason VARCHAR(255),changed_at DATETIME) ENGINE=InnoDB');
+            DB::statement('CREATE TEMPORARY TABLE ppb_manuscript_drafts (id BIGINT AUTO_INCREMENT PRIMARY KEY,assignment_id BIGINT) ENGINE=InnoDB');
             DB::statement('CREATE TEMPORARY TABLE ppb_submissions (id BIGINT AUTO_INCREMENT PRIMARY KEY,game_id BIGINT,assignment_id BIGINT,kind VARCHAR(20),submitted_analyst_id BIGINT NULL,status VARCHAR(24),content_body LONGTEXT NULL,recommend_pick TEXT NULL,analysis_text LONGTEXT NULL,submitted_at DATETIME NULL,last_edited_by_account_id BIGINT NULL,reviewed_by_account_id BIGINT NULL,reviewed_at DATETIME NULL,review_note TEXT NULL,legacy_source_pick_id BIGINT NULL,created_at DATETIME NULL,updated_at DATETIME NULL) ENGINE=InnoDB');
             DB::statement('CREATE TEMPORARY TABLE ppb_publications (id BIGINT AUTO_INCREMENT PRIMARY KEY,game_id BIGINT,status VARCHAR(24),verified_at DATETIME NULL) ENGINE=InnoDB');
             DB::statement('CREATE TEMPORARY TABLE ppb_schedule_events (id BIGINT AUTO_INCREMENT PRIMARY KEY,game_id BIGINT,actor_id BIGINT,event VARCHAR(40),detail_json TEXT,created_at DATETIME) ENGINE=InnoDB');
@@ -108,9 +109,6 @@ class ScheduleConsistencyTest extends TestCase
             $this->postJson($statusUrl,['status'=>'active','revision_token'=>ScheduleVersion::assignment(PpbAssignment::findOrFail(1))])->assertRedirect();
             // Different games do not invalidate each other's state tokens.
             $unrelated=ScheduleVersion::game(PpbGame::findOrFail(2));
-            // Existing posted authorship remains frozen across explicit substitution.
-            DB::table('ppb_submissions')->insert(['game_id'=>1,'assignment_id'=>1,'kind'=>'pick','submitted_analyst_id'=>10,'status'=>'submitted','analysis_text'=>'Frozen body']);
-            $row=(array)DB::table('ppb_submissions')->first();$this->substitute(12)->assertRedirect();self::assertSame($row,(array)DB::table('ppb_submissions')->first());
             $this->travel(61)->seconds();
             $snapshot=(array)DB::table('ppb_assignments')->where('id',1)->first();$count=DB::table('ppb_substitutions')->count();$auditCount=DB::table('ppb_auth_audits')->count();$fail=true;
             DB::listen(function($q)use(&$fail){if($fail&&str_starts_with($q->sql,'insert into `ppb_auth_audits`'))throw new \RuntimeException('INJECTED_ASSIGNMENT_AUDIT_FAILURE');});
@@ -122,6 +120,11 @@ class ScheduleConsistencyTest extends TestCase
                 $this->postJson($statusUrl,['status'=>'completed','revision_token'=>ScheduleVersion::assignment(PpbAssignment::findOrFail(1))]);self::fail('Status audit failure must roll back.');
             }catch(\RuntimeException $e){self::assertSame('INJECTED_ASSIGNMENT_AUDIT_FAILURE',$e->getMessage());}finally{$fail=false;$this->withExceptionHandling();}
             self::assertSame($snapshot,(array)DB::table('ppb_assignments')->where('id',1)->first());self::assertSame($auditCount,DB::table('ppb_auth_audits')->count());
+            // A submitted seat must be transferred through the game editor.
+            DB::table('ppb_submissions')->insert(['game_id'=>1,'assignment_id'=>1,'kind'=>'pick','submitted_analyst_id'=>10,'status'=>'submitted','analysis_text'=>'Frozen body']);
+            $row=(array)DB::table('ppb_submissions')->first();$this->substitute(12)->assertUnprocessable()->assertJsonFragment(['message'=>'此席位已有稿件或草稿，請改由「編輯賽事」處理改派。']);
+            self::assertSame(10, (int) PpbAssignment::findOrFail(1)->current_analyst_id);
+            self::assertSame($row,(array)DB::table('ppb_submissions')->first());
             $currentGame=PpbGame::findOrFail(1);
             // D19 / ADM:1366-1469: ordinary backend reassignment preserves manuscript identity/text.
             $manager->update($currentGame,['month_key'=>'2026-11','game_type'=>1,'notes'=>'D19 reassignment'],['short'=>[1=>9,2=>11]],ScheduleVersion::game($currentGame));

@@ -1,6 +1,7 @@
 <?php
 namespace App\Http\Controllers\Ppb;
 
+use App\Services\Ppb\AssignmentEligibility;
 use App\Http\Controllers\Controller;
 use App\Models\PpbAnalyst;
 use App\Models\PpbGame;
@@ -309,9 +310,9 @@ class GameController extends Controller
         return view('ppb.games-index',compact('deletionBlocks','pickDisplay','games','month','type','status','matchNo','matchDate','reviewers','insertGaps','longArticleLinks','readOnly'));
     }
     private function formData(?PpbGame $game): array {
-        $analysts=PpbAnalyst::query()->where('status','active')->whereIn('user_type',[0,1])->orderBy('name')
+        $analysts=PpbAnalyst::query()->where('status','active')->whereIn('user_type',AssignmentEligibility::WRITERS)->orderBy('name')
             ->get(['id','name','display_name']);
-        $reviewers=PpbAnalyst::query()->where('status','active')->whereIn('user_type',[1,2])->orderBy('name')
+        $reviewers=PpbAnalyst::query()->where('status','active')->whereIn('user_type',AssignmentEligibility::REVIEWERS)->orderBy('name')
             ->get(['id','name','display_name']);
         $date = old('match_date') ?? request()->query('match_date');
         $date = is_string($date) && preg_match('/^20\d{2}-\d{2}-\d{2}$/D', $date)
@@ -479,12 +480,12 @@ class GameController extends Controller
             'market_type'=>['nullable',Rule::in(['1','2',1,2])],
             'special_play'=>['nullable','string','max:160'],
             'manual_play'=>['nullable','string','max:160'],
-            'reviewer_analyst_id'=>['nullable','integer',Rule::exists('ppb_analysts','id')->where('status','active')->whereIn('user_type',[1,2])],
+            'reviewer_analyst_id'=>['nullable','integer',Rule::exists('ppb_analysts','id')->where('status','active')->whereIn('user_type',AssignmentEligibility::REVIEWERS)],
             'has_long_article'=>['nullable','boolean'],
             'short'=>['nullable','array'],
-            'short.*'=>['nullable','integer',Rule::exists('ppb_analysts','id')->where('status','active')->whereIn('user_type',[0,1])],
-            'bonus_id'=>['nullable','integer',Rule::exists('ppb_analysts','id')->where('status','active')->whereIn('user_type',[0,1])],
-            'long_id'=>['nullable','integer',Rule::exists('ppb_analysts','id')->where('status','active')->whereIn('user_type',[0,1])],
+            'short.*'=>['nullable','integer',Rule::exists('ppb_analysts','id')->where('status','active')->whereIn('user_type',AssignmentEligibility::WRITERS)],
+            'bonus_id'=>['nullable','integer',Rule::exists('ppb_analysts','id')->where('status','active')->whereIn('user_type',AssignmentEligibility::WRITERS)],
+            'long_id'=>['nullable','integer',Rule::exists('ppb_analysts','id')->where('status','active')->whereIn('user_type',AssignmentEligibility::WRITERS)],
             'starts_local'=>['nullable','date_format:Y-m-d\TH:i'],
             'position'=>['nullable',Rule::in(['append','before','after'])],
             'anchor_id'=>['nullable','integer','exists:ppb_games,id'],
@@ -716,7 +717,7 @@ class GameController extends Controller
                 };
             }
             else{
-                $analystRule=Rule::exists('ppb_analysts','id')->where('status','active')->whereIn('user_type',[0,1]);
+                $analystRule=Rule::exists('ppb_analysts','id')->where('status','active')->whereIn('user_type',AssignmentEligibility::WRITERS);
                 $data=$request->validate(['lottery_no'=>['nullable','string','max:255'],'play_type'=>['required','integer','between:1,5'],'play_value'=>['nullable','string','max:160'],'market_type'=>['nullable','integer','in:1,2'],'short'=>['nullable','array:1,2,3,4,5'],'short.*'=>['nullable','integer',$analystRule],'bonus_id'=>['nullable','integer',$analystRule],'long_id'=>['nullable','integer',$analystRule]]);
                 $existing=$game->assignments()->where('status','active')->get();
                 $slots=['short'=>array_map('intval',$data['short']??$existing->where('kind','pick')->pluck('current_analyst_id','slot_no')->all()),'bonus'=>(int)($data['bonus_id']??$existing->where('kind','bonus')->first()?->current_analyst_id??0),'long'=>0];
@@ -734,7 +735,7 @@ class GameController extends Controller
             $publishedLong=Schema::hasTable('ppb_line_manuscript_states') ? DB::table('ppb_assignments as a')
                 ->join('ppb_line_manuscript_states as s','s.assignment_id','=','a.id')->where('a.game_id',$game->id)
                 ->where('a.kind','long')->where('a.status','active')->whereNotNull('s.wp_post_id')->first(['a.current_analyst_id']) : null;
-            $analystRule = Rule::exists('ppb_analysts', 'id')->where('status', 'active')->whereIn('user_type', [0, 1]);
+            $analystRule = Rule::exists('ppb_analysts', 'id')->where('status', 'active')->whereIn('user_type', AssignmentEligibility::WRITERS);
             $fields = $request->validate([
                 'lottery_no' => ['sometimes', 'nullable', 'string', 'max:255'],
                 'play_type' => ['required', 'integer', 'between:1,5'],

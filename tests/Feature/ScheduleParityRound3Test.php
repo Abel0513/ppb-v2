@@ -52,7 +52,6 @@ class ScheduleParityRound3Test extends TestCase
         if(!Schema::hasColumn('ppb_legacy_pick_contents','legacy_recommended_time'))Schema::table('ppb_legacy_pick_contents',fn(Blueprint $t)=>$t->dateTime('legacy_recommended_time')->nullable());
         foreach(range(1,22) as $d)$this->archive(1100+$d,$d%2?1:2);
         $this->archive(1123,0);
-        Schema::table('ppb_analysts',fn($t)=>$t->integer('user_type')->default(0));
         Schema::table('ppb_legacy_pick_contents',fn($t)=>$t->string('source_sha256')->nullable());
         Schema::create('ppb_legacy_analyst_links',function($t){$t->integer('legacy_analyst_id');$t->integer('analyst_id');});
         DB::table('ppb_legacy_analyst_links')->insert(['legacy_analyst_id'=>4,'analyst_id'=>7]);

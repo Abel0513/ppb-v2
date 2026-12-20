@@ -285,8 +285,7 @@ class LineWebhookTest extends TestCase
     }
     public function test_pip_admin_stubs_precede_menu_and_never_perform_external_actions(): void
     {
-        $this->setupWebhook();DB::statement('ALTER TABLE ppb_analysts ADD COLUMN user_type INTEGER DEFAULT 0');
-        DB::table('ppb_analysts')->where('id',7)->update(['user_type'=>1]);
+        $this->setupWebhook();        DB::table('ppb_analysts')->where('id',7)->update(['user_type'=>1]);
         config(['ppb_line.webhook_menu_keyword'=>'更新官網']);
         foreach (['更新官網','更新長文','代班'] as $word) {
             $this->send([$this->event(['message'=>['text'=>$word]])])->assertOk();
