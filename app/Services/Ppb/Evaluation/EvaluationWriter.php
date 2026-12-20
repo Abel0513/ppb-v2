@@ -10,6 +10,45 @@ use Illuminate\Support\Facades\Schema;
 class EvaluationWriter
 {
     public function __construct(private EvaluationService $service,private LegacyInteractionCalculator $interaction) {}
+
+    /** Initialize the month only. No manual save, rating rebuild or salary snapshot. */
+    public function createMonthly(array $subjects, string $month): array
+    {
+        $defaults = app(EvaluationReport::class)->defaults($month);
+        $write = function (callable $assertHeld) use ($subjects, $month, $defaults) {
+            return DB::transaction(function () use ($subjects, $month, $defaults, $assertHeld) {
+                $assertHeld();
+                $created = 0;
+                foreach ($subjects as $subject) {
+                    $key = ['subject_type' => $subject['type'], 'subject_id' => $subject['id'], 'month' => $month];
+                    $hash = hash('sha256', json_encode($key + $defaults, JSON_THROW_ON_ERROR));
+                    $evaluation = PpbEvaluation::firstOrCreate($key, $defaults + [
+                        'revision' => 1, 'actor_id' => null, 'source_sha256' => $hash,
+                    ]);
+                    if (!$evaluation->wasRecentlyCreated) {
+                        continue;
+                    }
+
+                    DB::table('ppb_evaluation_events')->insert([
+                        'evaluation_id' => $evaluation->id, 'request_id' => (string) \Illuminate\Support\Str::uuid(),
+                        'operation' => 'monthly_create', 'payload_sha256' => $hash, 'actor_id' => null,
+                        'after_json' => json_encode(['evaluation' => $evaluation->getAttributes(), 'operation_payload' => []], JSON_THROW_ON_ERROR),
+                        'created_at' => now(),
+                    ]);
+                    ++$created;
+                }
+                $assertHeld();
+
+                return ['created' => $created, 'skipped' => count($subjects) - $created];
+            });
+        };
+
+        // SQLite has no MySQL advisory locks. Its transaction and unique key protect local runs.
+        return DB::connection()->getDriverName() === 'sqlite'
+            ? $write(static fn () => null)
+            : (new EvaluationWriteLock)->run($write);
+    }
+
     public function save(array $subject,string $month,string $operation,array $payload,string $requestId,int $revision,string $sourceHash,int $actor,bool $local=false): array
     {
         abort_unless(in_array($operation,['manual','rate','rebuild','input','salary_snapshot'],true),422);

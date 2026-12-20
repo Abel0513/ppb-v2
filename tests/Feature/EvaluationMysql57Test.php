@@ -270,6 +270,16 @@ class EvaluationMysql57Test extends TestCase
                 $report=$realService->load($who,'2026-05');$pick=collect($report['current']['selected']['records'])->first(fn($p)=>$p['_source_type']==='v2'&&$p['_source_id']===$pickId);
                 self::assertSame($pick?array_intersect_key($pick,array_flip(LegacyScheduleCalculator::RATING_FIELDS)):null,$lookup->find($who,'2026-05','v2:'.$pickId));
             }
+            $roster = [$origin, $substitute];
+            self::assertSame(['created' => 2, 'skipped' => 0], $realWriter->createMonthly($roster, '2027-02'));
+            $feb = $realService->load($origin, '2027-02');
+            self::assertSame(1, $feb['revision']);
+            self::assertNull($feb['manual']['score_interaction_w5']);
+            $realWriter->save($origin, '2027-02', 'manual', $payload, (string) \Illuminate\Support\Str::uuid(), 1, $feb['source_sha256'], 71);
+            self::assertSame(['created' => 0, 'skipped' => 2], $realWriter->createMonthly($roster, '2027-02'));
+            $saved = $realService->load($origin, '2027-02');
+            self::assertSame(2, $saved['revision']);
+            self::assertSame(0.0, (float) $saved['manual']['score_interaction_w1']);
             self::assertSame(0,(int)DB::selectOne("SELECT COUNT(*) n FROM information_schema.TABLES WHERE TABLE_SCHEMA='mysql' AND TABLE_NAME LIKE 'ppb_%'")->n);
             DB::disconnect('mysql');
         }finally{
