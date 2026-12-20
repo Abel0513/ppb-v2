@@ -129,6 +129,23 @@ class LineOperations
     }
 
     /** Read WP by our fixed namespace only. A failed/ambiguous lookup never authorizes retry. */
+    private function creationSlug(PpbAssignment $assignment, object $state): string
+    {
+        if (!$state->wp_request_id || $state->wp_site !== 'https://csdatw.com') throw new \RuntimeException();
+        $events = DB::table('ppb_schedule_events')->where('game_id', $assignment->game_id)
+            ->where('event', 'line.publish_started')->pluck('detail_json');
+        foreach ($events as $json) {
+            $event = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
+            if (($event['wp_request_id'] ?? null) !== $state->wp_request_id) continue;
+            if ((int) ($event['assignment_id'] ?? 0) !== (int) $assignment->id || !is_string($event['slug'] ?? null)
+                || trim($event['slug']) === '') throw new \RuntimeException();
+            return $event['slug'];
+        }
+
+        // Historical requests did not persist their slug. An empty lookup is never proof of absence.
+        return 'v2-line-'.$assignment->id;
+    }
+
     public function reconcile(PpbAssignment $hint, string $version, int $actor): void
     {
         abort_unless(config('ppb_line.enabled') && config('ppb_line.mode') === 'production' && app(LinePolicy::class)->ready()
@@ -148,19 +165,20 @@ class LineOperations
                 // A verified binding survives slug changes, empty searches and 404 responses.
                 $res = $client->get('https://csdatw.com/wp-json/wp/v2/posts/'.$knownId, ['context' => 'edit']);
                 $post = $res->json();
-                if (!$res->successful() || !is_array($post) || ($post['id'] ?? null) !== $knownId) throw new \RuntimeException();
+                if (!$res->ok() || !is_array($post) || ($post['id'] ?? null) !== $knownId) throw new \RuntimeException();
             } else {
-                $res = $client->get('https://csdatw.com/wp-json/wp/v2/posts', ['slug' => 'v2-line-'.$hint->id, 'status' => 'any', 'context' => 'edit', 'per_page' => 2]);
+                $slug = $this->creationSlug($hint, $before);
+                $res = $client->get('https://csdatw.com/wp-json/wp/v2/posts', ['slug' => $slug, 'status' => 'any', 'context' => 'edit', 'per_page' => 2]);
                 $posts = $res->json();
-                if (!$res->successful() || !is_array($posts) || !array_is_list($posts) || count($posts) > 1) throw new \RuntimeException();
-                $post = $posts[0] ?? null;
-                if ($post && ($post['slug'] ?? null) !== 'v2-line-'.$hint->id) throw new \RuntimeException();
+                if (!$res->ok() || !is_array($posts) || !array_is_list($posts) || count($posts) !== 1) throw new \RuntimeException();
+                $post = $posts[0];
+                // WordPress may lowercase the submitted slug.
+                if (!is_string($post['slug'] ?? null) || strcasecmp($post['slug'], $slug) !== 0) throw new \RuntimeException();
             }
-            if ($post && (!is_int($post['id'] ?? null) || $post['id'] <= 0 || ($post['author'] ?? null) !== $author
-                || ($post['status'] ?? null) !== 'publish')) throw new \RuntimeException();
+            if (!is_int($post['id'] ?? null) || $post['id'] <= 0 || ($post['author'] ?? null) !== $author
+                || ($post['status'] ?? null) !== 'publish') throw new \RuntimeException();
         } catch (\Throwable $e) {
-            LineAudit::event($hint->game_id, 'line.reconcile_refused', ['assignment_id' => $hint->id], $actor);
-            abort(422, 'LINE_RECONCILE_UNVERIFIED');
+            $post = null;
         }
         DB::transaction(function () use ($hint, $version, $actor, $post) {
             $scope = $hint->game;
@@ -170,12 +188,22 @@ class LineOperations
             $a = PpbAssignment::whereKey($hint->id)->lockForUpdate()->firstOrFail();
             $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->lockForUpdate()->first();
             ScheduleVersion::assert($version, $this->version($a));
-            if ($post) app(VerifiedWpRecorder::class)->recordVerifiedPublication($game, 'https://csdatw.com', new WpId('post', $post['id']));
+            if (!$post) {
+                // Commit the hold before returning HTTP 422. Never overwrite a newer claim.
+                if ($state->wp_status === 'pending' && $state->wp_request_id) {
+                    DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)
+                        ->update(['wp_status' => 'uncertain', 'updated_at' => now()]);
+                }
+                LineAudit::event($game->id, 'line.reconcile_refused', ['assignment_id' => $a->id], $actor);
+                return;
+            }
+            app(VerifiedWpRecorder::class)->recordVerifiedPublication($game, 'https://csdatw.com', new WpId('post', $post['id']));
             if ($state->wp_request_id) DB::table('ppb_publications')->where('game_id', $game->id)->where('wp_site', 'https://csdatw.com')
                 ->where('wp_post_id', 'line-'.$state->wp_request_id)->update(['status' => 'failed', 'updated_at' => now()]);
-            DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->update(['wp_status' => $post ? 'published' : 'pending',
-                'wp_site' => 'https://csdatw.com', 'wp_post_id' => $post['id'] ?? $state->wp_post_id, 'wp_request_id' => null, 'updated_at' => now()]);
-            LineAudit::event($game->id, $post ? 'line.reconcile_adopted' : 'line.reconcile_reset', ['assignment_id' => $a->id, 'post_id' => $post['id'] ?? null], $actor);
+            DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->update(['wp_status' => 'published',
+                'wp_site' => 'https://csdatw.com', 'wp_post_id' => $post['id'], 'wp_request_id' => null, 'updated_at' => now()]);
+            LineAudit::event($game->id, 'line.reconcile_adopted', ['assignment_id' => $a->id, 'post_id' => $post['id']], $actor);
         });
+        abort_if(!$post, 422, '無法確認官網文章，請先核對發布紀錄，勿重複建文。');
     }
 }

@@ -75,8 +75,9 @@ class ConcurrentScheduleTest extends TestCase
             $this->snapshotPair('stale_review_after_resubmission',['op'=>'review'],['op'=>'return_resubmit'],409,'first_submission_read');
             self::assertSame('submitted',$this->scalar('SELECT status FROM ppb_submissions WHERE id=1'));
             $this->clear();
-            $this->snapshotPair('old_snapshot_pending_delete',['op'=>'delete','outer_snapshot'=>true],['op'=>'wp_pending_fixture'],200,'snapshot');
-            self::assertSame(0,(int)$this->scalar('SELECT COUNT(*) FROM ppb_games WHERE id=1'),'Owner D20 deletion remains available; removing cancellation must not add a publication gate.');
+            $this->snapshotPair('old_snapshot_pending_delete',['op'=>'delete','outer_snapshot'=>true],['op'=>'wp_pending_fixture'],422,'snapshot');
+            self::assertSame(1,(int)$this->scalar('SELECT COUNT(*) FROM ppb_games WHERE id=1'));
+            self::assertSame('uploading',$this->scalar("SELECT status FROM ppb_publications WHERE game_id=1 AND wp_post_id='fixture-pending'"));
             $this->clear();
             $this->snapshotPair('old_snapshot_submitted_insert',['op'=>'insert_before','game'=>2,'assignment'=>3,'outer_snapshot'=>true],['op'=>'save','game'=>2,'assignment'=>3],422,'snapshot');
             self::assertSame(2,(int)$this->scalar('SELECT game_number FROM ppb_games WHERE id=2'));

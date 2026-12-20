@@ -325,6 +325,47 @@ class OwnerScheduleRemovalTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_orphaned_requests_and_unverified_publications_independently_block_deletion(): void
+    {
+        $this->prepare();
+        $this->staff();
+        $token = ScheduleVersion::game(PpbGame::findOrFail(1));
+        $delete = fn () => $this->deleteJson('https://v2.csdatw.xyz/admin/games/1', ['revision_token'=>$token]);
+        DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>1, 'wp_status'=>'pending', 'wp_request_id'=>'lost']);
+        $delete()->assertUnprocessable()->assertJsonValidationErrors('schedule');
+        DB::table('ppb_line_manuscript_states')->update(['wp_request_id'=>null]);
+        DB::table('ppb_publications')->insert(['game_id'=>1, 'wp_site'=>'https://csdatw.com',
+            'wp_post_id'=>'line-lost', 'status'=>'uploading']);
+        $delete()->assertUnprocessable()->assertJsonValidationErrors('schedule');
+        DB::table('ppb_publications')->update(['status'=>'published']);
+        $delete()->assertUnprocessable()->assertJsonValidationErrors('schedule');
+        DB::table('ppb_publications')->update(['status'=>'failed']);
+        DB::table('ppb_line_manuscript_states')->update(['wp_request_id'=>'lost', 'wp_status'=>'idle']);
+        $delete()->assertRedirect();
+        $this->assertDatabaseMissing('ppb_games', ['id'=>1]);
+        Http::assertNothingSent();
+    }
+
+    public function test_game_expert_lock_blocks_metadata_reassignment_and_manuscript_changes(): void
+    {
+        $this->prepare();
+        $this->staff();
+        DB::statement('ALTER TABLE ppb_analysts ADD COLUMN user_type INTEGER DEFAULT 0');
+        $game = PpbGame::findOrFail(1);
+        $token = ScheduleVersion::game($game);
+        DB::table('ppb_game_expert_publications')->insert(['game_id'=>1, 'wp_site'=>'https://csdatw.com', 'status'=>'processing']);
+        foreach (['processing', 'uncertain'] as $status) {
+            DB::table('ppb_game_expert_publications')->update(['status'=>$status]);
+            self::assertTrue($game->hasUnresolvedWp());
+            $this->putJson('https://v2.csdatw.xyz/admin/games/1', [
+                'revision_token'=>$token, 'play_type'=>1, 'play_value'=>'2.5', 'market_type'=>1,
+                'short'=>[3=>8], 'recommend_pick3'=>'新推薦', 'short_analysis3'=>'新分析',
+            ])->assertUnprocessable()->assertJsonValidationErrors('schedule');
+            self::assertSame($token, ScheduleVersion::game($game->fresh()));
+        }
+        Http::assertNothingSent();
+    }
+
     public function test_metadata_only_edit_preserves_scored_submission_and_unlinked_import(): void
     {
         $this->prepare();

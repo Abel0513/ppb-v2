@@ -28,7 +28,7 @@ class AssignmentController extends Controller
     private function assertUnpublished(PpbGame $game): void
     {
         $publication=$game->publications()->where('status','!=','failed')->orderBy('id')->lockForUpdate()->first(['id']);
-        abort_if($game->wp_locked_at!==null||$publication!==null,422,'已有 WP 發布或待查紀錄，禁止變更指派。');
+        abort_if($game->wp_locked_at!==null||$publication!==null||$game->hasUnresolvedExpert(lock: true),422,'已有 WP 發布或待查紀錄，禁止變更指派。');
     }
 
     public function store(Request $request, PpbGame $game): RedirectResponse

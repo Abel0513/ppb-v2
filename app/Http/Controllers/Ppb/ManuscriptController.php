@@ -51,12 +51,7 @@ class ManuscriptController extends Controller
         // ADM:1365-1426,1433-1439: backend edits normal/BONUS, never long content.
 
         // Retain current locking reads: a prior REPEATABLE READ snapshot cannot authorize a write.
-        $pending=$game->publications()->where('status','!=','failed')
-            ->where(fn($q)=>$q->where('status','!=','published')->orWhereNull('verified_at'))->orderBy('id')->lockForUpdate()->first(['id']);
-        $oldExpert=\Illuminate\Support\Facades\Schema::hasTable('ppb_expert_publications') && DB::table('ppb_expert_publications as ep')
-            ->join('ppb_assignments as a','a.id','=','ep.assignment_id')->where('a.game_id',$game->id)->whereIn('ep.status',['processing','uncertain'])->lockForUpdate()->first(['ep.id']);
-        $gameExpert=\Illuminate\Support\Facades\Schema::hasTable('ppb_game_expert_publications') && DB::table('ppb_game_expert_publications')->where('game_id',$game->id)->whereIn('status',['processing','uncertain'])->lockForUpdate()->first(['id']);
-        if($pending || $oldExpert || $gameExpert)throw ValidationException::withMessages(['manuscript'=>'WP 發布結果待查，請先核對。']);
+        if ($game->hasUnresolvedWp(lock: true)) throw ValidationException::withMessages(['manuscript'=>'WP 發布結果待查，請先核對。']);
     }
 
     private function latestForAssignment(int $assignmentId): ?object
