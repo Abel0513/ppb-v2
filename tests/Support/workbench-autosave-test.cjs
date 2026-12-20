@@ -22,5 +22,8 @@ const selectionLine=view.split('\n').find(line=>line.startsWith("select?.addEven
 vm.runInNewContext(selectionLine,context);select.value='3';select.listeners.change();
 assert.equal(rec.value,'正式推薦');assert.equal(text.value,'正式稿\n\n第二段');fail=false;text.value+='!';text.listeners.input();await tick(2800);
 assert.equal(requests.at(-1).recommend_pick,'正式推薦');assert.equal(requests.at(-1).short_analysis,'正式稿\n\n第二段!');
+assert.equal(requests.at(-1).revision_token,'official');
+context.fetch=async()=>({ok:false,status:403,async json(){throw new SyntaxError('HTML');}});
+text.listeners.input();await tick(3600);assert.match(status.textContent,/請重新登入/);
 console.log('D18 autosave: 800ms boundary, independent assignment timers, both fields, blank save, success/error statuses PASS');
 })().catch(e=>{console.error(e);process.exitCode=1;});

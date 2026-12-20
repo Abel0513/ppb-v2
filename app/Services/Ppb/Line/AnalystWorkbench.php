@@ -1,33 +1,124 @@
 <?php
+
 namespace App\Services\Ppb\Line;
+
+use App\Models\PpbAnalyst;
+use App\Models\PpbAssignment;
 use App\Models\PpbGame;
+use App\Services\Ppb\Evaluation\AttendanceWaivers;
+use App\Services\Ppb\Evaluation\EvaluationSubjects;
+use App\Services\Ppb\LegacyDisplayLabels;
 use App\Services\Ppb\PublicPages\ThinkPageWindow;
 use Illuminate\Support\Facades\DB;
 
 class AnalystWorkbench
 {
-    /** ULF dashboard:204,209-211,257-311: virtual first page, then DESC slice and ASC display. */
-    public function page(int $analyst,int $page):array
+    public function page(int $analyst, int $page): array
     {
-        $base=PpbGame::whereIn('id',DB::table('ppb_assignments')->select('game_id')->where('current_analyst_id',$analyst));
-        $first=(clone $base)->where('recommended_at','>=',now('Asia/Taipei')->startOfDay()->utc())
-            ->orderBy('recommended_at')->orderBy('game_type')->orderBy('game_number')->limit(10)->get();
-        $total=(clone $base)->count();$remaining=$total-$first->count();
-        $virtualTotal=$first->count()<10&&$remaining>0?10+$remaining:$total;
-        $pages=max(1,(int)ceil($virtualTotal/10));
-        $rest=(clone $base)->whereNotIn('id',$first->pluck('id'));
-        $games=$page===1?$first:(clone $rest)->orderByDesc('recommended_at')->orderByDesc('game_type')->orderByDesc('game_number')
-            ->offset(($page-2)*10)->limit(10)->get()->sortBy([['recommended_at','asc'],['game_type','asc'],['game_number','asc']])->values();
-        $cards=$games->map(function($g){
-            $manuscripts=app(AssignmentManuscripts::class);$slots=$manuscripts->forGame($g->id);
-            foreach($slots as &$slot){
-                $assignment=\App\Models\PpbAssignment::findOrFail($slot['assignment_id']);
-                $slot['locked']=app(SubmissionDeadline::class)->locked($assignment,$g,(int)$slot['analyst_id']);
-                $slot['revision_token']=app(AnalystPortal::class)->version($assignment,$manuscripts->row($assignment),$g);
-            }unset($slot);
-            return ['game'=>$g,'slots'=>$slots];
-        });
-        $pagination=app(ThinkPageWindow::class)->build($pages,$page,$total>0);
-        return compact('cards','page','pages','analyst','total','virtualTotal','pagination');
+        $mine = PpbAssignment::where('current_analyst_id', $analyst)->where('status', 'active')
+            ->whereIn('kind', ['pick', 'bonus', 'long']);
+        $base = PpbGame::whereIn('id', $mine->select('game_id'))->whereIn('status', ['scheduled', 'completed']);
+        $total = (clone $base)->count();
+        $pages = max(1, (int) ceil($total / 10));
+        $page = min($pages, max(1, $page));
+
+        // Keep today's nearest games first, filling any unused places from the same history slice.
+        $first = (clone $base)->where('recommended_at', '>=', now('Asia/Taipei')->startOfDay()->utc())
+            ->orderBy('recommended_at')->orderBy('game_type')->orderBy('game_number')->orderBy('id')->limit(10)->get();
+        $games = $page === 1 ? $first : collect();
+        if ($games->count() < 10) {
+            $rest = $base->whereNotIn('id', $first->modelKeys())
+                ->orderByDesc('recommended_at')->orderByDesc('game_type')->orderByDesc('game_number')->orderByDesc('id')
+                ->offset(max(0, ($page - 1) * 10 - $first->count()))->limit(10 - $games->count())->get();
+            $games = $games->concat($rest->reverse())->values();
+        }
+        $slots = $this->slots($games->keyBy('id'), $analyst);
+        $cards = $games->map(fn ($game) => ['game' => $game, 'slots' => $slots[$game->id] ?? []]);
+        $pagination = app(ThinkPageWindow::class)->build($pages, $page, $total > 0);
+
+        return compact('cards', 'page', 'pages', 'analyst', 'total', 'pagination');
+    }
+
+    private function slots($games, int $analyst): array
+    {
+        if ($games->isEmpty()) {
+            return [];
+        }
+        $ids = $games->keys()->all();
+        $all = PpbAssignment::whereIn('game_id', $ids)->where('current_analyst_id', $analyst)->get();
+        $assignments = $all->where('status', 'active')->whereIn('kind', ['pick', 'bonus', 'long']);
+        $keys = $assignments->modelKeys();
+        $rows = DB::table('ppb_submissions')->whereIn('assignment_id', $keys)
+            ->orWhere(fn ($q) => $q->whereNull('assignment_id')->whereIn('game_id', $ids)
+                ->where('submitted_analyst_id', $analyst)->where('status', 'legacy_imported'))->get();
+        $linked = $rows->whereNotNull('assignment_id')->groupBy('assignment_id');
+        $byKind = fn ($row) => $row->game_id.':'.$row->kind;
+        $unlinked = $rows->whereNull('assignment_id')->groupBy($byKind);
+        $counts = $all->countBy($byKind);
+        $legacy = DB::table('ppb_legacy_pick_contents')->whereIn('source_pick_id', $rows->pluck('legacy_source_pick_id')->filter())->get()->keyBy('source_pick_id');
+        $states = DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $keys)->get()->keyBy('assignment_id');
+        $busy = DB::table('ppb_game_expert_publications')->whereIn('game_id', $ids)->whereIn('status', ['processing', 'scheduled'])->pluck('game_id')->flip();
+        $publishing = DB::table('ppb_expert_publications')->whereIn('assignment_id', $keys)->whereIn('status', ['processing', 'scheduled'])->pluck('assignment_id')->flip();
+        $substitutions = DB::table('ppb_substitutions')->whereIn('assignment_id', $keys)->pluck('assignment_id')->flip();
+        $subjects = app(EvaluationSubjects::class);
+        $map = $subjects->mappings();
+        $names = PpbAnalyst::whereIn('id', $assignments->pluck('original_analyst_id')->merge(array_values($map)))->pluck('name', 'id');
+        $cleared = AttendanceWaivers::clearedAssignments($ids);
+        $waivers = AttendanceWaivers::rows($ids);
+        $clearedRows = $waivers->pluck('submission_id')->filter()->flip();
+        $subject = $subjects->forNative($analyst);
+        $waived = $waivers->where('subject_type', $subject['type'])->where('subject_id', $subject['id'])->pluck('game_id')->flip();
+        $attendance = DB::table('ppb_evaluation_attendance')->whereIn('game_id', $ids)->where('subject_type', $subject['type'])
+            ->where('subject_id', $subject['id'])->whereNull('attendance_status')->whereNotNull('waived_submission_id')->pluck('game_id')->flip();
+        $absent = [];
+        foreach (DB::table('ppb_schedule_events')->whereIn('game_id', $ids)->where('event', 'absence.recorded')->get() as $event) {
+            $data = json_decode($event->detail_json, true);
+            if (($data['analyst_id'] ?? null) === $analyst && isset($data['assignment_id'])) {
+                $absent[$event->game_id][$data['assignment_id']] = true;
+            }
+        }
+
+        $portal = app(AnalystPortal::class);
+        $out = [];
+        foreach ($assignments as $a) {
+            $game = $games[$a->game_id];
+            $matches = $linked[$a->id] ?? $unlinked[$byKind($a)] ?? collect();
+            $row = $matches->first();
+            abort_if($matches->count() > 1 || ($row && (! $row->assignment_id && $counts[$byKind($a)] !== 1
+                || (int) $row->submitted_analyst_id !== $analyst || $byKind($row) !== $byKind($a))), 409, '稿件指派資料不一致。');
+            $old = $legacy[$row?->legacy_source_pick_id] ?? null;
+            if ($old && $byKind($old) !== $byKind($a)) {
+                $old = null;
+            }
+            $imported = $row?->status === 'legacy_imported' && $old;
+            $recommend = (string) ($imported ? $old->recommend_pick : $row?->recommend_pick);
+            $analysis = (string) ($imported ? $old->short_analysis : $row?->analysis_text);
+            $state = $states[$a->id] ?? null;
+            $original = (int) $a->original_analyst_id;
+            $source = (int) ($old?->legacy_is_substitute ?: $state?->open_substitute);
+            $label = null;
+            if (! isset($cleared[$a->id]) && ! isset($clearedRows[$row?->id])) {
+                if ($original !== $analyst) {
+                    $label = $names[$original] ?? null;
+                } elseif ($source) {
+                    $label = $names[$map[$source] ?? 0] ?? LegacyDisplayLabels::unmappedAnalyst($source);
+                }
+            }
+            $locked = $original === $analyst && (isset($absent[$game->id][$a->id])
+                || (! $source && ! isset($substitutions[$a->id]) && trim($recommend) === '' && trim($analysis) === ''
+                    && ! isset($waived[$game->id]) && ! isset($attendance[$game->id]) && SubmissionDeadline::batchClosed($game)));
+            $long = $a->kind === 'long';
+            $editable = ! $locked && ! isset($busy[$game->id]) && ! isset($publishing[$a->id])
+                && ! in_array($state?->wp_status, ['processing', 'scheduled'], true) && $row?->status !== 'scheduled'
+                && $game->starts_at && $portal->editable($a, $game, $row, $long ? 'long' : 'short');
+            $key = $a->kind.':'.($a->slot_no ?: 1);
+            abort_if(isset($out[$game->id][$key]), 409, '稿件指派重複。');
+            $out[$game->id][$key] = compact('recommend', 'analysis', 'locked', 'editable') + [
+                'assignment_id' => $a->id, 'analyst_id' => $analyst, 'substitute_label' => $label,
+                'revision_token' => $portal->version($a, $row, $game),
+            ];
+        }
+
+        return $out;
     }
 }

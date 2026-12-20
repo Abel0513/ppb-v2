@@ -16,18 +16,20 @@
             timers.set(id, setTimeout(() => {
                 const job = (queues.get(id) || Promise.resolve()).catch(() => {}).then(async () => {
                     try {
-                        const response = await fetch(form.action, {method: 'POST', headers: {'Content-Type':'application/json', Accept:'application/json', 'X-CSRF-TOKEN':form.querySelector('[name="_token"]').value}, body:JSON.stringify(payload)});
-                        const result = await response.json();
+                        const response = await fetch(form.action, {method: 'POST', headers: {'Content-Type':'application/json', Accept:'application/json', 'X-CSRF-TOKEN':form.querySelector('[name="_token"]').value}, body:JSON.stringify({...payload,revision_token:form.dataset.revision})});
+                        const result = await response.json().catch(() => ({})) || {};
+                        if ([401,403,419].includes(response.status)) throw new Error('登入已失效或權限不足，請重新登入。');
                         if (response.status === 423) {
                             rec.disabled = text.disabled = true;
                             clearTimeout(timers.get(id));
                             setStatus('error', '已曠職，上稿已鎖定。');
                             return;
                         }
-                        if (!response.ok) throw new Error(result.message || '儲存失敗');
+                        if (!response.ok || !result.saved || !result.revision_token) throw new Error(result.message || '儲存失敗，請重新整理後再試。');
+                        form.dataset.revision = result.revision_token;
                         if (generations.get(id) === generation) {setStatus('saved','✓ 已儲存');setTimeout(()=>{if(generations.get(id)===generation)setStatus('','');},2000);}
                     } catch (error) {
-                        if (generations.get(id) === generation) setStatus('error','✗ ' + (error.message || '儲存失敗'));
+                        if (generations.get(id) === generation) setStatus('error','✗ ' + (error instanceof TypeError ? '連線失敗，請稍後再試。' : error.message || '儲存失敗'));
                     }
                 });
                 queues.set(id, job);

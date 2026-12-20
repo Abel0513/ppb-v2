@@ -8,7 +8,7 @@
 @if(session('line_status'))<p role="status">{{ session('line_status') }}</p>@endif
 @if($errors->any())<div role="alert">@foreach($errors->all() as $error)<p>{{ $error }}</p>@endforeach</div>@endif
 @if($page==='schedule')
-<div class="section-title">本月影音班表（今天至月底）</div>
+<div class="section-title">影音班表（含今天起 31 天）</div>
 @forelse($videos as $video)<div class="card"><div class="card-top"><span class="card-time">{{ $video['date'] }}　第 {{ $video['week'] }} 週</span><span class="badge badge-video">{{ $video['matchup'] }}</span></div>
 <p>主持：{{ $video['host_name'] ?: '—' }}</p><div class="video-persons">@foreach($video['guests'] as $i=>$guest)@if($guest)<div class="video-person-chip"><div class="v-avatar">{{ mb_substr($guest,0,2) }}</div><span class="v-name">{{ $guest }}</span><span class="v-role">來賓 {{ $i+1 }}</span></div>@endif @endforeach</div><p>剪輯師：{{ $video['editor'] ?: '—' }}</p></div>@empty<p class="empty">目前沒有已對應本人身分的影音班表。</p>@endforelse
 <div class="section-title">推薦場次</div>
@@ -63,8 +63,9 @@ const saveDraft=()=>{if(!select?.value)return;const selected=select.value;clearT
 const payload={pick_id:selected,recommend_pick:rec.value,short_analysis:text.value};
 const show=message=>{if(select.value===selected)document.getElementById('draft-status').textContent=message;};
 autosaveTimers.set(selected,setTimeout(()=>{show('儲存中...');const previous=autosaveQueues.get(selected)||Promise.resolve();
-const job=previous.catch(()=>{}).then(async()=>{try{const response=await fetch({{ Illuminate\Support\Js::from(route('ppb.line.upload.autosave')) }},{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-TOKEN':form.querySelector('input[name="_token"]').value},body:JSON.stringify(payload)});
-const result=await response.json();
+const job=previous.catch(()=>{}).then(async()=>{try{const response=await fetch({{ Illuminate\Support\Js::from(route('ppb.line.upload.autosave')) }},{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-TOKEN':form.querySelector('input[name="_token"]').value},body:JSON.stringify({...payload,revision_token:picks.find(p=>String(p.pick_id)===selected)?.revision_token})});
+const result=await response.json().catch(() => ({})) || {};
+if ([401,403,419].includes(response.status)) throw new Error('登入已失效或權限不足，請重新登入。');
 if(response.status===423){
     const option=Array.from(select.options).find(item=>item.value===selected);
     if(option&&!option.disabled){option.disabled=true;option.textContent='【上稿已鎖定】'+option.textContent;}
@@ -72,10 +73,10 @@ if(response.status===423){
     document.getElementById('submit-button').disabled=!Array.from(select.options).some(item=>item.value&&!item.disabled);
     return;
 }
-if(!response.ok)throw new Error(result.message||'儲存失敗');
+if(!response.ok || !result.saved || !result.revision_token)throw new Error(result.message||'儲存失敗');
 const pick=picks.find(p=>String(p.pick_id)===selected);if(pick){pick.recommend_pick=payload.recommend_pick.trim();pick.short_analysis=payload.short_analysis.trim();pick.draft=null;pick.revision_token=result.revision_token;}
 if(select.value===selected)document.getElementById('revision-token').value=result.revision_token;show('✓ 已儲存');
-}catch(e){show('✗ '+(e.message||'儲存失敗'));}});autosaveQueues.set(selected,job);},AUTOSAVE_DEBOUNCE_MS));};
+}catch(e){show('✗ '+(e instanceof TypeError?'連線失敗，請稍後再試。':e.message||'儲存失敗'));}});autosaveQueues.set(selected,job);},AUTOSAVE_DEBOUNCE_MS));};
 text.addEventListener('input',saveDraft);rec.addEventListener('input',saveDraft);
 @endif
 const modeInput=document.getElementById('mode-input');

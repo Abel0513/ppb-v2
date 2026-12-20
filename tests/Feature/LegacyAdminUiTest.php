@@ -1497,7 +1497,35 @@ class LegacyAdminUiTest extends TestCase
         self::assertSame('',app(\App\Services\Ppb\RatingPayDetails::class)->build($report,'absence','2026-11','Synthetic')['rows'][0]['gameNo']);
     }
 
+    public function test_private_stats_require_owner_or_evaluation_permission(): void
+    {
+        $this->seedReport();
+        $page = self::HOST.'/eveonline_AdminSchedule_analyststatsLiff.html?id=';
+        $months = self::HOST.'/eveonline_AdminSchedule_getAnalystAvailableMonths.html?analyst_id=';
+        foreach ([false, true] as $staff) {
+            if ($staff) $this->actor(['schedules.view']);
+            $this->get($page.'4')->assertForbidden()->assertDontSee('評鑑總分');
+            $this->get($months.'4')->assertForbidden()->assertJsonStructure(['message'])->assertDontSee('2026-11');
+        }
+        auth('ppb')->forgetUser();
+        config(['ppb_line'=>['enabled'=>true,'mode'=>'test','provider_id'=>'100','channel_id'=>'101','channel_secret'=>'synthetic',
+            'production_provider_id'=>'200','production_channel_id'=>'201','test_analyst_ids'=>[404]]]);
+        DB::statement('CREATE TABLE ppb_line_bindings (provider_id TEXT, channel_id TEXT, user_hash TEXT, analyst_id INTEGER)');
+        DB::table('ppb_line_bindings')->insert(['provider_id'=>'100','channel_id'=>'101','user_hash'=>'synthetic','analyst_id'=>404]);
+        $this->withSession(['ppb_line_identity'=>['analyst_id'=>404,'user_hash'=>'synthetic','expires'=>time()+300,
+            'context'=>app(\App\Services\Ppb\Line\LinePolicy::class)->context()]]);
+        $this->get($page.'4')->assertOk()->assertSee('評鑑總分');
+        $this->getJson($months.'4')->assertOk()->assertJsonPath('code',1);
+        $this->get($page.'404')->assertForbidden();
+        $this->get($page.'4&analyst_id=7')->assertForbidden();
+        $this->getJson($months.'7')->assertForbidden()->assertJsonStructure(['message']);
+        DB::table('ppb_line_bindings')->delete();
+        $this->get($page.'4')->assertForbidden();
+        $this->getJson($months.'4')->assertForbidden()->assertJsonStructure(['message']);
+    }
+
     public function test_batch3a_public_legacy_mobile_document_months_and_get_never_write():void {
+        $this->actor(['evaluations.view']);
         $this->seedReport();$writes=[];DB::listen(function($q)use(&$writes){if(preg_match('/^(insert|update|delete)/i',$q->sql))$writes[]=$q->sql;});
         $url=self::HOST.'/eveonline_AdminSchedule_analyststatsLiff.html';
         $this->get($url.'?id=4')->assertOk()->assertSee('個人戰績')->assertSee('評鑑總分')->assertSee('賽事成績紀錄')->assertDontSee('admin-sidebar')->assertDontSee('favicon.ico')->assertHeader('X-Robots-Tag','noindex');
@@ -1505,6 +1533,7 @@ class LegacyAdminUiTest extends TestCase
         $this->getJson(self::HOST.'/eveonline_AdminSchedule_getAnalystAvailableMonths.html?analyst_id=4')->assertOk()->assertJsonPath('code',1)->assertJsonPath('data.0.value','2026-11');self::assertSame([],$writes);
     }
     public function test_batch3a_public_ids_reserve_all_legacy_ids_allocate_once_and_fail_closed_on_collision():void {
+        $this->actor(['evaluations.view']);
         $this->seedReport();(require database_path('migrations/2026_12_15_000028_create_ppb_public_analyst_ids.php'))->up();
         DB::table('ppb_analysts')->insert(['id'=>9,'name'=>'Native','status'=>'active','user_type'=>0]);
         $ids=app(\App\Services\Ppb\Evaluation\PublicAnalystIdentity::class);

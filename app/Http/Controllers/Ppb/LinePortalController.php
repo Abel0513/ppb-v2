@@ -20,7 +20,7 @@ class LinePortalController extends Controller
     public function page(Request $request, PpbAnalyst $analyst, string $page)
     {
         if ($page === 'analyst') {
-            $v=$request->validate(['p'=>['nullable','integer','min:1'],'page'=>['nullable','integer','min:1']]);
+            $v=$request->validate(['p'=>['nullable','integer'],'page'=>['nullable','integer']]);
             $canChooseAuthor=app(\App\Services\Ppb\Line\StandalonePosts::class)->mayChooseAuthor($analyst->id);
             $authors=$canChooseAuthor?app(\App\Services\Ppb\Line\StandalonePosts::class)->authors():collect();
             // ULF:10,213 / DSH:750-762: standalone sidebar entry is separate from the four-ID author picker.
@@ -132,7 +132,7 @@ class LinePortalController extends Controller
     public function autosave(Request $request)
     {
         // D18 / ULF:716-753: both fields overwrite the official manuscript, never a draft.
-        $data=$request->validate(['pick_id'=>['required','integer','min:1'],
+        $data=$request->validate(['pick_id'=>['required','integer','min:1'],'revision_token'=>['required','string','regex:/^[a-f0-9]{64}$/D'],
             'recommend_pick'=>['present','nullable','string','max:3000'],'short_analysis'=>['present','nullable','string','max:60000'],
             'line_id'=>['prohibited'],'analyst_id'=>['prohibited'],'author_id'=>['prohibited']]);
         $revision=app(\App\Services\Ppb\Line\WorkbenchAutosave::class)->save($request->attributes->get('ppb_line_analyst')->id,$data);

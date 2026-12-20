@@ -126,12 +126,12 @@ class LineLegacyRulesTest extends TestCase
         self::assertSame(7,DB::table('ppb_submissions')->where('assignment_id',2)->value('submitted_analyst_id'));
         self::assertSame('long',DB::table('ppb_submissions')->where('assignment_id',2)->value('kind'));
     }
-    public function test_videos_are_only_guest_today_through_this_month_end(): void
+    public function test_videos_include_next_month_across_taipei_year_boundary(): void
     {
         $this->businessDatabase();DB::statement('CREATE TABLE ppb_evaluation_videos (id INTEGER PRIMARY KEY,scheduled_at DATETIME,cancelled INT,guest_1 TEXT,guest_2 TEXT,guest_3 TEXT,week_no INT,sport_label TEXT,host_name TEXT,editor_name TEXT)');
-        foreach([[1,'2026-12-30 15:00:00','v2:7'],[2,'2026-12-31 00:00:00','v2:7'],[3,'2026-12-31 16:00:00','v2:7'],[4,'2026-12-31 00:00:00','v2:8']] as [$id,$date,$guest])
+        foreach([[1,'2026-12-30 15:00:00','v2:7'],[2,'2026-12-31 00:00:00','v2:7'],[3,'2026-12-31 16:00:00','v2:7'],[4,'2026-12-31 00:00:00','v2:8'],[5,'2027-01-30 16:00:00','v2:7']] as [$id,$date,$guest])
             DB::table('ppb_evaluation_videos')->insert(['id'=>$id,'scheduled_at'=>$date,'guest_1'=>$guest,'host_name'=>'Synthetic 7','cancelled'=>0]);
-        $rows=app(AnalystPortal::class)->videos(7,'2000-01');self::assertCount(1,$rows);self::assertSame('2026-12-31 08:00',$rows[0]['date']);
+        $rows=app(AnalystPortal::class)->videos(7,'2000-01');self::assertCount(2,$rows);self::assertSame('2027-01-01 00:00',$rows[1]['date']);self::assertSame('2026-12-31 08:00',$rows[0]['date']);
     }
 
     public function test_schedule_page_lists_by_recommended_time_and_excludes_exactly_one_hour_ago_like_query_schedule(): void

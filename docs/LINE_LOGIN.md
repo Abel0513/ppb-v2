@@ -70,11 +70,11 @@ LIFF 取 getAccessToken()，伺服器先 GET LINE `/oauth2/v2.1/verify` 核對 c
 | 舊前端接口 | V2 對應／差異 |
 | --- | --- |
 | User_Liff_linelogin | LINE verify/profile + server session；舊 redirect 已確認 /User_Liff_dashboard.html；V2 固定 /analyst 工作台佔位入口 |
-| getVideoSchedule／getScheduleList | 讀 V2 games/assignments/submissions、evaluation_videos；只按本人 guest key／已核對映射；今天至台北當月底，主持／剪輯身分不擴張可見範圍 |
+| getVideoSchedule／getScheduleList | 讀 V2 games/assignments/submissions、evaluation_videos；只按本人 guest key／已核對映射；自台北今天零時起算 31 天，主持／剪輯身分不擴張可見範圍 |
 | getAnalystData／uploadPick | pick_id 在 V2 指 ppb_assignments.id；推薦與短文非空、原有 3000／60000 字上限，POST `/liff/upload` |
 | getLongTextSchedule／getLongTextContent | 只讀本人 long 指派及本地 analysis_text；GET `/liff/longtext/content/{assignment}`，拒絕 url，不做 HTTP |
 | uploadLongText | POST `/liff/longtext`，text/file 二擇一，伺服器抽取純文字 |
-| getAnalystStats／analyststatsLiff | 不以網址 id 選人；既有 EvaluationPerformance 核心，僅 V2 本人、已結算且非代班的短文／BONUS，近十場不足十場為空值 |
+| getAnalystStats／analyststatsLiff | 舊績效明細及月份入口須有有效 LINE 工作階段且公開 ID 屬於本人，或以具 evaluations.view 的後台帳號登入。未授權回 403 |
 
 ## 舊規則對照表（後端副本優先，取代先前保守預設）
 
@@ -92,7 +92,7 @@ LIFF 取 getAccessToken()，伺服器先 GET LINE `/oauth2/v2.1/verify` 核對 c
 | uploadPick | 在上列時間窗內可覆寫 submitted／approved／退回稿；POST 在 game→assignment 鎖內重新驗時間／身分／版本。WP 的編號鎖不再充當禁止改稿的條件，原編號鎖不解除。 |
 | 開放代班／recordAbsence | 開放只看 open_substitute 或 legacy_is_substitute=1，不查出勤。私訊短文可列入本人已開放場次；LIFF 短文不列代班。代班投稿後改歸投稿人，短文／BONUS 原負責人的出勤一律覆寫為 2，包含原有人工紀錄；同交易保留事件與原始版本。 |
 | getScheduleList | 本人、非開放，推薦時間 ≥ now−1h，未來無月份／24h 上限；已接的代班場次保留在代班者班表並標【代班】，修正舊站消失 BUG。 |
-| getVideoSchedule | **原碼實際是今天至本月底、只比對 guest1/2/3**；使用者摘要「當月」較寬，依本輪原碼優先指示採實際條件，不顯示本月已過日期或只任主持／剪輯的場次。 |
+| getVideoSchedule | **原碼實際是今天至本月底、只比對 guest1/2/3**；切換前第 2 批調整為台北今天起 31 天，跨月仍可查看本人來賓班表，不顯示本月已過日期或只任主持／剪輯的場次。 |
 | getLongTextSchedule／uploadLongText | 本人 long、推薦時間 ≥ now−1h，無未來上限、不列別人開放的 long；只接 long，送出重驗下限與開賽時間，更新同一已驗證的 WP post ID。 |
 | checkShortTextWithGPT | 五項原 prompt；只存 typo／tone，缺鍵各 20／10，低分不擋稿。LIFF gpt-4o、私訊 gpt-5.4，timeout20；以正文 SHA 防止分數寫入較新的稿件。旗標預設關。 |
 | publishPost | 獨立預設關閉的 WP flag；沿原 clone-from-template 契約（20855、category117、tags145/151/119），伺服器作者欄位，原段落／標題／推薦樣式經轉義。只在 production realm 運行；首次建 V2 文章，重送帶同一已驗證的 target_post_id。 |
