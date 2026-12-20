@@ -2,13 +2,11 @@
 
 namespace App\Console\Commands;
 
-use App\Models\PpbAnalyst;
 use App\Models\PpbAssignment;
 use App\Models\PpbGame;
 use App\Services\Ppb\GameStartTime;
+use App\Services\Ppb\Line\DeadlineReminders;
 use App\Services\Ppb\Line\ExpertPublisher;
-use App\Services\Ppb\Line\LineBindings;
-use App\Services\Ppb\Line\LineMessaging;
 use App\Services\Ppb\Line\SubmissionDeadline;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
@@ -20,7 +18,7 @@ class PpbRecordLate extends Command
 
     protected $description = 'Run the current Taipei reminder, late or absence stage';
 
-    public function handle(SubmissionDeadline $deadline, ExpertPublisher $publisher): int
+    public function handle(SubmissionDeadline $deadline, ExpertPublisher $publisher, DeadlineReminders $reminders): int
     {
         $now = now('Asia/Taipei')->toImmutable();
         $batch = SubmissionDeadline::batch($now);
@@ -40,10 +38,10 @@ class PpbRecordLate extends Command
         $failed = false;
         foreach ($games->pluck('id') as $gameId) {
             try {
-                $missing = DB::transaction(function () use ($gameId, $window, $stage, $deadline) {
+                [$heading, $missing] = DB::transaction(function () use ($gameId, $window, $stage, $deadline) {
                     $game = PpbGame::whereKey($gameId)->where('status', 'scheduled')->whereBetween('recommended_at', $window)->lockForUpdate()->first();
                     if (! $game || app(GameStartTime::class)->hasStarted($game, true)) {
-                        return [];
+                        return [null, []];
                     }
                     $missing = [];
                     $assignments = PpbAssignment::where('game_id', $gameId)->where('status', 'active')->orderBy('id')->lockForUpdate()->get();
@@ -58,10 +56,13 @@ class PpbRecordLate extends Command
                         $missing[$a->id] = [$id, $a->kind];
                     }
 
-                    return $missing;
+                    $matchup = trim((string) $game->matchup_text) ?: '未知賽事';
+
+                    return [$game->display_code.' '.$matchup, $missing];
                 });
                 foreach ($missing as $assignment => [$id, $kind]) {
-                    $targets[$id] = true;
+                    $targets[$gameId]['heading'] = $heading;
+                    $targets[$gameId]['analysts'][$id] = true;
                     if ($stage === 2 && in_array($kind, ['pick', 'bonus'], true)) {
                         $jobs[$gameId][] = (string) $assignment;
                     }
@@ -80,12 +81,14 @@ class PpbRecordLate extends Command
         };
         $key = 'ppb:deadline:'.$batch->format('YmdH').":$stage:";
         if ($targets && config('ppb_line.mode') === 'production') {
-            foreach (PpbAnalyst::whereKey(array_keys($targets))->get() as $analyst) {
-                $user = (string) $analyst->line_id;
-                if (app(LineBindings::class)->resolve($user)?->id === $analyst->id
-                    && Cache::add($key.'line:'.$analyst->id, true, 3600)) {
-                    app(LineMessaging::class)->push($user, $message);
+            try {
+                foreach ($reminders->deliver($targets, $key, $message) as $failure) {
+                    $this->error("LINE reminder failed: $failure");
+                    $failed = true;
                 }
+            } catch (\Throwable) {
+                $this->error('LINE reminder preparation failed');
+                $failed = true;
             }
         }
 

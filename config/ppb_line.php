@@ -13,6 +13,10 @@ return [
     ))),
     'archive_retention_months' => 24,
     'webhook_enabled' => env('PPB_LINE_WEBHOOK_ENABLED', false),
+    'reminder_groups' => [
+        'level_0' => env('PPB_LINE_REMINDER_GROUP_LEVEL_0', ''),
+        'level_1' => env('PPB_LINE_REMINDER_GROUP_LEVEL_1', ''),
+    ],
     'messaging_send_enabled' => env('PPB_LINE_MESSAGING_SEND_ENABLED', false),
     'messaging_channel_secret' => env('PPB_LINE_MESSAGING_CHANNEL_SECRET', ''),
     'production_messaging_channel_id' => env('PPB_LINE_PRODUCTION_MESSAGING_CHANNEL_ID', ''),
