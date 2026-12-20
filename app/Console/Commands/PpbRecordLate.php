@@ -11,10 +11,11 @@ use App\Services\Ppb\Line\SubmissionDeadline;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 class PpbRecordLate extends Command
 {
-    protected $signature = 'ppb:record-late';
+    protected $signature = 'ppb:record-late {--stage= : 補跑當前批次的 0 提醒、1 遲到、2 曠職}';
 
     protected $description = 'Run the current Taipei reminder, late or absence stage';
 
@@ -22,21 +23,51 @@ class PpbRecordLate extends Command
     {
         $now = now('Asia/Taipei')->toImmutable();
         $batch = SubmissionDeadline::batch($now);
-        $stage = match ($now->format('H:i')) {
-            '10:30', '15:30' => 0,
-            '11:15', '16:15' => 1,
-            '11:30', '16:30' => 2,
-            default => null,
-        };
+        $manual = $this->option('stage');
+        if ($manual !== null && ! in_array($manual, ['0', '1', '2'], true)) {
+            $this->error('請指定階段 0、1 或 2。');
+
+            return self::INVALID;
+        }
+        $stage = null;
+        foreach ([-30, 15, 30] as $index => $minutes) {
+            $start = $batch->addMinutes($minutes);
+            if ($manual !== null ? (int) $manual === $index : $now->betweenIncluded($start, $start->addMinutes(10)->subMicrosecond())) {
+                if ($now->lt($start)) {
+                    $this->error('尚未到達此階段，不能提前補跑。');
+
+                    return self::INVALID;
+                }
+                $stage = $index;
+                break;
+            }
+        }
         if ($stage === null) {
             return self::SUCCESS;
         }
 
+        $key = 'ppb:deadline:'.$batch->format('YmdH').":$stage:";
+        $lock = Cache::lock($key.'batch', 1800);
+        if (! $lock->get()) {
+            return self::SUCCESS;
+        }
+        try {
+            return $this->runStage($batch, $stage, $key, $deadline, $publisher, $reminders);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private function runStage($batch, int $stage, string $key, SubmissionDeadline $deadline, ExpertPublisher $publisher, DeadlineReminders $reminders): int
+    {
         $window = [$batch->subMinutes(90)->utc(), $batch->addMinutes(90)->utc()];
         $games = PpbGame::where('status', 'scheduled')->whereBetween('recommended_at', $window)->orderBy('id');
         $targets = $jobs = [];
         $failed = false;
         foreach ($games->pluck('id') as $gameId) {
+            if (Cache::has($key.'done:'.$gameId)) {
+                continue;
+            }
             try {
                 [$heading, $missing] = DB::transaction(function () use ($gameId, $window, $stage, $deadline) {
                     $game = PpbGame::whereKey($gameId)->where('status', 'scheduled')->whereBetween('recommended_at', $window)->lockForUpdate()->first();
@@ -69,48 +100,73 @@ class PpbRecordLate extends Command
                 }
             } catch (\Throwable) {
                 $failed = true;
-                $this->error("Attendance failed game=$gameId");
+                Log::error('考勤寫入失敗', compact('gameId', 'stage'));
+                $this->error("賽事 $gameId 考勤寫入失敗。");
             }
         }
 
-        // Do not hold game locks during LINE, model or WordPress requests.
-        $message = match ($stage) {
-            0 => "🆘請於時限前{$batch->hour}點前 盡速上傳!",
-            1 => '🆘已遲到，請盡快上稿，逾期未上稿將記曠職並安排代班人員上稿。',
-            2 => '🆘已曠職，已安排代班人員上稿。',
-        };
-        $key = 'ppb:deadline:'.$batch->format('YmdH').":$stage:";
-        if ($targets && config('ppb_line.mode') === 'production') {
-            try {
-                foreach ($reminders->deliver($targets, $key, $message) as $failure) {
-                    $this->error("LINE reminder failed: $failure");
-                    $failed = true;
-                }
-            } catch (\Throwable) {
-                $this->error('LINE reminder preparation failed');
-                $failed = true;
-            }
-        }
-
+        // No external calls under database locks. A failed game can retry independently.
         foreach ($jobs as $gameId => $slots) {
             $claim = $key.'substitute:'.$gameId;
-            if (! Cache::add($claim, true, 3600)) {
+            if (Cache::has($claim)) {
+                continue;
+            }
+            $lock = Cache::lock($claim.':lock', 1800);
+            if (! $lock->get()) {
+                unset($targets[$gameId]);
+                $failed = true;
+
                 continue;
             }
             try {
                 if ($this->call('ppb:substitute', ['--game' => (string) $gameId, '--only' => $slots]) !== self::SUCCESS) {
-                    Cache::forget($claim);
-                    $failed = true;
+                    throw new \RuntimeException('代稿準備失敗');
+                }
+                $game = PpbGame::findOrFail($gameId);
+                if ($game->status !== 'scheduled' || app(GameStartTime::class)->hasStarted($game)) {
+                    unset($targets[$gameId]);
 
                     continue;
                 }
-                $game = PpbGame::findOrFail($gameId);
-                if ($game->status === 'scheduled' && ! app(GameStartTime::class)->hasStarted($game)) {
-                    $publisher->publish($game);
+                $publisher->publish($game);
+                if (! Cache::put($claim, true, 86400)) {
+                    throw new \RuntimeException('代稿紀錄寫入失敗');
                 }
-            } catch (\Throwable) {
+            } catch (\Throwable $e) {
+                unset($targets[$gameId]);
                 $failed = true;
-                $this->error("Substitution failed game=$gameId");
+                Log::error('代班處理失敗，略過該場通知', ['game_id' => $gameId, 'error' => $e::class]);
+                $this->error("賽事 $gameId 代班處理失敗，請確認後補跑。");
+            } finally {
+                $lock->release();
+            }
+        }
+
+        $message = match ($stage) {
+            0 => "🆘請於時限前{$batch->hour}點前 盡速上傳!",
+            1 => '🆘已遲到，請盡快上稿，逾期未上稿將記曠職並安排代班人員上稿。',
+            2 => '🆘已記曠職，請聯繫排班人員確認後續安排。',
+        };
+        if ($targets && config('ppb_line.mode') === 'production') {
+            try {
+                $failures = $reminders->deliver($targets, $key, $message);
+                foreach ($failures as $failure) {
+                    Log::warning('群組提醒失敗', compact('stage', 'failure'));
+                    $this->error("群組提醒失敗：$failure");
+                }
+                if ($failures) {
+                    return self::FAILURE;
+                }
+            } catch (\Throwable $e) {
+                Log::error('群組提醒準備失敗', ['stage' => $stage, 'error' => $e::class]);
+                $this->error('群組提醒準備失敗。');
+
+                return self::FAILURE;
+            }
+        }
+        foreach (array_keys($targets) as $gameId) {
+            if (! Cache::put($key.'done:'.$gameId, true, 86400)) {
+                $failed = true;
             }
         }
 

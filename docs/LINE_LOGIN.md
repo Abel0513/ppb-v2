@@ -90,7 +90,7 @@ LIFF 取 getAccessToken()，伺服器先 GET LINE `/oauth2/v2.1/verify` 核對 c
 | --- | --- |
 | getAnalystData | LLF:173–179：本人 pick/bonus、is_substitute=0、推薦時間 ≥ server now−1h，沒有 24h 上限；開放及已完成代班均不列入 LIFF 短文清單。短文端點只接 pick/bonus；開賽後仍禁止。 |
 | uploadPick | 在上列時間窗內可覆寫 submitted／approved／退回稿；POST 在 game→assignment 鎖內重新驗時間／身分／版本。WP 的編號鎖不再充當禁止改稿的條件，原編號鎖不解除。 |
-| 開放代班／recordAbsence | 開放只看 open_substitute 或 legacy_is_substitute=1，不查出勤。私訊短文可列入本人已開放場次；LIFF 短文不列代班。代班投稿後改歸投稿人，短文／BONUS 原負責人的出勤一律覆寫為 2，包含原有人工紀錄；同交易保留事件與原始版本。 |
+| 開放代班／recordAbsence | 開放只看 open_substitute 或 legacy_is_substitute=1，不查出勤。私訊短文可列入本人已開放場次；LIFF 短文不列代班。代班投稿後改歸投稿人，短文／BONUS 由他人接手時才將原負責人的出勤改為 2，本人補交保留既有紀錄；同交易保留事件與原始版本。 |
 | getScheduleList | 本人、非開放，推薦時間 ≥ now−1h，未來無月份／24h 上限；已接的代班場次保留在代班者班表並標【代班】，修正舊站消失 BUG。 |
 | getVideoSchedule | **原碼實際是今天至本月底、只比對 guest1/2/3**；切換前第 2 批調整為台北今天起 31 天，跨月仍可查看本人來賓班表，不顯示本月已過日期或只任主持／剪輯的場次。 |
 | getLongTextSchedule／uploadLongText | 本人 long、推薦時間 ≥ now−1h，無未來上限、不列別人開放的 long；只接 long，送出重驗下限與開賽時間，更新同一已驗證的 WP post ID。 |
@@ -367,20 +367,21 @@ API 取得且須核對回應 userId；失敗仍保存加密 ID，名稱留空並
 realm 依 mode／Provider／Login channel／Messaging channel／destination 隔離，改 allowlist 不會
 逃過 pending；稿件快取另綁目前 policy context，設定變動會使舊選單失效。
 事件收據以 realm＋事件 HMAC 唯一，不存原始事件、reply token、userId 或訊息內容。
-重送相同 webhookEventId 不重寫稿、不重發訊息；處理中斷收據保持 processing，不盲目重做
-可能已完成的效果，須由後續受控核對處理。收據保留政策尚未定義，本輪不增排程或自動刪除。
+已完成的 webhookEventId 重送時略過。處理例外會釋放該次收據並回 503，處理中斷滿 15 分鐘後可由下一次重送接手。須在 LINE Developers 啟用 Webhook 重送，沒有定時主動重播。回覆失敗會記錄狀態與遮罩後的回應，避免因單純通知失敗重做已提交的業務操作。
+
+五個 LIFF 入口的驗證碼依 challenge 個別消耗，每個工作階段最多保留 10 筆、有效 10 分鐘。若 /help 缺必要 LIFF ID，會提示使用者聯繫管理員並記錄缺少的設定鍵。
 
 | 已知規則 | V2 私訊實作 |
 |---|---|
 | 暫用／待綁定 | 以目前綁定與目前名稱判定，不以舊 pending 阻擋正常綁定。真正未綁定才留待綁定；停用／名單限制／異常綁定回 DENIED，不建立待綁定。 |
-| 指令順序 | 首次未綁定只留紀錄／回覆。已綁定者先判三個舊管理指令，再 /help，再暫用名稱「暫存」阻擋，最後「查詢班表」。管理員 user_type=1；指令只依舊空殼回覆。 |
+| 指令順序 | 首次未綁定只留紀錄／回覆。已綁定者先判三個舊管理指令，再 /help，再暫用名稱「暫存」阻擋，最後「查詢班表」。管理員 user_type=1；「更新官網」、「更新長文」、「代班」提示尚未開放，請改由後台操作。 |
 | 字元門檻 | mb_strlen UTF-8：<18 停；<100 且首個非空白行後無分析停；<120 短文；120–199 停；≥200 長文。短文首個非空白行為推薦，其餘為分析，保留原文。 |
 | 檔案 | 一律長文；固定 LINE content API、無重新導向／任意網址；串流下載限制 5 MiB，私有暫存隨即清除；docx／odt／txt／文字 PDF 走既有安全解析與 60,000 字上限。 |
 | 短文場次 | 私訊本人 pick/bonus：recommended_at > now−1h 且 ≤ now+24h；開放 pick/bonus：只驗嚴格下限，無上限，不排除自己。長文不混入。 |
 | 長文場次 | 只含本人未開放的 long，recommended_at **> now−1h**，無上限；不列他人的開放長文。保留已審過的禁止自己接自己開放場次規則。 |
 | 選單／稿件 | 加密快取 600 秒，綁定本人／realm／policy，最多每頁 10 場及前後頁，不截掉其餘場次；分頁不延長原期限。選項是不透明隨機碼，不帶分析師／指派 ID。 |
 | 選單送出 | 重驗身分、版本、時間窗與開賽；選單600秒。同選項10秒去重；同場長文處理鎖120秒，成功或失敗即解除。 |
-| 寫稿／代班 | 沿用 V2 game→assignment→submission 鎖定、版本及事件流程；接代班改作者並記原人缺席，人工出勤不覆蓋；更新已核准稿仍標需重審。LIFF 的既有查詢／時間窗與戰績範圍不改。 |
+| 寫稿／代班 | 沿用 V2 game→assignment→submission 鎖定、版本及事件流程；他人接手才改作者並記原人缺席，本人補交不改出勤；更新已核准稿仍標需重審。LIFF 的既有查詢／時間窗與戰績範圍不改。 |
 | 發布／通知 | 保留 PR #167 原文：長文先回「⏳ 分析文上傳中，請稍候...」，完成另推成功文字；只有 WP 回傳的安全網址才附加。test 模式不呼叫 WP／GPT。 |
 | test 模式 | 即使誤開效果 flags，仍不呼叫 WP／GPT。第5步允許三個傳訊旗標與 policy ready 皆成立時，只向與正式不同的數字測試 Messaging channel reply／push。檔案只從簽章所屬測試 OA 的固定 LINE content API 讀取；CI 全用 fake。 |
 

@@ -61,8 +61,8 @@ class UploadKickoffTest extends TestCase
         DB::statement('CREATE TABLE ppb_line_webhook_receipts (id INTEGER PRIMARY KEY,realm_hash TEXT,event_hash TEXT,status TEXT,result_code TEXT,created_at DATETIME,updated_at DATETIME)');
         $this->messages=new class extends LineMessaging{
             public array $replies=[],$pushes=[];
-            public function reply(string $token,array $message): void {$this->replies[]=$message;}
-            public function push(string $user,string $text): void {$this->pushes[]=$text;}
+            public function reply(string $token,array $message): bool {$this->replies[]=$message;return true;}
+            public function push(string $user,string $text): bool {$this->pushes[]=$text;return true;}
         };$this->app->instance(LineMessaging::class,$this->messages);
     }
     private function sendBot(bool $long,?string $choice=null): void

@@ -10,12 +10,12 @@ Route::middleware([PpbLineEnabled::class])->group(function () {
     Route::middleware('throttle:ppb-line-auth')->group(function () {
         Route::get('/auth/line', [LineLoginController::class, 'start'])->name('ppb.line.start');
         Route::get('/auth/line/callback', [LineLoginController::class, 'callback'])->name('ppb.line.callback');
-        Route::post('/auth/line/liff', [LineLoginController::class, 'liffVerify'])->name('ppb.line.liff.verify');
+        Route::post('/auth/line/liff', [LineLoginController::class, 'liffVerify'])->block(30, 15)->name('ppb.line.liff.verify');
         Route::post('/auth/line/logout', [LineLoginController::class, 'logout'])->name('ppb.line.logout');
     });
     Route::middleware('throttle:ppb-line-portal')->group(function () {
         foreach (['analyst', 'schedule', 'upload', 'longtext', 'stats'] as $page) {
-            Route::get('/liff/'.$page, [LineLoginController::class, 'liff'])->defaults('page', $page)->name('ppb.line.liff.'.$page);
+            Route::get('/liff/'.$page, [LineLoginController::class, 'liff'])->defaults('page', $page)->block(30, 15)->name('ppb.line.liff.'.$page);
         }
         Route::get('/analyst', [LineLoginController::class, 'home'])->name('ppb.line.home');
         Route::middleware(PpbLineAnalyst::class)->group(function () {

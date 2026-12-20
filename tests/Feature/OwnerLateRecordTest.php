@@ -14,9 +14,9 @@ class OwnerLateRecordTest extends TestCase
         DB::table('ppb_games')->where('id',1)->update(['recommended_at'=>now('UTC')]);
         DB::table('ppb_submissions')->update(['recommend_pick'=>null,'analysis_text'=>null]);
     }
-    public static function times():array{return [['11:15:00',true],['16:15:59',true],['11:14:59',false],['11:16:00',false],['16:00:00',false],['11:00:00',false]];}
+    public static function times():array{return [['11:15:00',true],['16:15:59',true],['11:14:59',false],['11:16:00',true],['16:24:59',true],['11:25:00',false],['16:00:00',false],['11:00:00',false]];}
     #[DataProvider('times')]
-    public function test_d22_only_the_two_taipei_minutes_write(string $time,bool $write):void
+    public function test_taipei_late_windows(string $time,bool $write):void
     {
         $this->prepare($time);config(['ppb_line.enabled'=>false]);$this->artisan('ppb:record-late')->assertSuccessful();
         self::assertSame($write?2:0,DB::table('ppb_evaluation_attendance')->count());Http::assertNothingSent();

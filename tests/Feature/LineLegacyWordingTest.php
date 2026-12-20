@@ -24,8 +24,8 @@ class LineLegacyWordingTest extends TestCase
         DB::statement('CREATE TABLE ppb_line_webhook_receipts (id INTEGER PRIMARY KEY,realm_hash TEXT,event_hash TEXT,status TEXT,result_code TEXT,created_at DATETIME,updated_at DATETIME,UNIQUE(realm_hash,event_hash))');
         $this->messages=new class extends LineMessaging {
             public array $replies=[],$pushes=[],$order=[];public $onReply=null;
-            public function reply(string $token,array $message): void {$this->replies[]=$message;$this->order[]='reply';if($this->onReply)($this->onReply)($message);}
-            public function push(string $user,string $text): void {$this->pushes[]=$text;$this->order[]='push';}
+            public function reply(string $token,array $message): bool {$this->replies[]=$message;$this->order[]='reply';if($this->onReply)($this->onReply)($message);return true;}
+            public function push(string $user,string $text): bool {$this->pushes[]=$text;$this->order[]='push';return true;}
             public function profile(string $user): ?string {return 'Synthetic profile';}
         };$this->app->instance(LineMessaging::class,$this->messages);
     }

@@ -4,7 +4,7 @@ namespace App\Http\Controllers\Ppb;
 use App\Http\Middleware\PpbRequireSecureHost;
 use App\Services\Ppb\Line\{LinePolicy,LineWebhook};
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\{Cache,DB,Schema,RateLimiter};
+use Illuminate\Support\Facades\{Cache,DB,Schema,RateLimiter,Log};
 
 class LineWebhookController
 {
@@ -35,11 +35,32 @@ class LineWebhookController
             $lock=Cache::lock('ppb-line-dm-lock:'.$realm.':'.$policy->userHash($user),120);
             abort_unless($lock->get(),503,'LINE_WEBHOOK_BUSY');
             try{
-                if(!DB::table('ppb_line_webhook_receipts')->insertOrIgnore(['realm_hash'=>$realm,'event_hash'=>$eventHash,'status'=>'processing','created_at'=>now(),'updated_at'=>now()]))continue;
-                $code='FAILED';
-                try{$code=$webhook->event($user,$event,$eventHash);}catch(\Throwable $e){if($e instanceof \Symfony\Component\HttpKernel\Exception\HttpException && $e->getStatusCode()===503){DB::table('ppb_line_webhook_receipts')->where('realm_hash',$realm)->where('event_hash',$eventHash)->delete();throw $e;}$code='REJECTED';}
-                DB::table('ppb_line_webhook_receipts')->where('realm_hash',$realm)->where('event_hash',$eventHash)
-                    ->update(['status'=>'done','result_code'=>$code,'updated_at'=>now()]);
+                $key = ['realm_hash'=>$realm, 'event_hash'=>$eventHash];
+                $receipt = DB::table('ppb_line_webhook_receipts')->where($key);
+                // Use the existing result column as an ownership token until processing completes.
+                $claim = bin2hex(random_bytes(16));
+                $values = ['status'=>'processing', 'result_code'=>$claim, 'updated_at'=>now()];
+                if (!DB::table('ppb_line_webhook_receipts')->insertOrIgnore($key + $values + ['created_at'=>now()])) {
+                    $taken = (clone $receipt)->where('status', 'processing')
+                        ->where('updated_at', '<=', now()->subMinutes(15))->update($values);
+                    if (!$taken) {
+                        if ((clone $receipt)->where('status', 'done')->exists()) continue;
+                        abort(503, '事件仍在處理中，請稍後重試。');
+                    }
+                    Log::warning('重新處理逾時的 LINE 事件', ['event_hash'=>$eventHash]);
+                }
+                $owned = $receipt->where('status','processing')->where('result_code',$claim);
+                try {
+                    $code = $webhook->event($user, $event, $eventHash);
+                    abort_unless((clone $owned)->update(['status'=>'done','result_code'=>$code,'updated_at'=>now()]),
+                        503, '事件處理權已變更。');
+                } catch (\Throwable $e) {
+                    // A late worker cannot delete a replacement claim or a completed receipt.
+                    $owned->delete();
+                    Log::error('LINE 事件處理失敗，等待重送', ['event_hash'=>$eventHash, 'error'=>$e::class]);
+                    if ($e instanceof \Symfony\Component\HttpKernel\Exception\HttpException && $e->getStatusCode()===503) throw $e;
+                    abort(503, '事件處理失敗，請稍後重試。');
+                }
             }finally{$lock->release();}
         }
         return response()->json(['ok'=>true])->header('Cache-Control','no-store');

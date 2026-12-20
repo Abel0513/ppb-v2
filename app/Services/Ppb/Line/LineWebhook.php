@@ -14,7 +14,7 @@ class LineWebhook
         return hash('sha256',json_encode([config('ppb_line.mode'),config('ppb_line.provider_id'),config('ppb_line.channel_id'),config('ppb_line.messaging_channel_id'),config('ppb_line.webhook_destination')],JSON_THROW_ON_ERROR));
     }
     private function key(string $user): string {return 'ppb-line-dm:'.$this->realm().':'.$this->policy->context().':'.$this->policy->userHash($user);}
-    private function reply(string $token,string $text): void {if($token!=='')$this->messaging->reply($token,['type'=>'text','text'=>$text]);}
+    private function reply(string $token,string $text): bool {return $token!=='' && $this->messaging->reply($token,['type'=>'text','text'=>$text]);}
     public function event(string $user,array $event,string $eventHash): string
     {
         $token=is_string($event['replyToken']??null)&&strlen($event['replyToken'])<=256?$event['replyToken']:'';
@@ -40,15 +40,14 @@ class LineWebhook
         // the legacy implementations are stubs, not permission to perform external updates.
         if (is_string($text) && in_array($text,['更新官網','更新長文','代班'],true)) {
             if ((int)$analyst->user_type !== 1) $this->reply($token,'你沒有權限!!');
-            elseif ($text === '更新官網') $this->reply($token,'沒有可以更新的賽事');
-            elseif ($text === '更新長文') $this->reply($token,'分析文已更新完成。\\n');
+            else $this->reply($token,"「{$text}」指令目前尚未開放。\n請改由後台操作。");
             return 'ADMIN_COMMAND';
         }
         // PIP:162: known-record menu precedes temporary-name blocking.
         $menu=(string)config('ppb_line.webhook_menu_keyword');
         if(is_string($text) && $menu!=='' && $text===$menu){
             $message=app(LineHelpMenu::class)->message();
-            if($message!==null&&$token!=='')$this->messaging->reply($token,$message);return 'MENU';
+            if($token!=='')$this->messaging->reply($token,$message);return 'MENU';
         }
         if($temporary){$this->reply($token,'未綁定!!請通知管理者綁定分析師編號。');return 'PENDING';}
         // Schedule is intentionally AFTER temporary/unbound blocking.
@@ -137,16 +136,16 @@ class LineWebhook
     {
         $ttl=$state['expires']-now()->timestamp;if($ttl>0)Cache::put($this->key($user),Crypt::encryptString(json_encode($state,JSON_THROW_ON_ERROR)),$ttl);
     }
-    private function menu(string $token,array $state,int $page): void
+    private function menu(string $token,array $state,int $page): bool
     {
-        if($token==='')return;$items=[];
+        if($token==='')return false;$items=[];
         // PIP:742-759: up to twelve choices plus cancellation fit on one page.
         $size=count($state['choices'])<=12?12:10;
         foreach(array_slice($state['choices'],$page*$size,$size) as $choice)$items[]=['type'=>'action','action'=>['type'=>'postback','label'=>mb_substr($choice['label'],0,20),'data'=>'dm:'.$state['menu'].':s:'.$choice['token']]];
         foreach([$page-1=>'上一頁',$page+1=>'下一頁'] as $p=>$label)if($p>=0 && $p*$size<count($state['choices']))$items[]=['type'=>'action','action'=>['type'=>'postback','label'=>$label,'data'=>'dm:'.$state['menu'].':p:'.$p]];
         $message=['type'=>'text','text'=>$items?'請選擇要上傳的場次：':'目前沒有安排您的班次，請聯繫排班人員確認。'];
         if($items)$items[]=['type'=>'action','action'=>['type'=>'postback','label'=>'取消上傳','data'=>'cancel_upload']];
-        if($items)$message['quickReply']=['items'=>$items];$this->messaging->reply($token,$message);
+        if($items)$message['quickReply']=['items'=>$items];return $this->messaging->reply($token,$message);
     }
     private function select(string $user,int $id,string $data,string $reply,string $eventHash): string
     {
@@ -178,7 +177,8 @@ class LineWebhook
         try{
             $this->portal->submit($id,$choice['id'],$state['kind'],$state['text'],$state['recommend'],$choice['revision'],$this->requestId($eventHash),true,$state['original'],$state['raw_file']??null);
         }catch(\Throwable $e){
-            if($e instanceof \Symfony\Component\HttpKernel\Exception\HttpException && $e->getStatusCode()===503){Cache::forget($cool);if($state['kind']==='long')Cache::forget($longCool);throw $e;}
+            if(!($e instanceof \Illuminate\Validation\ValidationException)
+                && !($e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface && $e->getStatusCode()<500)){Cache::forget($cool);if($state['kind']==='long')Cache::forget($longCool);throw $e;}
             if($state['kind']==='long')Cache::forget($longCool);
             $error = $e instanceof \Illuminate\Validation\ValidationException && isset($e->errors()['kickoff'])
                 ? \App\Services\Ppb\GameStartTime::CLOSED_MESSAGE : '目前沒有安排您的班次，請聯繫排班人員確認。';

@@ -2,9 +2,10 @@
 namespace App\Services\Ppb\Line;
 
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Http\UploadedFile;
 
-/** Fixed LINE endpoints only. No raw response/exception/token/user logging. */
+/** Fixed LINE endpoints only. Never log request headers, message content or recipients. */
 class LineMessaging
 {
     private function maySend(): bool
@@ -21,15 +22,15 @@ class LineMessaging
         return preg_match('/^[0-9]+$/D', $channel) === 1 && preg_match('/^[0-9]+$/D', $production) === 1
             && ltrim($channel, '0') !== ltrim($production, '0');
     }
-    public function reply(string $token, array $message): void
+    public function reply(string $token, array $message): bool
     {
-        if (!$this->maySend()) return;
-        $this->send('reply', ['replyToken'=>$token,'messages'=>[$message]]);
+        if (!$this->maySend()) return false;
+        return $this->send('reply', ['replyToken'=>$token,'messages'=>[$message]]);
     }
-    public function push(string $user, string $text): void
+    public function push(string $user, string $text): bool
     {
-        if (!$this->maySend()) return;
-        $this->send('push', ['to'=>$user,'messages'=>[['type'=>'text','text'=>$text]]]);
+        if (!$this->maySend()) return false;
+        return $this->send('push', ['to'=>$user,'messages'=>[['type'=>'text','text'=>$text]]]);
     }
 
     public static function isGroupId(string $id): bool
@@ -50,16 +51,28 @@ class LineMessaging
     private function send(string $action, array $body): bool
     {
         $token = (string) config('ppb_line.messaging_api_token');
-        if ($token === '') return false;
-
-        try {
-            return Http::withToken($token)->withoutRedirecting()->timeout(10)
-                ->post('https://api.line.me/v2/bot/message/'.$action, $body)->successful();
-        } catch (\Throwable) {
-            // Never retry a consumed reply token or log transport payloads.
+        if ($token === '') {
+            Log::warning('LINE 發送設定缺少權杖', ['action'=>$action]);
             return false;
         }
+        try {
+            $response = Http::withToken($token)->withoutRedirecting()->timeout(10)
+                ->post('https://api.line.me/v2/bot/message/'.$action, $body);
+        } catch (\Throwable $e) {
+            Log::error('LINE 發送連線失敗', ['action'=>$action, 'status'=>null, 'body'=>null, 'error'=>$e::class]);
+            return false;
+        }
+        if ($response->successful()) return true;
+
+        // LINE can echo invalid fields. Keep the response, masking credentials and destinations.
+        $private = array_filter([$token, $body['replyToken'] ?? null, $body['to'] ?? null, $body['messages'][0]['text'] ?? null]);
+        $detail = str_replace($private, '[已遮罩]', $response->body());
+        $detail = preg_replace('/[UCR][a-f0-9]{32}/i', '[已遮罩]', $detail);
+        Log::error('LINE 發送未獲受理', ['action'=>$action, 'status'=>$response->status(), 'body'=>$detail]);
+
+        return false;
     }
+
     /** Signed source ID only; profile response identity must agree. Never log URL/body/errors. */
     public function profile(string $user): ?string
     {
