@@ -19,8 +19,8 @@ Route::get('/v2/automation-check', \App\Http\Controllers\V2DeploymentCheckContro
     ])
     ->name('v2.automation-check');
 
-Route::get('/eveonline_AdminSchedule_analyststatsLiff.html',[\App\Http\Controllers\Ppb\PublicAnalystStatsController::class,'show'])->middleware('throttle:60,1')->name('ppb.public.analyst_stats_liff');
-Route::get('/eveonline_AdminSchedule_getAnalystAvailableMonths.html',[\App\Http\Controllers\Ppb\PublicAnalystStatsController::class,'months'])->middleware('throttle:60,1')->name('ppb.public.analyst_months');
+Route::get('/eveonline_AdminSchedule_analyststatsLiff.html',[\App\Http\Controllers\Ppb\PublicAnalystStatsController::class,'show'])->middleware(['throttle:60,1', \App\Http\Middleware\PpbAnalystStats::class])->name('ppb.public.analyst_stats_liff');
+Route::get('/eveonline_AdminSchedule_getAnalystAvailableMonths.html',[\App\Http\Controllers\Ppb\PublicAnalystStatsController::class,'months'])->middleware(['throttle:60,1', \App\Http\Middleware\PpbAnalystStats::class])->name('ppb.public.analyst_months');
 
 // Read-only public legacy-parity pages: no admin/LINE authentication or write routes.
 Route::get('/analysts/list', [\App\Http\Controllers\Ppb\PublicAnalystController::class, 'directory'])

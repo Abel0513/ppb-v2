@@ -106,7 +106,7 @@ class SubstituteTest extends TestCase
             ->assertSee('value="3" disabled', false)->assertSee('id="submit-button" disabled', false);
         $this->sendManuscript(3)->assertStatus(423);
         $this->sendMessageManuscript(3)->assertNotFound();
-        $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave', ['pick_id' => 3, 'recommend_pick' => 'new', 'short_analysis' => 'new'])->assertStatus(423);
+        $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave', ['revision_token'=>$this->token(3),'pick_id' => 3, 'recommend_pick' => 'new', 'short_analysis' => 'new'])->assertStatus(423);
         $this->postJson('https://v2.csdatw.xyz/liff/upload/draft', ['pick_id' => 3, 'revision_token' => $this->token(3), 'draft_seq' => 1, 'short_analysis' => 'new'])->assertStatus(423);
         $this->assertDatabaseMissing('ppb_submissions', ['assignment_id' => 3]);
         $name = $kind === 'pick' ? '分析師1' : '分析師Bonus';
@@ -289,8 +289,9 @@ class SubstituteTest extends TestCase
     public function test_multiple_missing_assignments_notify_once_and_blank_autosave_is_vacant(): void
     {
         $this->batch(11);
+        DB::table('ppb_games')->update(['starts_at'=>now('UTC')->addHours(2)]);
         DB::table('ppb_submissions')->where('id', 1)->update(['recommend_pick' => null, 'analysis_text' => null]);
-        $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave', ['pick_id' => 3, 'recommend_pick' => '', 'short_analysis' => ''])->assertOk();
+        $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave', ['revision_token'=>$this->token(3),'pick_id' => 3, 'recommend_pick' => '', 'short_analysis' => ''])->assertOk();
         foreach ([-30, 45, 15] as $minutes) {
             $this->travel($minutes)->minutes();
             $this->artisan('ppb:record-late')->assertSuccessful();

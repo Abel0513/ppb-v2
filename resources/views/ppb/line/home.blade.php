@@ -21,7 +21,7 @@
     <div class="card-header"><span class="tag {{ $game->game_type===1?'tag-g':'tag-e' }}">{{ $game->display_code }}</span><span class="date {{ $timeClass }}">{{ $date?->format('m/d') }}({{ $date?['日','一','二','三','四','五','六'][(int)$date->format('w')]:'' }})  {{ $date?->format('H') }}點</span><span class="date {{ $timeClass }}">{{ $game->lotteryNumber() ?: '8888' }}</span><span>{{ $game->matchup_text }}</span>
         <span class="header-recommend">@if($game->play_type===4)推 {{ $game->play_value }}@elseif($game->play_type===5){{ $game->play_value }}@else
 推 {{ [1=>'讓分',2=>'不讓分',3=>'大小分',4=>'特殊玩法'][$game->play_type]??'' }} {{ $game->play_type===1&&is_numeric($game->play_value)&&$game->play_value>0&&!str_contains((string)$game->play_value,'+')?'+'.$game->play_value:$game->play_value }}@endif</span>
-        @if($page===1)<span class="save-status" id="status_{{ $game->id }}" aria-live="polite"></span>@endif
+        <span class="save-status" id="status_{{ $game->id }}" aria-live="polite"></span>
     </div>
     <table class="pick-table"><thead><tr><th>類型</th><th>推薦投注</th><th>分析短文</th></tr></thead><tbody>
     {{-- DSH:807-898: render only my rows; compare verified analyst ID, never display name. --}}
@@ -33,11 +33,11 @@
     @if($slot['locked']??false)
         <td colspan="2">已曠職，上稿已鎖定。</td>
     @elseif($long)
-        <td data-label="推薦投注">@if($page===1)<button class="upload-btn" data-long-upload data-pick-id="{{ $slot['assignment_id'] }}" data-revision="{{ $slot['revision_token'] }}" data-matchup="{{ $game->matchup_text }}"><i class="fa fa-upload"></i> 上傳分析文</button>@else—@endif</td>
+        <td data-label="推薦投注">@if($slot['editable'])<button class="upload-btn" data-long-upload data-pick-id="{{ $slot['assignment_id'] }}" data-revision="{{ $slot['revision_token'] }}" data-matchup="{{ $game->matchup_text }}"><i class="fa fa-upload"></i> 上傳分析文</button>@else—@endif</td>
         <td data-label="分析短文">@if(preg_match('~^https?://~i',$slot['recommend']))<a class="analysis-link" href="{{ $slot['recommend'] }}" target="_blank" rel="noopener noreferrer">{{ $slot['recommend'] }}</a>@else—@endif</td>
-    @elseif($page===1)
+    @elseif($slot['editable'])
         <td data-label="推薦投注"><input class="input-field" type="text" name="recommend_pick" form="{{ $formId }}" data-pick="{{ $slot['assignment_id'] }}" data-card="{{ $game->id }}" data-field="recommend_pick" value="{{ $slot['recommend'] }}">@if($suffix)<span class="substitute-note">{{ $suffix }}</span>@endif</td>
-        <td data-label="分析短文"><form data-workbench-autosave id="{{ $formId }}" data-card="{{ $game->id }}" data-pick-id="{{ $slot['assignment_id'] }}" action="{{ route('ppb.line.upload.autosave') }}" method="post">@csrf<input class="input-field" type="text" name="short_analysis" data-pick="{{ $slot['assignment_id'] }}" data-card="{{ $game->id }}" data-field="short_analysis" value="{{ $slot['analysis'] }}"></form></td>
+        <td data-label="分析短文"><form data-workbench-autosave id="{{ $formId }}" data-revision="{{ $slot['revision_token'] }}" data-card="{{ $game->id }}" data-pick-id="{{ $slot['assignment_id'] }}" action="{{ route('ppb.line.upload.autosave') }}" method="post">@csrf<input class="input-field" type="text" name="short_analysis" data-pick="{{ $slot['assignment_id'] }}" data-card="{{ $game->id }}" data-field="short_analysis" value="{{ $slot['analysis'] }}"></form></td>
     @else
         <td data-label="推薦投注"><input class="input-readonly" type="text" readonly value="{{ $slot['recommend'].$suffix }}"></td><td data-label="分析短文"><input class="input-readonly" type="text" readonly value="{{ $slot['analysis'] }}"></td>
     @endif
@@ -57,5 +57,5 @@
 </div></div>
 </div></div></div>
 @include('ppb.line.workbench-modals')
-<script src="{{ asset('assets/ppb/workbench-autosave.js') }}?v=20261213" defer></script><script src="{{ asset('assets/ppb/workbench-legacy.js') }}?v=20261213c" defer></script>
+<script src="{{ asset('assets/ppb/workbench-autosave.js') }}?v=20261221" defer></script><script src="{{ asset('assets/ppb/workbench-legacy.js') }}?v=20261213c" defer></script>
 </body></html>

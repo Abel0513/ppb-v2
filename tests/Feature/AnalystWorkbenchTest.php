@@ -10,7 +10,7 @@ class AnalystWorkbenchTest extends TestCase
     private function prepare():void
     {
         $this->businessDatabase();$this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-11 12:00:00','Asia/Taipei'));
-        DB::table('ppb_games')->where('id',1)->update(['recommended_at'=>'2026-12-10 16:00:00','starts_at'=>'2026-12-10 17:00:00']);
+        DB::table('ppb_games')->where('id',1)->update(['recommended_at'=>'2026-12-11 05:00:00','starts_at'=>'2026-12-11 06:00:00']);
     }
     public function test_all_assigned_games_appear_without_submissions_and_only_my_short_bonus_are_editable_on_page_one():void
     {
@@ -25,28 +25,32 @@ class AnalystWorkbenchTest extends TestCase
     {
         $this->prepare();DB::table('ppb_assignments')->delete();DB::table('ppb_submissions')->delete();DB::table('ppb_games')->delete();
         foreach(range(1,14) as $id){
-            $time=$id<=11?\Carbon\CarbonImmutable::parse('2026-12-11 00:00:00','Asia/Taipei')->addMinutes($id-1):\Carbon\CarbonImmutable::parse('2026-12-10 23:59:59','Asia/Taipei')->subDays($id-12);
-            DB::table('ppb_games')->insert(['id'=>$id,'recommended_at'=>$time->utc(),'game_type'=>1,'game_number'=>$id,'status'=>'scheduled']);
+            $time=$id<=11?\Carbon\CarbonImmutable::parse('2026-12-11 13:00:00','Asia/Taipei')->addMinutes($id-1):\Carbon\CarbonImmutable::parse('2026-12-10 23:59:59','Asia/Taipei')->subDays($id-12);
+            DB::table('ppb_games')->insert(['status'=>'scheduled','id'=>$id,'recommended_at'=>$time->utc(),'starts_at'=>$time->addHour()->utc(),'game_type'=>1,'game_number'=>$id]);
             DB::table('ppb_assignments')->insert(['id'=>$id,'game_id'=>$id,'kind'=>'pick','slot_no'=>1,'status'=>'active','current_analyst_id'=>7,'original_analyst_id'=>7]);
         }
+        DB::table('ppb_assignments')->insert(['id'=>15,'game_id'=>11,'kind'=>'long','slot_no'=>1,'status'=>'active','current_analyst_id'=>7,'original_analyst_id'=>7]);
         $first=app(AnalystWorkbench::class)->page(7,1);self::assertSame(range(1,10),$first['cards']->pluck('game.id')->all());
         $second=app(AnalystWorkbench::class)->page(7,2);self::assertSame([14,13,12,11],$second['cards']->pluck('game.id')->all());self::assertSame(2,$second['pages']);
         $this->get('https://v2.csdatw.xyz/liff/analyst?page=1')->assertOk()->assertSee('<form data-workbench-autosave',false);
-        $this->get('https://v2.csdatw.xyz/liff/analyst?page=2')->assertOk()->assertDontSee('<form data-workbench-autosave',false);
-        // Backend ULF:739-741 has no page restriction, including my historical pick.
-        $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',['pick_id'=>12,'recommend_pick'=>'過去班','short_analysis'=>'仍由本人存'])->assertOk();
-        self::assertSame('過去班',DB::table('ppb_submissions')->where('assignment_id',12)->value('recommend_pick'));Http::assertNothingSent();
+        $this->get('https://v2.csdatw.xyz/liff/analyst?page=2')->assertOk()->assertSee('id="pick_form_11"',false)
+            ->assertSee('data-long-upload data-pick-id="15"',false)->assertSee('data-revision="'.$this->token(11).'"',false)
+            ->assertDontSee('id="pick_form_12"',false)->assertSee('data-assignment-id="12"',false);
+        $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',['revision_token'=>$this->token(12),'pick_id'=>12,'recommend_pick'=>'過去班','short_analysis'=>'過期'])->assertUnprocessable();
+        $this->assertDatabaseMissing('ppb_submissions',['assignment_id'=>12]);
+        Http::assertNothingSent();
     }
     public function test_substitute_suffix_is_display_only_and_never_part_of_editable_or_saved_values():void
     {
         $this->prepare();DB::table('ppb_assignments')->where('id',3)->update(['original_analyst_id'=>8]);DB::table('ppb_submissions')->where('id',3)->update(['recommend_pick'=>'推薦原文','analysis_text'=>'短文原文']);
         $page=$this->get('https://v2.csdatw.xyz/liff/analyst')->assertOk();$page->assertSee('( 代Synthetic 8 )')->assertSee('value="推薦原文"',false)->assertDontSee('value="推薦原文( 代',false);
-        // D7 now rejects this already-started fixture even though the existing card is editable.
-        $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',['pick_id'=>3,'recommend_pick'=>'推薦原文!','short_analysis'=>'短文原文'])
+        DB::table('ppb_games')->update(['starts_at'=>now('UTC')]);
+        $this->get('https://v2.csdatw.xyz/analyst')->assertOk()->assertDontSee('data-workbench-autosave')->assertDontSee('data-long-upload data-pick-id',false);
+        $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',['revision_token'=>$this->token(3),'pick_id'=>3,'recommend_pick'=>'推薦原文!','short_analysis'=>'短文原文'])
             ->assertUnprocessable()->assertJsonPath('errors.kickoff.0','此場比賽已開賽，無法上傳。');
         self::assertSame('推薦原文',DB::table('ppb_submissions')->where('id',3)->value('recommend_pick'));
         DB::table('ppb_games')->where('id',1)->update(['starts_at'=>now('UTC')->addHour()]);
-        $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',['pick_id'=>3,'recommend_pick'=>'推薦原文!','short_analysis'=>'短文原文'])->assertOk();
+        $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',['revision_token'=>$this->token(3),'pick_id'=>3,'recommend_pick'=>'推薦原文!','short_analysis'=>'短文原文'])->assertOk();
         self::assertSame('推薦原文!',DB::table('ppb_submissions')->where('id',3)->value('recommend_pick'));Http::assertNothingSent();
         self::assertSame(0,DB::table('ppb_evaluation_attendance')->count());
     }
@@ -55,7 +59,7 @@ class AnalystWorkbenchTest extends TestCase
         $this->prepare();DB::table('ppb_submissions')->delete();DB::table('ppb_assignments')->delete();DB::table('ppb_games')->delete();
         foreach(range(1,25) as $id){
             $date=\Carbon\CarbonImmutable::parse('2026-12-11','Asia/Taipei');$time=$id<=10?$date->addMinutes($id):$date->subDays($id-10);
-            DB::table('ppb_games')->insert(['id'=>$id,'recommended_at'=>$time->utc(),'game_type'=>1,'game_number'=>$id]);
+            DB::table('ppb_games')->insert(['status'=>'scheduled','id'=>$id,'recommended_at'=>$time->utc(),'starts_at'=>$time->addHour()->utc(),'game_type'=>1,'game_number'=>$id]);
             DB::table('ppb_assignments')->insert(['id'=>$id,'game_id'=>$id,'current_analyst_id'=>7,'original_analyst_id'=>7,'kind'=>'pick','slot_no'=>1,'status'=>'active']);
         }
         $service=app(AnalystWorkbench::class);self::assertSame(range(1,10),$service->page(7,1)['cards']->pluck('game.id')->all());
@@ -66,7 +70,7 @@ class AnalystWorkbenchTest extends TestCase
     {
         $this->prepare();DB::table('ppb_submissions')->delete();DB::table('ppb_assignments')->delete();DB::table('ppb_games')->delete();
         foreach([[1,1,9],[2,2,1],[3,1,2]] as [$id,$type,$number]){
-            DB::table('ppb_games')->insert(['id'=>$id,'recommended_at'=>'2026-12-11 01:00:00','game_type'=>$type,'game_number'=>$number]);
+            DB::table('ppb_games')->insert(['status'=>'scheduled','id'=>$id,'recommended_at'=>'2026-12-11 01:00:00','game_type'=>$type,'game_number'=>$number]);
             DB::table('ppb_assignments')->insert(['id'=>$id,'game_id'=>$id,'current_analyst_id'=>7,'original_analyst_id'=>7,'kind'=>'pick','slot_no'=>1,'status'=>'active']);
         }
         self::assertSame([3,1,2],app(AnalystWorkbench::class)->page(7,1)['cards']->pluck('game.id')->all());
@@ -78,20 +82,22 @@ class AnalystWorkbenchTest extends TestCase
         DB::table('ppb_games')->insert(['id'=>2,'matchup_text'=>'OTHER_GAME_PRIVATE','recommended_at'=>'2026-12-11 03:00:00','game_type'=>1,'game_number'=>2]);
         DB::table('ppb_assignments')->insert(['id'=>5,'game_id'=>2,'kind'=>'pick','slot_no'=>1,'status'=>'active','current_analyst_id'=>8,'original_analyst_id'=>8]);
         $page=$this->get('https://v2.csdatw.xyz/liff/analyst')->assertOk();$page->assertDontSee('OTHER_GAME_PRIVATE')->assertDontSee('data-game-id="2"',false)->assertDontSee('data-pick-id="2"',false);
-        $before=$this->businessSnapshot();$this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',['pick_id'=>5,'recommend_pick'=>'偽造','short_analysis'=>'不可寫他人班'])->assertNotFound();
+        $before=$this->businessSnapshot();$this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',['revision_token'=>$this->token(3),'pick_id'=>5,'recommend_pick'=>'偽造','short_analysis'=>'不可寫他人班'])->assertNotFound();
         self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
     }
-    public function test_virtual_total_keeps_partial_today_page_separate_and_rest_ties_use_full_legacy_sort():void
+    public function test_partial_today_page_is_filled_with_history_without_phantom_page():void
     {
         $this->prepare();DB::table('ppb_submissions')->delete();DB::table('ppb_assignments')->delete();DB::table('ppb_games')->delete();
         foreach([[1,'2026-12-11 00:00:00',1,1],[2,'2026-12-10 23:59:59',2,3],[3,'2026-12-10 23:59:59',1,2],[4,'2026-12-10 23:59:59',1,1]] as [$id,$time,$type,$number]){
-            DB::table('ppb_games')->insert(['id'=>$id,'recommended_at'=>\Carbon\CarbonImmutable::parse($time,'Asia/Taipei')->utc(),'game_type'=>$type,'game_number'=>$number]);
+            DB::table('ppb_games')->insert(['status'=>'scheduled','id'=>$id,'recommended_at'=>\Carbon\CarbonImmutable::parse($time,'Asia/Taipei')->utc(),'game_type'=>$type,'game_number'=>$number]);
             DB::table('ppb_assignments')->insert(['id'=>$id,'game_id'=>$id,'current_analyst_id'=>7,'original_analyst_id'=>7,'kind'=>'pick','slot_no'=>1,'status'=>'active']);
         }
-        $first=app(AnalystWorkbench::class)->page(7,1);self::assertSame([1],$first['cards']->pluck('game.id')->all());
-        self::assertSame(4,$first['total']);self::assertSame(13,$first['virtualTotal']);self::assertSame(2,$first['pages']);
-        $second=app(AnalystWorkbench::class)->page(7,2);self::assertSame([4,3,2],$second['cards']->pluck('game.id')->all());
-        self::assertSame([1,2],$second['pagination']['numbers']);
+        $first=app(AnalystWorkbench::class)->page(7,1);
+        self::assertSame([1,4,3,2],$first['cards']->pluck('game.id')->all());
+        self::assertSame(4,$first['total']);
+        self::assertSame(1,$first['pages']);
+        self::assertSame([],$first['pagination']['numbers']);
+        self::assertSame(1,app(AnalystWorkbench::class)->page(7,2)['page']);
     }
 
     public function test_workbench_author_picker_uses_only_the_verified_four_legacy_ids_and_eligible_ordered_authors():void
@@ -123,7 +129,7 @@ class AnalystWorkbenchTest extends TestCase
         self::assertStringNotContainsString('data-assignment-id="2"',$html);self::assertStringNotContainsString('<script>unsafe</script>',$html);
         self::assertStringNotContainsString('即時廣播',$html);self::assertStringNotContainsString('世足每日精選',$html);
         self::assertStringNotContainsString('FORMAL_UNCHANGED',$html);self::assertStringNotContainsString('line_id',$html);
-        $this->get('https://v2.csdatw.xyz/analyst?p=2')->assertOk()->assertDontSee('data-workbench-autosave')->assertDontSee('data-long-upload data-pick-id',false);
+        $this->get('https://v2.csdatw.xyz/analyst?p=2')->assertOk()->assertSee('共 1 筆 / 第 1 頁');
         Http::assertNothingSent();
     }
 
@@ -141,4 +147,40 @@ class AnalystWorkbenchTest extends TestCase
         self::assertDoesNotMatchRegularExpression('/maxlength\s*=/i',$html);Http::assertNothingSent();
     }
 
+
+    public function test_history_only_and_empty_lists_clamp_and_ignore_cancelled_assignments_and_games(): void
+    {
+        $this->prepare();
+        DB::table('ppb_games')->update(['recommended_at'=>now('UTC')->subDays(3),'starts_at'=>null]);
+        DB::table('ppb_assignments')->where('id',1)->update(['status'=>'cancelled']);
+        foreach ([-1,0,1,99] as $page) {
+            $this->get('https://v2.csdatw.xyz/analyst?p='.$page)->assertOk()->assertSee('共 1 筆 / 第 1 頁')
+                ->assertSee('data-assignment-id="3"',false)->assertDontSee('data-assignment-id="1"',false)
+                ->assertDontSee('data-workbench-autosave')->assertDontSee('?p=2');
+        }
+        DB::table('ppb_games')->update(['status'=>'cancelled']);
+        $this->get('https://v2.csdatw.xyz/analyst?p=9')->assertOk()->assertSee('共 0 筆 / 第 1 頁')->assertDontSee('data-game-id');
+        DB::table('ppb_games')->update(['status'=>'scheduled']);
+        DB::table('ppb_assignments')->update(['status'=>'cancelled']);
+        self::assertSame(0,app(AnalystWorkbench::class)->page(7,1)['total']);
+    }
+
+    public function test_workbench_queries_do_not_grow_per_game(): void
+    {
+        $this->prepare();
+        $measure = function (int $count) {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $cards=app(AnalystWorkbench::class)->page(7,1)['cards'];
+            DB::disableQueryLog();
+            self::assertCount($count,$cards);
+            return count(DB::getQueryLog());
+        };
+        $one=$measure(1);
+        foreach (range(2,10) as $id) {
+            DB::table('ppb_games')->insert(['id'=>$id,'status'=>'scheduled','recommended_at'=>now('UTC')->addHour(),'starts_at'=>now('UTC')->addHours(2)]);
+            DB::table('ppb_assignments')->insert(['game_id'=>$id,'current_analyst_id'=>7,'original_analyst_id'=>7,'kind'=>'pick','slot_no'=>1,'status'=>'active']);
+        }
+        self::assertLessThanOrEqual($one + 1,$measure(10));
+    }
 }

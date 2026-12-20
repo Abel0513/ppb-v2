@@ -67,4 +67,22 @@ class WorkbenchLongUploadTest extends TestCase
         $dom=new \DOMDocument;@$dom->loadHTML($html);$x=new \DOMXPath($dom);
         foreach(['modal-file-input','lt-file-input'] as $id)self::assertSame('.docx,.odt,.txt,.pdf',$x->query('//input[@id="'.$id.'"]')->item(0)->getAttribute('accept'));
     }
+
+    public function test_html_upload_errors_return_to_form_with_message(): void
+    {
+        $this->businessDatabase();
+        $url='https://v2.csdatw.xyz/liff/longtext';
+        foreach ([false,true] as $standalone) {
+            $form = $url.($standalone?'?mode=standalone':'');
+            $this->from($form)->post($url.($standalone?'/standalone':''), [
+                'request_id'=>(string)Str::uuid(),'mode'=>'file','file'=>UploadedFile::fake()->createWithContent('bad.zip','bad'),
+                ...($standalone?['category'=>117]:['pick_id'=>1,'revision_token'=>$this->token(1)]),
+            ])->assertRedirect($form)->assertSessionHasErrors(['file'=>'檔案格式不支援，請選擇 docx、odt、txt 或 pdf。']);
+            $this->from($form)->post($url.($standalone?'/standalone':''), [
+                'request_id'=>(string)Str::uuid(),'mode'=>'file','file'=>$this->emptyFile('blank'),
+                ...($standalone?['category'=>117]:['pick_id'=>1,'revision_token'=>$this->token(1)]),
+            ])->assertRedirect($form)->assertSessionHasErrors('file');
+        }
+        Http::assertNothingSent();
+    }
 }

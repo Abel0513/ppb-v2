@@ -22,7 +22,7 @@ class UploadLotteryNumberTest extends TestCase
         config(['ppb_schedule.jbot_enabled'=>true,'ppb_schedule.jbot_token'=>'synthetic-test-only']);
     }
     private function match(array $more=[]):array{return $more+['id'=>'335','away'=>'A','home'=>'H','time'=>now('Asia/Taipei')->addHours(2)->toDateTimeString()];}
-    private function save(string $path){return $path==='autosave'?$this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',['pick_id'=>3,'recommend_pick'=>'推薦','short_analysis'=>'正式稿']):$this->sendManuscript($path==='long'?1:3,$path==='long');}
+    private function save(string $path){return $path==='autosave'?$this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',['revision_token'=>$this->token(3),'pick_id'=>3,'recommend_pick'=>'推薦','short_analysis'=>'正式稿']):$this->sendManuscript($path==='long'?1:3,$path==='long');}
     public static function paths():array{return [['short'],['long'],['autosave']];}
     #[DataProvider('paths')]
     public function test_d2_each_liff_and_workbench_path_fills_once_after_commit_without_changing_manuscript_or_slots(string $path):void

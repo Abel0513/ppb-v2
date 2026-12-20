@@ -121,7 +121,7 @@ class AnalystPortal
         $keys = array_unique(['v2:'.$id, $subject['type'].':'.$subject['id']]);
         $date = CarbonImmutable::now('Asia/Taipei')->startOfDay();
         $rows = DB::table('ppb_evaluation_videos')
-            ->where('scheduled_at', '>=', $date->utc())->where('scheduled_at', '<', $date->startOfMonth()->addMonth()->utc())
+            ->where('scheduled_at', '>=', $date->utc())->where('scheduled_at', '<', $date->addDays(31)->utc())
             ->where(function ($q) use ($keys) {
                 foreach (range(1, 3) as $slot) $q->orWhereIn('guest_'.$slot, $keys);
             })
@@ -235,11 +235,7 @@ class AnalystPortal
             $a->setRelation('game', $game);
             app(GameStartTime::class)->assertUploadOpen($game, lock: true);
             abort_unless(($directMessage ? $this->messageAccessible($a, $id, $kind) : $this->accessible($a, $id, $kind)) && $a->game_id === $game->id, 404);
-            $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->lockForUpdate()->first();
-            abort_if($state && $state->wp_status === 'processing', 409, 'LINE_PUBLICATION_IN_PROGRESS');
-            abort_if(Schema::hasTable('ppb_expert_publications') && DB::table('ppb_expert_publications')->where('assignment_id',$a->id)->where('status','processing')->lockForUpdate()->exists(),409,'LINE_PUBLICATION_IN_PROGRESS');
-            // Preserve in-flight overwrite protection with the owner-approved game-level identity.
-            abort_if(Schema::hasTable('ppb_game_expert_publications') && DB::table('ppb_game_expert_publications')->where('game_id',$game->id)->where('status','processing')->lockForUpdate()->exists(),409,'LINE_PUBLICATION_IN_PROGRESS');
+            $state = $this->lockPublication($a, $game);
             $jsonRequest = "JSON_EXTRACT(CASE WHEN JSON_VALID(detail_json) THEN detail_json ELSE '{}' END, '$.request_id')";
             if (DB::connection()->getDriverName() !== 'sqlite') $jsonRequest = 'JSON_UNQUOTE('.$jsonRequest.')';
             $event = DB::table('ppb_schedule_events')->where('game_id', $game->id)->where('event', 'line.manuscript_submitted')
@@ -283,13 +279,7 @@ class AnalystPortal
             else $submissionId = DB::table('ppb_submissions')->insertGetId($values + ['game_id' => $game->id,
                 'assignment_id' => $a->id, 'submitted_analyst_id' => $id, 'kind' => $a->kind, 'content_body' => null,
                 'legacy_source_pick_id' => null, 'created_at' => now()]);
-            $metadata = ['open_substitute' => false, 'wp_status' => 'pending',
-                'content_sha256' => hash('sha256', $text), 'score_typos' => null, 'score_tone' => null, 'updated_at' => now()];
-            if ($row && $row->status === 'legacy_imported' && $row->legacy_source_pick_id !== null && (!$state || !$state->legacy_source_pick_id)) {
-                $metadata += ['legacy_source_pick_id' => $row->legacy_source_pick_id, 'source_analyst_id' => $row->submitted_analyst_id];
-            }
-            if ($state) DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->update($metadata);
-            else DB::table('ppb_line_manuscript_states')->insert($metadata + ['assignment_id' => $a->id, 'created_at' => now()]);
+            $this->syncState($a, $row, $state, $text);
             app(ManuscriptArchive::class)->record('assignment',$a->id,$id,$a->kind,$directMessage?'line_dm':'liff',$rawText,$requestId,$rawFile);
             DB::table('ppb_manuscript_drafts')->where('assignment_id',$a->id)->where('analyst_id',$id)->delete();
             if ($row && $row->status === 'approved') LineAudit::event($game->id, 'line.reapproval_required', ['assignment_id' => $a->id, 'submission_id' => $submissionId]);
@@ -298,5 +288,26 @@ class AnalystPortal
                     'analyst_id' => $id, 'assignment_id' => $a->id, 'submission_id' => $submissionId,
                     'request_id' => $requestId, 'payload_sha256' => $hash, 'absence' => $absence], JSON_THROW_ON_ERROR), 'created_at' => now()]);
         }, 3); } catch (\Illuminate\Database\QueryException $e) { app(ManuscriptArchive::class)->unavailable(); }
+    }
+
+    public function lockPublication(PpbAssignment $a, PpbGame $game): ?object
+    {
+        $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->lockForUpdate()->first();
+        abort_if($state && in_array($state->wp_status, ['processing', 'scheduled'], true), 409, 'LINE_PUBLICATION_IN_PROGRESS');
+        abort_if(Schema::hasTable('ppb_expert_publications') && DB::table('ppb_expert_publications')->where('assignment_id',$a->id)->whereIn('status',['processing','scheduled'])->lockForUpdate()->exists(),409,'LINE_PUBLICATION_IN_PROGRESS');
+        // Preserve in-flight overwrite protection with the owner-approved game-level identity.
+        abort_if(Schema::hasTable('ppb_game_expert_publications') && DB::table('ppb_game_expert_publications')->where('game_id',$game->id)->whereIn('status',['processing','scheduled'])->lockForUpdate()->exists(),409,'LINE_PUBLICATION_IN_PROGRESS');
+        return $state;
+    }
+
+    public function syncState(PpbAssignment $a, ?object $row, ?object $state, string $text): void
+    {
+        $metadata = ['open_substitute' => false, 'wp_status' => 'pending',
+            'content_sha256' => hash('sha256', $text), 'score_typos' => null, 'score_tone' => null, 'updated_at' => now()];
+        if ($row && $row->status === 'legacy_imported' && $row->legacy_source_pick_id !== null && (!$state || !$state->legacy_source_pick_id)) {
+            $metadata += ['legacy_source_pick_id' => $row->legacy_source_pick_id, 'source_analyst_id' => $row->submitted_analyst_id];
+        }
+        if ($state) DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->update($metadata);
+        else DB::table('ppb_line_manuscript_states')->insert($metadata + ['assignment_id' => $a->id, 'created_at' => now()]);
     }
 }

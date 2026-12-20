@@ -119,11 +119,7 @@ final class SubmissionDeadline
         }
 
         // Block concurrent uploads while the batch is still acquiring game locks.
-        $now = CarbonImmutable::now('Asia/Taipei');
-        $batch = self::batch($now);
-        if ($now->lt($batch->addMinutes(30)) || $game->status !== 'scheduled'
-            || ! $game->recommended_at?->betweenIncluded($batch->subMinutes(90), $batch->addMinutes(90))
-            || ! $this->missing($a)) {
+        if (! self::batchClosed($game) || ! $this->missing($a)) {
             return false;
         }
 
@@ -132,6 +128,15 @@ final class SubmissionDeadline
             ->where('subject_type', $subject['type'])->where('subject_id', $subject['id'])->first();
 
         return ! $this->waived($a, $subject, $old);
+    }
+
+    public static function batchClosed(PpbGame $game): bool
+    {
+        $now = CarbonImmutable::now('Asia/Taipei');
+        $batch = self::batch($now);
+
+        return $now->gte($batch->addMinutes(30)) && $game->status === 'scheduled'
+            && $game->recommended_at?->betweenIncluded($batch->subMinutes(90), $batch->addMinutes(90));
     }
 
     public function assertOpen(PpbAssignment $a, PpbGame $game, int $id): void
