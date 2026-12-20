@@ -259,4 +259,21 @@ class ExpertPublishTest extends TestCase
         self::assertNull(DB::table('ppb_game_expert_publications')->sole()->wp_expert_id);
     }
 
+
+    public function test_acf_date_uses_actual_start_and_retains_fixture_identity(): void
+    {
+        $this->businessDatabase();
+        DB::statement('ALTER TABLE ppb_games ADD COLUMN fixture_id INTEGER');
+        DB::statement('CREATE TABLE ppb_sport_fixtures (id INTEGER PRIMARY KEY,starts_at DATETIME,league TEXT,home_team TEXT,away_team TEXT)');
+        DB::table('ppb_sport_fixtures')->insert(['id'=>1,'starts_at'=>'2026-12-31 15:00:00','league'=>'測試聯盟']);
+        DB::table('ppb_games')->update(['fixture_id'=>1,'starts_at'=>'2026-12-31 16:30:00']);
+        $fields = fn () => app(ExpertPublisher::class)->payload(PpbGame::find(1))['fields'];
+        self::assertSame('2027-01-01 00:30:00', $fields()['日期']);
+        self::assertSame('測試聯盟', $fields()['聯盟']);
+        DB::table('ppb_games')->update(['starts_at'=>null]);
+        self::assertSame('2026-12-31 23:00:00', $fields()['日期']);
+        DB::table('ppb_sport_fixtures')->update(['starts_at'=>null]);
+        self::assertSame(PpbGame::find(1)->recommended_at->tz('Asia/Taipei')->toDateTimeString(), $fields()['日期']);
+        Http::assertNothingSent();
+    }
 }

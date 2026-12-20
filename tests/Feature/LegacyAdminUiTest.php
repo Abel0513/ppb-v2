@@ -2295,4 +2295,27 @@ class LegacyAdminUiTest extends TestCase
         $this->postJson(self::HOST.'/admin/analysts',['name'=>'New analyst','status'=>'active','user_type'=>0])->assertRedirect();
         $this->assertDatabaseHas('ppb_public_analyst_ids',['subject_type'=>'v2','subject_id'=>12,'public_id'=>5]);
     }
+
+    public function test_game_list_scans_foreign_keys_once_and_blocks_only_referenced_games(): void
+    {
+        $this->cancellationReadFixtureSchema();
+        $this->actor(['schedules.view','schedules.manage']);
+        Schema::create('ppb_test_score_refs', function (Blueprint $t) {
+            $t->foreignId('submission_id')->constrained('ppb_submissions');
+        });
+        foreach ([700,701,702] as $id) {
+            PpbGame::unguarded(fn()=>PpbGame::create(['id'=>$id,'month_key'=>'2026-11','game_type'=>1,
+                'game_number'=>$id,'active_number'=>$id,'status'=>'scheduled','recommended_at'=>'2026-11-01 03:00:00']));
+            DB::table('ppb_submissions')->insert(['id'=>$id,'game_id'=>$id,'kind'=>'pick','status'=>'submitted']);
+        }
+        DB::table('ppb_test_score_refs')->insert(['submission_id'=>701]);
+        DB::enableQueryLog();
+        $this->get(self::HOST.'/admin/games')->assertOk()->assertSee('id="delete-game-700"',false)
+            ->assertDontSee('id="delete-game-701"',false)->assertSee('id="delete-game-702"',false)
+            ->assertSee('稿件有評鑑或評分 FK 參照');
+        $queries = collect(DB::getQueryLog())->pluck('query');
+        DB::disableQueryLog();
+        self::assertCount(1, $queries->filter(fn ($sql) => str_contains($sql,'foreign_key_list') && str_contains($sql,'ppb_test_score_refs')));
+        self::assertCount(1, $queries->filter(fn ($sql) => str_contains($sql,'from "ppb_test_score_refs"')));
+    }
 }

@@ -3,6 +3,7 @@ namespace App\Services\Ppb;
 
 use App\Models\PpbAssignment;
 use App\Models\PpbGame;
+use App\Support\Ppb\RequestMemo;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Auth;
@@ -410,24 +411,58 @@ class ScheduleManager
         $subIds=DB::table('ppb_submissions')->whereIn('assignment_id',$ids)->pluck('id')->all();
         $this->assertSubmissionRefs($subIds);
     }
-    private function assertSubmissionRefs(array $subIds,?int $deletingGameId=null):void
+    private function assertSubmissionRefs(array $subIds, ?int $deletingGameId = null): void
     {
-        if(!$subIds)return;
-        if(\App\Services\Ppb\Evaluation\AttendanceWaivers::references($subIds))$this->reject('稿件有評鑑豁免參照，刪除規則未確認，請先核對。');
-        if(Schema::hasTable('ppb_evaluation_attendance')&&DB::table('ppb_evaluation_attendance')->whereIn('waived_submission_id',$subIds)
-            ->when($deletingGameId!==null,fn($q)=>$q->where('game_id','!=',$deletingGameId))->exists())
-            $this->reject('稿件有評鑑豁免參照，刪除規則未確認，請先核對。');
-        // Inspect actual FK metadata rather than invent names for possible scoring tables.
-        foreach(Schema::getTables() as $table){
-            $name=$table['name'];if(!str_starts_with($name,'ppb_'))continue;
-            foreach(Schema::getForeignKeys($name) as $fk){
-                if($fk['foreign_table']!=='ppb_submissions'||$fk['foreign_columns']!==['id'])continue;
-                if(count($fk['columns'])===1&&DB::table($name)->whereIn($fk['columns'][0],$subIds)
-                    ->when($name==='ppb_evaluation_attendance'&&$deletingGameId!==null,fn($q)=>$q->where('game_id','!=',$deletingGameId))->exists())
-                    $this->reject('稿件有評鑑或評分 FK 參照，刪除規則未確認，請先核對。');
+        $blocks = $this->referenceBlocks(array_fill_keys($subIds, $deletingGameId));
+        if ($blocks) $this->reject(reset($blocks));
+    }
+
+    /** @return list<array{string,string}> Only schema is memoized, never the rows blocking deletion. */
+    private function submissionReferences(): array
+    {
+        return RequestMemo::remember('schedule.submissionReferences', static function () {
+            $refs = [];
+            if (RequestMemo::hasTable('ppb_attendance_waivers')) {
+                $refs[] = ['ppb_attendance_waivers', 'submission_id'];
+            }
+            if (RequestMemo::hasTable('ppb_evaluation_attendance')) {
+                $refs[] = ['ppb_evaluation_attendance', 'waived_submission_id'];
+            }
+            foreach (Schema::getTables() as $table) {
+                $name = $table['name'];
+                if (!str_starts_with($name, 'ppb_')) continue;
+                foreach (Schema::getForeignKeys($name) as $fk) {
+                    if ($fk['foreign_table'] === 'ppb_submissions' && $fk['foreign_columns'] === ['id']
+                        && count($fk['columns']) === 1 && !in_array([$name, $fk['columns'][0]], $refs, true)) {
+                        $refs[] = [$name, $fk['columns'][0]];
+                    }
+                }
+            }
+            return $refs;
+        });
+    }
+
+    /** @param array<int, int|null> $owners Submission to game being deleted, or null for slot removal. */
+    private function referenceBlocks(array $owners): array
+    {
+        if (!$owners) return [];
+        $blocks = [];
+        foreach ($this->submissionReferences() as [$table, $column]) {
+            $attendance = $table === 'ppb_evaluation_attendance';
+            $rows = DB::table($table)->whereIn($column, array_keys($owners))
+                ->get($attendance ? [$column, 'game_id'] : [$column]);
+            foreach ($rows as $row) {
+                $owner = $owners[$row->$column];
+                // Only whole-game removal also removes that same game's attendance.
+                if ($attendance && $owner !== null && (int) $row->game_id === (int) $owner) continue;
+                $blocks[$owner ?? 0] ??= $attendance || $table === 'ppb_attendance_waivers'
+                    ? '稿件有評鑑豁免參照，刪除規則未確認，請先核對。'
+                    : '稿件有評鑑或評分 FK 參照，刪除規則未確認，請先核對。';
             }
         }
+        return $blocks;
     }
+
     // Both edit paths hold the game and assignment locks and have verified the revision.
     private function removeEditedSlot(PpbAssignment $assignment): void
     {
@@ -480,11 +515,16 @@ class ScheduleManager
         $this->assertSubmissionRefs(DB::table('ppb_submissions')->where('game_id',$game->id)->pluck('id')->all(),(int)$game->id);
     }
     /** Read-only UI projection of D20 / ADM:1722-1792; delete() remains authoritative under lock. */
-    public function deletionBlockReason(PpbGame $game):?string
+    public function deletionBlockReasons(iterable $games): array
     {
-        if($game->status==='cancelled')return '已取消賽事保留歷史，不再刪除。';
-        try{$this->assertGameRemoval($game);}
-        catch(ValidationException $e){return $e->errors()['schedule'][0];}
-        return null;
+        $blocks = $owners = [];
+        foreach ($games as $game) {
+            if ($game->status === 'cancelled') {
+                $blocks[$game->id] = '已取消賽事保留歷史，不再刪除。';
+                continue;
+            }
+            foreach ($game->submissions as $submission) $owners[$submission->id] = $game->id;
+        }
+        return $blocks + $this->referenceBlocks($owners);
     }
 }

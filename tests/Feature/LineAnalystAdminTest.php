@@ -332,4 +332,60 @@ class LineAnalystAdminTest extends TestCase
         $this->putJson(self::INDEX.'/7',$data)->assertRedirect(self::INDEX);
         $this->assertDatabaseHas('ppb_analysts',['id'=>7,'status'=>'inactive']);
     }
+
+    public function test_reviewer_only_must_remain_eligible_until_kickoff(): void
+    {
+        $this->database();
+        $this->staff();
+        DB::table('ppb_assignments')->where('current_analyst_id', 7)->update(['status'=>'cancelled']);
+        DB::table('ppb_analysts')->where('id', 7)->update(['user_type'=>2]);
+        DB::table('ppb_games')->update(['reviewer_analyst_id'=>7, 'starts_at'=>now()->addHour()]);
+        $edit = fn ($type, $status) => $this->putJson(self::INDEX.'/7', [
+            'name'=>'核稿人員', 'user_type'=>$type, 'status'=>$status,
+        ]);
+        foreach ([[2,'inactive'], [0,'active'], [3,'active']] as [$type,$status]) {
+            $edit($type, $status)->assertUnprocessable()->assertJsonPath('message','仍有尚未開賽的核稿班次，請先改派核稿人員。');
+        }
+        $this->assertDatabaseHas('ppb_analysts',['id'=>7,'status'=>'active','user_type'=>2]);
+        $edit(1, 'active')->assertRedirect();
+        DB::table('ppb_games')->update(['starts_at'=>now()->subDay()]);
+        $edit(1, 'inactive')->assertRedirect();
+        $this->assertDatabaseHas('ppb_analysts',['id'=>7,'status'=>'inactive']);
+    }
+
+    public function test_future_assignment_requires_a_qualified_writer(): void
+    {
+        $this->database();
+        $this->staff();
+        DB::table('ppb_analysts')->where('id',7)->update(['user_type'=>0]);
+        $data = ['name'=>'分析師','status'=>'active'];
+        $this->putJson(self::INDEX.'/7', $data+['user_type'=>2])->assertUnprocessable();
+        $this->putJson(self::INDEX.'/7', $data+['user_type'=>1])->assertRedirect();
+        DB::table('ppb_games')->update(['status'=>'cancelled']);
+        $this->putJson(self::INDEX.'/7', $data+['user_type'=>3])->assertRedirect();
+    }
+
+    public static function promotions(): array
+    {
+        return [[2,0], [3,0], [2,1], [3,1]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('promotions')]
+    public function test_promotion_allocates_one_public_identity_for_liff(int $before, int $after): void
+    {
+        $this->database();
+        $this->staff();
+        (require database_path('migrations/2026_12_15_000028_create_ppb_public_analyst_ids.php'))->up();
+        DB::table('ppb_analysts')->where('id',8)->update(['user_type'=>$before]);
+        $data = ['name'=>'新分析師','status'=>'active','user_type'=>$after];
+        $this->putJson(self::INDEX.'/8', $data)->assertRedirect();
+        $id = DB::table('ppb_public_analyst_ids')->where('subject_type','v2')->where('subject_id',8)->sole()->public_id;
+        self::assertGreaterThan(0, $id);
+        $this->putJson(self::INDEX.'/8', $data)->assertRedirect();
+        $this->assertDatabaseHas('ppb_public_analyst_ids',['public_id'=>$id,'subject_id'=>8,'subject_type'=>'v2']);
+        config(['ppb_line.enabled'=>true]);
+        $this->withSession(['ppb_line_identity'=>$this->lineIdentity(8)])->get('https://v2.csdatw.xyz/liff/stats')
+            ->assertRedirect('https://v2.csdatw.xyz/eveonline_AdminSchedule_analyststatsLiff.html?id='.$id);
+        Http::assertNothingSent();
+    }
 }

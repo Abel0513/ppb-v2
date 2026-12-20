@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Ppb\Judging;
 
 use App\Models\PpbGame;
+use App\Services\Ppb\GameStartTime;
 use App\Services\Ppb\LegacyUnsettledCount;
 use App\Services\Ppb\SchedulePickDisplay;
 use Carbon\CarbonImmutable;
@@ -20,8 +21,8 @@ final class JudgingSlots
         $now = CarbonImmutable::now('UTC');
 
         return PpbGame::query()->join('ppb_sport_fixtures as f', 'f.id', '=', 'ppb_games.fixture_id')
-            ->whereBetween('f.starts_at', [$now->subHours(24), $now->subHours(4)])
-            ->orderBy('f.starts_at')->pluck('ppb_games.id');
+            ->whereBetween(DB::raw('COALESCE(ppb_games.starts_at, f.starts_at)'), [$now->subHours(24), $now->subHours(4)])
+            ->orderByRaw('COALESCE(ppb_games.starts_at, f.starts_at)')->pluck('ppb_games.id');
     }
 
     public function snapshot(int $id, bool $lock = false): array
@@ -31,14 +32,22 @@ final class JudgingSlots
             return [];
         }
         $now = CarbonImmutable::now('UTC');
-        $fixture = DB::table('ppb_sport_fixtures')->where('id', $game->fixture_id)
-            ->whereBetween('starts_at', [$now->subHours(24), $now->subHours(4)])
-            ->when($lock, fn ($q) => $q->lockForUpdate())->first();
-        if (! $fixture) {
+        $clock = app(GameStartTime::class);
+        $fixture = $clock->fixture($game, $lock);
+        $start = $fixture ? $clock->actual($game, $fixture) : null;
+        if (! $start || ! $start->betweenIncluded($now->subHours(24), $now->subHours(4))) {
             return [];
         }
+        // A single unnumbered JBOT row cannot identify one game of a local doubleheader.
+        $day = $start->startOfDay();
+        $duplicate = DB::table('ppb_sport_fixtures as f')
+            ->leftJoin('ppb_games as g', 'g.fixture_id', '=', 'f.id')
+            ->where('f.id', '!=', $fixture->id)->where('f.league', $fixture->league)
+            ->where('f.away_team', $fixture->away_team)->where('f.home_team', $fixture->home_team)
+            ->whereRaw('COALESCE(g.starts_at, f.starts_at) >= ? AND COALESCE(g.starts_at, f.starts_at) < ?',
+                [$day->utc(), $day->addDay()->utc()])->exists();
         $context = [
-            'fixture' => $fixture->id, 'start' => $fixture->starts_at, 'number' => $game->lotteryNumber(),
+            'fixture' => $fixture->id, 'start' => $start->utc()->toDateTimeString(), 'duplicate' => $duplicate, 'number' => $game->lotteryNumber(),
             'sport' => config('ppb_schedule.jbot_sport_map.leagues', [])[$fixture->league] ?? config('ppb_schedule.jbot_sport_map.sports', [])[$fixture->sport] ?? null,
             'league' => (string) $fixture->league, 'away' => (string) $fixture->away_team, 'home' => (string) $fixture->home_team,
             'play_type' => (int) $game->play_type, 'play_value' => $game->play_value,

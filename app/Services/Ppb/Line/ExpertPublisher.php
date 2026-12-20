@@ -202,7 +202,9 @@ class ExpertPublisher
         }
         $items=self::sortAnalysts($items);
         $parts=explode('@',(string)$game->matchup_text);$home=trim(end($parts));$away=trim(preg_replace('/.*\s/','',trim($parts[0])));
-        $fixture=app(GameStartTime::class)->fixture($game);$start=$fixture?->starts_at ? \Carbon\CarbonImmutable::parse($fixture->starts_at,'UTC') : $game->recommended_at;
+        $clock = app(GameStartTime::class);
+        $fixture = $clock->fixture($game);
+        $start = $clock->actual($game, $fixture) ?? $game->recommended_at;
         $number=$game->lotteryNumber();$number=empty($number)?'8888':$number;
         // WPF:325,342-345: fixture binding, never fuzzy team/time lookup.
         $fields=['賽事編號'=>$number,'日期'=>$start?->tz('Asia/Taipei')->format('Y-m-d H:i:s')??'','聯盟'=>$fixture?->league??'','賽事主隊'=>$fixture?->home_team??$home,'賽事客隊'=>$fixture?->away_team??$away];

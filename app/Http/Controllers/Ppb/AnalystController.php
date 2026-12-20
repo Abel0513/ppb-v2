@@ -4,7 +4,11 @@ namespace App\Http\Controllers\Ppb;
 use App\Http\Controllers\Controller;
 use App\Models\PpbAccount;
 use App\Models\PpbAnalyst;
-use App\Models\PpbAssignment;
+use App\Models\PpbGame;
+use App\Services\Ppb\GameStartTime;
+use App\Services\Ppb\Evaluation\PublicAnalystIdentity;
+use App\Services\Ppb\Evaluation\EvaluationSubjects;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Http\Request;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Auth;
@@ -101,21 +105,47 @@ class AnalystController extends Controller
         if($error=$this->linePreflight($request,$analyst))return $error;
         $data = $this->validated($request, $analyst);
         try{$this->write(function () use ($request, $data, $analyst) {
-            if ($data['status']==='inactive' && PpbAssignment::where('current_analyst_id',$analyst->id)
-                ->where('status','active')->whereHas('game', fn ($q) => $q->where('status','scheduled')
-                    ->where(fn ($dates) => $dates->where('starts_at','>',now())->orWhereNull('starts_at')))
-                ->with('game')->get()->contains(function ($assignment) {
-                    $game = $assignment->game;
-                    $start = app(\App\Services\Ppb\GameStartTime::class)->actual($game) ?? $game->recommended_at;
-                    return !$start || $start->isFuture();
-                })) {
-                abort(422,'這位分析師仍有尚未開賽的有效排班，請先重新指派後再停用。');
+            $analyst = PpbAnalyst::whereKey($analyst->id)->lockForUpdate()->firstOrFail();
+            $inactive = $data['status'] === 'inactive';
+            if ($inactive || $analyst->user_type !== $data['user_type']) {
+                $this->checkFutureDuties($analyst, $inactive, $data['user_type']);
             }
             $this->lineWrite($data,$analyst);
             $analyst->update(\Illuminate\Support\Arr::except($data,['line_id']));
+            if (in_array($data['user_type'], [0, 1], true) && Schema::hasTable('ppb_public_analyst_ids')) {
+                $identity = app(PublicAnalystIdentity::class);
+                $subject = app(EvaluationSubjects::class)->forNative((int) $analyst->id);
+                if ($identity->id($subject) === null) {
+                    $identity->allocate($identity->reservations());
+                }
+            }
             $this->audit($request, 'analyst.updated#'.$analyst->id);
         });}catch(HttpExceptionInterface $e){if($error=$this->lineFormError($request,$e->getMessage()))return $error;throw $e;}
         return redirect()->route('ppb.analysts.index')->with('status', '分析師資料已更新。');
+    }
+
+    private function checkFutureDuties(PpbAnalyst $analyst, bool $inactive, int $type): void
+    {
+        $checkPicks = $inactive || !in_array($type, [0, 1], true);
+        $checkReview = $inactive || !in_array($type, [1, 2], true);
+        if (!$checkPicks && !$checkReview) return;
+
+        $games = PpbGame::where('status', 'scheduled')
+            ->where(fn ($q) => $q->whereNull('starts_at')->orWhere('starts_at', '>', now('UTC')));
+        $clock = app(GameStartTime::class);
+        $future = static function (PpbGame $game) use ($clock): bool {
+            $start = $clock->actual($game) ?? $game->recommended_at;
+            return !$start || $start->isFuture();
+        };
+        if ($checkPicks && (clone $games)->whereHas('assignments', fn ($q) => $q
+            ->where('current_analyst_id', $analyst->id)->where('status', 'active'))
+            ->get()->contains($future)) {
+            abort(422, $inactive ? '這位分析師仍有尚未開賽的有效排班，請先重新指派後再停用。'
+                : '這位分析師仍有尚未開賽的稿件指派，請先改派或保留分析師身分。');
+        }
+        if ($checkReview && $games->where('reviewer_analyst_id', $analyst->id)->get()->contains($future)) {
+            abort(422, '仍有尚未開賽的核稿班次，請先改派核稿人員。');
+        }
     }
 
     private function lineOwner():bool

@@ -160,4 +160,36 @@ class UploadKickoffTest extends TestCase
         $this->sendManuscript(1,true)->assertOk();Http::assertNothingSent();
     }
 
+
+    public function test_workbench_and_liff_autosave_use_bound_fixture_until_kickoff(): void
+    {
+        $this->setupGame(true);
+        $url = 'https://v2.csdatw.xyz/liff/upload';
+        $this->get('https://v2.csdatw.xyz/analyst')->assertOk()->assertSee('data-pick-id="3"', false);
+        $picks = $this->get($url)->assertOk()->viewData('picks');
+        self::assertTrue(collect($picks)->firstWhere('pick_id',3)['can_autosave']);
+        $save = fn () => $this->postJson($url.'/autosave', [
+            'pick_id'=>3, 'recommend_pick'=>'推大分', 'short_analysis'=>'分析內容', 'revision_token'=>$this->token(3),
+        ]);
+        $save()->assertOk();
+        $this->travel(60)->seconds();
+        $this->get('https://v2.csdatw.xyz/analyst')->assertOk()->assertDontSee('data-pick-id="3"', false);
+        $this->get($url)->assertOk()->assertDontSee('A @ H');
+        $save()->assertUnprocessable()->assertJsonValidationErrors('kickoff');
+        Http::assertNothingSent();
+    }
+
+    public function test_only_other_analysts_open_offer_requires_explicit_takeover(): void
+    {
+        $this->setupGame(true);
+        $this->substitute(3);
+        $portal = app(AnalystPortal::class);
+        $offer = fn ($id) => collect($portal->picks($id, '2026-12', 'upload'))->firstWhere('pick_id',3);
+        self::assertSame(1, $offer(7)['is_substitute']);
+        self::assertFalse($offer(7)['can_autosave']);
+        self::assertTrue($offer(8)['can_autosave']);
+        $this->sendManuscript(3)->assertOk();
+        $this->assertDatabaseHas('ppb_assignments', ['id'=>3, 'current_analyst_id'=>7]);
+        Http::assertNothingSent();
+    }
 }

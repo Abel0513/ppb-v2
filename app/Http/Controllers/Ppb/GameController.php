@@ -304,7 +304,7 @@ class GameController extends Controller
         }
         $deletionBlocks=[];
         if(!$readOnly && auth('ppb')->user()?->hasPpbPermission('schedules.manage'))
-            foreach($visible as $item)$deletionBlocks[$item->id]=app(ScheduleManager::class)->deletionBlockReason($item);
+            $deletionBlocks=app(ScheduleManager::class)->deletionBlockReasons($visible);
         $pickDisplay = app(\App\Services\Ppb\SchedulePickDisplay::class)->load($visible);
         return view('ppb.games-index',compact('deletionBlocks','pickDisplay','games','month','type','status','matchNo','matchDate','reviewers','insertGaps','longArticleLinks','readOnly'));
     }

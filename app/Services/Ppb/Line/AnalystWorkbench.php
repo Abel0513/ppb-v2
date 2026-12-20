@@ -78,6 +78,10 @@ class AnalystWorkbench
             }
         }
 
+        $fixtureIds = $games->whereNull('starts_at')->pluck('fixture_id')->filter()->unique();
+        $fixtures = $fixtureIds->isNotEmpty() && \App\Support\Ppb\RequestMemo::hasTable('ppb_sport_fixtures')
+            ? DB::table('ppb_sport_fixtures')->whereIn('id', $fixtureIds)->get(['id', 'starts_at'])->keyBy('id')
+            : collect();
         $portal = app(AnalystPortal::class);
         $out = [];
         foreach ($assignments as $a) {
@@ -110,7 +114,8 @@ class AnalystWorkbench
             $long = $a->kind === 'long';
             $editable = ! $locked && ! isset($busy[$game->id]) && ! isset($publishing[$a->id])
                 && ! in_array($state?->wp_status, ['processing', 'scheduled'], true) && $row?->status !== 'scheduled'
-                && $game->starts_at && $portal->editable($a, $game, $row, $long ? 'long' : 'short');
+                && $portal->editable($a, $game, $row, $long ? 'long' : 'short',
+                    $fixtures->get($game->fixture_id) ?? (object) ['starts_at' => null], autosave: !$long);
             $key = $a->kind.':'.($a->slot_no ?: 1);
             abort_if(isset($out[$game->id][$key]), 409, '稿件指派重複。');
             $out[$game->id][$key] = compact('recommend', 'analysis', 'locked', 'editable') + [
