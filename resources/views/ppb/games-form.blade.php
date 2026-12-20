@@ -55,7 +55,7 @@
 @endphp
 <div class="admin-layout">@include('ppb.partials.sidebar')
 <div class="admin-main">@include('ppb.partials.topbar')<main class="admin-content"><div class="admin-content-inner">
-<div class="eyebrow">SCHEDULE EDITOR</div><h1 class="heading">{{ $isEdit ? '編輯賽事 '.$game->display_code : '建立賽事' }}</h1>
+<h1 class="heading">{{ $isEdit ? '編輯賽事 '.$game->display_code : '建立賽事' }}</h1>
 <p class="sub">5 位短文、1 位 BONUS 與核稿人為必填；本場有長文時也要選長文人員。</p>
 <div class="card form-panel" style="width:100%;max-width:{{ $isEdit ? 1080 : 1000 }}px">
 @if($errors->any())<div class="error" style="margin-bottom:16px"><strong>請修正以下資料：</strong><ul style="margin:5px 0">@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>@endif
@@ -133,7 +133,7 @@
     </select>
   </label>
 </div>
-<p class="small-note" id="fixtureEmpty" hidden>所選日期附近沒有 V2 賽程，可使用「手動填寫」。</p><p class="error" id="fixtureError" hidden>無法更新賽程與出勤資料。</p>
+<p class="small-note" id="fixtureEmpty" hidden>所選日期附近沒有賽程，可使用「手動填寫」。</p><p class="error" id="fixtureError" hidden>無法更新賽程與出勤資料。</p>
 <div id="manualSection" class="ppb-sched-grid">
 <label class="field-label">聯賽<input class="field" type="text" name="manual_league" maxlength="50" value="{{ old('manual_league',$isManual?$game?->league:'') }}" placeholder="例如：美國職籃"></label>
 <label class="field-label">對戰組合<input class="field" type="text" name="manual_matchup" maxlength="255" value="{{ old('manual_matchup',$isManual && $game ? (($game->away_team==='—'?'':$game->away_team).'@'.($game->home_team==='—'?'':$game->home_team)) : '') }}" placeholder="例如：湖人@勇士"></label>

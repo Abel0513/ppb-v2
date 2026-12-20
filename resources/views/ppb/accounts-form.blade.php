@@ -7,7 +7,6 @@
     <div class="admin-main">
         @include('ppb.partials.topbar')
         <main class="admin-content"><div class="admin-content-inner">
-            <div class="eyebrow">ACCOUNT SETTINGS</div>
             <h1 class="heading">{{ $account ? '編輯帳號' : '新增帳號' }}</h1>
             <div class="card form-panel">
                 @if($errors->any())<div class="error">請檢查輸入欄位：{{ $errors->first() }}</div>@endif

@@ -6,7 +6,7 @@
 <div class="admin-layout">@include('ppb.partials.sidebar')
 <div class="admin-main">@include('ppb.partials.topbar')<main class="admin-content"><div class="admin-content-inner">
 <a class="link" href="{{ route('ppb.games.index',['month'=>$game->month_key,'type'=>$game->game_type]) }}">← 返回列表</a>
-<div class="eyebrow">HISTORICAL RECORD</div><h1 class="heading">{{ $game->display_code }}｜{{ $game->matchup_text }}</h1>
+<h1 class="heading">{{ $game->display_code }}｜{{ $game->matchup_text }}</h1>
 <p class="sub">永久賽事 ID #{{ $game->id }} · {{ $game->recommended_at?->timezone('Asia/Taipei')->format('Y/m/d H:i') }} 推薦時段 · {{ $game->game_type===1?'G 日常賽事':'E 額外加場' }}</p>
 @if(session('status'))<div class="notice">{{ session('status') }}</div>@endif
 @if($errors->any())<div class="error">{{ $errors->first() }}</div>@endif

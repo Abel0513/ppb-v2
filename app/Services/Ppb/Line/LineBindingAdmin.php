@@ -11,12 +11,12 @@ class LineBindingAdmin
     public function __construct(private LinePolicy $policy,private LineBindings $bindings,private LinePendingContacts $pending,private LineWebhook $webhook){}
     public const MANUAL_ERRORS=[
         'LINE_PROD_BIND_DISABLED'=>'目前不是正式模式或正式綁定尚未開放，這個欄位暫時不能使用；請到『分析師資料管理』處理。',
-        'LINE_UNIQUE_INDEX_REQUIRED'=>'正式綁定需要先套用 line_id 唯一索引（gated migration）。',
-        'LINE_BINDING_HISTORY_REQUIRED'=>'綁定歷史 migration 尚未就緒。',
+        'LINE_UNIQUE_INDEX_REQUIRED'=>'目前無法確認 LINE 帳號是否重複綁定，請聯繫管理員。',
+        'LINE_BINDING_HISTORY_REQUIRED'=>'目前無法記錄綁定異動，請聯繫管理員。',
         'LINE_PENDING_BIND_CONFLICT'=>'這個 LINE 已綁定給其他分析師。',
         'LINE_PROD_BINDING_DENIED'=>'LINE ID 格式不正確。',
         'LINE_PENDING_TARGET_DENIED'=>'這位分析師目前不能綁定（停用或不在正式名單）。',
-        'LINE_OWNER_REQUIRED'=>'僅 owner 可修改 LINE 綁定。',
+        'LINE_OWNER_REQUIRED'=>'僅系統管理員可修改 LINE 綁定。',
         'LINE_PENDING_REALM_REQUIRED'=>'LINE 頻道設定尚未就緒。',
     ];
     public function manualBlocked():?string{return config('ppb_line.mode')!=='production'?'LINE_PROD_BIND_DISABLED':$this->blocked();}

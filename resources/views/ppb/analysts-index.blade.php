@@ -28,10 +28,12 @@
 @section('body')
 <div class="admin-layout">@include('ppb.partials.sidebar')
 <div class="admin-main">@include('ppb.partials.topbar')<main class="admin-content"><div class="admin-content-inner{{ $lineOwner ? ' line-admin' : '' }}">
-<div class="eyebrow">ANALYST DIRECTORY</div><h1 class="heading">分析師資料管理</h1>
+<h1 class="heading">分析師資料管理</h1>
 @if(session('status'))<div class="notice">{{ session('status') }}</div>@endif
 @if($lineOwner)
-@if($blocked)<div class="notice">{{ ['LINE_PROD_BIND_DISABLED'=>'正式綁定尚未開放','LINE_UNIQUE_INDEX_REQUIRED'=>'正式綁定需要先套用 line_id 唯一索引（gated migration）','LINE_BINDING_HISTORY_REQUIRED'=>'綁定歷史與軟解除 migration 尚未就緒','LINE_PENDING_REALM_REQUIRED'=>'LINE 頻道設定尚未就緒'][$blocked]??'綁定暫未開放' }}</div>@endif
+@if($blocked)
+<div class="notice">{{ $blocked === 'LINE_PROD_BIND_DISABLED' ? '正式綁定尚未開放' : (\App\Services\Ppb\Line\LineBindingAdmin::MANUAL_ERRORS[$blocked] ?? '綁定暫未開放') }}</div>
+@endif
 @endif
 <div class="card">
 @if($lineOwner)<h2 class="card-title">分析師綁定總覽</h2>@endif
@@ -47,7 +49,7 @@
 @endif
 <button class="action" type="submit">搜尋</button></form>
 @if(auth('ppb')->user()->hasPpbPermission('schedules.manage'))<a class="action" href="{{ route('ppb.analysts.create') }}">＋ 新增分析師</a>@endif</div>
-<div class="table-scroll"><table class="data-table"><thead><tr><th>ID</th><th>姓名</th><th>身份</th><th>狀態</th><th></th>
+<div class="table-scroll"><table class="data-table"><thead><tr><th>ID</th><th>姓名</th><th>身份</th><th>狀態</th><th>編輯</th>
 @if($lineOwner)<th>LINE 顯示名稱</th><th>LINE ID</th><th>綁定狀態</th><th>操作</th>@endif</tr></thead><tbody>
 @forelse($analysts as $row)
 @php($analyst = $lineOwner ? (object) $row : $row)
@@ -56,7 +58,7 @@
 @include('ppb.partials.analyst-line-cells', ['a' => $row])
 @endif
 </tr>
-@empty<tr><td colspan="{{ $lineOwner ? 9 : 5 }}" class="empty">目前尚無分析師資料。等待正式建立或經核對後遷入。</td></tr>@endforelse
+@empty<tr><td colspan="{{ $lineOwner ? 9 : 5 }}" class="empty">目前尚無分析師資料。</td></tr>@endforelse
 </tbody></table></div>@include('ppb.legacy-admin.pager', ['paginator' => $analysts])</div>
 
 @if($lineOwner)

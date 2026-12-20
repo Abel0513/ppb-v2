@@ -5,7 +5,7 @@
 <div class="admin-layout">
     @include('ppb.partials.sidebar')
     <div class="admin-main">@include('ppb.partials.topbar')
-        <main class="admin-content"><div class="admin-content-inner"><div class="eyebrow">ROLE & PERMISSION MATRIX</div><h1 class="heading">角色與權限</h1>
+        <main class="admin-content"><div class="admin-content-inner"><h1 class="heading">角色與權限</h1>
         <p class="sub">依角色授予最小必要權限。系統管理員角色固定為完整權限，不允許透過表單修改。</p>
         @if(session('status'))<div class="notice">{{ session('status') }}</div>@endif
         <div class="grid-roles">

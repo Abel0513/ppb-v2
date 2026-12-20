@@ -10,7 +10,6 @@
     <div class="admin-main">
         @include('ppb.partials.topbar')
         <main class="admin-content"><div class="admin-content-inner">
-            <div class="eyebrow">ACCOUNT ADMINISTRATION</div>
             <h1 class="heading">帳號管理</h1>
             <p class="sub">建立、停用帳號及指派角色。系統管理員帳號使用獨立安全程序管理。</p>
             @if(session('status'))<div class="notice">{{ session('status') }}</div>@endif

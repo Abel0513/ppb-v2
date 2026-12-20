@@ -5,7 +5,7 @@
 <div class="admin-layout">
     @include('ppb.partials.sidebar')
     <div class="admin-main">@include('ppb.partials.topbar')
-        <main class="admin-content"><div class="admin-content-inner"><div class="eyebrow">ACCOUNT ADMINISTRATION</div><h1 class="heading">帳號與角色管理</h1>
+        <main class="admin-content"><div class="admin-content-inner"><h1 class="heading">帳號與角色管理</h1>
             <p class="sub">可維護管理人員及分析師帳號，授予作業權限，並保留操作紀錄。</p>
             <div class="banner">A2 開發預覽｜下方為靜態版型，沒有使用任何真實人員資料；HTTP 不開放登入及儲存操作。</div>
             <section class="cards">

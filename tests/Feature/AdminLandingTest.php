@@ -73,6 +73,11 @@ class AdminLandingTest extends TestCase
         $this->account->roles()->attach(PpbRole::where('code', 'owner')->firstOrFail());
         $url = self::HOST.'/admin/roles/'.$this->manager->id;
         $page = $this->actingAs($this->account, 'ppb')->get($url.'/edit')->assertOk();
+        $page->assertDontSee('PERMISSION SETTINGS');
+        foreach (['accounts'=>'帳號與角色', 'schedules'=>'排班管理', 'evaluations'=>'分析師評鑑'] as $code=>$title) {
+            $page->assertSee('<h2 class="group-title">'.$title.'</h2>', false)
+                ->assertDontSee('<h2 class="group-title">'.$code.'</h2>', false);
+        }
         $used = ['accounts.view','accounts.manage','roles.manage','schedules.view','schedules.manage','evaluations.view','evaluations.manage'];
         $all = PpbPermission::all();
         self::assertCount(9, $all->whereNotIn('code', $used));
