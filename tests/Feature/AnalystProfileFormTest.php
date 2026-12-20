@@ -22,7 +22,7 @@ class AnalystProfileFormTest extends TestCase
 
     public function test_create_and_edit_show_named_levels_and_only_editable_fields(): void
     {
-        DB::table('ppb_analysts')->where('id', 7)->update(['rating_level' => 0, 'analyst_level' => 0]);
+        DB::table('ppb_analysts')->where('id', 7)->update(['user_type' => 3, 'rating_level' => 0, 'analyst_level' => 0]);
         foreach (['/create', '/7/edit'] as $path) {
             $response = $this->get(self::INDEX.$path)->assertOk()
                 ->assertSeeText('初始級別（選填）')->assertSeeText('資歷（選填）')
@@ -31,10 +31,22 @@ class AnalystProfileFormTest extends TestCase
             $dom = new \DOMDocument();
             $dom->loadHTML($response->getContent(), LIBXML_NOERROR);
             $xpath = new \DOMXPath($dom);
+            foreach (['user_type' => '身分類型', 'color' => '排班文字色（選填）', 'background' => '排班背景色（選填）'] as $field => $label) {
+                self::assertSame($label, $xpath->evaluate("string(//label[@for='$field'])"));
+            }
+            $note = $xpath->evaluate('string(//select[@id="user_type"]/following-sibling::p[1])');
+            self::assertStringContainsString('短文／BONUS／長文可指派給「分析師」或「核稿＋分析師」', $note);
+            self::assertStringContainsString('核稿可指派給「核稿＋分析師」或「核稿」', $note);
+            self::assertStringContainsString('主持人不參與分析稿或核稿指派', $note);
+            self::assertDoesNotMatchRegularExpression('/[0-9]/', $note);
             foreach (['display_name', 'account_id', 'line_id', 'line_name'] as $field) {
                 self::assertSame(0, $xpath->query("//*[@name='$field']")->length);
             }
+            $expectedSelection = $path === '/create'
+                ? ['user_type' => '0']
+                : ['user_type' => '3', 'rating_level' => '0', 'analyst_level' => '0'];
             foreach ([
+                'user_type' => [0 => '分析師', 1 => '核稿＋分析師', 2 => '核稿', 3 => '主持人'],
                 'rating_level' => ['' => '未提供', 3 => 'S級', 2 => 'A級', 1 => 'B級', 0 => 'C級'],
                 'analyst_level' => ['' => '未提供', 0 => '新銳分析師', 1 => '資深分析師'],
             ] as $field => $expected) {
@@ -45,7 +57,7 @@ class AnalystProfileFormTest extends TestCase
                     if ($option->hasAttribute('selected')) $selected = $option->getAttribute('value');
                 }
                 self::assertSame($expected, $options);
-                self::assertSame($path === '/create' ? null : '0', $selected);
+                self::assertSame($expectedSelection[$field] ?? null, $selected);
             }
             self::assertSame(1, $xpath->query('//button[@id="random-colors" and @type="button"]')->length);
             self::assertSame(1, $xpath->query('//output[@for="color background"]')->length);
