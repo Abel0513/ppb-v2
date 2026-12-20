@@ -160,12 +160,21 @@ class ScheduleManager
             $this->scope((string)$game->month_key,(int)$game->game_type);
             $locked=PpbGame::whereKey($game->id)->lockForUpdate()->firstOrFail();
             $children=$locked->assignments()->orderBy('id')->lockForUpdate()->get();
-            ScheduleVersion::assert($expectedVersion,ScheduleVersion::game($locked,$children));
+            ScheduleVersion::assert($expectedVersion,ScheduleVersion::game($locked,$children, lock: true));
             if ($locked->status==='cancelled') $this->reject('已取消的賽事只能查看歷史。');
             if(!empty($slots['_content']))foreach($children->where('status','active')->whereIn('kind',['pick','bonus']) as $a){
                 $key=$a->kind==='bonus'?'b':(string)$a->slot_no;if(!isset($slots['_content'][$key]))continue;
                 $s=app(\App\Services\Ppb\Line\AssignmentManuscripts::class)->row($a,true);
-                if($s&&$s->assignment_id===null)DB::table('ppb_submissions')->where('id',$s->id)->whereNull('assignment_id')->update(['assignment_id'=>$a->id]);
+                if ($s && $s->assignment_id === null) {
+                    [$changes] = app(FormManuscripts::class)->changes($a, $s, $slots['_content'][$key]);
+                    $next = $a->kind === 'bonus' ? ($slots['bonus'] ?? null) : ($slots['short'][$key] ?? null);
+                    if (!$changes && (!$next || (int) $next === (int) $a->current_analyst_id)
+                        && !in_array($a->kind.':'.$a->slot_no, $slots['_clear'] ?? [], true)) {
+                        unset($slots['_content'][$key]);
+                        continue;
+                    }
+                    DB::table('ppb_submissions')->where('id', $s->id)->whereNull('assignment_id')->update(['assignment_id'=>$a->id]);
+                }
             }
             $verified = $this->verifiedWp($locked);
             if ($this->unresolvedWp($locked)) {
@@ -251,7 +260,7 @@ class ScheduleManager
             $this->scope((string)$game->month_key,(int)$game->game_type);
             $locked=PpbGame::whereKey($game->id)->lockForUpdate()->firstOrFail();
             $children=$locked->assignments()->orderBy('id')->lockForUpdate()->get();
-            ScheduleVersion::assert($version,ScheduleVersion::game($locked,$children));
+            ScheduleVersion::assert($version,ScheduleVersion::game($locked,$children, lock: true));
             if($locked->status!=='scheduled'||!in_array(trim((string)$locked->lotteryNumber()),['','8888'],true)||$this->verifiedWp($locked)||$this->unresolvedWp($locked))
                 $this->reject('賽事狀態或編號已變更，無法自動補號。');
             $notes=json_decode((string)$locked->notes,true);
@@ -356,7 +365,18 @@ class ScheduleManager
             $this->scope((string)$game->month_key,(int)$game->game_type);
             $locked=PpbGame::whereKey($game->id)->lockForUpdate()->firstOrFail();
             $children=$locked->assignments()->orderBy('id')->lockForUpdate()->get();
-            ScheduleVersion::assert($expectedVersion,ScheduleVersion::game($locked,$children));
+            ScheduleVersion::assert($expectedVersion,ScheduleVersion::game($locked,$children, lock: true));
+            $states = collect();
+            if (Schema::hasTable('ppb_line_manuscript_states')) {
+                $states = DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $children->pluck('id'))
+                    ->orderBy('assignment_id')->lockForUpdate()->pluck('wp_status');
+            }
+            if (Schema::hasTable('ppb_game_expert_publications')) {
+                $states = $states->concat(DB::table('ppb_game_expert_publications')->where('game_id', $locked->id)
+                    ->lockForUpdate()->pluck('status'));
+            }
+            if ($states->contains('processing')) $this->reject('目前有官網發布作業進行中，請稍後再試。');
+            if ($states->contains('uncertain')) $this->reject('官網發布結果尚待核對，請先完成對帳再刪除賽事。');
             $this->assertGameRemoval($locked);
             if ($locked->status==='cancelled') $this->reject('已取消賽事保留歷史，不再刪除。');
             $longIds = $children->where('kind', 'long')->pluck('id');

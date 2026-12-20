@@ -53,7 +53,7 @@ class LineOperationsTest extends TestCase
         DB::table('ppb_submissions')->insert(['assignment_id'=>3,'game_id'=>1,'submitted_analyst_id'=>7,'kind'=>'pick','status'=>'submitted']);
         $this->postJson(self::BASE.'3/line-offer',['open'=>0,'revision_token'=>$this->revision(3)])->assertUnprocessable();Http::assertNothingSent();
     }
-    public static function removableLineStates():array{return [['pending','slot'],['uncertain','slot'],['pending','game'],['uncertain','game']];}
+    public static function removableLineStates():array{return [['pending','slot'],['uncertain','slot'],['pending','game'],['idle','game']];}
     #[\PHPUnit\Framework\Attributes\DataProvider('removableLineStates')]
     public function test_d19_d20_empty_line_states_are_removed_without_fk_errors(string $status,string $operation):void
     {
@@ -63,6 +63,23 @@ class LineOperationsTest extends TestCase
         else {app(ScheduleManager::class)->update($game,['month_key'=>'2026-12','game_type'=>1],[]);self::assertNotNull(PpbGame::find(1));}
         self::assertNull(PpbAssignment::find(3));self::assertSame(0,DB::table('ppb_line_manuscript_states')->count());Http::assertNothingSent();
     }
+    public function test_uncertain_state_even_without_submission_requires_reconciliation_before_game_deletion(): void
+    {
+        $this->businessDatabase();
+        DB::table('ppb_submissions')->delete();
+        DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>3, 'wp_status'=>'uncertain']);
+        try {
+            app(ScheduleManager::class)->delete(PpbGame::findOrFail(1));
+            self::fail('待對帳賽事不可刪除');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('對帳', $e->errors()['schedule'][0]);
+        }
+        self::assertNotNull(PpbGame::find(1));
+        self::assertNotNull(PpbAssignment::find(3));
+        $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id'=>3, 'wp_status'=>'uncertain']);
+        Http::assertNothingSent();
+    }
+
     public function test_expiry_command_only_marks_older_than_fifteen_minutes_even_when_line_is_disabled(): void
     {
         $this->businessDatabase();$this->attempt('processing',15);

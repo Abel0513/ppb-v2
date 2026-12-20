@@ -17,16 +17,27 @@ final class ScheduleVersion
             'id','game_id','original_analyst_id','current_analyst_id','kind','slot_no','status','notes','updated_at',
         ])],JSON_THROW_ON_ERROR));
     }
-    public static function game(PpbGame $game,?iterable $assignments=null): string
+    public static function game(PpbGame $game,?iterable $assignments=null, bool $lock=false): string
     {
         $assignments ??= $game->relationLoaded('assignments') ? $game->assignments : $game->assignments()->orderBy('id')->get();
         $children=[];foreach($assignments as $assignment)$children[(int)$assignment->id]=self::assignment($assignment);ksort($children);
-        return hash('sha256',json_encode(['game-v1',self::values($game,[
+        $rows = $lock
+            ? $game->submissions()->orderBy('id')->lockForUpdate()->get()
+            : ($game->relationLoaded('submissions') ? $game->submissions : $game->submissions()->get());
+        $manuscripts = [];
+        foreach ($rows as $row) {
+            $manuscripts[(int) $row->id] = self::values($row, [
+                'id', 'assignment_id', 'kind', 'submitted_analyst_id', 'status', 'legacy_source_pick_id',
+                'recommend_pick', 'analysis_text', 'content_body', 'submitted_at', 'updated_at',
+            ]);
+        }
+        ksort($manuscripts);
+        return hash('sha256',json_encode(['game-v2',self::values($game,[
             'id','month_key','game_type','game_number','active_number','sport','league','home_team','away_team',
             'starts_at','recommended_at','status','notes','matchup_mode','matchup_text','fixture_id',
             'play_type','play_value','market_type','reviewer_analyst_id','has_long_article',
             'wp_locked_at','cancelled_at','cancel_reason','updated_at',
-        ]),$children],JSON_THROW_ON_ERROR));
+        ]),$children,$manuscripts],JSON_THROW_ON_ERROR));
     }
     public static function assert(string $expected,string $current): void
     {

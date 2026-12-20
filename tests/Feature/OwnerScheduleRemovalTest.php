@@ -263,4 +263,92 @@ class OwnerScheduleRemovalTest extends TestCase
         Http::assertNothingSent();
     }
 
+
+    public static function uploadChannels(): array
+    {
+        return [['liff'], ['workbench'], ['line_dm']];
+    }
+
+    #[DataProvider('uploadChannels')]
+    public function test_old_edit_form_cannot_overwrite_a_new_submission(string $channel): void
+    {
+        $this->prepare();
+        $this->staff();
+        DB::statement('ALTER TABLE ppb_analysts ADD COLUMN user_type INTEGER DEFAULT 0');
+        DB::table('ppb_games')->update(['starts_at'=>now('UTC')->addHours(2)]);
+        $this->published();
+        config(['ppb_line.mode'=>'test','ppb_line.provider_id'=>'100','ppb_line.channel_id'=>'101']);
+        $url = 'https://v2.csdatw.xyz/admin/games/1';
+        $page = $this->get($url.'/edit?modal=1')->assertOk();
+        self::assertSame(1, preg_match('/name="revision_token" value="([a-f0-9]{64})"/', $page->getContent(), $matches));
+        $data = ['short_analysis'=>'最新分析', 'recommend_pick'=>'最新推薦'];
+        $response = match ($channel) {
+            'liff' => $this->sendManuscript(3, false, $data),
+            'workbench' => $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',
+                $data + ['pick_id'=>3, 'revision_token'=>$this->token(3)]),
+            'line_dm' => $this->sendMessageManuscript(3, false, $data),
+        };
+        $response->assertOk();
+        $before = DB::table('ppb_submissions')->where('id', 3)->sole();
+        self::assertSame('最新分析', $before->analysis_text);
+        self::assertSame('最新推薦', $before->recommend_pick);
+        $this->putJson($url, ['revision_token'=>$matches[1], 'play_type'=>1, 'play_value'=>'2.5',
+            'market_type'=>1, 'short'=>[3=>7], 'recommend_pick3'=>'original', 'short_analysis3'=>'PRIVATE_7'])->assertConflict();
+        self::assertEquals($before, DB::table('ppb_submissions')->where('id', 3)->sole());
+        Http::assertNothingSent();
+    }
+
+    public static function unresolvedPublications(): array
+    {
+        return [['long','processing'], ['long','uncertain'], ['expert','processing'], ['expert','uncertain']];
+    }
+
+    #[DataProvider('unresolvedPublications')]
+    public function test_delete_refuses_unresolved_publications(string $kind, string $status): void
+    {
+        $this->prepare();
+        $this->staff();
+        $this->published();
+        $token = ScheduleVersion::game(PpbGame::find(1));
+        if ($kind === 'long') {
+            DB::table('ppb_line_manuscript_states')->where('assignment_id', 1)->update(['wp_status'=>$status]);
+        } else {
+            DB::table('ppb_game_expert_publications')->insert(['game_id'=>1, 'wp_site'=>'https://csdatw.com', 'status'=>$status]);
+        }
+        $tables = ['ppb_games','ppb_assignments','ppb_submissions','ppb_line_manuscript_states','ppb_game_expert_publications','ppb_publications'];
+        $snapshot = fn () => array_map(fn ($table) => DB::table($table)->get()->toJson(), $tables);
+        $before = $snapshot();
+        $this->deleteJson('https://v2.csdatw.xyz/admin/games/1', ['revision_token'=>$token])
+            ->assertUnprocessable()->assertJsonPath('errors.schedule.0', $status === 'processing'
+                ? '目前有官網發布作業進行中，請稍後再試。' : '官網發布結果尚待核對，請先完成對帳再刪除賽事。');
+        self::assertSame($before, $snapshot());
+        Http::assertNothingSent();
+    }
+
+    public function test_metadata_only_edit_preserves_scored_submission_and_unlinked_import(): void
+    {
+        $this->prepare();
+        $this->staff();
+        $this->published();
+        DB::table('ppb_submissions')->where('id', 3)->update(['status'=>'submitted', 'updated_at'=>now()->subHour()]);
+        DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>3, 'score_typos'=>20, 'score_tone'=>10,
+            'content_sha256'=>hash('sha256', 'PRIVATE_7')]);
+        DB::table('ppb_assignments')->insert(['id'=>4, 'game_id'=>1, 'kind'=>'bonus', 'slot_no'=>1, 'status'=>'active',
+            'current_analyst_id'=>8, 'original_analyst_id'=>8]);
+        DB::table('ppb_submissions')->insert(['id'=>4, 'game_id'=>1, 'submitted_analyst_id'=>8,
+            'kind'=>'bonus', 'legacy_source_pick_id'=>40, 'status'=>'legacy_imported']);
+        DB::table('ppb_legacy_pick_contents')->insert(['source_pick_id'=>40, 'game_id'=>1, 'kind'=>'bonus',
+            'recommend_pick'=>"推薦\n內容", 'short_analysis'=>'原文']);
+        $before = DB::table('ppb_submissions')->orderBy('id')->get();
+        $scores = DB::table('ppb_line_manuscript_states')->orderBy('assignment_id')->get();
+        $this->putJson('https://v2.csdatw.xyz/admin/games/1', [
+            'revision_token'=>ScheduleVersion::game(PpbGame::find(1)), 'play_type'=>1, 'play_value'=>'2.5',
+            'market_type'=>1, 'recommend_pick3'=>'original', 'short_analysis3'=>'PRIVATE_7',
+            'recommend_pickb'=>'推薦內容', 'short_analysisb'=>'原文',
+        ])->assertRedirect();
+        self::assertSame('2.5', PpbGame::find(1)->play_value);
+        self::assertEquals($before, DB::table('ppb_submissions')->orderBy('id')->get());
+        self::assertEquals($scores, DB::table('ppb_line_manuscript_states')->orderBy('assignment_id')->get());
+        Http::assertNothingSent();
+    }
 }

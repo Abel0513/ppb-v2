@@ -229,4 +229,51 @@ class LineManuscriptEffectsTest extends TestCase
         Http::assertSentCount(1);
         $this->assertDatabaseHas('ppb_line_manuscript_states',['assignment_id'=>3,'score_typos'=>20,'score_tone'=>10]);
     }
+
+    public static function adminSlots(): array
+    {
+        return [['pick', '3'], ['bonus', 'b']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('adminSlots')]
+    public function test_admin_body_change_only_invalidates_scores_for_changed_text(string $kind, string $slot): void
+    {
+        $this->businessDatabase();
+        DB::table('ppb_assignments')->where('id', 3)->update(['kind'=>$kind]);
+        DB::table('ppb_submissions')->where('id', 3)->update([
+            'kind'=>$kind, 'status'=>'submitted', 'analysis_text'=>"第一行\n第二行", 'updated_at'=>now()->subHour(),
+        ]);
+        DB::table('ppb_line_manuscript_states')->insert([
+            'assignment_id'=>3, 'content_sha256'=>hash('sha256', "第一行\n第二行"),
+            'score_typos'=>20, 'score_tone'=>10, 'wp_status'=>'published', 'wp_post_id'=>123,
+            'legacy_source_pick_id'=>901, 'source_analyst_id'=>8,
+        ]);
+        $game = \App\Models\PpbGame::findOrFail(1);
+        $apply = fn (array $fields) => DB::transaction(fn () =>
+            app(\App\Services\Ppb\FormManuscripts::class)->apply($game, [$slot=>$fields]));
+        $submission = DB::table('ppb_submissions')->where('id', 3);
+        $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', 3);
+        $original = $submission->sole();
+        $scored = $state->sole();
+        $apply(['analysis'=>"第一行\r\n第二行", 'recommend'=>'original']);
+        self::assertEquals($original, $submission->sole());
+        $apply(['recommend'=>'修改推薦']);
+        self::assertSame('修改推薦', $submission->value('recommend_pick'));
+        self::assertEquals($scored, $state->sole());
+
+        $apply(['analysis'=>'全新正文']);
+        $this->assertDatabaseHas('ppb_line_manuscript_states', [
+            'assignment_id'=>3, 'content_sha256'=>hash('sha256', '全新正文'),
+            'score_typos'=>null, 'score_tone'=>null, 'wp_status'=>'published', 'wp_post_id'=>123,
+            'legacy_source_pick_id'=>901, 'source_analyst_id'=>8,
+        ]);
+        $this->productionEffects();
+        config(['ppb_line.gpt_scoring_enabled'=>true]);
+        Http::fake(['https://api.openai.com/v1/chat/completions'=>Http::response([
+            'choices'=>[['message'=>['content'=>'{"typo":10,"tone":5}']]],
+        ])]);
+        $this->artisan('ppb:retry-manuscript-score 3')->assertSuccessful();
+        $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id'=>3,'score_typos'=>10,'score_tone'=>5]);
+        Http::assertSentCount(1);
+    }
 }
