@@ -46,7 +46,16 @@
 <p class="small-note">核稿人員：{{ $game->reviewer_analyst_id ? (\Illuminate\Support\Facades\DB::table('ppb_analysts')->where('id',$game->reviewer_analyst_id)->value('name') ?: '人員不存在') : '尚未指派' }}</p>
 </div>
 <div class="card"><h2 class="card-title">異動紀錄</h2><div class="table-scroll"><table class="data-table"><thead><tr><th>時間</th><th>事件</th><th>資料</th></tr></thead><tbody>
-@forelse($events as $e)<tr><td>{{ $e->created_at }}</td><td>{{ $e->event }}</td><td style="max-width:470px;overflow-wrap:anywhere"><small>{{ $e->detail_json }}</small></td></tr>
+@forelse($events as $e)
+<tr><td>{{ $e->created_at }}</td>
+@if($e->event === 'line.gpt_score')
+    @php($scoreEvent = json_decode($e->detail_json, true))
+    <td>短文／BONUS 評分</td>
+    <td>指派 #{{ (int) ($scoreEvent['assignment_id'] ?? 0) }} · {{ ($scoreEvent['source'] ?? '') === 'ai' ? 'AI 評分成功' : '評分失敗，已採用預設分數，可補評' }}</td>
+@else
+    <td>{{ $e->event }}</td><td style="max-width:470px;overflow-wrap:anywhere"><small>{{ $e->detail_json }}</small></td>
+@endif
+</tr>
 @empty<tr><td colspan="3" class="empty">尚無異動紀錄。</td></tr>@endforelse
 </tbody></table></div></div>
 </div></main></div></div>

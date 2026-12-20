@@ -18,7 +18,7 @@ class VerifiedLegacyParityTest extends TestCase
     }
     public static function scoring(): array
     {
-        return [[false,['tone'=>5],20,5,'gpt-4o'],[true,['typo'=>10],10,10,'gpt-5.4'],[false,['typo'=>0,'tone'=>0],0,0,'gpt-4o'],[true,[],20,10,'gpt-5.4']];
+        return [[false,['tone'=>5],20,10,'gpt-4o'],[true,['typo'=>10],20,10,'gpt-5.4'],[false,['typo'=>0,'tone'=>0],0,0,'gpt-4o'],[true,[],20,10,'gpt-5.4']];
     }
     #[DataProvider('scoring')]
     public function test_llf_964_and_wpf_1412_scoring_prompt_models_defaults_and_nonblocking_low_scores(bool $dm,array $scores,int $typo,int $tone,string $model):void

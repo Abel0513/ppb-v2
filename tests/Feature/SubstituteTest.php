@@ -640,7 +640,7 @@ class SubstituteTest extends TestCase
         return ['league' => $g['league'], 'away' => $g['away'], 'home' => $g['home'], 'status' => 'Final', 'result' => ['home' => ['score' => 102], 'away' => ['score' => 106]]];
     }
 
-    public function test_preview_reserves_fifty_and_retains_partial_stats(): void
+    public function test_preview_uses_remaining_quota_at_250_and_retains_partial_stats(): void
     {
         config(['ppb_schedule.jbot_token' => 'fake']);
         Cache::put('ppb:jbot:daily:2026-12-31', 250);
@@ -648,10 +648,11 @@ class SubstituteTest extends TestCase
         foreach (range(0, 2) as $offset) {
             Cache::put('ppb:substitute:history:NBA:'.today('Asia/Taipei')->subDays($offset)->toDateString(), [$this->historyRow($g)]);
         }
-        Http::fake(fn ($r) => $this->gpt($r));
-        $this->artisan('ppb:substitute --game=1 --dry-run')->expectsOutputToContain('JBOT preview reserve')->expectsOutputToContain(self::BODY)->assertSuccessful();
-        Http::assertNotSent(fn ($r) => str_contains($r->url(), 'sportsbot'));
-        Http::assertSent(fn ($r) => (json_decode($r['messages'][1]['content'], true)['賽前統計']['湖人']['場次'] ?? 0) === 3);
+        Http::fake(fn ($r) => str_contains($r->url(),'sportsbot')
+            ? Http::response(['user'=>['day_used'=>300,'day_limit'=>300],'data'=>[]]) : $this->gpt($r));
+        $this->artisan('ppb:substitute --game=1 --dry-run')->expectsOutputToContain('JBOT daily cap')->expectsOutputToContain(self::BODY)->assertSuccessful();
+        self::assertCount(1,Http::recorded(fn ($r) => str_contains($r->url(), 'sportsbot')));
+        Http::assertSent(fn ($r) => !str_contains($r->url(),'sportsbot') && (json_decode($r['messages'][1]['content'], true)['賽前統計']['湖人']['場次'] ?? 0) === 3);
     }
 
     public function test_missing_quota_metadata_and_transient_errors_do_not_discard_history(): void
@@ -659,7 +660,7 @@ class SubstituteTest extends TestCase
         config(['ppb_schedule.jbot_token' => 'fake']);
         $g = app(Drafts::class)->context(PpbGame::find(1));
         $row = $this->historyRow($g);
-        Http::fakeSequence()->push([], 503)->push(['data' => [$row]])->push([], 502)->push([], 502)->push(['data' => [$row], 'user' => ['day_used' => 250]]);
+        Http::fakeSequence()->push([], 503)->push(['data' => [$row]])->push([], 502)->push([], 502)->push(['data' => [$row], 'user' => ['day_used' => 250]])->push([],429);
         $form = app(Form::class);
         $form->preview(true);
         Sleep::fake(true, true);
@@ -668,11 +669,11 @@ class SubstituteTest extends TestCase
         } finally {
             Sleep::fake(false);
         }
-        Http::assertSentCount(5);
+        Http::assertSentCount(6);
         self::assertCount(2, $stats['湖人']['單場紀錄']);
         self::assertFalse($form->diagnostics()[1]['quota_reported']);
         self::assertSame('history gap', collect($form->diagnostics())->last()['stop']);
-        self::assertSame(250, Cache::get('ppb:jbot:daily:2026-12-31'));
+        self::assertSame(251, Cache::get('ppb:jbot:daily:2026-12-31'));
         self::assertNotEmpty(app(Markets::class)->choose($g, $stats, null)['title']);
     }
 

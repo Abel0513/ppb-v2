@@ -12,7 +12,8 @@
                 @if($errors->any())<div class="error">請檢查輸入欄位：{{ $errors->first() }}</div>@endif
                 <form method="post" action="{{ $account ? route('ppb.accounts.update', $account) : route('ppb.accounts.store') }}">
                     @csrf
-                    @if($account)@method('PUT')@endif
+                    @if($account)@method('PUT')
+                <input type="hidden" name="revision_token" value="{{ old('revision_token', $revisionToken) }}">@endif
                     <label class="field-label" for="name">姓名</label>
                     <input class="field" id="name" name="name" value="{{ old('name', $account?->name) }}" maxlength="100" required autocomplete="off">
                     <label class="field-label" for="username">登入帳號</label>

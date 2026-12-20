@@ -27,31 +27,96 @@ class LineManuscriptEffects
         return $this->publish($a);
     }
 
-    private function score(PpbAssignment $a, bool $directMessage): void
+    public function retryScore(int $assignmentId): bool
     {
-        $key = (string) config('ppb_line.gpt_api_key');
-        $model = (string) config($directMessage?'ppb_line.gpt_scoring_message_model':'ppb_line.gpt_scoring_liff_model',$directMessage?'gpt-5.4':'gpt-4o');
-        if ($key === '' || $model === '') return;
-        $s = DB::table('ppb_submissions')->where('assignment_id', $a->id)->sole();
+        if (! config('ppb_line.enabled') || config('ppb_line.mode') !== 'production'
+            || ! config('ppb_line.gpt_scoring_enabled') || ! app(LinePolicy::class)->ready()) {
+            return false;
+        }
+        $assignment = PpbAssignment::find($assignmentId);
+        if (! $assignment || ! in_array($assignment->kind, ['pick', 'bonus'], true)
+            || ! PpbAnalyst::whereKey($assignment->current_analyst_id)->where('status', 'active')->exists()
+            || ! app(LinePolicy::class)->allowed((int) $assignment->current_analyst_id)) {
+            return false;
+        }
+
+        $latest = app(ManuscriptArchive::class)->latest('assignment', $assignmentId);
+
+        return $this->score($assignment, $latest?->source === 'line_dm', true);
+    }
+
+    private function lastScore(PpbAssignment $a, string $hash): ?array
+    {
+        $events = DB::table('ppb_schedule_events')->where('game_id', $a->game_id)
+            ->where('event', 'line.gpt_score')->orderByDesc('id')->pluck('detail_json');
+        foreach ($events as $json) {
+            $detail = json_decode($json, true);
+            if (($detail['assignment_id'] ?? null) === $a->id && ($detail['hash'] ?? null) === $hash) {
+                return $detail;
+            }
+        }
+
+        return null;
+    }
+
+    private function score(PpbAssignment $a, bool $directMessage, bool $retry = false): bool
+    {
+        $s = DB::table('ppb_submissions')->where('assignment_id', $a->id)->first();
+        if (! $s || $s->kind !== $a->kind || (int) $s->submitted_analyst_id !== (int) $a->current_analyst_id
+            || ! in_array($s->status, ['submitted', 'approved', 'changes_requested'], true) || trim((string) $s->analysis_text) === '') {
+            return false;
+        }
         $hash = hash('sha256', $s->analysis_text);
         $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->first();
-        if (!$state || $state->score_typos !== null || !hash_equals((string) $state->content_sha256, $hash)) return;
+        if (! $state || ! hash_equals((string) $state->content_sha256, $hash)) {
+            return false;
+        }
+        $previous = $retry ? $this->lastScore($a, $hash) : null;
+        if ($state->score_typos !== null && $state->score_tone !== null) {
+            if (($previous['source'] ?? null) !== 'fallback' || (int) $state->score_typos !== 20 || (int) $state->score_tone !== 10) {
+                return false;
+            }
+        }
+        $directMessage = $previous['dm'] ?? $directMessage;
+        $key = (string) config('ppb_line.gpt_api_key');
+        $model = (string) config($directMessage ? 'ppb_line.gpt_scoring_message_model' : 'ppb_line.gpt_scoring_liff_model', $directMessage ? 'gpt-5.4' : 'gpt-4o');
+        if ($key === '' || $model === '') {
+            return false;
+        }
+        $scores = null;
         try {
             $res = Http::withToken($key)->withoutRedirecting()->timeout(20)->post('https://api.openai.com/v1/chat/completions', [
-                // LLF:964-1009 / WPF:1412: same five criteria, route-specific model.
                 'model' => $model, 'temperature' => 0,
-                'messages' => [['role'=>'user','content'=>LegacyGptPrompts::scoring()."\n".$s->analysis_text]],
+                'messages' => [['role' => 'user', 'content' => LegacyGptPrompts::scoring()."\n".$s->analysis_text]],
             ]);
-            $scores = json_decode(trim(preg_replace('/```json|```/', '', (string)$res->json('choices.0.message.content'))), true);
-            if (!is_array($scores)) $scores=[];
-            $scores += ['typo'=>20,'tone'=>10]; // LLF:122-128: missing-key defaults, no manuscript rejection.
-            // Never apply a score to a newer overwrite. Keep AI scores separate from human ratings.
-            DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->where('content_sha256', $hash)
-                ->update(['score_typos' => $scores['typo'], 'score_tone' => $scores['tone'], 'updated_at' => now()]);
-        } catch (\Throwable $e) {
-            // LLF:122-128: absent scoring keys fall back to 20/10; never reject a stored manuscript.
-            DB::table('ppb_line_manuscript_states')->where('assignment_id',$a->id)->where('content_sha256',$hash)->update(['score_typos'=>20,'score_tone'=>10,'updated_at'=>now()]);
+            $raw = $res->json('choices.0.message.content');
+            $scores = $res->successful() && is_string($raw)
+                ? json_decode(preg_replace('/^```(?:json)?\s*(.*?)\s*```$/s', '$1', trim($raw)), true) : null;
+            $valid = in_array($scores['typo'] ?? null, [0, 10, 20], true)
+                && in_array($scores['tone'] ?? null, [0, 5, 10], true);
+        } catch (Throwable) {
+            $valid = false;
         }
+
+        // The audit event and scores must describe the same revision, even for a genuine 20/10.
+        return DB::transaction(function () use ($a, $s, $hash, $state, $previous, $directMessage, $valid, $scores) {
+            $submission = DB::table('ppb_submissions')->where('id', $s->id)->lockForUpdate()->first();
+            if (! $submission || $submission->submitted_analyst_id !== $s->submitted_analyst_id
+                || $submission->analysis_text !== $s->analysis_text || $submission->status !== $s->status) {
+                return false;
+            }
+            $query = DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->where('content_sha256', $hash);
+            $current = (clone $query)->lockForUpdate()->first();
+            if (! $current || $current->score_typos !== $state->score_typos || $current->score_tone !== $state->score_tone
+                || ($previous && $this->lastScore($a, $hash) !== $previous)) {
+                return false;
+            }
+            $query->update(['score_typos' => $valid ? $scores['typo'] : 20, 'score_tone' => $valid ? $scores['tone'] : 10, 'updated_at' => now()]);
+            LineAudit::event($a->game_id, 'line.gpt_score', ['assignment_id' => $a->id, 'hash' => $hash,
+                'source' => $valid ? 'ai' : 'fallback', 'dm' => $directMessage]);
+
+            return $valid;
+        });
     }
 
     private function site(): ?string

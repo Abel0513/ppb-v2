@@ -317,4 +317,19 @@ class LineAnalystAdminTest extends TestCase
         Schema::drop('ppb_line_bindings');$this->get(self::INDEX)->assertOk()->assertSee('目前無法載入 LINE 待綁定清單，請聯繫管理員。');Http::assertNothingSent();
     }
 
+
+    public function test_only_pending_scheduled_games_prevent_deactivation(): void
+    {
+        $this->database();
+        $this->staff();
+        $data = ['name'=>'Synthetic 7','status'=>'inactive','user_type'=>0];
+        DB::table('ppb_games')->update(['starts_at'=>now()->addDay(),'status'=>'scheduled']);
+        $this->putJson(self::INDEX.'/7',$data)->assertUnprocessable()
+            ->assertJsonPath('message','這位分析師仍有尚未開賽的有效排班，請先重新指派後再停用。');
+        $this->assertDatabaseHas('ppb_analysts',['id'=>7,'status'=>'active']);
+        DB::table('ppb_games')->update(['starts_at'=>now()->subMonth(),'recommended_at'=>now()->subMonth()]);
+        DB::table('ppb_submissions')->update(['status'=>'legacy_imported']);
+        $this->putJson(self::INDEX.'/7',$data)->assertRedirect(self::INDEX);
+        $this->assertDatabaseHas('ppb_analysts',['id'=>7,'status'=>'inactive']);
+    }
 }

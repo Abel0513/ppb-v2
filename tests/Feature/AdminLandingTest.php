@@ -86,9 +86,32 @@ class AdminLandingTest extends TestCase
             in_array($permission->code, $used, true) ? $page->assertSee($input, false) : $page->assertDontSee($input, false);
         }
         $this->put($url, ['permissions'=>[$all->firstWhere('code','picks.view')->id]])->assertSessionHasErrors('permissions.0');
-        $this->put($url, ['permissions'=>[$all->firstWhere('code','evaluations.view')->id]])->assertRedirect(self::HOST.'/admin/roles');
+        $token = $page->viewData('revisionToken');
+        $page->assertSee('name="revision_token" value="'.$token.'"', false);
+        $this->put($url, ['revision_token'=>$token,'permissions'=>[$all->firstWhere('code','evaluations.view')->id]])->assertRedirect(self::HOST.'/admin/roles');
+        $this->put($url,['revision_token'=>$token])->assertConflict();
+        $this->put($url,[])->assertConflict();
         self::assertEqualsCanonicalizing(['dashboard.view','evaluations.view'], $this->manager->permissions()->pluck('code')->all());
         $this->get(self::HOST.'/admin/roles')->assertOk()->assertViewHas('roles',
             fn ($roles) => $roles->firstWhere('code', 'manager')->permissions_count === 1);
+    }
+
+    public function test_account_revision_protects_role_only_changes(): void
+    {
+        $this->account->roles()->attach(PpbRole::where('code','owner')->firstOrFail());
+        $other = PpbAccount::create(['name'=>'測試', 'username'=>'other', 'email'=>'other@example.test',
+            'password'=>'test-password','is_active'=>true]);
+        $other->roles()->attach($this->manager);
+        $url = self::HOST.'/admin/accounts/'.$other->id;
+        $page = $this->actingAs($this->account,'ppb')->get($url.'/edit')->assertOk();
+        $token = $page->viewData('revisionToken');
+        $page->assertSee('name="revision_token" value="'.$token.'"', false);
+        $data = ['name'=>'測試','username'=>'other','is_active'=>1,'roles'=>[PpbRole::where('code','analyst')->value('id')]];
+        $this->put($url,$data)->assertConflict();
+        $this->put($url,$data+['revision_token'=>$token])->assertRedirect(self::HOST.'/admin/accounts');
+        $this->putJson($url,['name'=>'過期修改','roles'=>[$this->manager->id],'revision_token'=>$token]+$data)
+            ->assertConflict()->assertJsonPath('message','資料已變更或表單已過期，請重新整理後再修改。');
+        self::assertSame('測試',$other->fresh()->name);
+        self::assertSame(['analyst'],$other->roles()->pluck('code')->all());
     }
 }

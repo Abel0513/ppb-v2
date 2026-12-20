@@ -16,8 +16,7 @@
 - PPB_JBOT_SUGGEST_ENABLED（false）
 - PPB_JBOT_TOKEN（空；僅伺服器 header，不放 URL、前端或日誌）
 - PPB_JBOT_CACHE_SECONDS（最少 600）
-- PPB_JBOT_DAILY_CALL_CAP（預設300，上限300；0或負值拒絕新請求）
-- PPB_JBOT_MIN_INTERVAL_SECONDS（預設 8 秒，查盤下限 5 秒、查分下限 8 秒）
+- PPB_JBOT_MIN_INTERVAL_SECONDS（預設 8 秒，查盤與查分統一限制在 8 至 9 秒）
 - PPB_JBOT_MATCH_WINDOW_MINUTES（預設 15）
 
 URL 固定且請求端再次比對官方 host/path，不接受任意 URL、不轉址、不重試。球種及別名表位於 config/ppb_schedule.php；依 https://sportsbot.tech/api/sportslottery/ 官方文件，完全比對 league 優先、sport 後備。美國職棒／美國大聯盟均對應 MLB；電競只依英雄聯盟／絕對武力 league 對應 LOL／CST，沒有泛用電競代碼。BSK／BSE 是其他籃球／其他棒球；綜合格鬥、美式足球無官方代碼，不對照、不呼叫。
@@ -40,7 +39,7 @@ planner 是純函式：依 id 排序、exact 優先、首次唯一5／6／8小�
 
 ## JBOT 與表單
 
-每個 (sport,date) 個別 cache，成功至少600秒、空60秒、錯誤30秒；429啟動全域300秒退避。每個 key 有鎖，全域原子 quota 確保至少5秒；不 sleep。已有舊資料可於鎖競爭／間隔內使用，否則 busy。
+每個 (sport,date) 個別 cache，成功至少600秒、空60秒、錯誤30秒；429啟動全域300秒退避。每個 key 有鎖，全域原子 quota 確保8 至 9 秒；不 sleep。已有舊資料可於鎖競爭／間隔內使用，否則 busy。
 
 早上06:00前若本日無相符資料，才試前一日；兩次呼叫仍受全域間隔限制（預設 8 秒），因此首次可能回「請稍後再試」，再次查詢會使用本日快取並查前日。id 不跨日快取／配對，主客不可對調，NFKC＋標點空白正規化後精確比隊名，可設定別名；可解析時間需在15分鐘內。未提供／不可解析時間依規格只比隊名。只有唯一符合才給建議，8888與非數字不採用。
 
@@ -54,9 +53,9 @@ LINE 私訊、LIFF 短文／長文、工作台自動存檔成功後，交易外�
 
 本批沒有 migration，release.json migrate 維持 false，JBOT 預設關，不使用實際金鑰。官方文件頁面在此執行環境回傳403；此對照依擁有者本輪提供的官方原文及明示表格實作，保留來源 https://sportsbot.tech/api/sportslottery/ 、https://sportsbot.tech/api/matchup/scores/ 、https://sportsbot.tech/api/matchup/records/ 。15個 CODES 白名單不變；完全比對，不用模糊／包含規則。
 
-付費方案每日300次，V2 的 PPB_JBOT_DAILY_CALL_CAP 預設300、最多300，依業主決定使用完整付費額度，不再預留舊站用量。使用現有預設 Cache（正式 CACHE_STORE=database）與全域原子 quota lock；key 是 ppb:jbot:daily:{Asia/Taipei 當日日期}，TTL兩天。只有準備發出 HTTP 才預扣一次，包含 HTTP 錯誤／逾時等已嘗試的請求；cache／busy／backoff／unmapped／disabled 都不增加。到達上限回 daily_limit「今日 JBOT 查詢次數已達上限」，有同一 sport/date 的 stale 可改用舊資料。清空資料 cache 不會清除每日 key，除非操作者清空整個共用 Cache；勿任意 flush 全部 Cache。
+付費方案每日300次，V2 已移除 PPB_JBOT_DAILY_CALL_CAP 自訂門檻，不再預留舊站用量。使用現有預設 Cache（正式 CACHE_STORE=database）與全域原子 quota lock；key 是 ppb:jbot:daily:{Asia/Taipei 當日日期}，TTL兩天。只有準備發出 HTTP 才預扣一次，包含 HTTP 錯誤／逾時等已嘗試的請求；cache／busy／backoff／unmapped／disabled 都不增加。到達上限回 daily_limit「今日 JBOT 查詢次數已達上限」，有同一 sport/date 的 stale 可改用舊資料。清空資料 cache 不會清除每日 key，除非操作者清空整個共用 Cache；勿任意 flush 全部 Cache。
 
-原子 quota lock 覆蓋預扣、最長8秒HTTP及回應用量更新（鎖15秒），不等待／sleep。這可使慢請求期間回 busy，仍維持既有至少5秒條件。若回應 user.day_used 與 user.day_limit 都是有限、非負數字，將 day_used 向上取整後與本地計數取較大值，永不降低；day_limit 僅作有效性確認，不放寬本地 cap。缺漏／非法值忽略，不影響賽事比對。跨午夜完成的回應仍歸入該次 HTTP 預扣時的日期 key，避免把前一天用量寫進新一天。
+原子 quota lock 覆蓋預扣、最長8秒HTTP及回應用量更新（鎖15秒），不等待／sleep。這可使慢請求期間回 busy，仍維持既有8 至 9 秒條件。若回應 user.day_used 與 user.day_limit 都是有限、非負數字，將 day_used 向上取整後與本地計數取較大值，永不降低；day_limit 僅作有效性確認，不放寬本地 cap。缺漏／非法值忽略，不影響賽事比對。跨午夜完成的回應仍歸入該次 HTTP 預扣時的日期 key，避免把前一天用量寫進新一天。
 
 這是 V2 與上游回應用量的合併觀測；業主決定不再預留舊站額度，V2 完成後將停用舊站（本 PR 不執行停用）。過渡期其他用戶端的用量仍以下次 user.day_used 校正，取較大值的邏輯不變。每日計數只存數字，不新增金鑰、回應本文或隊名日誌；既有建議回應仍保留隊名供管理員核對。
 

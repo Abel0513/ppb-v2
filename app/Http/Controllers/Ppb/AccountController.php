@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Ppb;
 
 use App\Http\Controllers\Controller;
+use App\Services\Ppb\AdminRevision;
 use App\Models\PpbAccount;
 use App\Models\PpbRole;
 use Illuminate\Http\RedirectResponse;
@@ -84,10 +85,12 @@ class AccountController extends Controller
         $this->ownerOnly();
         abort_if($account->roles()->where('code', 'owner')->exists(), 403, '系統管理員帳號不透過此頁修改。');
         $roles = PpbRole::whereIn('code', ['manager', 'analyst'])->orderBy('id')->get();
+        $selected = $account->roles()->pluck('ppb_roles.id')->all();
         return view('ppb.accounts-form', [
             'account' => $account,
             'roles' => $roles,
-            'selectedRoles' => $account->roles()->pluck('ppb_roles.id')->all(),
+            'selectedRoles' => $selected,
+            'revisionToken' => AdminRevision::token($account, $selected),
         ]);
     }
 
@@ -108,6 +111,8 @@ class AccountController extends Controller
         abort_unless($roles->count() === count($data['roles']) && $roles->every(fn ($r) => in_array($r->code, ['manager', 'analyst'], true)), 422);
 
         DB::transaction(function () use ($request, $data, $roles, $account) {
+            $account = PpbAccount::whereKey($account->id)->lockForUpdate()->firstOrFail();
+            AdminRevision::check($account, $request->input('revision_token'));
             $fields = [
                 'name' => $data['name'],
                 'username' => strtolower($data['username']),

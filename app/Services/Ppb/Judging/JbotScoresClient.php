@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Ppb\Judging;
 
+use App\Services\Ppb\JbotPlan;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Client\ConnectionException;
@@ -62,22 +63,18 @@ final class JbotScoresClient
         // Share the odds suggester's reservation, cooldown and reconciliation lock.
         try {
             do {
-                $out = Cache::lock('ppb:jbot:quota-lock', 25)->block(18, function () use ($sport, $date, $token, $odds, $preview, $history) {
+                $out = Cache::lock('ppb:jbot:quota-lock', 25)->block(18, function () use ($sport, $date, $token, $odds, $history) {
                     if (Cache::has('ppb:jbot:backoff')) {
                         return ['error' => 'JBOT backoff'];
                     }
                     $now = CarbonImmutable::now('Asia/Taipei');
                     $key = 'ppb:jbot:daily:'.$now->toDateString();
                     $used = (int) Cache::get($key, 0);
-                    $limit = min(300, (int) config('ppb_schedule.jbot_daily_call_cap'), (int) Cache::get($key.':limit', 300));
-                    if ($preview && $used >= $limit - 50) {
-                        return ['error' => 'JBOT preview reserve', 'used' => $used];
-                    }
-                    if ($used >= $limit) {
+                    if ($used >= JbotPlan::DAILY_LIMIT) {
                         return ['error' => 'JBOT daily cap', 'used' => $used];
                     }
                     $seconds = $now->getTimestampMs() / 1000;
-                    $wait = (float) Cache::get('ppb:jbot:last-call', 0) + max(8, (int) config('ppb_schedule.jbot_min_interval_seconds')) - $seconds;
+                    $wait = (float) Cache::get('ppb:jbot:last-call', 0) + JbotPlan::interval() - $seconds;
                     if ($wait > 0) {
                         return ['wait' => $wait];
                     }
@@ -92,10 +89,6 @@ final class JbotScoresClient
                     $reported = $data['user']['day_used'] ?? null;
                     if (is_numeric($reported)) {
                         Cache::put($key, max($used + 1, (int) ceil((float) $reported)), 172800);
-                    }
-                    $remoteLimit = $data['user']['day_limit'] ?? null;
-                    if (is_numeric($remoteLimit) && $remoteLimit > 0) {
-                        Cache::put($key.':limit', min(300, (int) $remoteLimit), 172800);
                     }
                     $meta = ['http' => $response->status(), 'used' => Cache::get($key), 'quota_reported' => is_numeric($reported)];
                     if (! $response->ok()) {
