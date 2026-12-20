@@ -111,7 +111,6 @@ class LongPostDeletionTest extends TestCase
         foreach (['league TEXT','matchup_mode TEXT','sport TEXT','fixture_id INT','reviewer_analyst_id INT'] as $col) {
             DB::statement("ALTER TABLE ppb_games ADD COLUMN $col");
         }
-        DB::statement('ALTER TABLE ppb_analysts ADD COLUMN user_type INTEGER DEFAULT 0');
         foreach (range(9,13) as $id) {
             DB::table('ppb_analysts')->insert(['id'=>$id,'name'=>"Author $id",'status'=>'active','user_type'=>$id===13?2:0]);
         }

@@ -96,11 +96,12 @@ class IntegratedWorkflowTest extends TestCase
             $snapshot=$this->report(9)['saved_salary'];$events=DB::table('ppb_evaluation_events')->count();
             $this->evaluate(9,$rated,'salary_snapshot',[],$snapshotId)->assertRedirect();self::assertSame($events,DB::table('ppb_evaluation_events')->count());
             $oldAssignment=ScheduleVersion::assignment(PpbAssignment::findOrFail($aid));
-            $this->postJson(self::HOST.'/admin/assignments/'.$aid.'/substitute',['to_analyst_id'=>10,'reason'=>'Integrated substitute','revision_token'=>$oldAssignment])->assertRedirect();
+            $this->postJson(self::HOST.'/admin/assignments/'.$aid.'/substitute',['to_analyst_id'=>10,'reason'=>'Integrated substitute','revision_token'=>$oldAssignment])->assertUnprocessable();
+            self::assertSame(9, (int) PpbAssignment::findOrFail($aid)->current_analyst_id);
             self::assertSame(9,(int)DB::table('ppb_submissions')->where('id',$sid)->value('submitted_analyst_id'));
             self::assertCount(1,$this->report(9)['current']['selected']['records']);self::assertCount(0,$this->report(10)['current']['selected']['records']);
             self::assertCount(0,$this->report(9)['inputs']['attendance']);
-            $this->postJson(self::HOST.'/admin/assignments/'.$aid.'/status',['status'=>'completed','revision_token'=>$oldAssignment])->assertConflict();
+            self::assertSame($oldAssignment, ScheduleVersion::assignment(PpbAssignment::findOrFail($aid)));
             // WP metadata protection blocks both management domains; no WP HTTP.
             DB::table('ppb_publications')->insert(['game_id'=>$gid,'wp_site'=>'fixture.invalid','wp_post_id'=>'pending','status'=>'uploading']);
             $currentAssignment=ScheduleVersion::assignment(PpbAssignment::findOrFail($aid));
@@ -110,6 +111,7 @@ class IntegratedWorkflowTest extends TestCase
             // A substitute submits a separate match: preserve true author and absence lineage.
             $a=PpbAssignment::findOrFail(1);
             $this->postJson(self::HOST.'/admin/assignments/1/substitute',['to_analyst_id'=>10,'reason'=>'Pre-submission substitute','revision_token'=>ScheduleVersion::assignment($a)])->assertRedirect();
+            $this->postJson(self::HOST.'/admin/assignments/1/status', ['status'=>'completed', 'revision_token'=>ScheduleVersion::assignment($a)])->assertConflict();
             $this->submit(1,1)->assertRedirect();$subId=(int)DB::table('ppb_submissions')->where('game_id',1)->value('id');
             $sub=$this->report(10);self::assertSame($subId,$sub['current']['selected']['records'][0]['_source_id']);
             $origin=$this->report(9);self::assertCount(1,$origin['inputs']['attendance']);self::assertSame(1,$origin['inputs']['attendance'][0]['gid']);

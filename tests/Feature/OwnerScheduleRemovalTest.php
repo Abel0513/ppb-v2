@@ -200,8 +200,7 @@ class OwnerScheduleRemovalTest extends TestCase
     }
     public function test_d19_admin_reassignment_keeps_text_and_republishes_the_existing_expert():void
     {
-        $this->prepare();$this->published();$this->staff();$this->expert();DB::statement('ALTER TABLE ppb_analysts ADD COLUMN user_type INTEGER DEFAULT 0');
-        $before=DB::table('ppb_submissions')->where('id',3)->sole();
+        $this->prepare();$this->published();$this->staff();$this->expert();        $before=DB::table('ppb_submissions')->where('id',3)->sole();
         $this->putJson('https://v2.csdatw.xyz/admin/games/1',['revision_token'=>ScheduleVersion::game(PpbGame::find(1)),'play_type'=>1,'play_value'=>'2.5','market_type'=>1,'short'=>[3=>8]])->assertRedirect();
         $after=DB::table('ppb_submissions')->where('id',3)->sole();self::assertSame(8,$after->submitted_analyst_id);self::assertSame($before->analysis_text,$after->analysis_text);self::assertSame($before->recommend_pick,$after->recommend_pick);
         Http::assertSent(fn($r)=>$r->method()==='PUT'&&str_ends_with($r->url(),'/expert/321'));
@@ -210,8 +209,7 @@ class OwnerScheduleRemovalTest extends TestCase
     }
     public function test_verified_d19_full_form_preserves_raw_text_substitute_marker_and_scores_on_reassignment():void
     {
-        $this->prepare();$this->published();$this->staff();DB::statement('ALTER TABLE ppb_analysts ADD COLUMN user_type INTEGER DEFAULT 0');
-        DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>3,'open_substitute'=>true,'score_typos'=>17,'score_tone'=>6,'content_sha256'=>str_repeat('a',64)]);
+        $this->prepare();$this->published();$this->staff();        DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>3,'open_substitute'=>true,'score_typos'=>17,'score_tone'=>6,'content_sha256'=>str_repeat('a',64)]);
         $state=DB::table('ppb_line_manuscript_states')->where('assignment_id',3)->sole();
         $rec=' 推薦 <&> ';$body=" \r\n第一段\n\n第二段 ";DB::table('ppb_submissions')->where('id',3)->update(['recommend_pick'=>$rec,'analysis_text'=>$body]);
         $this->putJson('https://v2.csdatw.xyz/admin/games/1',['revision_token'=>ScheduleVersion::game(PpbGame::find(1)),'play_type'=>1,'play_value'=>'2.5','market_type'=>1,'short'=>[3=>8],'recommend_pick3'=>$rec,'short_analysis3'=>$body])->assertRedirect();
@@ -274,7 +272,6 @@ class OwnerScheduleRemovalTest extends TestCase
     {
         $this->prepare();
         $this->staff();
-        DB::statement('ALTER TABLE ppb_analysts ADD COLUMN user_type INTEGER DEFAULT 0');
         DB::table('ppb_games')->update(['starts_at'=>now('UTC')->addHours(2)]);
         $this->published();
         config(['ppb_line.mode'=>'test','ppb_line.provider_id'=>'100','ppb_line.channel_id'=>'101']);
@@ -350,7 +347,6 @@ class OwnerScheduleRemovalTest extends TestCase
     {
         $this->prepare();
         $this->staff();
-        DB::statement('ALTER TABLE ppb_analysts ADD COLUMN user_type INTEGER DEFAULT 0');
         $game = PpbGame::findOrFail(1);
         $token = ScheduleVersion::game($game);
         DB::table('ppb_game_expert_publications')->insert(['game_id'=>1, 'wp_site'=>'https://csdatw.com', 'status'=>'processing']);

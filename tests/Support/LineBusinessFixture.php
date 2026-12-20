@@ -21,6 +21,7 @@ trait LineBusinessFixture
             }
         });
         Schema::table('ppb_assignments', fn (Blueprint $t) => $t->timestamps());
+        Schema::table('ppb_analysts', fn (Blueprint $t) => $t->integer('user_type')->nullable()->default(0));
         Schema::table('ppb_analysts', fn (Blueprint $t) => $t->unsignedBigInteger('author_id')->nullable());
         foreach ([
             'ppb_games (id INTEGER PRIMARY KEY,home_team TEXT,away_team TEXT,matchup_text TEXT,status TEXT,recommended_at DATETIME,starts_at DATETIME NULL,wp_locked_at DATETIME NULL,month_key TEXT,game_type INT,game_number INT DEFAULT 1,market_type INT DEFAULT 1,active_number INT,play_type INT,play_value TEXT,notes TEXT,created_at DATETIME,updated_at DATETIME)',

@@ -1,8 +1,9 @@
 <?php
 namespace App\Http\Controllers\Ppb;
 
+use App\Services\Ppb\AssignmentEligibility;
 use App\Http\Controllers\Controller;
-use App\Models\PpbAnalyst;
+use App\Services\Ppb\Line\AssignmentManuscripts;
 use App\Models\PpbAssignment;
 use App\Models\PpbGame;
 use App\Models\PpbSubstitution;
@@ -28,7 +29,7 @@ class AssignmentController extends Controller
     private function assertUnpublished(PpbGame $game): void
     {
         $publication=$game->publications()->where('status','!=','failed')->orderBy('id')->lockForUpdate()->first(['id']);
-        abort_if($game->wp_locked_at!==null||$publication!==null||$game->hasUnresolvedExpert(lock: true),422,'已有 WP 發布或待查紀錄，禁止變更指派。');
+        abort_if($game->wp_locked_at!==null||$publication!==null||$game->hasUnresolvedWp(lock: true),422,'已有 WP 發布或待查紀錄，禁止變更指派。');
     }
 
     public function store(Request $request, PpbGame $game): RedirectResponse
@@ -45,7 +46,7 @@ class AssignmentController extends Controller
             ScheduleVersion::assert($data['revision_token'],ScheduleVersion::game($locked,$children));
             $this->assertUnpublished($locked);
             abort_unless($locked->status === 'scheduled', 422, '只能新增未取消、未完成賽事的排班。');
-            abort_unless(PpbAnalyst::whereKey($data['analyst_id'])->where('status','active')->exists(),422,'分析師未啟用。');
+            AssignmentEligibility::lock([$data['analyst_id']]);
             abort_if(PpbAssignment::where('game_id',$game->id)
                 ->where('original_analyst_id',$data['analyst_id'])->where('kind',$data['kind'])->orderBy('id')->lockForUpdate()->first(['id'])!==null, 422, '同一場相同類型已存在這位分析師的排班。');
             abort_if(PpbAssignment::where('game_id',$game->id)->where('current_analyst_id',$data['analyst_id'])
@@ -74,7 +75,10 @@ class AssignmentController extends Controller
             abort_unless($locked->status === 'active',422,'只有進行中的排班可以代班。');
             abort_unless($game->status==='scheduled',422,'賽事已結束或取消。');
             abort_if((int)$locked->current_analyst_id === (int)$data['to_analyst_id'],422,'代班者不可與目前負責人相同。');
-            abort_unless(PpbAnalyst::whereKey($data['to_analyst_id'])->where('status','active')->exists(),422,'代班者必須是啟用的分析師。');
+            AssignmentEligibility::lock([$data['to_analyst_id']], outgoing: [$locked->current_analyst_id]);
+            abort_if(app(AssignmentManuscripts::class)->row($locked, true) !== null
+                || DB::table('ppb_manuscript_drafts')->where('assignment_id', $locked->id)->lockForUpdate()->first() !== null,
+                422, '此席位已有稿件或草稿，請改由「編輯賽事」處理改派。');
             abort_if(PpbAssignment::where('game_id',$locked->game_id)->where('kind',$locked->kind)
                 ->where('current_analyst_id',$data['to_analyst_id'])->where('status','active')->orderBy('id')->lockForUpdate()->first(['id'])!==null,422,'代班者在同場同類型已有排班。');
             PpbSubstitution::create([
@@ -101,6 +105,7 @@ class AssignmentController extends Controller
             $this->assertUnpublished($game);
             abort_if($data['status']==='active' && $game->status==='cancelled',422,'已取消的賽事不可恢復排班。');
             if($data['status']==='active'){
+                AssignmentEligibility::lock([$locked->current_analyst_id]);
                 // The game lock serializes all assignment writers; use a
                 // current read even when a caller already owns a snapshot.
                 abort_if(PpbAssignment::where('game_id',$game->id)->where('kind',$locked->kind)

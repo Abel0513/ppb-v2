@@ -1,6 +1,7 @@
 <?php
 namespace App\Http\Controllers\Ppb;
 
+use App\Services\Ppb\AssignmentEligibility;
 use App\Http\Controllers\Controller;
 use App\Models\PpbAccount;
 use App\Models\PpbAnalyst;
@@ -105,6 +106,8 @@ class AnalystController extends Controller
         if($error=$this->linePreflight($request,$analyst))return $error;
         $data = $this->validated($request, $analyst);
         try{$this->write(function () use ($request, $data, $analyst) {
+            // First read in this transaction. Scheduling locks the same people before writing.
+            // Read duties without locking games here to avoid reversing the game → analyst order.
             $analyst = PpbAnalyst::whereKey($analyst->id)->lockForUpdate()->firstOrFail();
             $inactive = $data['status'] === 'inactive';
             if ($inactive || $analyst->user_type !== $data['user_type']) {
@@ -126,8 +129,8 @@ class AnalystController extends Controller
 
     private function checkFutureDuties(PpbAnalyst $analyst, bool $inactive, int $type): void
     {
-        $checkPicks = $inactive || !in_array($type, [0, 1], true);
-        $checkReview = $inactive || !in_array($type, [1, 2], true);
+        $checkPicks = $inactive || !in_array($type, AssignmentEligibility::WRITERS, true);
+        $checkReview = $inactive || !in_array($type, AssignmentEligibility::REVIEWERS, true);
         if (!$checkPicks && !$checkReview) return;
 
         $games = PpbGame::where('status', 'scheduled')

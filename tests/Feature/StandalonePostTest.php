@@ -23,7 +23,7 @@ class StandalonePostTest extends TestCase
     }
     public function test_picker_maps_legacy_ids_and_configuration_controls_permission():void
     {
-        $this->businessDatabase();DB::statement('ALTER TABLE ppb_analysts ADD COLUMN user_type INTEGER DEFAULT 0');DB::statement('CREATE TABLE ppb_legacy_analyst_links (legacy_analyst_id INT,analyst_id INT)');DB::table('ppb_legacy_analyst_links')->insert(['legacy_analyst_id'=>3,'analyst_id'=>7]);DB::table('ppb_analysts')->where('id',8)->update(['author_id'=>18]);
+        $this->businessDatabase();DB::statement('CREATE TABLE ppb_legacy_analyst_links (legacy_analyst_id INT,analyst_id INT)');DB::table('ppb_legacy_analyst_links')->insert(['legacy_analyst_id'=>3,'analyst_id'=>7]);DB::table('ppb_analysts')->where('id',8)->update(['author_id'=>18]);
         config(['ppb_line.standalone_author_picker_analyst_ids'=>[7]]);$this->submitPost(['author_analyst_id'=>8])->assertStatus(422);
         config(['ppb_line.standalone_author_picker_analyst_ids'=>[3]]);$this->get('https://v2.csdatw.xyz/liff/longtext?mode=standalone')->assertOk()->assertSee('指定作者')->assertDontSee('name="pick_id"',false);
         $this->submitPost(['author_analyst_id'=>8])->assertOk();self::assertSame(8,DB::table('ppb_standalone_posts')->sole()->author_analyst_id);
@@ -50,7 +50,6 @@ class StandalonePostTest extends TestCase
     private function authorPickerDatabase():void
     {
         $this->businessDatabase();
-        DB::statement('ALTER TABLE ppb_analysts ADD COLUMN user_type INTEGER DEFAULT 0');
         DB::statement('CREATE TABLE ppb_legacy_analyst_links (legacy_analyst_id INT,analyst_id INT)');
         DB::table('ppb_legacy_analyst_links')->insert(['legacy_analyst_id'=>3,'analyst_id'=>7]);
         config(['ppb_line.standalone_author_picker_analyst_ids'=>[3,5,35,49]]);

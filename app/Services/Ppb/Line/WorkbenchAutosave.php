@@ -2,6 +2,7 @@
 
 namespace App\Services\Ppb\Line;
 
+use App\Services\Ppb\AssignmentEligibility;
 use App\Models\PpbAssignment;
 use App\Models\PpbGame;
 use App\Services\Ppb\GameStartTime;
@@ -24,6 +25,7 @@ final class WorkbenchAutosave
                 app(GameStartTime::class)->assertUploadOpen($game, lock: true);
                 abort_unless($a->status === 'active' && (int) $a->current_analyst_id === $analyst && in_array($a->kind, ['pick', 'bonus'], true), 404);
                 abort_unless((int) $a->game_id === (int) $game->id, 409);
+                AssignmentEligibility::lock([$analyst]);
                 $portal = app(AnalystPortal::class);
                 $state = $portal->lockPublication($a, $game);
                 app(SubmissionDeadline::class)->assertOpen($a, $game, $analyst);

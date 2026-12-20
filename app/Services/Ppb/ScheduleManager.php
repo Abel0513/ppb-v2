@@ -146,6 +146,8 @@ class ScheduleManager
             $month=$data['month_key']; $type=$data['game_type'];
             $this->scope($month,$type);
             $num=$this->resolveNumber($month,$type,$position,$anchorId);
+            AssignmentEligibility::lock(AssignmentEligibility::roster($slots),
+                $data['reviewer_analyst_id'] ?? null);
             $game=PpbGame::create($data+['game_number'=>$num,'active_number'=>$num,'status'=>'scheduled']);
             $this->syncSlots($game,$slots);
             $this->event($game->id,'game.created',['number'=>$game->display_code,'position'=>$position]);
@@ -179,6 +181,17 @@ class ScheduleManager
             if ($this->unresolvedWp($locked)) {
                 $this->reject('已有 WP 發布或待查紀錄，先確認 WP 狀態才可編輯。');
             }
+            $writers = AssignmentEligibility::roster($slots);
+            foreach ($children->where('status', 'active') as $child) {
+                $key = $child->kind.':'.$child->slot_no;
+                $next = $child->kind === 'pick' ? ($slots['short'][$child->slot_no] ?? null) : ($slots[$child->kind] ?? null);
+                if (($child->kind === 'long' && !($data['has_long_article'] ?? $locked->has_long_article))
+                    || ($wpMetadataOnly && !$next && !in_array($key, $slots['_clear'] ?? [], true))) {
+                    $writers[] = $child->current_analyst_id;
+                }
+            }
+            $reviewer = array_key_exists('reviewer_analyst_id', $data) ? $data['reviewer_analyst_id'] : $locked->reviewer_analyst_id;
+            AssignmentEligibility::lock($writers, $reviewer, [...$children->pluck('current_analyst_id'), $locked->reviewer_analyst_id]);
             if ($wpMetadataOnly) {
                 if (!$verified) $this->reject('WP 狀態已變更，請重新讀取賽事。');
                 $numberChanged = array_key_exists('lottery_no', $data) && $data['lottery_no'] !== $locked->lotteryNumber();

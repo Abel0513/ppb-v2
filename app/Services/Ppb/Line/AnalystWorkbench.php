@@ -2,6 +2,7 @@
 
 namespace App\Services\Ppb\Line;
 
+use App\Services\Ppb\AssignmentEligibility;
 use App\Models\PpbAnalyst;
 use App\Models\PpbAssignment;
 use App\Models\PpbGame;
@@ -41,6 +42,7 @@ class AnalystWorkbench
 
     private function slots($games, int $analyst): array
     {
+        $writer = AssignmentEligibility::canWrite($analyst);
         if ($games->isEmpty()) {
             return [];
         }
@@ -112,7 +114,7 @@ class AnalystWorkbench
                 || (! $source && ! isset($substitutions[$a->id]) && trim($recommend) === '' && trim($analysis) === ''
                     && ! isset($waived[$game->id]) && ! isset($attendance[$game->id]) && SubmissionDeadline::batchClosed($game)));
             $long = $a->kind === 'long';
-            $editable = ! $locked && ! isset($busy[$game->id]) && ! isset($publishing[$a->id])
+            $editable = $writer && ! $locked && ! isset($busy[$game->id]) && ! isset($publishing[$a->id])
                 && ! in_array($state?->wp_status, ['processing', 'scheduled'], true) && $row?->status !== 'scheduled'
                 && $portal->editable($a, $game, $row, $long ? 'long' : 'short',
                     $fixtures->get($game->fixture_id) ?? (object) ['starts_at' => null], autosave: !$long);

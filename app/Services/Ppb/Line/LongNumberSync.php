@@ -6,6 +6,7 @@ use App\Models\PpbAnalyst;
 use App\Models\PpbAssignment;
 use App\Models\PpbGame;
 use App\Services\Ppb\Evaluation\EvaluationSubjects;
+use App\Services\Ppb\AssignmentEligibility;
 use App\Services\Ppb\ScheduleManager;
 use App\Services\Ppb\ScheduleVersion;
 use Illuminate\Support\Facades\DB;
@@ -135,6 +136,10 @@ class LongNumberSync
                 if($validateBeforeSave)$validateBeforeSave();
                 app(ScheduleManager::class)->scope((string) $game->month_key, (int) $game->game_type);
                 $g = PpbGame::whereKey($game->id)->lockForUpdate()->firstOrFail();
+                // Acquire the full set in order before assertJob locks the WP author individually.
+                $current = $g->assignments()->orderBy('id')->lockForUpdate()->pluck('current_analyst_id');
+                AssignmentEligibility::lock(AssignmentEligibility::roster($slots), $fields['reviewer_analyst_id'] ?? null,
+                    [...$current, $g->reviewer_analyst_id, $source['analyst_id']]);
                 $this->assertJob($g, $source, $authorId, $version, $job);
                 $this->release($g, $job, false);
                 app(ScheduleManager::class)->update($g, array_replace($fields, ['lottery_no' => $number]), $slots, $version, wpMetadataOnly: $g->hasVerifiedWp(), numberSynchronized: true);

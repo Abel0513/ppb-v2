@@ -12,7 +12,7 @@ trait LineAdminFixture {
         $this->businessDatabase();Cache::flush();config(['ppb_line.enabled'=>false,'ppb_line.webhook_enabled'=>false,'ppb_line.messaging_channel_id'=>'102',
             'ppb_line.production_messaging_channel_id'=>'202','ppb_line.webhook_destination'=>'U'.str_repeat('c',32),'ppb_line.messaging_channel_secret'=>'synthetic']);
         Schema::table('ppb_games', fn (Blueprint $t) => $t->unsignedBigInteger('reviewer_analyst_id')->nullable());
-        Schema::table('ppb_analysts',function(Blueprint $t){foreach(['user_type','rating_level','analyst_level'] as $f)$t->integer($f)->nullable();foreach(['color','background'] as $f)$t->string($f)->nullable();$t->timestamps();});
+        Schema::table('ppb_analysts',function(Blueprint $t){foreach(['rating_level','analyst_level'] as $f)$t->integer($f)->nullable();foreach(['color','background'] as $f)$t->string($f)->nullable();$t->timestamps();});
         Schema::table('ppb_line_bindings',fn(Blueprint $t)=>$t->timestamps());
         DB::statement('CREATE TABLE ppb_auth_audits (id INTEGER PRIMARY KEY,account_id INT,event TEXT,ip TEXT,user_agent TEXT,created_at DATETIME)');
         DB::statement('CREATE TABLE ppb_line_pending_contacts (id INTEGER PRIMARY KEY,realm_hash TEXT,user_hash TEXT,line_user_id_encrypted TEXT NOT NULL,line_display_name_encrypted TEXT,status TEXT,created_at DATETIME,updated_at DATETIME,UNIQUE(realm_hash,user_hash))');
