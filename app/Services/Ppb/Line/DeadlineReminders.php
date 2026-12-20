@@ -7,6 +7,41 @@ use Illuminate\Support\Facades\Cache;
 
 final class DeadlineReminders
 {
+    private const LIMIT = 4800;
+
+    private function units(string $text): int
+    {
+        // LINE counts supplementary characters (including emoji) as two UTF-16 units.
+        return intdiv(strlen(mb_convert_encoding($text, 'UTF-16LE', 'UTF-8')), 2);
+    }
+
+    /** Keep games together. Only split a single oversized game if it cannot fit even by itself. */
+    private function chunks(array $blocks, string $footer): iterable
+    {
+        $limit = self::LIMIT - $this->units($footer);
+        if ($limit < 2) throw new \LengthException('提醒文字過長。');
+        $chunk = [];
+        $used = 0;
+        foreach ($blocks as $id => $block) {
+            $size = $this->units($block);
+            if ($chunk && $used + 2 + $size > $limit) {
+                yield $chunk;
+                $chunk = [];
+                $used = 0;
+            }
+            if ($size > $limit) {
+                // At most two units per Unicode code point. Stable keys allow partial retries.
+                foreach (mb_str_split($block, intdiv($limit, 2), 'UTF-8') as $part => $text) {
+                    yield ["$id:$part" => $text];
+                }
+                continue;
+            }
+            $used += ($chunk ? 2 : 0) + $size;
+            $chunk[$id] = $block;
+        }
+        if ($chunk) yield $chunk;
+    }
+
     public function __construct(private LineMessaging $messaging) {}
 
     /**
@@ -52,21 +87,23 @@ final class DeadlineReminders
 
             $key = $batchKey.'line:'.$level;
             try {
-                $error = Cache::lock($key.':lock', 60)->get(function () use ($key, $group, $blocks, $message) {
+                $error = Cache::lock($key.':lock', 1800)->get(function () use ($key, $group, $blocks, $message) {
                     $sent = Cache::get($key, []);
                     if ($sent === true) {
                         return null;
                     } // Previous release used a batch-wide marker.
-                    $pending = array_diff_key($blocks, $sent);
-                    if (! $pending) {
-                        return null;
-                    }
-                    $text = implode("\n\n", $pending)."\n\n提醒您，以上人員尚未上傳!\n".$message;
-                    if (! $this->messaging->pushReminder($group, $text)) {
-                        return '發送未獲受理';
+                    $footer = "\n\n提醒您，以上人員尚未上傳!\n".$message;
+                    foreach ($this->chunks($blocks, $footer) as $chunk) {
+                        $pending = array_diff_key($chunk, $sent);
+                        if (! $pending) continue;
+                        if (! $this->messaging->pushReminder($group, implode("\n\n", $pending).$footer)) {
+                            return '發送未獲受理';
+                        }
+                        $sent += array_fill_keys(array_keys($pending), true);
+                        if (! Cache::put($key, $sent, 86400)) return '發送紀錄寫入失敗';
                     }
 
-                    return Cache::put($key, $sent + array_fill_keys(array_keys($pending), true), 86400) ? null : '發送紀錄寫入失敗';
+                    return null;
                 });
                 if ($error !== null) {
                     $failures[] = $level.' '.($error === false ? '發送中，請稍後補跑' : $error);

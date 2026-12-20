@@ -57,6 +57,8 @@ su -s /bin/sh ppb-v2 -c 'cd /www/wwwroot/ppbaos.com && /www/server/php/84/bin/ph
 
 手動補跑可在下方指令末尾加上 `--stage=0`（提醒）、`--stage=1`（遲到）或 `--stage=2`（曠職及代班）。只補台北當日目前批次（13:00 前為 11:00，其後為 16:00），不允許提前執行。超過十分鐘仍可補跑，但已開賽的場次會略過。切勿為測試按「立即執行」。
 
+代稿準備、Expert 發布與群組通知分別記錄進度。已知文章 ID 的 `pending` 可用 `--stage=2` 補跑更新。`uncertain` 請先對帳，禁止重新建文。每群提醒依場次分段，每則含提醒文字最多 4,800 個 UTF-16 單位。補跑時跳過已獲 LINE 受理且記錄成功的段落。
+
 考勤不依賴推播開關。鎖定以 ppb_schedule_events 的 absence.recorded 識別原分析師和個別席位。缺稿的推薦與 BONUS 由 [代班指令](SUBSTITUTE.md) 準備，成功後依 production、LinePolicy、WP 發布開關與憑證發布 Expert。長文不由該指令生成。若指令回傳非零，依 game ID 檢查失敗場次與 WP 發布狀態，切勿盲目重發。回退時先停用這三條規則並安排人工考勤及代班，前版會私訊，禁止直接恢復前版排程。既有考勤與對外發送不自動撤回。
 
 ```sh
@@ -65,7 +67,7 @@ su -s /bin/sh ppb-v2 -c 'cd /www/wwwroot/ppbaos.com && /www/server/php/84/bin/ph
 
 ## 5. 自動判勝負
 
-每小時整點（`0 * * * *`）。依[判定規則](AUTO_JUDGE.md)處理開賽後 4 至 24 小時的未結算推薦。
+每小時整點（`0 * * * *`）。依[判定規則](AUTO_JUDGE.md)處理開賽後 4 至 24 小時的未結算推薦。摘要按推薦筆數統計，共用同一場比分也分別計算。無待判、未完賽或無符合賽事均正常略過。若需查比分的推薦全部遇到 JBOT 服務、設定或額度異常，指令回傳非零。
 
 ```sh
 su -s /bin/sh ppb-v2 -c 'cd /www/wwwroot/ppbaos.com && /www/server/php/84/bin/php artisan ppb:auto-judge'
@@ -96,7 +98,7 @@ su -s /bin/sh ppb-v2 -c 'cd /www/wwwroot/ppbaos.com && /www/server/php/84/bin/ph
 - 既有正式設定須滿足 `APP_ENV=production`、`PPB_LINE_MODE=production`、`PPB_LINE_WP_PUBLISH_ENABLED=true`、`PPB_LINE_WP_SITE=https://csdatw.com`。Basic Auth 使用既有 `PPB_LINE_WP_USER` 及 `PPB_LINE_WP_APP_PASSWORD`，不要寫在任務或日誌內。無須開啟 LINE 私訊。使用共用快取的跨月份互斥鎖（最長一小時）。
 - 名冊為 user_type 0、1（含停用），只排除姓名完全等於「暫存」者。取 name，依 submitted_analyst_id 歸屬，包含代班。沿用 AnalystResults 的 V2 勝負更正優先序、匯入推薦時間（台北）與原生賽事推薦時間（UTC 轉台北）。不計長文。
 - 一般短文及 BONUS 月勝率只計勝、敗，四捨五入至整數百分比。當月無結算分別送 0%／0-0 與「未分析」。近十場跨月依推薦時間降冪取最新十筆一般短文，再分別計算勝與敗。未結算佔名額但不計勝敗，分母固定 10，未滿十筆兩欄均送「未達10場」。這與公開頁先排除代班及未結算的口徑不同。
-- 先備齊全部資料並驗證 JSON。空名冊或空姓名會中止。先 POST `/wp-json/yl/v1/delete-analyst-entries`，必須 HTTP 200 才繼續。再逐位 POST `/wp-json/yl/v1/add-analyst`，檢查 2xx。拒絕重新導向及明示失敗回應。每筆記錄 V2 分析師 ID 與狀態，任一失敗回傳非零，單筆新增失敗仍會處理其餘分析師。
+- 先備齊全部資料並驗證 JSON。空名冊或空姓名會中止。先 POST `/wp-json/yl/v1/delete-analyst-entries`，必須 HTTP 200 才繼續。再逐位 POST `/wp-json/yl/v1/add-analyst`，檢查 2xx。刪除與新增回應皆須明確包含 JSON 布林值 `success: true`、`ok: true` 或字串 `status: "ok"`、`status: "success"` 其中之一。所有出現的狀態欄位必須一致成功，且不得帶有非空 `error` 或 `errors`。上線前請對照外掛回應格式。拒絕重新導向、空陣列及無法確認的回應。任一失敗立即停止並回傳非零，保留上次成功快照。
 - WP 兩步驟無跨請求交易。若清空後中斷或新增失敗，官網可能是空榜或缺人。先停排程並確認 WP 實際資料，再依[切換及復原步驟](LOCAL_CUTOVER.md#6-月評鑑與官網排行榜排程切換)處理，禁止只憑逾時訊息盲目重送。
 
 ### 排行榜快照與復原

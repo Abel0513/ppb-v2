@@ -24,7 +24,7 @@ final class JbotScoresClient
         $date = $start->toDateString();
         $day = $this->days[$sport][$date] ??= $this->fetch($sport, $date);
         if (isset($day['error'])) {
-            return $day;
+            return $day + ['service_error' => true];
         }
 
         // /scores may omit both lottery_no and time. Never substitute the opaque id.

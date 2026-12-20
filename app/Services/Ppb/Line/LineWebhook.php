@@ -8,6 +8,9 @@ use Illuminate\Support\Str;
 
 class LineWebhook
 {
+    // GPT (120s), WordPress (30s + 15s), number synchronization and notifications.
+    public const PROCESSING_SECONDS = 360;
+
     public function __construct(private LinePolicy $policy,private LineBindings $bindings,private AnalystPortal $portal,private LineMessaging $messaging,private LongTextReader $reader){}
     public function realm(): string
     {
@@ -170,16 +173,34 @@ class LineWebhook
             $this->reply($reply,\App\Services\Ppb\GameStartTime::CLOSED_MESSAGE);return 'SUBMISSION_REJECTED';
         }
         $cool='ppb-line-dm-option:'.$this->realm().':'.hash('sha256',$data);
-        if(!Cache::add($cool,true,10))return 'DUPLICATE_OPTION';
-        $longCool='ppb-line-dm-long:'.$this->realm().':'.$choice['id'];
-        if($state['kind']==='long' && !Cache::add($longCool,true,120)){$this->reply($reply,'⏳ 分析文上傳中，請稍候...');return 'LONG_COOLDOWN';}
+        $optionLock = Cache::lock($cool, 10);
+        if (! $optionLock->get()) return 'DUPLICATE_OPTION';
+        $longLock = $state['kind'] === 'long'
+            ? Cache::lock('ppb-line-dm-long:'.$this->realm().':'.$choice['id'], self::PROCESSING_SECONDS)
+            : null;
+        if ($longLock && ! $longLock->get()) {
+            $this->reply($reply, '⏳ 分析文上傳中，請稍候...');
+            return 'LONG_COOLDOWN';
+        }
+        try {
+            return $this->submitChoice($user, $id, $reply, $eventHash, $state, $index);
+        } catch (\Throwable $e) {
+            $optionLock->release();
+            throw $e;
+        } finally {
+            $longLock?->release();
+        }
+    }
+
+    private function submitChoice(string $user, int $id, string $reply, string $eventHash, array $state, int $index): string
+    {
+        $choice = $state['choices'][$index];
         if($state['kind']==='long')$this->reply($reply,'⏳ 分析文上傳中，請稍候...');
         try{
             $this->portal->submit($id,$choice['id'],$state['kind'],$state['text'],$state['recommend'],$choice['revision'],$this->requestId($eventHash),true,$state['original'],$state['raw_file']??null);
         }catch(\Throwable $e){
             if(!($e instanceof \Illuminate\Validation\ValidationException)
-                && !($e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface && $e->getStatusCode()<500)){Cache::forget($cool);if($state['kind']==='long')Cache::forget($longCool);throw $e;}
-            if($state['kind']==='long')Cache::forget($longCool);
+                && !($e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface && $e->getStatusCode()<500))throw $e;
             $error = $e instanceof \Illuminate\Validation\ValidationException && isset($e->errors()['kickoff'])
                 ? \App\Services\Ppb\GameStartTime::CLOSED_MESSAGE : '目前沒有安排您的班次，請聯繫排班人員確認。';
             if($state['kind']==='long')$this->messaging->push($user,$error);else $this->reply($reply,$error);return 'SUBMISSION_REJECTED';
@@ -204,8 +225,6 @@ class LineWebhook
             if(config('ppb_line.mode')!=='production' || !config('ppb_line.wp_publish_enabled'))$link=null;
             $this->messaging->push($user,$this->successText($a,$link));
         }
-        // PIP:109-123: the 120-second lock covers processing only, including notifications.
-        if($state['kind']==='long')Cache::forget($longCool);
         return 'SAVED';
     }
 }

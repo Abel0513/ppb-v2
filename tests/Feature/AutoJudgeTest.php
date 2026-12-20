@@ -43,10 +43,10 @@ class AutoJudgeTest extends TestCase
     {
         Http::fakeSequence()->push([['status' => 'Live'] + $this->row()])->push([$this->row()]);
         $this->travel(-1)->seconds();
-        $this->check();
+        $this->artisan('ppb:auto-judge')->expectsOutputToContain('需查比分=0 JBOT異常=0')->assertSuccessful();
         Http::assertNothingSent();
         $this->travel(1)->seconds();
-        $this->check();
+        $this->artisan('ppb:auto-judge')->expectsOutputToContain('略過=1 需查比分=1 JBOT異常=0')->assertSuccessful();
         Http::assertSentCount(1);
         $this->assertDatabaseCount('ppb_pick_results', 0);
         $this->travel(1)->hours();
@@ -142,7 +142,7 @@ class AutoJudgeTest extends TestCase
         $key = 'ppb:jbot:daily:2026-12-31';
         Cache::put($key, 300);
         Http::fake(['*' => Http::response(['data' => ['matches' => [$this->row()]]])]);
-        $this->check();
+        $this->artisan('ppb:auto-judge')->expectsOutputToContain('JBOT異常=2')->assertFailed();
         Http::assertNothingSent();
         Cache::put($key, 299);
         $this->check();
@@ -152,7 +152,8 @@ class AutoJudgeTest extends TestCase
         $this->assertDatabaseCount('ppb_pick_results', 2);
     }
 
-    public function test_across_games_same_day_failure_cached_and_other_sport_waits_for_shared_interval(): void
+    #[\PHPUnit\Framework\Attributes\DataProvider('outageScope')]
+    public function test_across_games_same_day_failure_cached_and_other_sport_waits_for_shared_interval(bool $allFailed): void
     {
         foreach ([2 => '足球', 3 => '籃球'] as $id => $sport) {
             DB::table('ppb_sport_fixtures')->insert(['id' => $id, 'starts_at' => '2026-12-31 11:00:00', 'sport' => $sport, 'league' => '測試', 'away_team' => '客隊', 'home_team' => '主隊']);
@@ -164,13 +165,14 @@ class AutoJudgeTest extends TestCase
         }
         Sleep::fake(true, true);
         $times = [];
-        Http::fake(function ($request) use (&$times) {
+        Http::fake(function ($request) use (&$times, $allFailed) {
             $times[$request['sport']] = now()->timestamp;
 
-            return Http::response([], 503);
+            return Http::response([], !$allFailed && $request['sport'] === 'BSK' ? 200 : 503);
         });
         try {
-            $this->check();
+            $this->artisan('ppb:auto-judge')->expectsOutputToContain('需查比分=3 JBOT異常='.($allFailed ? 3 : 2))
+                ->assertExitCode($allFailed ? 1 : 0);
             Http::assertSentCount(2);
             self::assertSame(8, abs($times['BSK'] - $times['FTB']));
         } finally {
@@ -202,5 +204,27 @@ class AutoJudgeTest extends TestCase
         Http::assertSentCount(2);
         $this->assertDatabaseHas('ppb_pick_results', ['source_id' => 4, 'result_state' => 2]);
         $this->assertDatabaseHas('ppb_pick_results', ['source_id' => 3, 'result_state' => 1]);
+    }
+
+    public static function outageScope(): array
+    {
+        return [[true], [false]];
+    }
+
+    public static function outages(): array
+    {
+        return [[401], [403], [503], [429], [0]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('outages')]
+    public function test_service_outage_reports_failure_without_settlement(int $status): void
+    {
+        Http::fake(function () use ($status) {
+            if (!$status) throw new \Illuminate\Http\Client\ConnectionException('synthetic');
+            return Http::response([], $status);
+        });
+        $this->artisan('ppb:auto-judge')->expectsOutputToContain('需查比分=1 JBOT異常=1')
+            ->expectsOutputToContain('本批比分查詢全部失敗')->assertFailed();
+        $this->assertDatabaseCount('ppb_pick_results', 0);
     }
 }

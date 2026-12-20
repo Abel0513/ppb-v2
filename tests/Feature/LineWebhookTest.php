@@ -311,9 +311,9 @@ class LineWebhookTest extends TestCase
     public function test_pip_processing_long_lock_replies_without_mutation_and_success_releases_lock(): void
     {
         $this->setupWebhook();$this->send([$this->event(['message'=>['text'=>str_repeat('長',200)]])])->assertOk();$option=$this->option();
-        $key='ppb-line-dm-long:'.app(\App\Services\Ppb\Line\LineWebhook::class)->realm().':1';Cache::put($key,true,120);$before=$this->businessSnapshot();
+        $key='ppb-line-dm-long:'.app(\App\Services\Ppb\Line\LineWebhook::class)->realm().':1';$busy=Cache::lock($key,360);self::assertTrue($busy->get());$before=$this->businessSnapshot();
         $this->click($option);self::assertSame('LONG_COOLDOWN',$this->code());self::assertSame('⏳ 分析文上傳中，請稍候...',end($this->messaging->replies)['text']);self::assertSame($before,$this->businessSnapshot());
-        Cache::forget($key);$this->travel(11)->seconds();$this->click($option);self::assertSame('SAVED',$this->code());self::assertFalse(Cache::has($key));
+        $busy->release();$this->travel(11)->seconds();$this->click($option);self::assertSame('SAVED',$this->code());self::assertTrue(Cache::lock($key, 360)->get(fn () => true));
         $this->send([$this->event(['message'=>['text'=>str_repeat('新',200)]])])->assertOk();$this->click($this->option());self::assertSame('SAVED',$this->code());Http::assertNothingSent();
     }
     public function test_pip_276_and_wpf_908_adjust_message_long_twice_only_in_production(): void
@@ -427,4 +427,31 @@ class LineWebhookTest extends TestCase
         Http::assertNothingSent();
     }
 
+
+    public function test_both_locks_cover_long_processing_and_do_not_release_a_successor(): void
+    {
+        $this->setupWebhook();
+        $this->send([$this->event(['message'=>['text'=>str_repeat('長',200)]])])->assertOk();
+        $realm = app(\App\Services\Ppb\Line\LineWebhook::class)->realm();
+        $hash = app(LinePolicy::class)->userHash('U'.str_repeat('a',32));
+        $keys = ["ppb-line-dm-lock:$realm:$hash", "ppb-line-dm-long:$realm:1"];
+        $busy = $successors = [];
+        $effects = \Mockery::mock(\App\Services\Ppb\Line\LineManuscriptEffects::class);
+        $effects->shouldReceive('run')->once()->andReturnUsing(function () use ($keys, &$busy, &$successors) {
+            $this->travel(210)->seconds();
+            foreach ($keys as $key) $busy[] = Cache::lock($key, 5)->get();
+            $this->travel(151)->seconds();
+            foreach ($keys as $key) {
+                $lock = Cache::lock($key, 360);
+                if ($lock->get()) $successors[] = $lock;
+            }
+            return null;
+        });
+        $this->app->instance(\App\Services\Ppb\Line\LineManuscriptEffects::class, $effects);
+        $this->click($this->option());
+        self::assertSame([false,false], $busy);
+        self::assertCount(2, $successors);
+        foreach ($successors as $lock) self::assertTrue($lock->release());
+        Http::assertNothingSent();
+    }
 }
