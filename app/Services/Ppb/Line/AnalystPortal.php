@@ -4,7 +4,7 @@ namespace App\Services\Ppb\Line;
 use App\Services\Ppb\AssignmentEligibility;
 use App\Models\{PpbAssignment, PpbGame, PpbAnalyst};
 use App\Services\Ppb\GameStartTime;
-use App\Services\Ppb\Evaluation\{EvaluationPerformance, EvaluationSubjects};
+use App\Services\Ppb\Evaluation\{AttendanceWaivers, EvaluationPerformance, EvaluationSubjects};
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\{DB,Schema};
 
@@ -71,7 +71,6 @@ class AnalystPortal
         if ($page !== 'schedule' && !AssignmentEligibility::canWrite($id)) return [];
         $now = CarbonImmutable::now('UTC');
         $assignments = PpbAssignment::with('game')->select('ppb_assignments.*')
-            ->when(in_array($page, ['upload', 'longtext'], true), fn ($q) => $q->leftJoin('ppb_line_manuscript_states as m', 'm.assignment_id', '=', 'ppb_assignments.id'))
             ->where('ppb_assignments.status', 'active')
             ->whereIn('kind', $page === 'longtext' ? ['long'] : ($page === 'upload' ? ['pick', 'bonus'] : ['pick', 'bonus', 'long']))
             ->when($page !== 'upload', fn ($q) => $q->where('current_analyst_id', $id))
@@ -82,19 +81,47 @@ class AnalystPortal
             ->when($page !== 'schedule', fn ($q) => $q->whereHas('game', fn ($g) => $g->where('recommended_at', '>=', SubmissionDeadline::lowerBound($now))
                 ->when($page === 'upload', fn ($u) => $u->where('status','scheduled')->where('recommended_at','<=',$now->addDay()))))
             ->orderBy('game_id')->orderBy('kind')->orderBy('slot_no')->get();
+        if ($assignments->isEmpty()) return [];
+        $keys = $assignments->modelKeys();
+        $ids = $assignments->pluck('game_id')->unique();
+        $states = DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $keys)->get()->keyBy('assignment_id');
+        $submissions = DB::table('ppb_submissions')->whereIn('assignment_id', $keys)
+            ->orWhere(fn ($q) => $q->whereNull('assignment_id')->whereIn('game_id', $ids)
+                ->where('submitted_analyst_id', $id)->where('status', 'legacy_imported'))->orderBy('id')->get();
+        $linked = $submissions->whereNotNull('assignment_id')->groupBy('assignment_id');
+        // Unlinked imports affect the cutoff, never the submitted revision token or offer ownership.
+        $unlinked = $submissions->whereNull('assignment_id')->groupBy(fn ($row) => $row->game_id.':'.$row->kind);
+        $legacy = DB::table('ppb_legacy_pick_contents')->whereIn('source_pick_id', $submissions->pluck('legacy_source_pick_id')->filter())
+            ->get()->keyBy('source_pick_id');
+        $drafts = Schema::hasTable('ppb_manuscript_drafts')
+            ? DB::table('ppb_manuscript_drafts')->whereIn('assignment_id', $keys)->where('analyst_id', $id)->get()->keyBy('assignment_id')
+            : collect();
+        $fixtureIds = $assignments->pluck('game.fixture_id')->filter()->unique();
+        $fixtures = $fixtureIds->isNotEmpty() && Schema::hasTable('ppb_sport_fixtures')
+            ? DB::table('ppb_sport_fixtures')->whereIn('id', $fixtureIds)->get(['id', 'starts_at'])->keyBy('id') : collect();
+        $waivers = AttendanceWaivers::rows($ids->all());
+        $clearedRows = $waivers->pluck('submission_id')->flip();
+        $clearedAssignments = AttendanceWaivers::clearedAssignments($ids->all());
+        $locks = app(SubmissionDeadline::class)->listLocks($assignments, $id, $linked, $unlinked, $legacy, $states, $waivers);
         $out = [];
         foreach ($assignments as $a) {
-            $start = app(GameStartTime::class)->actual($a->game);
-            if (in_array($page, ['upload', 'longtext'], true) && $start && $now->gte($start)) continue;
-            $open = $this->open($a);
-            if ($page === 'schedule' ? ((int) $a->current_analyst_id !== $id || $open) : !$this->ownsOrOpen($a, $id, $page === 'longtext' ? 'long' : 'short')) continue;
-            $rows = $this->rows($a->id); $row = $rows->count() === 1 ? $rows->first() : null; $game = $a->game;
+            $game = $a->game;
+            $fixture = $fixtures->get($game->fixture_id) ?? (object) ['starts_at'=>null];
+            $start = app(GameStartTime::class)->actual($game, $fixture);
+            if ($page !== 'schedule' && $start && $now->gte($start)) continue;
+            $state = $states->get($a->id);
+            $rows = $linked->get($a->id, collect());
+            $row = $rows->count() === 1 ? $rows->first() : null;
+            $source = $legacy->get($row?->legacy_source_pick_id);
+            if ($source && ($source->game_id != $game->id || $source->kind !== $a->kind)) $source = null;
+            $open = $state ? (bool) $state->open_substitute : (int) $source?->legacy_is_substitute === 1;
+            if ($page === 'schedule' && $open) continue;
+            if ($page === 'upload' && (int) $a->current_analyst_id !== $id && !$open) continue;
             $own = $rows->count() <= 1 && $this->owns($row, $a, (int) $a->current_analyst_id);
-            $archive = $own && $row && $row->status === 'legacy_imported' && $a->kind !== 'long'
-                ? DB::table('ppb_legacy_pick_contents')->where('source_pick_id', $row->legacy_source_pick_id)->where('game_id', $a->game_id)->where('kind', $a->kind)->first() : null;
-            $revision=$this->version($a,$row,$game);
-            $draft = \Illuminate\Support\Facades\Schema::hasTable('ppb_manuscript_drafts') ? DB::table('ppb_manuscript_drafts')->where('assignment_id',$a->id)->where('analyst_id',$id)->first() : null;
-            $locked = app(SubmissionDeadline::class)->locked($a, $game, $id);
+            $archive = $own && $row?->status === 'legacy_imported' && $a->kind !== 'long' ? $source : null;
+            $revision = $this->version($a, $row, $game);
+            $draft = $drafts->get($a->id);
+            $locked = isset($locks[$game->id][$a->id]);
             $out[] = ['pick_id' => $a->id, 'gid' => $game->id, 'kind' => $a->kind, 'slot_no' => $a->slot_no,
                 'date_label' => $game->recommended_at->timezone('Asia/Taipei')->format('m/d H:i'),
                 'recommended_time' => $game->recommended_at->timezone('Asia/Taipei')->format('Y-m-d H:i'),
@@ -103,15 +130,15 @@ class AnalystPortal
                 // liff_upload.html:157: the upload page labels only open offers (is_substitute==1); completed takeovers are not labeled.
                 // C2 / ADM:626-633: a cleared substitute marker no longer labels the slot.
                 'is_substitute' => (int) ($page==='upload' ? $open : ($open || ((int) $a->original_analyst_id !== (int) $a->current_analyst_id
-                    && !(($row && isset(\App\Services\Ppb\Evaluation\AttendanceWaivers::clearedSubmissions([(int) $game->id])[(int) $row->id])) || isset(\App\Services\Ppb\Evaluation\AttendanceWaivers::clearedAssignments([(int) $game->id])[(int) $a->id]))))),
+                    && !(($row && isset($clearedRows[$row->id])) || isset($clearedAssignments[$a->id]))))),
                 'recommend_pick' => $own ? ($archive?->recommend_pick ?? $row?->recommend_pick ?? '') : '',
                 'short_analysis' => $own ? ($archive?->short_analysis ?? $row?->analysis_text ?? '') : '',
                 // Same confirmed labels as the existing V2 game form, not a raw numeric code.
                 'play_type' => [1 => '讓分', 2 => '不讓分', 3 => '大小分', 4 => '特殊玩法', 5 => '手動填寫'][$game->play_type] ?? '',
                 'play_value' => $game->play_value,
-                'publication_status' => DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->value('wp_status') ?? 'pending',
+                'publication_status' => $state?->wp_status ?? 'pending',
                 'can_autosave' => $page === 'upload' && $start !== null && (int) $a->current_analyst_id === $id,
-                'locked' => $locked, 'editable' => ! $locked && $own && $this->editable($a, $game, $row, $page === 'upload' ? 'short' : 'long'),
+                'locked' => $locked, 'editable' => ! $locked && $own && $this->editable($a, $game, $row, $page === 'upload' ? 'short' : 'long', $fixture),
                 'revision_token' => $revision, 'draft' => $draft ? ['recommend_pick'=>$draft->recommend_pick,'short_analysis'=>$draft->body,'seq'=>(int)$draft->draft_seq,'stale'=>$draft->base_revision!==$revision] : null];
         }
         usort($out, fn ($a, $b) => [$a['recommended_time'], $a['gid'], $a['kind'], $a['slot_no']] <=> [$b['recommended_time'], $b['gid'], $b['kind'], $b['slot_no']]);
@@ -318,10 +345,14 @@ class AnalystPortal
         return $state;
     }
 
-    public function syncState(PpbAssignment $a, ?object $row, ?object $state, string $text): void
+    public function syncState(PpbAssignment $a, ?object $row, ?object $state, string $text, bool $admin = false): void
     {
-        $metadata = ['open_substitute' => false, 'wp_status' => 'pending',
-            'content_sha256' => hash('sha256', $text), 'score_typos' => null, 'score_tone' => null, 'updated_at' => now()];
+        $hash = hash('sha256', $text);
+        $metadata = ['content_sha256' => $hash, 'updated_at' => now()];
+        if (!$admin) $metadata += ['open_substitute' => false, 'wp_status' => 'pending'];
+        if ($state?->content_sha256 !== $hash) {
+            $metadata += ['score_typos' => null, 'score_tone' => null];
+        }
         if ($row && $row->status === 'legacy_imported' && $row->legacy_source_pick_id !== null && (!$state || !$state->legacy_source_pick_id)) {
             $metadata += ['legacy_source_pick_id' => $row->legacy_source_pick_id, 'source_analyst_id' => $row->submitted_analyst_id];
         }

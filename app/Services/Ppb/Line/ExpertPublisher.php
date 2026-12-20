@@ -56,30 +56,38 @@ class ExpertPublisher
         // ADM:1482-1485: backend saving updates only an existing game Expert.
         if($this->existing($game)!==null)$this->publish($game);
     }
-    public function publish(PpbGame|PpbAssignment $hint): string
+    public function publish(PpbGame|PpbAssignment $hint, array $requiredDrafts = []): string
     {
-        return $this->enabled() ? $this->send($hint) : 'configuration_error';
+        return $this->enabled() ? $this->send($hint, requiredDrafts: $requiredDrafts) : 'configuration_error';
     }
-    private function send(PpbGame|PpbAssignment $hint, bool $window = false): string
+    private function send(PpbGame|PpbAssignment $hint, bool $window = false, array $requiredDrafts = []): string
     {
         $gameId=$hint instanceof PpbAssignment?$hint->game_id:$hint->id;
-        $job=DB::transaction(function()use($gameId,$window){
+        $job=DB::transaction(function()use($gameId,$window,$requiredDrafts){
             $game=PpbGame::whereKey($gameId)->lockForUpdate()->firstOrFail();
             $row=DB::table('ppb_game_expert_publications')->where('game_id',$gameId)->lockForUpdate()->first();
             if ($window && $game->status !== 'scheduled') return 'skipped';
             $action = $this->windowAction($row);
             if (!in_array($action, ['create', 'update'], true)) return $action;
+            // Recheck before claiming publication, then use these exact rows even if cache expires.
+            $prepared = null;
+            if ($requiredDrafts) {
+                $prepared = $this->picks($game);
+                if (!app(\App\Services\Ppb\Substitute\Drafts::class)->overlay($game, $prepared, $requiredDrafts)) {
+                    return 'drafts_missing';
+                }
+            }
             $request=(string)Str::uuid();$values=['status'=>'processing','wp_request_id'=>$request,'updated_at'=>now()];
             if($row)DB::table('ppb_game_expert_publications')->where('id',$row->id)->update($values);
             else DB::table('ppb_game_expert_publications')->insert($values+['game_id'=>$gameId,'wp_site'=>'https://csdatw.com','created_at'=>now()]);
-            return compact('game','row','request');
+            return compact('game','row','request','prepared');
         });
         if (is_string($job)) return $job;
         $claim = fn () => DB::table('ppb_game_expert_publications')->where('game_id', $gameId)
             ->where('wp_request_id', $job['request']);
         try{
             // No external request in a DB transaction. Unknown creates are never resent; known identities use PUT.
-            $payload=$this->payload($job['game']);
+            $payload=$job['prepared'] === null ? $this->payload($job['game']) : $this->buildPayload($job['game'], $job['prepared']);
             $client=Http::withBasicAuth(config('ppb_line.wp_user'),config('ppb_line.wp_app_password'))->withoutRedirecting()->timeout(30);
             $base='https://csdatw.com/wp-json/wp/v2/expert';$id=$job['row']?->wp_expert_id;
             if($id!==null){$res=$client->put($base.'/'.$id,$payload['post']);if(!$res->successful())throw new \RuntimeException();}
@@ -159,6 +167,11 @@ class ExpertPublisher
     {
         $all=$this->picks($game);
         app(\App\Services\Ppb\Substitute\Drafts::class)->overlay($game,$all);
+        return $this->buildPayload($game, $all);
+    }
+
+    private function buildPayload(PpbGame $game, array $all): array
+    {
         if (array_filter($all, fn ($slot) => isset($slot->generatedLabel))) {
             $profile = PpbAnalyst::find(18);
             $subName = trim((string) $profile?->name) ?: '潔西';

@@ -192,6 +192,10 @@ class ManuscriptController extends Controller
                     'created_at' => now(),
                 ]));
             }
+            if (\Illuminate\Support\Facades\Schema::hasTable('ppb_line_manuscript_states')) {
+                $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $current->id)->lockForUpdate()->first();
+                app(\App\Services\Ppb\Line\AnalystPortal::class)->syncState($current, $row, $state, $analysis, admin: true);
+            }
             app(\App\Services\Ppb\Line\ManuscriptArchive::class)->record('assignment',$current->id,(int)$current->current_analyst_id,$kind,'admin',(string)($data['analysis_text']??''));
             $this->event($game->id, $accountId,
                 $status === 'submitted' ? 'manuscript.submitted' : 'manuscript.draft_saved',

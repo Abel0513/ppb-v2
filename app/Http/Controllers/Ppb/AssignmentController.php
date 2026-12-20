@@ -12,6 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 
 /** PPB A3 | 2026-11-03 | Explicit substitution history, no legacy mixed is_substitute. */
@@ -77,7 +78,7 @@ class AssignmentController extends Controller
             abort_if((int)$locked->current_analyst_id === (int)$data['to_analyst_id'],422,'代班者不可與目前負責人相同。');
             AssignmentEligibility::lock([$data['to_analyst_id']], outgoing: [$locked->current_analyst_id]);
             abort_if(app(AssignmentManuscripts::class)->row($locked, true) !== null
-                || DB::table('ppb_manuscript_drafts')->where('assignment_id', $locked->id)->lockForUpdate()->first() !== null,
+                || (Schema::hasTable('ppb_manuscript_drafts') && DB::table('ppb_manuscript_drafts')->where('assignment_id', $locked->id)->lockForUpdate()->first() !== null),
                 422, '此席位已有稿件或草稿，請改由「編輯賽事」處理改派。');
             abort_if(PpbAssignment::where('game_id',$locked->game_id)->where('kind',$locked->kind)
                 ->where('current_analyst_id',$data['to_analyst_id'])->where('status','active')->orderBy('id')->lockForUpdate()->first(['id'])!==null,422,'代班者在同場同類型已有排班。');

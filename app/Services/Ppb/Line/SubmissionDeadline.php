@@ -107,6 +107,51 @@ final class SubmissionDeadline
             });
     }
 
+    /** List-only snapshot. Writes still recheck locked() against current rows. */
+    public function listLocks($assignments, int $id, $linked, $unlinked, $legacy, $states, $waivers): array
+    {
+        $mine = $assignments->where('current_analyst_id', $id)->where('original_analyst_id', $id);
+        $games = $mine->pluck('game_id')->unique();
+        $locked = [];
+        foreach (DB::table('ppb_schedule_events')->whereIn('game_id', $games)->where('event', 'absence.recorded')->get() as $event) {
+            $data = json_decode((string) $event->detail_json, true);
+            if (($data['analyst_id'] ?? null) === $id && is_int($data['assignment_id'] ?? null)) {
+                $locked[$event->game_id][$data['assignment_id']] = true;
+            }
+        }
+        $closed = $mine->filter(fn ($a) => self::batchClosed($a->game));
+        if ($closed->isEmpty()) return $locked;
+
+        $subject = app(EvaluationSubjects::class)->forNative($id);
+        $waived = $waivers->where('subject_type', $subject['type'])->where('subject_id', $subject['id'])->pluck('game_id')
+            ->merge(DB::table('ppb_evaluation_attendance')->whereIn('game_id', $games)
+                ->where('subject_type', $subject['type'])->where('subject_id', $subject['id'])
+                ->whereNull('attendance_status')->whereNotNull('waived_submission_id')->pluck('game_id'))->flip();
+        $substituted = DB::table('ppb_substitutions')->whereIn('assignment_id', $closed->modelKeys())->pluck('assignment_id')->flip();
+        $counts = $unlinked->isEmpty() ? collect() : PpbAssignment::whereIn('game_id', $games)
+            ->where('current_analyst_id', $id)->get(['game_id', 'kind'])->countBy(fn ($a) => $a->game_id.':'.$a->kind);
+        foreach ($closed as $a) {
+            if (isset($waived[$a->game_id]) || isset($substituted[$a->id]) || ($states[$a->id]->open_substitute ?? false)) continue;
+            $key = $a->game_id.':'.$a->kind;
+            $rows = $linked->get($a->id);
+            if (!$rows && $unlinked->has($key)) {
+                $rows = $unlinked->get($key);
+                abort_if($counts->get($key) !== 1, 409, 'LINE_SUBMISSION_CONFLICT');
+            }
+            abort_if($rows && $rows->count() > 1, 409, 'LINE_SUBMISSION_CONFLICT');
+            $row = $rows?->first();
+            $old = $legacy->get($row?->legacy_source_pick_id);
+            if ($old && ($old->game_id != $a->game_id || $old->kind !== $a->kind)) $old = null;
+            if ($old?->legacy_is_substitute) continue;
+            $imported = $row?->legacy_source_pick_id && $row->status === 'legacy_imported';
+            if (trim((string) ($imported ? $old?->recommend_pick : $row?->recommend_pick)) === ''
+                && trim((string) ($imported ? $old?->short_analysis : $row?->analysis_text)) === '') {
+                $locked[$a->game_id][$a->id] = true;
+            }
+        }
+        return $locked;
+    }
+
     public function locked(PpbAssignment $a, PpbGame $game, int $id): bool
     {
         if ((int) $a->original_analyst_id !== $id || (int) $a->current_analyst_id !== $id) {

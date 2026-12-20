@@ -4,9 +4,10 @@ const view=fs.readFileSync('resources/views/ppb/line/portal.blade.php','utf8');
 let source=view.slice(view.indexOf('const AUTOSAVE_DEBOUNCE_MS='));source=source.slice(0,source.indexOf('\n@endif'));
 source=source.replace(/\{\{ Illuminate\\Support\\Js::from\(route\('ppb.line.upload.autosave'\)\) \}\}/,"'/synthetic-autosave'");
 let clock=0,next=0,fail=false;const timers=new Map(),requests=[],status={textContent:''},revision={value:''};
+const file={value:'first.docx'};
 const submissions=[],button={},reset={};
 const select={value:'3',options:[{value:'3'},{value:'4'}]},rec={value:' 第一推 ',listeners:{},addEventListener(k,f){this.listeners[k]=f;}},text={value:' 第一段\n\n第二段 ',listeners:{},addEventListener(k,f){this.listeners[k]=f;}};
-const context={Map,Promise,Error,select,rec,text,picks:[{pick_id:3},{pick_id:4}],form:{addEventListener(k,f){this[k+'Handler']=f;},submit(){assert.equal(select.disabled,false);submissions.push([select.value,revision.value,text.value]);},querySelector(q){if(q.includes('reset'))return reset;return {value:'synthetic-csrf'};}},document:{getElementById(id){return id==='submit-button'?button:id==='draft-status'?status:revision;}},
+const context={Map,Promise,Error,TypeError,select,rec,text,picks:[{pick_id:3},{pick_id:4}],form:{addEventListener(k,f){this[k+'Handler']=f;},submit(){assert.equal(select.disabled,false);submissions.push([select.value,revision.value,text.value]);},querySelector(q){if(q.includes('reset'))return reset;return {value:'synthetic-csrf'};}},document:{getElementById(id){return id==='file-input'?file:id==='submit-button'?button:id==='draft-status'?status:revision;}},
 setTimeout(f,ms){assert.equal(ms,800);const id=++next;timers.set(id,{at:clock+ms,f});return id;},clearTimeout(id){timers.delete(id);},
 async fetch(url,o){assert.equal(url,'/synthetic-autosave');requests.push(JSON.parse(o.body));return {ok:!fail,async json(){return fail?{message:'測試失敗'}:{saved:true,revision_token:'synthetic-revision'};}};}};
 const local=view.split('\n').find(line=>line.startsWith('const localDrafts='));
@@ -17,7 +18,7 @@ context.count=()=>{};select.listeners={};select.addEventListener=(k,f)=>select.l
 const selectionLine=view.split('\n').find(line=>line.startsWith("select?.addEventListener('change'"));
 vm.runInNewContext(selectionLine,context);
 rec.listeners.input();await tick(400);
-select.value='4';select.listeners.change();select.value='3';select.listeners.change();
+select.value='4';select.listeners.change();assert.equal(file.value,'');select.value='3';select.listeners.change();
 assert.equal(rec.value,' 第一推 ');assert.equal(text.value,' 第一段\n\n第二段 ');
 select.value='4';rec.value='第二推';text.value='第二稿';text.listeners.input();
 await tick(799);assert.equal(requests.length,0);await tick(800);assert.equal(requests.length,1);assert.equal(requests[0].pick_id,'3');assert.equal(requests[0].short_analysis,' 第一段\n\n第二段 ');
@@ -57,6 +58,14 @@ finish({ok:false,status:409,async json(){return {message:'版本已過期'};}});
 await failed;
 assert.equal(submissions.length,0);
 assert.match(status.textContent,/版本已過期.*尚未送出/);
+// A network rejection blocks the waiting attempt only. Retrying needs no further typing.
+context.fetch=async()=>{throw new TypeError('offline');};
+text.listeners.input();await tick(5200);
+assert.match(status.textContent,/連線失敗/);
+context.fetch=()=>new Promise(resolve=>{finish=resolve;});
+await submit();assert.equal(submissions.pop()[2],text.value);
+vm.runInNewContext('submitting=false',context);
+clock=4400;
 text.listeners.input();await tick(5200);
 text.value='最後修訂';text.listeners.input();
 const waiting=submit();await submit();await tick(6000);

@@ -8,12 +8,12 @@ class WorkbenchAutosaveTest extends TestCase
 {
     use LineBusinessFixture;
     private function save(array $extra=[]){return $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',$extra+['revision_token'=>$this->token(3),'pick_id'=>3,'recommend_pick'=>' 推薦 ','short_analysis'=>" \n第一段\n\n第二段 \n"]);}
-    public function test_d18_writes_both_official_fields_before_kickoff_including_blank_overwrite_without_effects():void
+    public function test_d18_writes_both_official_fields_before_kickoff_and_scores_only_nonblank_body_changes():void
     {
         $this->businessDatabase();DB::table('ppb_games')->where('id',1)->update(['starts_at'=>now('UTC')->addHours(2),'recommended_at'=>now('UTC')->addHour(),'wp_locked_at'=>now()]);
         DB::table('ppb_manuscript_drafts')->insert(['assignment_id'=>3,'analyst_id'=>7,'draft_seq'=>1,'base_revision'=>$this->token(3),'body'=>'舊草稿不可蓋回正式稿']);
         config(['ppb_line.gpt_scoring_enabled'=>true,'ppb_line.gpt_adjustment_enabled'=>true,'ppb_line.wp_publish_enabled'=>true]);
-        $this->mock(\App\Services\Ppb\Line\LineManuscriptEffects::class,function($mock){$mock->shouldNotReceive('run');$mock->shouldNotReceive('renderInput');});
+        $this->mock(\App\Services\Ppb\Line\LineManuscriptEffects::class,function($mock){$mock->shouldReceive('run')->once()->with(3, 'short')->andReturn(null);$mock->shouldNotReceive('renderInput');});
         $this->mock(\App\Services\Ppb\Line\ExpertPublisher::class,function($mock){$mock->shouldNotReceive('publish');$mock->shouldNotReceive('republishExisting');});
         $beforeEvents=DB::table('ppb_schedule_events')->get()->toJson();$response=$this->save()->assertOk()->assertJsonPath('saved',true);
         $row=DB::table('ppb_submissions')->where('id',3)->sole();self::assertSame('推薦',$row->recommend_pick);self::assertSame("第一段\n\n第二段",$row->analysis_text);self::assertSame('submitted',$row->status);
