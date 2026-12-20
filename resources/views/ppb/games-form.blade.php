@@ -57,7 +57,7 @@
 <div class="admin-main">@include('ppb.partials.topbar')<main class="admin-content"><div class="admin-content-inner">
 <div class="eyebrow">SCHEDULE EDITOR</div><h1 class="heading">{{ $isEdit ? '編輯賽事 '.$game->display_code : '建立賽事' }}</h1>
 <p class="sub">5 位短文、1 位 BONUS 與核稿人為必填；本場有長文時也要選長文人員。</p>
-<div class="card form-panel" style="max-width:1000px">
+<div class="card form-panel" style="width:100%;max-width:{{ $isEdit ? 1080 : 1000 }}px">
 @if($errors->any())<div class="error" style="margin-bottom:16px"><strong>請修正以下資料：</strong><ul style="margin:5px 0">@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>@endif
 @php
   $wpHeld = $game && ($game->hasVerifiedWp() || $game->hasUnresolvedWp());
@@ -152,19 +152,23 @@
 </div>
 <div class="ppb-sched-grid">
 @for($n=1;$n<=5;$n++)
+@if($isEdit)<div class="ppb-analyst-slot">@endif
 <label class="field-label">短文-分析師{{ $n }}<select class="field" name="short[{{ $n }}]" data-short-slot @disabled($holdSlots) required><option value="">請選擇分析師</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)old('short.'.$n,$selected['short'][$n]??'')===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
 @if($isEdit)
 {{-- D19 / shift_edit_modal.tpl:8,539; ADM:1521-1546,1377-1378: raw prefilled text travels with the same form. --}}
 @php $slotText=$slotContent['pick:'.$n]??[]; @endphp
-<label class="field-label"><span class="ppb-sr-label">分析師推薦 {{ $n }}</span><input class="field" name="recommend_pick{{ $n }}" maxlength="3000" value="{{ old('recommend_pick'.$n,$slotText['recommend']??'') }}" @disabled($holdSlots)></label>
-<label class="field-label"><span class="ppb-sr-label">分析內容 {{ $n }}</span><textarea class="field" name="short_analysis{{ $n }}" maxlength="60000" @disabled($holdSlots)>{{ "\n".(string)old('short_analysis'.$n,$slotText['analysis']??'') }}</textarea></label>
+<label class="field-label">推薦內容<input class="field" name="recommend_pick{{ $n }}" maxlength="3000" value="{{ old('recommend_pick'.$n,$slotText['recommend']??'') }}" @disabled($holdSlots)></label>
+<label class="field-label">分析內容<textarea class="field" name="short_analysis{{ $n }}" maxlength="60000" @disabled($holdSlots)>{{ "\n".(string)old('short_analysis'.$n,$slotText['analysis']??'') }}</textarea></label>
+</div>
 @endif
 @endfor
-<label class="field-label">BOUNS-分析師<select class="field" name="bonus_id" @disabled($holdSlots) required><option value="">請選擇分析師</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)old('bonus_id',$selected['bonus']??'')===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
+@if($isEdit)<div class="ppb-analyst-slot">@endif
+<label class="field-label">BONUS-分析師<select class="field" name="bonus_id" @disabled($holdSlots) required><option value="">請選擇分析師</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)old('bonus_id',$selected['bonus']??'')===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
 @if($isEdit)
 @php $bonusText=$slotContent['bonus:1']??[]; @endphp
-<label class="field-label"><span class="ppb-sr-label">分析師推薦</span><input class="field" name="recommend_pickb" maxlength="3000" value="{{ old('recommend_pickb',$bonusText['recommend']??'') }}" @disabled($holdSlots)></label>
-<label class="field-label"><span class="ppb-sr-label">分析內容</span><textarea class="field" name="short_analysisb" maxlength="60000" @disabled($holdSlots)>{{ "\n".(string)old('short_analysisb',$bonusText['analysis']??'') }}</textarea></label>
+<label class="field-label">推薦內容<input class="field" name="recommend_pickb" maxlength="3000" value="{{ old('recommend_pickb',$bonusText['recommend']??'') }}" @disabled($holdSlots)></label>
+<label class="field-label">分析內容<textarea class="field" name="short_analysisb" maxlength="60000" @disabled($holdSlots)>{{ "\n".(string)old('short_analysisb',$bonusText['analysis']??'') }}</textarea></label>
+</div>
 @endif
 </div>
 @unless($metadataHeld)<input type="hidden" name="has_long_article_present" value="1">@endunless
@@ -251,7 +255,11 @@ q('#ppbScheduleForm')?.addEventListener('submit',function(e){
 /* M1/M2 (page audit 2026-12-16): match the old 新增賽事 / 修改賽事 dialogs (old-live captures). */
 .ppb-old-fields,.ppb-analyst-grid{grid-template-columns:1fr!important}
 .ppb-edit-sport{display:none!important}
-.ppb-sr-label{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.ppb-analyst-slot{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0;padding:16px;border:1px solid var(--admin-border);border-radius:12px;background:#f8fafc}
+#ppbScheduleForm .ppb-analyst-slot .field-label{margin:0}
+#ppbScheduleForm .ppb-analyst-slot .field-label:first-child{color:#253757;font-weight:700}
+#ppbScheduleForm .ppb-analyst-slot .field{min-width:0;max-width:100%;background:#fff;font-weight:400}
+#ppbScheduleForm .ppb-analyst-slot textarea.field{min-height:96px}
 #ppbScheduleForm .field-label{display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:600;color:#555;margin-bottom:2px}
 #ppbScheduleForm .ppb-sched-grid{gap:14px 18px}
 #ppbScheduleForm .field{border-radius:6px;border:1px solid #ccd5e0;padding:8px 10px;font-size:14px;height:auto}

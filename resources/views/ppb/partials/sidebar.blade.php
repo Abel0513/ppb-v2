@@ -21,7 +21,6 @@
     <button class="admin-sidebar-collapse-button" id="adminSidebarCollapseButton" type="button" aria-label="隱藏側欄">‹</button>
   </div>
   <nav class="admin-sidebar-menu" aria-label="主選單">
-    <p class="admin-sidebar-label">MAIN</p>
     @if($ppbCanSchedules)
     {{-- Legacy ADM::shift (authenticated management); V2 ppb.games.index, not the public overview. --}}
     <a class="admin-menu-item {{ request()->routeIs('ppb.games.*', 'ppb.dashboard') ? 'active' : '' }}" href="{{ $ppbHome }}">

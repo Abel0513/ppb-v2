@@ -742,13 +742,13 @@ class LegacyAdminUiTest extends TestCase
             ->assertSee('id="ppbUnsettledDropdown" role="dialog" aria-labelledby="ppbUnsettledTitle" tabindex="-1" hidden', false)
             ->assertSee('! 未結算場次')
             ->assertSee('<strong id="ppbUnsettledTitle">未結算場次</strong><span>待處理</span>', false)
-            ->assertSee('<p class="admin-sidebar-label">MAIN</p>', false)->assertSee('安全登出')
+            ->assertDontSee('class="admin-sidebar-label"', false)->assertSee('安全登出')
             ->assertDontSee('首页')->assertDontSee('定時廣播')->assertDontSee('中華民國運動彩券發展協會')
             ->assertSee('data-open-rating', false)->assertSee('id="ratingMask"',false)->assertSee('📋 分析師評鑑');
         $shift->assertViewHas('games', fn ($pager) => $pager->getCollection()->pluck('id')->all() === [15]);
 
         $this->get(self::HOST.'/admin/games/create?modal=1')->assertOk()
-            ->assertSee('盤口類型')->assertSee('手動填寫玩法')->assertSee('BOUNS-分析師')
+            ->assertSee('盤口類型')->assertSee('手動填寫玩法')->assertSee('BONUS-分析師')->assertDontSee('BOUNS-分析師')
             ->assertDontSee('id="ppbUnsettledCount"', false)->assertDontSee('id="ppbUnsettledDropdown"', false);
 
         $this->get(self::HOST.'/admin/rating/index/page')->assertOk()
@@ -1159,6 +1159,31 @@ class LegacyAdminUiTest extends TestCase
         }
         self::assertCount(13, Schema::getColumnListing('ppb_attendance_deletions'));
     }
+    public function test_edit_page_and_dialog_group_each_analyst_with_their_own_fields(): void
+    {
+        $this->actor(['schedules.view', 'schedules.manage']);
+        $this->seedArchive();
+        foreach (['', '?modal=1'] as $query) {
+            $page = $this->get(self::HOST.'/admin/games/15/edit'.$query)->assertOk()->assertDontSee('BOUNS-分析師');
+            $dom = new \DOMDocument();
+            @$dom->loadHTML('<?xml encoding="UTF-8">'.$page->getContent());
+            $xpath = new \DOMXPath($dom);
+            $slots = $xpath->query('//form[@id="ppbScheduleForm"]//div[@class="ppb-analyst-slot"]');
+            self::assertCount(6, $slots);
+            foreach ($slots as $index => $slot) {
+                $key = $index === 5 ? 'b' : $index + 1;
+                $names = [];
+                foreach ($xpath->query('.//*[@name]', $slot) as $field) {
+                    $names[] = $field->getAttribute('name');
+                }
+                self::assertSame([$key === 'b' ? 'bonus_id' : "short[$key]", "recommend_pick$key", "short_analysis$key"], $names);
+                self::assertStringContainsString($key === 'b' ? 'BONUS-分析師' : "短文-分析師$key", $slot->textContent);
+                self::assertStringContainsString('推薦內容', $slot->textContent);
+                self::assertStringContainsString('分析內容', $slot->textContent);
+            }
+        }
+    }
+
     public function test_d19_edit_modal_prefills_raw_recommendation_and_analysis_without_substitute_suffix():void
     {
         $this->actor(['schedules.view','schedules.manage']);$assignment=$this->seedArchive();
