@@ -156,8 +156,8 @@ Route::prefix('admin')->middleware([
     // PPB W2 | 2026-11-06 | Authenticated editorial workflow.
     // Backend management only; account_id never delegates analyst LINE/LIFF authority.
     Route::get('/manuscripts', [ManuscriptController::class, 'index'])->middleware(PpbCan::class.':schedules.manage')->name('ppb.manuscripts.index');
-    Route::get('/manuscripts/{type}/{id}/{version?}', [ManuscriptController::class, 'show'])
-        ->whereIn('type', ['assignment', 'standalone', 'submission', 'legacy'])->whereNumber(['id', 'version'])
+    Route::get('/manuscripts/{type}/{id}', [ManuscriptController::class, 'show'])
+        ->whereIn('type', ['assignment', 'standalone', 'submission'])->whereNumber('id')
         ->middleware(PpbCan::class.':schedules.manage')->name('ppb.manuscripts.show');
     Route::post('/manuscripts/assignments/{assignment}/save', [ManuscriptController::class, 'save'])
         ->middleware([PpbCan::class.':schedules.manage','throttle:30,1'])->name('ppb.manuscripts.save');

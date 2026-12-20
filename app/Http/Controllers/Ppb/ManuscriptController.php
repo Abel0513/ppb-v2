@@ -105,11 +105,11 @@ class ManuscriptController extends Controller
         return view('ppb.manuscripts-index', $library->listing($filters));
     }
 
-    public function show(LongManuscripts $library, string $type, int $id, ?int $version = null): View
+    public function show(LongManuscripts $library, string $type, int $id): View
     {
         $this->identity();
 
-        return view('ppb.manuscripts-show', $library->detail($type, $id, $version));
+        return view('ppb.manuscripts-show', $library->detail($type, $id));
     }
 
     /** Revision tokens per active assignment, as the removed per-game page computed them (used by the concurrency test worker). */

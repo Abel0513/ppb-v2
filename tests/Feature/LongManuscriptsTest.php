@@ -32,8 +32,6 @@ class LongManuscriptsTest extends TestCase
     private function fixtures(): void
     {
         $this->businessDatabase();
-        DB::statement('CREATE TABLE ppb_legacy_analyst_links (legacy_analyst_id INT, analyst_id INT)');
-        DB::statement('CREATE TABLE ppb_legacy_wp_articles (source_pick_id INT, game_id INT, body_text TEXT, wp_post_id INT)');
         DB::table('ppb_games')->insert(['id' => 2, 'matchup_text' => '短稿專場']);
         DB::table('ppb_games')->insert(['id' => 3, 'matchup_text' => '無稿賽事']);
         DB::table('ppb_submissions')->where('id', 3)->update(['game_id' => 2]);
@@ -71,40 +69,44 @@ class LongManuscriptsTest extends TestCase
     {
         $this->fixtures();
         $response = $this->get(self::URL)->assertOk()->assertSee('共 3 筆')->assertSee('G1 A @ H')
-            ->assertSee('獨家觀點')->assertSee('LIFF')->assertSee('WP #456')->assertSee('重發')->assertSee('v2')
+            ->assertSee('獨家觀點')->assertSee('WP #456')->assertSee('WP #123')->assertSee('未發布')
+            ->assertSee('最新上傳時間')->assertDontSee('最新上傳時間（台灣）')
+            ->assertDontSee('<th>來源</th>', false)->assertDontSee('<th>版本</th>', false)
+            ->assertDontSee('LIFF')->assertDontSee('重發')->assertDontSee('>v2<', false)
             ->assertDontSee('短稿專場')->assertDontSee('無稿賽事')->assertDontSee('禁止顯示')->assertDontSee('unsafe()');
         $this->readOnly($response);
         foreach (['G1', 'A @ H', 'Synthetic 7'] as $keyword) {
             $this->get(self::URL.'?analyst=7&q='.urlencode($keyword))->assertOk()->assertSee('共 1 筆')->assertDontSee('獨家觀點');
         }
         $this->get(self::URL.'?analyst=8&q='.urlencode('觀點'))->assertOk()->assertSee('獨家觀點')->assertDontSee('G1 A @ H');
-        $this->get(self::URL.'?analyst=7&q='.urlencode('觀點'))->assertOk()->assertSee('沒有符合條件的長文');
+        $this->get(self::URL.'?analyst=7&q='.urlencode('觀點'))->assertOk()->assertSee('沒有符合條件的長文')->assertSee('colspan="6"', false);
         $this->get(self::URL.'/assignment/2')->assertOk()->assertSee('PRIVATE_8');
         Http::assertNothingSent();
     }
 
-    public function test_version_scope_escaping_and_authorization(): void
+    public function test_only_latest_content_is_accessible_escaped_and_authorized(): void
     {
         $this->fixtures();
         $before = $this->businessSnapshot();
         $response = $this->get(self::URL.'/assignment/1')->assertOk()->assertSee('球評.txt')->assertSee('WP #123')
             ->assertSee('<script>unsafe()</script>')->assertDontSee('<script>unsafe()', false)
             ->assertSee('<img onerror=bad>')->assertDontSee('<img onerror=bad>', false)
-            ->assertSee('/assignment/1/1')->assertDontSee('第一版')->assertDontSee('不公開加碼');
+            ->assertSee('上傳時間')->assertDontSee('上傳時間（台灣）')->assertDontSee('重發')
+            ->assertDontSee('版本紀錄')->assertDontSee('/assignment/1/1')->assertDontSee('第一版')->assertDontSee('不公開加碼');
         $this->readOnly($response);
-        $this->get(self::URL.'/assignment/1/1')->assertOk()->assertSee('第一版')->assertSee('LINE')->assertSee('未發布')->assertDontSee('WP #123');
+        $this->get(self::URL.'/assignment/1?version=1')->assertOk()->assertSee('WP #123')->assertDontSee('第一版');
         $this->get(self::URL.'/standalone/1')->assertOk()->assertSee('獨立內文')->assertSee('WP #456')->assertDontSee('第一版');
-        foreach (['assignment/1/3', 'assignment/3', 'submission/4', 'standalone/1/2', 'assignment/2/1'] as $path) {
+        foreach (['assignment/1/1', 'assignment/1/2', 'standalone/1/1', 'assignment/1/3', 'assignment/3', 'submission/4', 'standalone/1/2', 'assignment/2/1'] as $path) {
             $this->get(self::URL.'/'.$path)->assertNotFound();
         }
         $this->staff(false);
         $this->get(self::URL)->assertForbidden();
-        $this->get(self::URL.'/assignment/1/1')->assertForbidden();
+        $this->get(self::URL.'/assignment/1')->assertForbidden();
         self::assertSame($before, $this->businessSnapshot());
         Http::assertNothingSent();
     }
 
-    public function test_version_only_and_replaced_import_keep_distinct_bodies_and_wp_ids(): void
+    public function test_v2_uploads_remain_visible_with_only_a_version_or_a_retained_legacy_id(): void
     {
         $this->fixtures();
         DB::table('ppb_submissions')->where('id', 1)->delete();
@@ -115,25 +117,30 @@ class LongManuscriptsTest extends TestCase
             'game_id' => 1, 'kind' => 'long', 'source_pick_id' => 12, 'legacy_analyst_id' => 82, 'short_analysis' => '歷史原稿',
         ]);
         DB::table('ppb_line_manuscript_states')->insert(['assignment_id' => 2, 'wp_status' => 'published', 'wp_post_id' => 777]);
-        $this->get(self::URL)->assertOk()->assertSee('共 4 筆')->assertSee('/assignment/2')->assertSee('/legacy/12');
+        $this->get(self::URL)->assertOk()->assertSee('共 3 筆')->assertSee('/assignment/2')->assertDontSee('/legacy/12');
         $this->get(self::URL.'/assignment/2')->assertOk()->assertSee('PRIVATE_8')->assertSee('WP #777')->assertDontSee('歷史原稿');
-        $this->get(self::URL.'/legacy/12')->assertOk()->assertSee('歷史原稿')->assertDontSee('PRIVATE_8')->assertDontSee('WP #777');
+        $this->get(self::URL.'/legacy/12')->assertNotFound();
         Http::assertNothingSent();
     }
 
-    public function test_historical_picks_with_and_without_linked_submissions_or_saved_text(): void
+    public function test_imported_submissions_are_excluded_without_querying_any_legacy_tables(): void
     {
         $this->fixtures();
-        DB::table('ppb_submissions')->where('id', 2)->update(['status' => 'legacy_imported', 'legacy_source_pick_id' => 99, 'analysis_text' => null]);
-        DB::table('ppb_legacy_analyst_links')->insert(['legacy_analyst_id' => 81, 'analyst_id' => 8]);
-        foreach ([98, 99] as $id) {
-            DB::table('ppb_legacy_pick_contents')->insert(['game_id' => 1, 'kind' => 'long', 'legacy_analyst_id' => 81,
-                'source_pick_id' => $id, 'recommend_pick' => 'https://example.org/'.$id]);
+        DB::table('ppb_submissions')->where('id', 2)->update([
+            'status' => 'legacy_imported', 'legacy_source_pick_id' => 99, 'analysis_text' => '舊稿',
+        ]);
+        DB::table('ppb_submissions')->insert([
+            'id' => 5, 'game_id' => 1, 'kind' => 'long', 'status' => 'legacy_imported', 'analysis_text' => '無指派舊稿',
+        ]);
+        DB::enableQueryLog();
+        $this->get(self::URL.'?analyst=8')->assertOk()->assertSee('共 1 筆')->assertSee('獨家觀點')
+            ->assertDontSee('歷史匯入')->assertDontSee('/assignment/2')->assertDontSee('/submission/5');
+        foreach (['legacy/99', 'assignment/2', 'submission/5'] as $path) {
+            $this->get(self::URL.'/'.$path)->assertNotFound();
         }
-        DB::table('ppb_legacy_wp_articles')->insert(['source_pick_id' => 99, 'game_id' => 1, 'wp_post_id' => 333, 'body_text' => '已封存內文']);
-        $this->get(self::URL.'?analyst=8')->assertOk()->assertSee('共 3 筆')->assertSee('歷史匯入')->assertDontSee('/assignment/2');
-        $this->get(self::URL.'/legacy/99')->assertOk()->assertSee('已封存內文')->assertSee('WP #333');
-        $this->get(self::URL.'/legacy/98')->assertOk()->assertSee('未留存原文')->assertSee('https://example.org/98')->assertDontSee('WP #333');
+        $queries = array_column(DB::getQueryLog(), 'query');
+        DB::disableQueryLog();
+        self::assertStringNotContainsString('ppb_legacy_', implode("\n", $queries));
         Http::assertNothingSent();
     }
 }

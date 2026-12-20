@@ -17,22 +17,13 @@
 <h1 class="heading">{{ $row->label }}</h1>
 <article class="card">
     <div class="metadata">
-        <strong>{{ $row->name }}</strong><span>{{ $row->date }}</span><span>{{ $row->origin }}</span>
-        <span>上傳時間（台灣） {{ $row->time }}</span><span>檔名 {{ $file ?: '—' }}</span>
+        <strong>{{ $row->name }}</strong><span>{{ $row->date }}</span>
+        <span>上傳時間 {{ $row->time }}</span><span>檔名 {{ $file ?: '—' }}</span>
         <span>{{ $row->publication }}</span>
     </div>
-    @if($versions->isNotEmpty())
-        <h2>版本紀錄</h2>
-        <nav class="ppb-segments ppb-list-tabs" aria-label="版本紀錄">
-            @foreach($versions as $version)
-                <a href="{{ route('ppb.manuscripts.show', [$row->type, $row->subject, $version]) }}" @if($row->version_no == $version) aria-current="page" @endif>v{{ $version }}</a>
-            @endforeach
-        </nav>
-    @endif
     <details open>
         <summary>原文</summary>
         <div class="text">{{ filled($raw) ? $raw : '未留存原文。' }}</div>
-        @if($url)<p>歷史文章網址 {{ $url }}</p>@endif
     </details>
     @if(filled($adjusted))
         <details>

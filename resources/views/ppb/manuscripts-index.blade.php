@@ -3,9 +3,9 @@
 @push('styles')
 <link rel="stylesheet" href="{{ asset('assets/ppb/ppb-v2-lists.css') }}?v=20261126">
 <style>
-.manuscripts .search-row.ppb-list-filters{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px}
+.manuscripts .search-row.ppb-list-filters{display:flex;max-width:100%;flex-wrap:wrap;align-items:center;gap:12px 16px}
 .manuscripts .search-row label{display:inline-flex;align-items:center;gap:8px;max-width:100%;white-space:nowrap}
-.manuscripts .search-row .field{min-width:0}
+.manuscripts .search-row .field{min-width:0;max-width:220px}
 .manuscripts td{white-space:nowrap}
 .manuscripts td:nth-child(2){min-width:12em;white-space:normal;overflow-wrap:anywhere}
 </style>
@@ -29,19 +29,19 @@
         <a class="link" href="{{ route('ppb.manuscripts.index') }}">清除篩選</a>
     </form>
     <div class="table-scroll"><table class="data-table">
-        <thead><tr><th>日期</th><th>賽事／獨立長文</th><th>分析師</th><th>來源</th><th>版本</th><th>最新上傳時間（台灣）</th><th>發布狀態</th><th>瀏覽</th></tr></thead>
+        <thead><tr><th>日期</th><th>賽事／獨立長文</th><th>分析師</th><th>最新上傳時間</th><th>發布狀態</th><th>瀏覽</th></tr></thead>
         <tbody>
         @forelse($rows as $row)
             <tr>
                 <td>{{ $row->date }}</td>
                 <td>@if($row->type === 'standalone')<small>獨立長文</small><br>@endif<strong>{{ $row->label }}</strong></td>
-                <td>{{ $row->name }}</td><td>{{ $row->origin }}</td>
-                <td>{{ $row->version_no ? 'v'.$row->version_no : '—' }}</td><td>{{ $row->time }}</td>
+                <td>{{ $row->name }}</td>
+                <td>{{ $row->time }}</td>
                 <td>{{ $row->publication }}</td>
                 <td><a class="action" href="{{ route('ppb.manuscripts.show', [$row->type, $row->subject]) }}">瀏覽</a></td>
             </tr>
         @empty
-            <tr><td colspan="8" class="empty">沒有符合條件的長文。</td></tr>
+            <tr><td colspan="6" class="empty">沒有符合條件的長文。</td></tr>
         @endforelse
         </tbody>
     </table></div>
