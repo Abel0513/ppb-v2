@@ -1235,13 +1235,19 @@ class LegacyAdminUiTest extends TestCase
         self::assertTrue(DB::table('ppb_submissions')->where('id',700)->exists());
     }
 
-    public function test_ranking_admin_retains_sidebar_two_active_same_window_links_and_exact_public_iframe():void
+    public function test_ranking_admin_highlights_only_the_schedule_link_and_retains_the_ranking_iframe():void
     {
         $this->actor(['schedules.view']);$before=DB::table('ppb_schedule_events')->count();
         $page=$this->get(self::HOST.'/admin/performance')->assertOk()->assertSee('admin-sidebar')->assertSee('favicon.ico')->assertDontSee('analyst-performance.js');
         $dom=new \DOMDocument;@$dom->loadHTML($page->getContent());$x=new \DOMXPath($dom);
-        $links=$x->query('//aside//a[@href="'.self::HOST.'/admin/performance"]');self::assertSame(2,$links->length);
-        foreach($links as $link){self::assertSame('戰績排行榜',$link->textContent);self::assertStringContainsString('active',$link->getAttribute('class'));self::assertNotSame('_blank',$link->getAttribute('target'));}
+        foreach (['operations' => '/admin/performance', 'analyst-pages' => '/analysts/performance'] as $group => $path) {
+            $links = $x->query('//aside//*[@data-admin-menu-group="'.$group.'"]//a[normalize-space(.)="戰績排行榜"]');
+            self::assertSame(1, $links->length);
+            $link = $links->item(0);
+            self::assertSame(self::HOST.$path, $link->getAttribute('href'));
+            self::assertSame($group === 'operations', in_array('active', explode(' ', $link->getAttribute('class')), true));
+            self::assertNotSame('_blank', $link->getAttribute('target'));
+        }
         self::assertSame(0,$x->query('//main//h1')->length,'No extra content heading; keep the existing topbar unchanged.');
         self::assertSame(1,$x->query('//div[contains(@class,"ppb-ranking-shell") and contains(@class,"admin-card")]/iframe[@id="ppbRankingFrame"]')->length);
         $page->assertDontSee('min-height:600px',false)->assertDontSee('100vh - 140px',false)->assertSee('overflow:hidden',false)->assertSee('height:100dvh',false);
