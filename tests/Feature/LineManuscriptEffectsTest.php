@@ -2,6 +2,7 @@
 namespace Tests\Feature;
 
 use App\Services\Ppb\Line\LineManuscriptEffects;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\{DB, Http};
 use Tests\Support\LineBusinessFixture;
@@ -152,6 +153,33 @@ class LineManuscriptEffectsTest extends TestCase
         }));
         self::assertSame($expected,app(LineManuscriptEffects::class)->run(1,'long'));
         self::assertSame('published',DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_status'));Http::assertSentCount(2);
+    }
+
+    public function test_gpt_connection_exception_records_fallback_and_allows_retry(): void
+    {
+        $this->businessDatabase();
+        $this->sendManuscript(3)->assertOk();
+        $this->productionEffects();
+        config(['ppb_line.gpt_scoring_enabled' => true]);
+        $attempts = 0;
+        Http::swap((new Factory)->preventStrayRequests());
+        Http::fake(['https://api.openai.com/v1/chat/completions' => function () use (&$attempts) {
+            if (++$attempts === 1) {
+                throw new ConnectionException('模擬評分連線逾時');
+            }
+
+            return Http::response(['choices' => [['message' => ['content' => '{"typo":10,"tone":5}']]]]);
+        }]);
+
+        app(LineManuscriptEffects::class)->run(3, 'short');
+        $events = DB::table('ppb_schedule_events')->where('event', 'line.gpt_score')->orderByDesc('id');
+        $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id' => 3, 'score_typos' => 20, 'score_tone' => 10]);
+        self::assertSame('fallback', json_decode($events->value('detail_json'), true)['source']);
+
+        $this->artisan('ppb:retry-manuscript-score 3')->assertSuccessful();
+        $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id' => 3, 'score_typos' => 10, 'score_tone' => 5]);
+        self::assertSame('ai', json_decode($events->value('detail_json'), true)['source']);
+        self::assertSame(2, $attempts);
     }
 
     public static function invalidScores(): array
