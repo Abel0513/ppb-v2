@@ -5,6 +5,7 @@
 @php $wpLocked=$game->hasVerifiedWp(); $ready=$game->wp_ready; $sortedAssignments=$game->assignments->sortBy(fn($a)=>sprintf('%s-%02d',$a->kind,$a->slot_no??0)); @endphp
 <div class="admin-layout">@include('ppb.partials.sidebar')
 <div class="admin-main">@include('ppb.partials.topbar')<main class="admin-content"><div class="admin-content-inner">
+<a class="link" href="{{ route('ppb.games.index',['month'=>$game->month_key,'type'=>$game->game_type]) }}">← 返回列表</a>
 <div class="eyebrow">HISTORICAL RECORD</div><h1 class="heading">{{ $game->display_code }}｜{{ $game->matchup_text }}</h1>
 <p class="sub">永久賽事 ID #{{ $game->id }} · {{ $game->recommended_at?->timezone('Asia/Taipei')->format('Y/m/d H:i') }} 推薦時段 · {{ $game->game_type===1?'G 日常賽事':'E 額外加場' }}</p>
 @if(session('status'))<div class="notice">{{ session('status') }}</div>@endif
@@ -44,61 +45,6 @@
 </tbody></table></div>
 <p class="small-note">核稿人員：{{ $game->reviewer_analyst_id ? (\Illuminate\Support\Facades\DB::table('ppb_analysts')->where('id',$game->reviewer_analyst_id)->value('name') ?: '人員不存在') : '尚未指派' }}</p>
 </div>
-@if(auth('ppb')->user()->hasPpbPermission('schedules.manage'))
-<div class="card" style="margin-bottom:18px"><h2 class="card-title">賽事管理</h2>
-<div class="toolbar" style="margin:12px 0 0">
-@if($game->status!=='cancelled')<a class="action" href="{{ route('ppb.games.edit',$game) }}">編輯／補齊分析師</a>@endif
-<a class="link" href="{{ route('ppb.games.index',['month'=>$game->month_key,'type'=>$game->game_type]) }}">返回列表</a></div>
-@if($game->status!=='cancelled')
-<div style="margin-top:18px;border-top:1px solid #e3e7f1;padding-top:16px">
-@if($deletionBlock===null)
-<form id="delete-game" method="post" action="{{ route('ppb.games.destroy',$game) }}" style="margin-top:12px" onsubmit="return confirm('永久刪除此賽事及其全部稿件？操作不可復原，會依同月同類型規則補位 G/E 編號；不刪除官網 Expert 文章。')">@csrf @method('DELETE')
-<input type="hidden" name="revision_token" value="{{ old('revision_token', \App\Services\Ppb\ScheduleVersion::game($game)) }}">
-<button class="admin-button admin-button-danger" type="submit">刪除賽事</button>
-</form>@else<p id="delete-game" class="notice">{{ $deletionBlock }}</p>@endif
-</div>@endif</div>@endif
-{{-- PPB CT2 2026-11-05 | Historical manuscript evidence, never a publishing claim. --}}
-@if($canSeeManuscripts)
-<div class="card" style="margin-bottom:18px">
-<h2 class="card-title">舊版稿件與 WordPress 對帳</h2>
-<p class="small-note">以下為 2026/10/15 起舊資料庫原始欄位的唯讀保存。短文及 BONUS 分別顯示推薦選擇／分析內容；長文若經 WordPress 公開 API 驗證發布，才顯示對應全文。其他 WP 候選仍屬待查，不能當作未發布。</p>
-@forelse($legacyPicks as $legacyPick)
-<div style="border-top:1px solid #e3e7f1;padding:12px 0;overflow-wrap:anywhere">
-<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px">
-<strong>{{ $legacyPick->kind==='pick'?'短文':($legacyPick->kind==='bonus'?'BONUS':'長文') }}</strong>
-<span class="small-note">來源投稿 #{{ $legacyPick->source_pick_id }} · 舊分析師 ID {{ $legacyPick->legacy_analyst_id }}</span>
-@if(isset($archivedPickIds[(int)$legacyPick->source_pick_id]))
-<span class="admin-badge admin-badge-neutral">歷史重複指派封存</span>
-@endif
-</div>
-@if($legacyPick->kind==='long')
-@php $verifiedArticle=$wpVerifiedByPick->get((int)$legacyPick->source_pick_id); @endphp
-@if($verifiedArticle)
-<p class="small-note"><span class="admin-badge admin-badge-success">已核實 WP 發布｜整場編號永久鎖定</span>　文章 #{{ $verifiedArticle->wp_post_id }} · 發布 {{ $verifiedArticle->published_gmt }} UTC · 最近修改 {{ $verifiedArticle->modified_gmt }} UTC</p>
-<p><a class="link" href="{{ $verifiedArticle->wp_link }}" target="_blank" rel="noopener noreferrer">檢視 WordPress 原文章</a></p>
-<details style="margin:10px 0"><summary style="cursor:pointer">展開已接入的長文全文（唯讀）</summary><div style="white-space:pre-wrap;overflow-wrap:anywhere;padding:12px 0">{{ $verifiedArticle->body_text }}</div></details>
-@else
-<p class="small-note">WP 候選文章 ID：{{ $legacyPick->wp_post_candidate ?: '未取得' }}（尚無已驗證的發布證據，維持待查）</p>
-@endif
-@if(trim((string)$legacyPick->recommend_pick)!=='')
-<div class="small-note">舊版長文參考欄位：</div>
-<div style="white-space:pre-wrap">{{ $legacyPick->recommend_pick }}</div>
-@endif
-@if(!$verifiedArticle)<p class="small-note">尚未取得經驗證的長文正文，禁止把候選文章 ID 當作全文。</p>@endif
-@else
-@if(trim((string)$legacyPick->recommend_pick)!=='')
-<div class="small-note">推薦選擇</div><div style="white-space:pre-wrap">{{ $legacyPick->recommend_pick }}</div>
-@endif
-@if(trim((string)$legacyPick->short_analysis)!=='')
-<div class="small-note">分析內容</div><div style="white-space:pre-wrap">{{ $legacyPick->short_analysis }}</div>
-@else <div class="small-note">舊版尚無分析內容</div> @endif
-@endif
-</div>
-@empty
-<p class="small-note">本場沒有符合範圍的歷史稿件。</p>
-@endforelse
-</div>
-@endif
 <div class="card"><h2 class="card-title">異動紀錄</h2><div class="table-scroll"><table class="data-table"><thead><tr><th>時間</th><th>事件</th><th>資料</th></tr></thead><tbody>
 @forelse($events as $e)<tr><td>{{ $e->created_at }}</td><td>{{ $e->event }}</td><td style="max-width:470px;overflow-wrap:anywhere"><small>{{ $e->detail_json }}</small></td></tr>
 @empty<tr><td colspan="3" class="empty">尚無異動紀錄。</td></tr>@endforelse

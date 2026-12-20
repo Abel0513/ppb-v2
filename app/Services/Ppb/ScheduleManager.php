@@ -349,27 +349,39 @@ class ScheduleManager
             $this->reject('這位分析師在本場已有同類型的班（含被代班的原班），不能再排一次。');
         }
     }
-    public function delete(PpbGame $game,?string $expectedVersion=null): void {
+    /** @return list<object> Long post identifiers captured before removing the locked assignments. */
+    public function delete(PpbGame $game,?string $expectedVersion=null): array {
         $expectedVersion ??= ScheduleVersion::game($game);
-        DB::transaction(function () use ($game,$expectedVersion) {
+        return DB::transaction(function () use ($game,$expectedVersion) {
             $this->scope((string)$game->month_key,(int)$game->game_type);
             $locked=PpbGame::whereKey($game->id)->lockForUpdate()->firstOrFail();
             $children=$locked->assignments()->orderBy('id')->lockForUpdate()->get();
             ScheduleVersion::assert($expectedVersion,ScheduleVersion::game($locked,$children));
             $this->assertGameRemoval($locked);
             if ($locked->status==='cancelled') $this->reject('已取消賽事保留歷史，不再刪除。');
+            $longIds = $children->where('kind', 'long')->pluck('id');
+            $posts = $longIds->isNotEmpty() && Schema::hasTable('ppb_line_manuscript_states')
+                ? DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $longIds)
+                    ->whereNotNull('wp_post_id')->lockForUpdate()->get(['wp_post_id', 'wp_site'])->all()
+                : [];
             $num=$locked->active_number;
             $this->event($locked->id,'game.deleted',['original_number'=>$locked->display_code]);
             // D20 / ADM:1722-1792: local dependent rows first, never delete an Expert article.
             // Final D20 owner decision: remove V2 records only, in this same transaction.
             // Attendance must precede manuscripts because waivers can reference them.
-            foreach(['ppb_game_expert_publications','ppb_evaluation_attendance','ppb_pick_results'] as $table)
+            foreach(['ppb_game_expert_publications','ppb_evaluation_attendance','ppb_pick_results',
+                'ppb_legacy_wp_articles','ppb_legacy_pick_contents'] as $table)
                 if(Schema::hasTable($table))DB::table($table)->where('game_id',$locked->id)->delete();
+            if (Schema::hasTable('ppb_manuscript_versions')) {
+                DB::table('ppb_manuscript_versions')->where('subject_type', 'assignment')
+                    ->whereIn('subject_id', $children->pluck('id'))->delete();
+            }
             $this->removeAssignments($children->pluck('id')->all());
             DB::table('ppb_submissions')->where('game_id',$locked->id)->delete();
             DB::table('ppb_publications')->where('game_id',$locked->id)->delete();
-            $locked->delete();
+            if (!$locked->delete()) $this->reject('賽事刪除失敗，請重新整理後再試。');
             if ($num) $this->compactAfter($locked->month_key,(int)$locked->game_type,(int)$num);
+            return $posts;
         },3);
     }
     /** D19/D20: referenced submissions are owner-review blockers, not data to cascade away. */
@@ -437,16 +449,5 @@ class ScheduleManager
         try{$this->assertGameRemoval($game);}
         catch(ValidationException $e){return $e->errors()['schedule'][0];}
         return null;
-    }
-    /** Validate before the controller attempts external deletion; delete() repeats under its scope lock. */
-    public function preflightDelete(PpbGame $game,string $version):void
-    {
-        DB::transaction(function()use($game,$version){
-            $this->scope((string)$game->month_key,(int)$game->game_type);
-            $g=PpbGame::whereKey($game->id)->lockForUpdate()->firstOrFail();
-            ScheduleVersion::assert($version,ScheduleVersion::game($g));
-            if($g->status==='cancelled')$this->reject('已取消賽事保留歷史，不再刪除。');
-            $this->assertGameRemoval($g);
-        });
     }
 }
