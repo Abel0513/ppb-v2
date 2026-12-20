@@ -52,6 +52,12 @@ class LineLoginController extends Controller
         }
     }
 
+    private function pendingChallenges(Request $request): array
+    {
+        $pending = $request->session()->get('ppb_line_liff', []);
+        return array_filter($pending, fn ($flow) => $this->validFlow($flow));
+    }
+
     public function liff(Request $request)
     {
         $page = (string) $request->route('page', 'analyst');
@@ -63,18 +69,29 @@ class LineLoginController extends Controller
         } catch (LineAuthException $e) {
             $request->session()->forget('ppb_line_identity');
         }
-        $flow = $this->flow();
-        $flow['page'] = $page;
-        $request->session()->put('ppb_line_liff', $flow);
-        return response()->view('ppb.line.liff', ['challenge' => $flow['state'], 'liffId' => $liffId,
+        $pending = $this->pendingChallenges($request);
+        $challenge = bin2hex(random_bytes(32));
+        $pending[$challenge] = ['page' => $page, 'context' => $this->policy->context(), 'issued' => time()];
+        $request->session()->put('ppb_line_liff', array_slice($pending, -10, null, true));
+        return response()->view('ppb.line.liff', ['challenge' => $challenge, 'liffId' => $liffId,
             'liffEndpoint' => route('ppb.line.liff.'.$page)]);
     }
 
     public function liffVerify(Request $request)
     {
-        $flow = $request->session()->pull('ppb_line_liff');
-        if (!$this->validFlow($flow)) return $this->denied('LINE_FLOW_INVALID');
-        if (!is_string($request->input('challenge')) || !hash_equals($flow['state'], $request->input('challenge'))) return $this->denied('LINE_CHALLENGE_MISMATCH');
+        $pending = $this->pendingChallenges($request);
+        if (!$pending) {
+            $request->session()->forget('ppb_line_liff');
+            return $this->denied('LINE_FLOW_INVALID');
+        }
+        $challenge = $request->input('challenge');
+        if (!is_string($challenge) || !preg_match('/^[a-f0-9]{64}$/D', $challenge)) {
+            return $this->denied('LINE_CHALLENGE_MISMATCH');
+        }
+        $flow = $pending[$challenge] ?? null;
+        unset($pending[$challenge]);
+        $request->session()->put('ppb_line_liff', $pending);
+        if (!$flow) return $this->denied('LINE_FLOW_INVALID');
         if (!$this->tokens->boundedToken($request->input('access_token')) || ($request->input('id_token') !== null && !$this->tokens->boundedToken($request->input('id_token')))) return $this->denied('LINE_TOKEN_INVALID');
         try {
             // Profile scope needs no ID token; optional ID token must agree with verified profile.
@@ -90,8 +107,14 @@ class LineLoginController extends Controller
     {
         $analyst = $this->bindings->resolve($subject);
         if (!$analyst) return $this->denied('LINE_BINDING_DENIED');
-        $request->session()->regenerate(true);
-        $request->session()->forget(['ppb_line_oauth', 'ppb_line_liff']);
+        // Rotate the session ID but keep the CSRF token held by sibling LIFF tabs.
+        if ($request->routeIs('ppb.line.liff.verify') && $this->pendingChallenges($request)) {
+            $request->session()->migrate(true);
+            $request->session()->forget('ppb_line_oauth');
+        } else {
+            $request->session()->regenerate(true);
+            $request->session()->forget(['ppb_line_oauth', 'ppb_line_liff']);
+        }
         $request->session()->put('ppb_line_identity', [
             'analyst_id' => (int) $analyst->id, 'user_hash' => $this->policy->userHash($subject),
             'context' => $this->policy->context(), 'expires' => time() + 3600,

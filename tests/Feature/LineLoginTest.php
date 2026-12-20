@@ -135,12 +135,12 @@ class LineLoginTest extends TestCase
         $this->get(self::HOST.'/auth/line/callback?'.http_build_query(['state'=>$flow['state'],'code'=>'synthetic']))->assertForbidden()->assertHeader('X-Ppb-Line-Reason','LINE_FLOW_INVALID');
         Http::assertNothingSent();
     }
-    public function test_wrong_liff_challenge_consumes_flow_even_when_rejected(): void
+    public function test_wrong_liff_challenge_leaves_other_flows_intact(): void
     {
-        $this->bindings();$this->fake();$this->get(self::HOST.'/liff/analyst');$challenge=session('ppb_line_liff.state');
+        $this->bindings();$this->fake();$this->get(self::HOST.'/liff/analyst');$challenge=array_key_last(session('ppb_line_liff'));
         $this->postJson(self::HOST.'/auth/line/liff',['access_token'=>'synthetic-access','challenge'=>'wrong'])->assertForbidden()->assertHeader('X-Ppb-Line-Reason','LINE_CHALLENGE_MISMATCH');
-        $this->postJson(self::HOST.'/auth/line/liff',['access_token'=>'synthetic-access','challenge'=>$challenge])->assertForbidden()->assertHeader('X-Ppb-Line-Reason','LINE_FLOW_INVALID');
         Http::assertNothingSent();
+        $this->postJson(self::HOST.'/auth/line/liff',['access_token'=>'synthetic-access','challenge'=>$challenge])->assertRedirect(self::HOST.'/analyst');
     }
     public function test_expired_oauth_flow_does_not_exchange_code(): void
     {
@@ -170,7 +170,7 @@ class LineLoginTest extends TestCase
     {
         $this->fake();$this->bindings();$this->get(self::HOST.'/liff/analyst')
             ->assertOk()->assertSee('LINE 登入未完成，請確認已完成帳號綁定，或重新登入。')->assertDontSee('測試名單');
-        $payload=['challenge'=>session('ppb_line_liff.state'),'access_token'=>'synthetic-access','analyst_id'=>999];
+        $payload=['challenge'=>array_key_last(session('ppb_line_liff')),'access_token'=>'synthetic-access','analyst_id'=>999];
         $this->postJson(self::HOST.'/auth/line/liff',$payload)->assertRedirect(self::HOST.'/analyst');
         self::assertSame(7,session('ppb_line_identity.analyst_id'));Http::assertSentCount(2);
         $this->postJson(self::HOST.'/auth/line/liff',$payload)->assertForbidden()->assertHeader('X-Ppb-Line-Reason','LINE_FLOW_INVALID')
@@ -180,7 +180,7 @@ class LineLoginTest extends TestCase
             ->assertSessionMissing('ppb_line_identity');
         $this->get(self::HOST.'/analyst')->assertForbidden()->assertHeader('X-Ppb-Line-Reason','LINE_SESSION_MISSING');
         $this->get(self::HOST.'/liff/analyst');$this->app->instance('env','local');
-        $this->postJson(self::HOST.'/auth/line/liff',['challenge'=>session('ppb_line_liff.state'),'access_token'=>'synthetic-access'])->assertStatus(419);
+        $this->postJson(self::HOST.'/auth/line/liff',['challenge'=>array_key_last(session('ppb_line_liff')),'access_token'=>'synthetic-access'])->assertStatus(419);
     }
     public function test_closed_flag_host_and_unready_allowlist(): void
     {
@@ -193,7 +193,7 @@ class LineLoginTest extends TestCase
     public function test_each_entry_has_independent_liff_id(): void
     {
         foreach(['analyst','schedule','upload','longtext','stats'] as $page)config(['ppb_line.liff_ids.'.$page=>'synthetic-'.$page]);
-        foreach(['analyst','schedule','upload','longtext','stats'] as $page){$this->get(self::HOST.'/liff/'.$page)->assertOk()->assertSee('synthetic-'.$page);self::assertSame($page,session('ppb_line_liff.page'));}
+        foreach(['analyst','schedule','upload','longtext','stats'] as $page){$this->get(self::HOST.'/liff/'.$page)->assertOk()->assertSee('synthetic-'.$page);self::assertSame($page,collect(session('ppb_line_liff'))->last()['page']);}
         config(['ppb_line.liff_ids.schedule'=>'']);$this->get(self::HOST.'/liff/schedule')->assertStatus(503);
     }
     public function test_production_second_allowlist_default_and_restrictive(): void
@@ -207,15 +207,45 @@ class LineLoginTest extends TestCase
     {
         $this->fake();$b=Mockery::mock(LineBindings::class);$b->shouldReceive('resolve')->once()->with(self::SUBJECT)->andReturnNull();
         $this->app->instance(LineBindings::class,$b);$this->get(self::HOST.'/liff/analyst');
-        $this->postJson(self::HOST.'/auth/line/liff',['challenge'=>session('ppb_line_liff.state'),'access_token'=>'synthetic-access'])
+        $this->postJson(self::HOST.'/auth/line/liff',['challenge'=>array_key_last(session('ppb_line_liff')),'access_token'=>'synthetic-access'])
             ->assertForbidden()->assertHeader('X-Ppb-Line-Reason','LINE_BINDING_DENIED');Http::assertSentCount(2);
     }
     public function test_unexpected_http_exception_cannot_impersonate_a_known_rejection(): void
     {
         Http::fake(fn()=>throw new \LogicException('synthetic-private-token'));
         $this->get(self::HOST.'/liff/analyst');
-        $this->postJson(self::HOST.'/auth/line/liff',['challenge'=>session('ppb_line_liff.state'),'access_token'=>'synthetic-access'])
+        $this->postJson(self::HOST.'/auth/line/liff',['challenge'=>array_key_last(session('ppb_line_liff')),'access_token'=>'synthetic-access'])
             ->assertForbidden()->assertHeader('X-Ppb-Line-Reason','LINE_AUTH_UNAVAILABLE')->assertDontSee('synthetic-private-token');
         self::assertNull(session('ppb_line_identity'));
+    }
+
+    public function test_liff_challenges_verify_independently_in_reverse_order_and_only_once(): void
+    {
+        $this->bindings();
+        $this->fake();
+        config(['ppb_line.liff_ids.schedule'=>'schedule','ppb_line.liff_ids.stats'=>'stats']);
+        $first = $this->get(self::HOST.'/liff/schedule')->assertOk()->viewData('challenge');
+        $second = $this->get(self::HOST.'/liff/stats')->assertOk()->viewData('challenge');
+        $csrf = csrf_token();
+        foreach ([$second=>'stats', $first=>'schedule'] as $challenge=>$page) {
+            self::assertSame($csrf, csrf_token());
+            $payload = ['challenge'=>$challenge, 'access_token'=>'synthetic-access'];
+            $this->postJson(self::HOST.'/auth/line/liff', $payload)->assertRedirect(self::HOST.'/liff/'.$page);
+            $this->postJson(self::HOST.'/auth/line/liff', $payload)->assertForbidden();
+        }
+        Http::assertSentCount(4);
+    }
+
+    public function test_liff_caps_pending_challenges_and_prunes_expired_entries(): void
+    {
+        for ($i=0; $i<11; $i++) {
+            $keys[] = $this->get(self::HOST.'/liff/analyst')->assertOk()->viewData('challenge');
+        }
+        self::assertCount(10, session('ppb_line_liff'));
+        self::assertArrayNotHasKey($keys[0], session('ppb_line_liff'));
+        session()->put('ppb_line_liff.'.$keys[5].'.issued', time()-601);
+        $this->postJson(self::HOST.'/auth/line/liff',['challenge'=>$keys[5],'access_token'=>'synthetic-access'])->assertForbidden();
+        self::assertCount(9, session('ppb_line_liff'));
+        Http::assertNothingSent();
     }
 }

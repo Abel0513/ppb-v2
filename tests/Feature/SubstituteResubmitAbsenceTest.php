@@ -31,8 +31,8 @@ class SubstituteResubmitAbsenceTest extends TestCase
         $this->messaging = new class extends LineMessaging {
             public array $replies = [], $pushes = [];
             public function profile(string $user): ?string { return 'Synthetic LINE contact'; }
-            public function reply(string $token, array $message): void { $this->replies[] = $message; }
-            public function push(string $user, string $text): void { $this->pushes[] = $text; }
+            public function reply(string $token, array $message): bool { $this->replies[] = $message; return true;}
+            public function push(string $user, string $text): bool { $this->pushes[] = $text; return true;}
         };
         $this->app->instance(LineMessaging::class, $this->messaging);
         // A = analyst 8 owns assignment 3 and admin opened it for 代班; B = analyst 7.

@@ -19,11 +19,13 @@
         if (!token) throw new Error('identity unavailable');
         let idToken = null;
         try { idToken = liff.getIDToken(); } catch (_) { /* profile-only LIFF needs no ID token */ }
-        const result = await fetch({{ Illuminate\Support\Js::from(route('ppb.line.liff.verify')) }}, {
+        const verify = () => fetch({{ Illuminate\Support\Js::from(route('ppb.line.liff.verify')) }}, {
             method: 'POST', credentials: 'same-origin', redirect: 'follow',
             headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': {{ Illuminate\Support\Js::from(csrf_token()) }} },
             body: JSON.stringify({ access_token: token, ...(idToken ? { id_token: idToken } : {}), challenge: {{ Illuminate\Support\Js::from($challenge) }} })
         });
+        // 同一瀏覽器依序驗證，讓後續分頁帶入登入後的新工作階段 Cookie。
+        const result = navigator.locks ? await navigator.locks.request('ppb-line-liff-verify', verify) : await verify();
         if (!result.ok) throw new Error('login rejected');
         location.replace(result.url);
     } catch (_) {

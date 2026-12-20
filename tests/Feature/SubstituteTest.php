@@ -95,7 +95,7 @@ class SubstituteTest extends TestCase
         $this->travel(15)->minutes();
         $this->sendManuscript(3)->assertStatus(423);
         $this->artisan('ppb:record-late')->expectsOutputToContain('ready=1 failed=0')->assertSuccessful();
-        $expected[] = $prefix.'🆘已曠職，已安排代班人員上稿。';
+        $expected[] = $prefix.'🆘已記曠職，請聯繫排班人員確認後續安排。';
         self::assertSame($expected, $this->messages());
         $this->assertDatabaseHas('ppb_evaluation_attendance', ['subject_id' => 7, 'attendance_status' => 2, 'revision' => 2]);
         $this->artisan('ppb:record-late')->assertSuccessful();
@@ -174,7 +174,7 @@ class SubstituteTest extends TestCase
         });
         $this->missingInBothGroups();
         $this->travel(30)->minutes();
-        $this->artisan('ppb:record-late')->expectsOutputToContain("level_$failed not accepted")->assertFailed();
+        $this->artisan('ppb:record-late')->expectsOutputToContain("level_$failed 發送未獲受理")->assertFailed();
         self::assertSame([1, 1], $attempts);
         foreach ([7, 8] as $id) {
             $this->assertDatabaseHas('ppb_evaluation_attendance', ['subject_id' => $id, 'attendance_status' => 2]);
@@ -194,7 +194,7 @@ class SubstituteTest extends TestCase
         $this->travel(15)->minutes();
         foreach ([null, '', 'U'.str_repeat('a', 32), 'C_invalid', $this->group(1)] as $bad) {
             config(['ppb_line.reminder_groups.level_0' => $bad]);
-            $this->artisan('ppb:record-late')->expectsOutputToContain('level_0 invalid group configuration')->assertFailed();
+            $this->artisan('ppb:record-late')->expectsOutputToContain('level_0 群組設定無效')->assertFailed();
         }
         Http::assertNothingSent();
         $this->assertDatabaseHas('ppb_evaluation_attendance', ['subject_id' => 7, 'attendance_status' => 1]);
@@ -209,7 +209,7 @@ class SubstituteTest extends TestCase
         $this->missingInBothGroups();
         $this->travel(15)->minutes();
         config(['ppb_line.reminder_groups.level_1' => '']);
-        $this->artisan('ppb:record-late')->expectsOutputToContain('level_1 invalid group configuration')->assertFailed();
+        $this->artisan('ppb:record-late')->expectsOutputToContain('level_1 群組設定無效')->assertFailed();
         self::assertCount(1, $this->messages());
         config(['ppb_line.reminder_groups.level_1' => $this->group(1)]);
         $this->artisan('ppb:record-late')->assertSuccessful();
@@ -237,7 +237,7 @@ class SubstituteTest extends TestCase
         $this->artisan('ppb:record-late')->assertFailed();
         config(['ppb_line.messaging_send_enabled' => true]);
         Cache::lock('ppb:deadline:2026123111:0:line:level_0:lock', 60)->get(function () {
-            $this->artisan('ppb:record-late')->assertSuccessful();
+            $this->artisan('ppb:record-late')->assertFailed();
         });
         Http::assertNothingSent();
         $this->artisan('ppb:record-late')->assertSuccessful();
@@ -729,5 +729,68 @@ class SubstituteTest extends TestCase
         $writer = app(Writer::class);
         self::assertSame(array_slice(array_values($src), 0, 4), $writer->background($src, '湖人', '灰狼'));
         self::assertSame(['number' => 2], $writer->diagnostics()['rejected']);
+    }
+
+    public function test_delayed_cron_and_manual_replay_are_idempotent_per_stage(): void
+    {
+        $this->batch(11);
+        $this->travel(-21)->minutes(); // 10:39
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        $this->travel(1)->minute();
+        $this->artisan('ppb:record-late --stage=0')->assertSuccessful();
+        $this->artisan('ppb:record-late --stage=2')->assertExitCode(2);
+        $this->artisan('ppb:record-late --stage=3')->assertExitCode(2);
+        $this->travel(46)->minutes(); // 11:26
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        $this->assertDatabaseCount('ppb_evaluation_attendance',0);
+        $this->artisan('ppb:record-late --stage=1')->assertSuccessful();
+        $this->artisan('ppb:record-late --stage=1')->assertSuccessful();
+        $this->assertDatabaseHas('ppb_evaluation_attendance',['attendance_status'=>1,'revision'=>1]);
+        $this->travel(5)->minutes();
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        $this->travel(8)->minutes();
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        $this->assertDatabaseHas('ppb_evaluation_attendance',['attendance_status'=>2,'revision'=>2]);
+        self::assertCount(3,$this->messages());
+        self::assertCount(1,Http::recorded(fn($r)=>str_contains($r->url(),'/acf/')));
+    }
+
+    public function test_substitute_exception_releases_locks_and_only_success_notifies(): void
+    {
+        $this->batch(16);
+        $this->travel(31)->minutes();
+        $publisher=\Mockery::mock(ExpertPublisher::class)->makePartial();
+        $publisher->shouldReceive('publish')->once()->ordered()->andThrow(new \RuntimeException('synthetic'));
+        $publisher->shouldReceive('publish')->once()->ordered()->andReturnNull();
+        $this->app->instance(ExpertPublisher::class,$publisher);
+        $this->artisan('ppb:record-late')->assertFailed();
+        self::assertSame([], $this->messages());
+        self::assertFalse(Cache::has('ppb:deadline:2026123116:2:substitute:1'));
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        self::assertCount(1,$this->messages());
+        $this->assertDatabaseCount('ppb_evaluation_attendance',1);
+    }
+
+    public function test_failed_draft_never_announces_success_and_can_be_repaired(): void
+    {
+        $this->batch(11);
+        $this->travel(30)->minutes();
+        DB::table('ppb_games')->update(['play_value'=>'invalid']);
+        $this->artisan('ppb:record-late')->assertFailed();
+        self::assertFalse(Cache::has('ppb:prepared:1'));
+        self::assertSame([], $this->messages());
+        DB::table('ppb_games')->update(['play_value'=>'-2.5']);
+        $this->artisan('ppb:record-late --stage=2')->assertSuccessful();
+        self::assertTrue(Cache::has('ppb:prepared:1'));
+        self::assertCount(1,$this->messages());
+    }
+
+    public function test_partial_slot_list_is_not_ready_until_all_requested_slots_are_available(): void
+    {
+        $this->batch(11);
+        $this->artisan('ppb:substitute --game=1 --only=3 --only=999')->assertFailed();
+        self::assertFalse(Cache::has('ppb:prepared:1'));
+        $this->artisan('ppb:substitute --game=1 --only=3')->assertSuccessful();
+        self::assertTrue(Cache::has('ppb:prepared:1'));
     }
 }

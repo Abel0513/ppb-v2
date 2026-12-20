@@ -61,4 +61,32 @@ class LineMessagingRealmTest extends TestCase
         $this->settings('production');config(['ppb_line.messaging_channel_id'=>202]);$this->sendBoth();Http::assertNothingSent();
         $this->settings();config(['ppb_line.messaging_api_token'=>'']);$this->sendBoth();Http::assertNothingSent();
     }
+
+    public function test_http_results_include_redacted_failure_details_and_transport_failure(): void
+    {
+        $this->settings();
+        \Illuminate\Support\Facades\Log::spy();
+        Http::swap((new Factory)->preventStrayRequests());
+        Http::fakeSequence()->push([],202)->push([],204)
+            ->push('invalid synthetic-reply synthetic-test-token',400)
+            ->push('too many requests',429);
+        $client = new LineMessaging;
+        $payload = ['type'=>'text','text'=>'私人訊息'];
+        self::assertTrue($client->reply('synthetic-reply',$payload));
+        self::assertTrue($client->push('synthetic-user','私人訊息'));
+        self::assertFalse($client->reply('synthetic-reply',$payload));
+        self::assertFalse($client->push('synthetic-user','私人訊息'));
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('error')->with('LINE 發送未獲受理', [
+            'action'=>'reply','status'=>400,'body'=>'invalid [已遮罩] [已遮罩]',
+        ])->once();
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('error')->with('LINE 發送未獲受理', [
+            'action'=>'push','status'=>429,'body'=>'too many requests',
+        ])->once();
+        Http::swap((new Factory)->preventStrayRequests()->fake(fn()=>throw new \RuntimeException('private')));
+        self::assertFalse($client->push('synthetic-user','私人訊息'));
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('error')->with('LINE 發送連線失敗', [
+            'action'=>'push','status'=>null,'body'=>null,'error'=>\RuntimeException::class,
+        ])->once();
+    }
+
 }

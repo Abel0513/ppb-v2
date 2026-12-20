@@ -63,8 +63,8 @@ class LongPostFormatTest extends TestCase
         DB::statement('CREATE TABLE ppb_line_webhook_receipts (id INTEGER PRIMARY KEY,realm_hash TEXT,event_hash TEXT,status TEXT,result_code TEXT,created_at DATETIME,updated_at DATETIME)');
         $messages=new class extends LineMessaging {
             public array $replies=[];
-            public function reply(string $token,array $message): void {$this->replies[]=$message;}
-            public function push(string $user,string $text): void {}
+            public function reply(string $token,array $message): bool {$this->replies[]=$message;return true;}
+            public function push(string $user,string $text): bool {return true;}
         };$this->app->instance(LineMessaging::class,$messages);
         $text="\r\n運彩分析解盤》A<B & C\r\n\r\n▍ 第一段\r".str_repeat('原文分析內容。',30)."\r\n  \r\n本場推薦\r\n<script>alert(1)</script>\r\n";
         $sequence=0;

@@ -52,6 +52,7 @@ final class PpbSubstitute extends Command
                 if (! $slots) {
                     continue;
                 }
+                $before = $count;
                 $compare = [];
                 $stats = null;
                 $odds = [];
@@ -113,7 +114,6 @@ final class PpbSubstitute extends Command
                             if ($g['start']->isPast()) {
                                 throw new \RuntimeException;
                             }
-                            Cache::put('ppb:prepared:'.$game->id, true, now()->addDays(7));
                             if (! Cache::add($key, $market + compact('body'), now()->addDays(7)) && ! Cache::has($key)) {
                                 throw new \RuntimeException;
                             }
@@ -129,12 +129,23 @@ final class PpbSubstitute extends Command
                         $this->warn("game=$game->id assignment=$p->id failed");
                     }
                 }
+                // Publish the ready marker only after the requested drafts are readable.
+                $ready = $count - $before;
+                if (! $dry && $ready && (! $only || $ready === count(array_unique($only)))
+                    && ! Cache::put('ppb:prepared:'.$game->id, true, now()->addDays(7))) {
+                    throw new \RuntimeException('無法儲存代稿準備狀態。');
+                }
             } catch (\Throwable) {
                 $failed++;
                 $this->warn("game=$game->id unavailable");
             }
         }
         $this->line("ready=$count failed=$failed");
+
+        if ($id && $this->option('only') && $count !== count(array_unique($this->option('only')))) {
+            $this->error('指定的代班席位未全部準備完成。');
+            return self::FAILURE;
+        }
 
         return $failed || ($id && ! $count) ? self::FAILURE : self::SUCCESS;
     }

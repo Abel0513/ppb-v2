@@ -260,18 +260,18 @@ class AnalystPortal
                 if ($from !== $id) {
                     DB::table('ppb_substitutions')->insert(['assignment_id' => $a->id, 'from_analyst_id' => $from,
                         'to_analyst_id' => $id, 'performed_by_account_id' => null, 'reason' => 'LINE 開放代班上傳', 'changed_at' => now()]);
+                    $subject = app(EvaluationSubjects::class)->forNative($from);
+                    $query = DB::table('ppb_evaluation_attendance')->where('subject_type', $subject['type'])
+                        ->where('subject_id', $subject['id'])->where('game_id', $game->id);
+                    $old = $query->lockForUpdate()->first();
+                    $absence = ['before' => $old ? (array) $old : null, 'subject' => $subject, 'attendance_status' => 2];
+                    $attendance = ['attendance_status' => 2, 'waived_submission_id' => null, 'actor_id' => null,
+                        'revision' => $old ? (int) $old->revision + 1 : 1, 'updated_at' => now()];
+                    // PIP:443-459 / LLF:145-161: substitution overwrites existing attendance.
+                    if ($old) $query->update($attendance);
+                    else $query->insert($attendance + ['subject_type' => $subject['type'], 'subject_id' => $subject['id'], 'game_id' => $game->id, 'created_at' => now()]);
+                    $a->update(['current_analyst_id' => $id]);
                 }
-                $subject = app(EvaluationSubjects::class)->forNative($from);
-                $query = DB::table('ppb_evaluation_attendance')->where('subject_type', $subject['type'])
-                    ->where('subject_id', $subject['id'])->where('game_id', $game->id);
-                $old = $query->lockForUpdate()->first();
-                $absence = ['before' => $old ? (array) $old : null, 'subject' => $subject, 'attendance_status' => 2];
-                $attendance = ['attendance_status' => 2, 'waived_submission_id' => null, 'actor_id' => null,
-                    'revision' => $old ? (int) $old->revision + 1 : 1, 'updated_at' => now()];
-                // PIP:443-459 / LLF:145-161: substitution overwrites existing attendance.
-                if ($old) $query->update($attendance);
-                else $query->insert($attendance + ['subject_type' => $subject['type'], 'subject_id' => $subject['id'], 'game_id' => $game->id, 'created_at' => now()]);
-                $a->update(['current_analyst_id' => $id]);
             }
             $values = ['submitted_analyst_id' => $id, 'recommend_pick' => $kind === 'long' ? ($state?->wp_post_id ? $row?->recommend_pick : null) : $recommend, 'analysis_text' => $text,
                 'status' => 'submitted', 'submitted_at' => now(), 'updated_at' => now(), 'last_edited_by_account_id' => null];

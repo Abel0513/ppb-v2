@@ -22,8 +22,8 @@ class LineWebhookTest extends TestCase
         $this->messaging=new class extends LineMessaging {
             public array $replies=[],$pushes=[];
             public function profile(string $user): ?string {return 'Synthetic LINE contact';}
-            public function reply(string $token,array $message): void {$this->replies[]=$message;}
-            public function push(string $user,string $text): void {$this->pushes[]=$text;}
+            public function reply(string $token,array $message): bool {$this->replies[]=$message;return true;}
+            public function push(string $user,string $text): bool {$this->pushes[]=$text;return true;}
         };
         $this->app->instance(LineMessaging::class,$this->messaging);
     }
@@ -288,9 +288,10 @@ class LineWebhookTest extends TestCase
         $this->setupWebhook();DB::statement('ALTER TABLE ppb_analysts ADD COLUMN user_type INTEGER DEFAULT 0');
         DB::table('ppb_analysts')->where('id',7)->update(['user_type'=>1]);
         config(['ppb_line.webhook_menu_keyword'=>'更新官網']);
-        $this->send([$this->event(['message'=>['text'=>'更新官網']])])->assertOk();self::assertSame('沒有可以更新的賽事',end($this->messaging->replies)['text']);
-        $this->send([$this->event(['message'=>['text'=>'更新長文']])])->assertOk();self::assertSame('分析文已更新完成。\\n',end($this->messaging->replies)['text']);
-        $count=count($this->messaging->replies);$this->send([$this->event(['message'=>['text'=>'代班']])])->assertOk();self::assertCount($count,$this->messaging->replies);
+        foreach (['更新官網','更新長文','代班'] as $word) {
+            $this->send([$this->event(['message'=>['text'=>$word]])])->assertOk();
+            self::assertSame("「{$word}」指令目前尚未開放。\n請改由後台操作。", end($this->messaging->replies)['text']);
+        }
         DB::table('ppb_analysts')->where('id',7)->update(['user_type'=>0]);
         foreach(['更新官網','更新長文','代班'] as $word){$this->send([$this->event(['message'=>['text'=>$word]])])->assertOk();self::assertSame('你沒有權限!!',end($this->messaging->replies)['text']);}
         Http::assertNothingSent();
@@ -378,8 +379,52 @@ class LineWebhookTest extends TestCase
     }
     public function test_d4_missing_liff_config_never_replies_with_old_placeholder_or_invalid_flex():void
     {
-        $this->setupWebhook();config(['ppb_line.webhook_menu_keyword'=>'/help','ppb_line.liff_ids.upload'=>'']);$this->send([$this->event(['message'=>['text'=>'/help']])])->assertOk();
-        self::assertSame('MENU',$this->code());self::assertSame([],$this->messaging->replies);Http::assertNothingSent();
+        $this->setupWebhook();
+        \Illuminate\Support\Facades\Log::spy();
+        config(['ppb_line.webhook_menu_keyword'=>'/help','ppb_line.liff_ids.upload'=>'','ppb_line.liff_ids.stats'=>' ']);
+        $this->send([$this->event(['message'=>['text'=>'/help']])])->assertOk();
+        self::assertSame('MENU',$this->code());
+        self::assertSame(['type'=>'text','text'=>'系統設定尚未完成，請通知管理員協助處理。'],end($this->messaging->replies));
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('warning')->with('LINE 選單設定不完整', ['missing'=>['PPB_LINE_LIFF_UPLOAD_ID','PPB_LINE_LIFF_STATS_ID']])->once();
+        Http::assertNothingSent();
+    }
+
+
+    public function test_receipt_only_reclaims_expired_attempt_and_never_repeats_done(): void
+    {
+        $this->setupWebhook();
+        $event=$this->event(['type'=>'follow']);
+        $receipts=DB::table('ppb_line_webhook_receipts');
+        $receipts->insert(['realm_hash'=>app(\App\Services\Ppb\Line\LineWebhook::class)->realm(),
+            'event_hash'=>hash_hmac('sha256',$event['webhookEventId'],config('app.key')),
+            'status'=>'processing','created_at'=>now(),'updated_at'=>now()]);
+        $this->send([$event])->assertStatus(503);
+        self::assertCount(0,$this->messaging->replies);
+        $this->travel(15)->minutes();
+        $this->send([$event])->assertOk();
+        self::assertSame('FOLLOW',$receipts->sole()->result_code);
+        $this->travel(30)->minutes();
+        $this->send([$event])->assertOk();
+        self::assertCount(1,$this->messaging->replies);
+        self::assertSame('done',$receipts->sole()->status);
+        Http::assertNothingSent();
+    }
+
+    public function test_unexpected_exception_releases_receipt_and_redelivery_skips_completed_sibling(): void
+    {
+        $this->setupWebhook();
+        $events=[$this->event(),$this->event()];
+        $worker=$this->mock(\App\Services\Ppb\Line\LineWebhook::class);
+        $worker->shouldReceive('realm')->andReturn('synthetic');
+        $worker->shouldReceive('event')->once()->ordered()->andReturn('FIRST');
+        $worker->shouldReceive('event')->once()->ordered()->andThrow(new \RuntimeException('private'));
+        $worker->shouldReceive('event')->once()->ordered()->andReturn('SECOND');
+        $this->send($events)->assertStatus(503)->assertDontSee('private');
+        $this->assertDatabaseCount('ppb_line_webhook_receipts',1);
+        $this->send($events)->assertOk();
+        $this->send($events)->assertOk();
+        self::assertSame(['FIRST','SECOND'], DB::table('ppb_line_webhook_receipts')->orderBy('id')->pluck('result_code')->all());
+        Http::assertNothingSent();
     }
 
 }

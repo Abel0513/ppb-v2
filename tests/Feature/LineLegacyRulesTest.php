@@ -157,4 +157,21 @@ class LineLegacyRulesTest extends TestCase
         self::assertContains(3, array_column($portal->picks(7, '2026-12', 'longtext'), 'gid'));
     }
 
+
+    public function test_own_resubmission_closes_offer_without_absence_or_overwriting_late_record(): void
+    {
+        $this->businessDatabase();
+        DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>3, 'open_substitute'=>1]);
+        $this->sendManuscript(3)->assertOk();
+        $this->assertDatabaseCount('ppb_evaluation_attendance', 0);
+        $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id'=>3,'open_substitute'=>0]);
+
+        DB::table('ppb_line_manuscript_states')->where('assignment_id',3)->update(['open_substitute'=>1]);
+        DB::table('ppb_evaluation_attendance')->insert(['game_id'=>1, 'subject_type'=>'v2','subject_id'=>7, 'attendance_status'=>1,'revision'=>4]);
+        $this->sendMessageManuscript(3)->assertOk();
+        $this->assertDatabaseCount('ppb_substitutions', 0);
+        $this->assertDatabaseHas('ppb_evaluation_attendance', ['subject_id'=>7,'attendance_status'=>1,'revision'=>4]);
+        Http::assertNothingSent();
+    }
+
 }
