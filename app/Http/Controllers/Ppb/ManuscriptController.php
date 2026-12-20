@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Ppb;
 use App\Http\Controllers\Controller;
 use App\Models\PpbAssignment;
 use App\Models\PpbGame;
+use App\Services\Ppb\LongManuscripts;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -96,13 +97,19 @@ class ManuscriptController extends Controller
         ]);
     }
 
-    public function index(): View
+    public function index(Request $request, LongManuscripts $library): View
     {
         $this->identity();
-        $admin = true;
-        $games = PpbGame::query()->withCount('submissions');
-        $games = $games->orderByDesc('recommended_at')->orderByDesc('id')->paginate(20);
-        return view('ppb.manuscripts-index', compact('games', 'admin'));
+        $filters = $request->validate(['q' => 'nullable|string|max:255', 'analyst' => 'nullable|integer|min:1']);
+
+        return view('ppb.manuscripts-index', $library->listing($filters));
+    }
+
+    public function show(LongManuscripts $library, string $type, int $id, ?int $version = null): View
+    {
+        $this->identity();
+
+        return view('ppb.manuscripts-show', $library->detail($type, $id, $version));
     }
 
     /** Revision tokens per active assignment, as the removed per-game page computed them (used by the concurrency test worker). */
