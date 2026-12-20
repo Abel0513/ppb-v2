@@ -10,15 +10,6 @@ use Illuminate\Validation\ValidationException;
 class LongPostDeletion
 {
     /** D19/D20 / ADM:1462-1468,1754-1757: best effort; response cannot veto local removal. */
-    public function attempt(PpbGame $game,string $version):void
-    {
-        if(!$this->enabled())return;
-        ScheduleVersion::assert($version,ScheduleVersion::game($game->fresh()));
-        $posts = DB::table('ppb_line_manuscript_states as m')->join('ppb_assignments as a','a.id','=','m.assignment_id')
-            ->where('a.game_id',$game->id)->where('a.kind','long')->whereNotNull('m.wp_post_id')->get(['m.wp_post_id','m.wp_site']);
-        $this->attemptPosts($game->id, $posts);
-    }
-
     public function attemptPosts(int $gameId, iterable $posts): void
     {
         if (!$this->enabled()) return;

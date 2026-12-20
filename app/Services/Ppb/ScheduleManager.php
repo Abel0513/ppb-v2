@@ -208,7 +208,7 @@ class ScheduleManager
                 foreach($children as $child){
                     // D19 / ADM:1391-1395,1422-1425,1462-1468: explicit empty slots remove manuscripts.
                     if(($child->kind!=='long'||$locked->has_long_article)&&in_array($child->kind.':'.$child->slot_no,$slots['_clear']??[],true)||($child->kind==='long'&&$locked->has_long_article&&in_array('long:1',$slots['_clear']??[],true))){
-                        $this->removeAssignments([$child->id]);continue;
+                        $this->removeEditedSlot($child);continue;
                     }
                     if($child->kind==='long'&&!$locked->has_long_article)continue;
                     $next=$child->kind==='pick'?($slots['short'][$child->slot_no]??null):($child->kind==='bonus'?($slots['bonus']??null):($child->kind==='long'?($slots['long']??null):null));
@@ -320,12 +320,12 @@ class ScheduleManager
             if($new && in_array($assignment->kind,['pick','bonus','long'],true)){
                 $reassign[]=[$assignment,$new['analyst']];$keep[$key]=true;continue;
             }
-            $remove[]=$assignment->id;
+            $remove[]=$assignment;
         }
         // ADM:1366-1396 rewrites each old slot in place, so moving or swapping analysts between
         // slots is legal there. Clear vacated slots first, then move reassigned rows through a
         // per-row temporary kind so ppb_assign_unique_origin never sees a transient duplicate.
-        foreach ($remove as $id) $this->removeAssignments([$id]);
+        foreach ($remove as $assignment) $this->removeEditedSlot($assignment);
         try {
             foreach ($reassign as [$assignment]) PpbAssignment::whereKey($assignment->id)->update(['kind'=>'~'.$assignment->id]);
             foreach ($reassign as [$assignment,$analyst]) {
@@ -408,6 +408,23 @@ class ScheduleManager
             }
         }
     }
+    // Both edit paths hold the game and assignment locks and have verified the revision.
+    private function removeEditedSlot(PpbAssignment $assignment): void
+    {
+        $ids = [$assignment->id];
+        $posts = [];
+        if ($assignment->kind === 'long' && Schema::hasTable('ppb_line_manuscript_states')) {
+            DB::table('ppb_submissions')->whereIn('assignment_id', $ids)->lockForUpdate()->get(['id']);
+            $posts = DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $ids)
+                ->whereNotNull('wp_post_id')->lockForUpdate()->get(['wp_site', 'wp_post_id'])->all();
+        }
+        $this->removeAssignments($ids);
+        if ($posts) {
+            $gameId = $assignment->game_id;
+            DB::afterCommit(fn () => app(\App\Services\Ppb\Line\LongPostDeletion::class)->attemptPosts($gameId, $posts));
+        }
+    }
+
     private function removeAssignments(array $ids):void
     {
         $this->assertAssignmentsRemovable($ids);

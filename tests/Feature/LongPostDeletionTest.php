@@ -95,4 +95,56 @@ class LongPostDeletionTest extends TestCase
         self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
     }
 
+
+    public static function editModes(): array
+    {
+        return [[true, ''], [true, '?modal=1'], [false, ''], [false, '?modal=1']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('editModes')]
+    public function test_clear_long_only_contacts_wp_after_outer_commit(bool $published, string $query): void
+    {
+        $this->published();
+        $this->staff();
+        $this->travelTo(now()->parse('2026-12-01 00:00:00'));
+        if (!$published) DB::table('ppb_publications')->delete();
+        foreach (['league TEXT','matchup_mode TEXT','sport TEXT','fixture_id INT','reviewer_analyst_id INT'] as $col) {
+            DB::statement("ALTER TABLE ppb_games ADD COLUMN $col");
+        }
+        DB::statement('ALTER TABLE ppb_analysts ADD COLUMN user_type INTEGER DEFAULT 0');
+        foreach (range(9,13) as $id) {
+            DB::table('ppb_analysts')->insert(['id'=>$id,'name'=>"Author $id",'status'=>'active','user_type'=>$id===13?2:0]);
+        }
+        DB::table('ppb_assignments')->where('id',2)->delete();
+        DB::table('ppb_submissions')->where('assignment_id',2)->delete();
+        DB::table('ppb_games')->update(['recommended_at'=>'2026-12-20 03:00:00']);
+        foreach ([1=>8, 2=>9, 4=>10, 5=>11, 6=>12] as $slot=>$author) {
+            DB::table('ppb_assignments')->insert(['game_id'=>1,'kind'=>$slot===6?'bonus':'pick',
+                'slot_no'=>$slot===6?1:$slot,'current_analyst_id'=>$author,'original_analyst_id'=>$author,'status'=>'active']);
+        }
+        $url = 'https://v2.csdatw.xyz/admin/games/1'.$query;
+        $data = ['game_type'=>1,'match_date'=>'2026-12-20','match_time'=>'11:00','matchup_mode'=>'manual',
+            'manual_league'=>'League','manual_matchup'=>'A @ H','play_type'=>1,'play_value'=>'2.5','market_type'=>1,
+            'reviewer_analyst_id'=>13,'short'=>[1=>8,2=>9,3=>7,4=>10,5=>11],'bonus_id'=>12,'has_long_article'=>1,'long_id'=>''];
+        Http::swap((new Factory)->preventStrayRequests()->fake(fn()=>Http::response(['ok'=>true])));
+        $this->put($url, $data + ['revision_token'=>str_repeat('0',64)])->assertConflict();
+        Http::assertNothingSent();
+
+        $data['revision_token'] = ScheduleVersion::game(PpbGame::findOrFail(1));
+        foreach ([false, true] as $commit) {
+            DB::beginTransaction();
+            $this->put($url, $data)->assertSessionHasNoErrors()->assertRedirect();
+            $this->assertDatabaseMissing('ppb_assignments',['kind'=>'long']);
+            Http::assertNothingSent();
+            if ($commit) {
+                DB::commit();
+            } else {
+                DB::rollBack();
+                $this->assertDatabaseHas('ppb_line_manuscript_states',['wp_post_id'=>123]);
+                Http::assertNothingSent();
+            }
+        }
+        Http::assertSentCount(1);
+        Http::assertSent(fn($r)=>str_ends_with($r->url(),'/delete-post') && $r['post_id']===123);
+    }
 }

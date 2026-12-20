@@ -758,12 +758,6 @@ class GameController extends Controller
                     return redirect()->route('ppb.games.show',$game)->with('status','編號與賽事資料未變更，未重新發布。');
                 }
             }
-            $removing=$game->assignments()->get()->filter(fn($a)=>in_array($a->kind.':'.$a->slot_no,$slots['_clear'],true)
-                ||($a->kind==='long'&&in_array('long:1',$slots['_clear'],true)));
-            if($removing->isNotEmpty()){
-                $manager->assertAssignmentsRemovable($removing->pluck('id')->all());
-                if($removing->contains('kind','long'))app(\App\Services\Ppb\Line\LongPostDeletion::class)->attempt($game,$version);
-            }
             if($request->has('matchup_mode')){
                 // ADM:1365-1485: published metadata uses the same validated composition as ordinary saving.
                 DB::transaction(function()use($request,$game,$manager,$version,$slots){
@@ -774,15 +768,6 @@ class GameController extends Controller
                 });
             }else $manager->update($game, $this->playFields($fields) + array_intersect_key($fields, ['lottery_no' => true])+['has_long_article'=>$visibility], $slots, $version, wpMetadataOnly: true);
         } else {
-            // D19: validate the form and references before best-effort long deletion, outside SQL.
-            [$previewData,$previewSlots]=$this->validateInputs($request,$game);
-            $removing=$game->assignments()->get()->filter(fn($a)=>match($a->kind){
-                'pick'=>empty($previewSlots['short'][$a->slot_no]),'bonus'=>empty($previewSlots['bonus']),
-                'long'=>!empty($previewData['has_long_article'])&&empty($previewSlots['long']),default=>false});
-            if($removing->isNotEmpty()){
-                $manager->assertAssignmentsRemovable($removing->pluck('id')->all());
-                if($removing->contains('kind','long'))app(\App\Services\Ppb\Line\LongPostDeletion::class)->attempt($game,$version);
-            }
             DB::transaction(function()use($request,$game,$manager,$version,$content){
                 $this->lockChosenFixture($request);
                 [$data,$slots]=$this->validateInputs($request,$game);
@@ -795,7 +780,7 @@ class GameController extends Controller
             DB::afterCommit(fn () => app(\App\Services\Ppb\Line\LineOperations::class)->republishAfterNumberChange($game));
         }
         // ADM:1482-1485: saving an existing game Expert updates the same id.
-        app(\App\Services\Ppb\Line\ExpertPublisher::class)->republishExisting($game);
+        DB::afterCommit(fn () => app(\App\Services\Ppb\Line\ExpertPublisher::class)->republishExisting($game));
         return redirect()->route('ppb.games.show',$game)->with('status','賽事資訊與分析師指派已更新。');
     }
     public function destroy(Request $request,PpbGame $game,ScheduleManager $manager): RedirectResponse {

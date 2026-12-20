@@ -13,9 +13,9 @@
 
 ## 指令與閘門
 
-`php artisan ppb:expert-window-publish` 只查 `ppb_games.recommended_at` 在當下 Asia/Taipei 的前後 5400 秒（兩端包含）；以 UTC 邊界查 V2 儲存值，依 recommended_at、同時刻 id 排序。只略過 status 非 scheduled 的賽事，不擴張其他資格條件。沒有註冊到 `routes/console.php`，頻率仍待業主決定。本批只在 fake HTTP、隔離資料環境執行。
+`php artisan ppb:expert-window-publish` 只查 `ppb_games.recommended_at` 在當下 Asia/Taipei 的前後 5400 秒（兩端包含）；以 UTC 邊界查 V2 儲存值，依 recommended_at、同時刻 id 排序。只略過 status 非 scheduled 的賽事，不擴張其他資格條件。沒有註冊到 `routes/console.php`，由寶塔每天 11:00、16:00 執行。本批只在 fake HTTP、隔離資料環境執行。
 
-[寶塔指令](BT_CRON.md)只檢查 expert REST base、固定 WP site、WP 使用者與憑證。後台重發另須 LINE enabled、mode=production、LinePolicy ready 與 WP publish 總開關。設定不符時指令不查窗口、不寫 publication、零 HTTP。每場獨立呼叫 publisher；既有 processing／uncertain 不重送，單場拋錯只輸出 game_id 並繼續下一場，最後以非零退出碼回報拋錯，不輸出例外／本文／憑證。
+[寶塔指令](BT_CRON.md)與後台重發均檢查 LINE、正式頻道、WP 發布總開關、固定站台、expert REST base 與憑證。正式指令另需 production 環境及專屬開關。可用 `--dry-run` 離線核對。處理中略過，未知 ID 的 uncertain 不重送，單場失敗繼續下一場，最後以非零退出碼回報，不輸出例外、本文或憑證。
 
 ## 本輪不改
 

@@ -5,37 +5,50 @@ namespace App\Console\Commands;
 use App\Models\PpbGame;
 use App\Services\Ppb\Line\ExpertPublisher;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
 
 class PpbExpertWindowPublish extends Command
 {
-    protected $signature = 'ppb:expert-window-publish';
-    protected $description = 'Publish game Experts within the inclusive Taipei +/-90 minute window; no schedule registration';
+    protected $signature = 'ppb:expert-window-publish {--dry-run : Preview identities without writing or calling WP/GPT}';
+    protected $description = 'Publish scheduled Experts in the inclusive Taipei +/-90 minute window';
 
     public function handle(ExpertPublisher $publisher): int
     {
-        // BaoTa controls execution. Validate the fixed target and credentials before querying.
-        if (!$publisher->configured()) {
-            $this->line('Expert 發布設定不完整或目標不符，未執行。');
-            return self::SUCCESS;
+        $dry = $this->option('dry-run');
+        if (!$dry && !$publisher->windowEnabled()) {
+            $this->error('configuration_error: Expert 排程未啟用或正式發布設定不完整。');
+
+            return self::FAILURE;
         }
 
-        // TSK:44-65,319-339: BETWEEN now-5400 and now+5400, ordered by recommendation time.
-        // V2 stores UTC; calculate the window once using Asia/Taipei then convert the bounds.
         $time = now('Asia/Taipei')->toImmutable();
-        $games = PpbGame::whereBetween('recommended_at', [$time->subSeconds(5400)->utc(), $time->addSeconds(5400)->utc()])
-            ->where('status', 'scheduled') // Owner-scoped V2 exception only; no other eligibility filters.
-            ->orderBy('recommended_at')->orderBy('id')->cursor();
+        $games = PpbGame::whereBetween('recommended_at', [$time->subMinutes(90)->utc(), $time->addMinutes(90)->utc()])
+            ->where('status', 'scheduled')->orderBy('recommended_at')->orderBy('id')->cursor();
+        $counts = array_fill_keys($dry ? ['create', 'update', 'skipped', 'uncertain'] : ['created', 'updated', 'skipped'], 0);
         $failed = 0;
         foreach ($games as $game) {
             try {
-                // D8: the publisher claims per game and reuses an existing Expert id via PUT.
-                $publisher->publishWindowGame($game);
-            } catch (\Throwable $error) {
-                // Isolate each game, never print response bodies, credentials or exception details.
+                if ($dry) {
+                    $row = DB::table('ppb_game_expert_publications')->where('game_id', $game->id)->first();
+                    $result = $publisher->windowAction($row);
+                    $this->line("game_id={$game->id} code={$game->display_code} expert_id=".($row?->wp_expert_id ?? '-')." action=$result");
+                } else {
+                    $result = $publisher->publishWindowGame($game);
+                    if (in_array($result, ['created', 'updated', 'skipped'], true)) {
+                        $this->line("game_id={$game->id} result=$result");
+                    } else {
+                        $this->warn("game_id={$game->id} result=$result");
+                        $failed++;
+                    }
+                }
+                $counts[$result] = ($counts[$result] ?? 0) + 1;
+            } catch (\Throwable) {
                 $failed++;
-                $this->warn('Expert 發布失敗：game_id='.$game->id);
+                $this->warn("game_id={$game->id} result=error");
             }
         }
+        $this->line(collect($counts)->map(fn ($n, $key) => "$key=$n")->implode(' ')." failed=$failed");
+
         return $failed === 0 ? self::SUCCESS : self::FAILURE;
     }
 }

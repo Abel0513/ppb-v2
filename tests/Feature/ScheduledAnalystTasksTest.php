@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use Illuminate\Support\Facades\Storage;
+use App\Services\Ppb\PublicPages\RankingSnapshots;
 use App\Services\Ppb\PublicPages\WordPressRanking;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
@@ -26,6 +28,7 @@ final class ScheduledAnalystTasksTest extends TestCase
     {
         parent::setUp();
         $this->businessDatabase();
+        Storage::fake('local');
         Http::preventStrayRequests();
         $this->travelTo(CarbonImmutable::parse('2027-01-01 01:30', 'Asia/Taipei'));
         DB::statement('ALTER TABLE ppb_analysts ADD COLUMN user_type INTEGER DEFAULT 0');
@@ -235,5 +238,34 @@ final class ScheduledAnalystTasksTest extends TestCase
         $this->artisan(self::SYNC)->expectsOutput('WP add analyst_id=7 failed: HTTP 503')
             ->expectsOutput('WP add analyst_id=8 OK')->expectsOutput('added=1 failed=1')->assertFailed();
         Http::assertSentCount(3);
+    }
+
+    public function test_failed_batch_preserves_success_and_can_replay_either_snapshot(): void
+    {
+        $this->production();
+        Http::fakeSequence()->push([])->push([])->push([])
+            ->push([])->push('<html>error</html>')->push([])
+            ->push([])->push([])->push([])->push([])->push([])->push([]);
+        $this->artisan(self::SYNC)->assertSuccessful();
+        DB::table('ppb_analysts')->where('id', 7)->update(['name' => 'Changed']);
+        $this->artisan(self::SYNC)->expectsOutputToContain('expected=2 confirmed=1')->assertFailed();
+        self::assertStringNotContainsString('Changed', Storage::disk('local')->get(RankingSnapshots::PATH));
+        $this->artisan(self::SYNC, ['--restore'=>'pending', '--dry-run'=>true])->expectsOutputToContain('Changed')->assertSuccessful();
+        Http::assertSentCount(6);
+        $this->artisan(self::SYNC, ['--restore'=>'last-success'])->assertSuccessful();
+        $this->artisan(self::SYNC, ['--restore'=>'pending'])->assertSuccessful();
+        self::assertSame('Synthetic 7', Http::recorded()[7][0]['analyst']);
+        self::assertSame('Changed', Http::recorded()[10][0]['analyst']);
+        $this->artisan(self::SYNC, ['--restore'=>'previous', '--dry-run'=>true])->expectsOutputToContain('Synthetic 7')->assertSuccessful();
+    }
+
+    public function test_missing_or_damaged_snapshot_blocks_remote_delete(): void
+    {
+        $this->production();
+        $this->artisan(self::SYNC, ['--restore'=>'last-success'])->assertFailed();
+        $this->artisan(self::SYNC, ['--restore'=>'../bad'])->assertExitCode(2);
+        Storage::disk('local')->put(RankingSnapshots::PATH, 'invalid');
+        $this->artisan(self::SYNC)->assertFailed();
+        Http::assertNothingSent();
     }
 }

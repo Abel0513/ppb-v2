@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Services\Ppb\PublicPages\RankingSnapshots;
 use App\Services\Ppb\PublicPages\WordPressRanking;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
@@ -12,12 +13,19 @@ final class PpbSyncAnalystRanking extends Command
 {
     protected $signature = 'ppb:sync-analyst-ranking
         {--month= : YYYY-MM, defaults to yesterday in Taipei}
+        {--restore= : Replay last-success, previous or pending}
         {--dry-run : Print local entries without any WordPress calls}';
 
     protected $description = 'Replace the WordPress analyst ranking from V2 results';
 
-    public function handle(WordPressRanking $ranking): int
+    public function handle(WordPressRanking $ranking, RankingSnapshots $snapshots): int
     {
+        $restore = $this->option('restore');
+        if ($restore !== null && ($this->option('month') !== null || ! in_array($restore, ['last-success', 'previous', 'pending'], true))) {
+            $this->error('Use --restore=last-success|previous|pending without --month.');
+
+            return self::INVALID;
+        }
         $month = $this->option('month') ?? now('Asia/Taipei')->subDay()->format('Y-m');
         if (! preg_match('/^[1-9][0-9]{3}-(0[1-9]|1[0-2])$/D', $month)) {
             $this->error('Invalid --month. Expected YYYY-MM.');
@@ -44,12 +52,24 @@ final class PpbSyncAnalystRanking extends Command
             return self::FAILURE;
         }
 
+        $stage = 'prepare';
         try {
             try {
-                $entries = $ranking->entries($month);
+                $copies = ($restore || ! $dry) ? $snapshots->read() : [];
+                if ($restore) {
+                    if (! isset($copies[$restore])) {
+                        $this->error("Snapshot $restore unavailable. WordPress untouched.");
+
+                        return self::FAILURE;
+                    }
+                    $month = $copies[$restore]['month'];
+                    $entries = $copies[$restore]['entries'];
+                } else {
+                    $entries = $ranking->entries($month);
+                }
                 $json = json_encode(array_values($entries), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
             } catch (\Throwable $error) {
-                $this->error('Cannot prepare local ranking ('.get_class($error).'). WordPress untouched.');
+                $this->error('Cannot prepare local ranking or read snapshots ('.get_class($error).'). WordPress untouched.');
 
                 return self::FAILURE;
             }
@@ -65,19 +85,45 @@ final class PpbSyncAnalystRanking extends Command
                 return self::SUCCESS;
             }
 
+            $candidate = ['month' => $month, 'entries' => $entries, 'count' => count($entries)];
+            // Restoring an older success must not discard a failed batch awaiting recovery.
+            if (! $restore) {
+                $copies['pending'] = $candidate;
+            }
+            $stage = 'save-before-delete';
+            $snapshots->save($copies);
+            $stage = 'replace-remote';
             $base = $site.'/wp-json/yl/v1/';
             if (! $this->post($base.'delete-analyst-entries', [])) {
                 return self::FAILURE;
             }
-            $failed = 0;
+            $added = $failed = 0;
             foreach ($entries as $id => $entry) {
-                if (! $this->post($base.'add-analyst', $entry, $id)) {
+                if ($this->post($base.'add-analyst', $entry, $id)) {
+                    $added++;
+                } else {
                     $failed++;
                 }
             }
-            $this->info('added='.(count($entries) - $failed)." failed=$failed");
+            $this->info("added=$added failed=$failed");
+            $expected = $candidate['count'];
+            if ($failed || $added !== $expected) {
+                $this->error("WP ranking incomplete: expected=$expected confirmed=$added. Check --restore=last-success or --restore=pending.");
 
-            return $failed ? self::FAILURE : self::SUCCESS;
+                return self::FAILURE;
+            }
+            if (isset($copies['last-success']) && $copies['last-success'] !== $candidate) {
+                $copies['previous'] = $copies['last-success'];
+            }
+            $stage = 'save-after-replacement';
+            $copies['last-success'] = $candidate;
+            $snapshots->save($copies);
+
+            return self::SUCCESS;
+        } catch (\Throwable $error) {
+            $this->error('WP ranking failed at '.$stage.' ('.get_class($error).'). Check storage and remote state.');
+
+            return self::FAILURE;
         } finally {
             $lock?->release();
         }
@@ -89,8 +135,11 @@ final class PpbSyncAnalystRanking extends Command
         try {
             $response = Http::withBasicAuth(config('ppb_line.wp_user'), config('ppb_line.wp_app_password'))
                 ->asJson()->withoutRedirecting()->connectTimeout(5)->timeout(20)->post($url, $payload);
+            $body = $response->json();
             $ok = ($analystId === null ? $response->ok() : $response->successful())
-                && $response->json() !== false && $response->json('success') !== false && $response->json('ok') !== false;
+                && is_array($body) && empty($body['error']) && empty($body['errors'])
+                && (! array_key_exists('success', $body) || (bool) $body['success'])
+                && (! array_key_exists('ok', $body) || (bool) $body['ok']);
         } catch (\Throwable) {
             // Do not print credentials, payloads, raw exception messages or WP responses.
             $this->error("WP $operation failed: transport error");

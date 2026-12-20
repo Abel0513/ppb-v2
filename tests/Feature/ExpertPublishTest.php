@@ -159,6 +159,18 @@ class ExpertPublishTest extends TestCase
         $this->businessDatabase();DB::table('ppb_game_expert_publications')->insert(['game_id'=>1,'wp_site'=>'https://csdatw.com','status'=>'processing']);$before=$this->businessSnapshot();
         $this->sendManuscript(3)->assertConflict();self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
     }
+    public function test_expired_unknown_expert_releases_submission_without_reposting(): void
+    {
+        $this->businessDatabase();
+        DB::table('ppb_game_expert_publications')->insert(['game_id'=>1,'wp_site'=>'https://csdatw.com',
+            'status'=>'processing','updated_at'=>now()->subMinutes(16)]);
+        $this->sendManuscript(3)->assertConflict();
+        $this->artisan('ppb:line-expire-processing')->expectsOutput('expired=1')->assertSuccessful();
+        $this->sendManuscript(3)->assertOk();
+        self::assertSame('uncertain', DB::table('ppb_game_expert_publications')->sole()->status);
+        Http::assertNothingSent();
+    }
+
     public static function invalidOwnership():array{return [['duplicate'],['game'],['kind'],['analyst']];}
     #[\PHPUnit\Framework\Attributes\DataProvider('invalidOwnership')]
     public function test_existing_identity_checks_reject_inconsistent_expert_source_without_any_http(string $case):void

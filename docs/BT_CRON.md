@@ -6,7 +6,7 @@
 
 ## 1. LINE 發布逾時檢查
 
-每 5 分鐘（`*/5 * * * *`）。將超過 15 分鐘的 processing 改成 uncertain，不重發。
+每 5 分鐘（`*/5 * * * *`）。僅處理超過 15 分鐘的 processing，每表每次最多 500 筆，不呼叫 WP。指派稿件沿用 uncertain 與原核對機制。Expert 與獨立長文記錄告警並撤銷舊請求識別，僅有正確站台及正整數 WP ID 時分別改為 pending、submitted，後續可更新原文。其餘改為 uncertain 並解除 Expert 送稿鎖，請人工比對 WP 文章與本地紀錄，未核對前不可清空紀錄重建。
 
 ```sh
 su -s /bin/sh ppb-v2 -c 'cd /www/wwwroot/ppbaos.com && /www/server/php/84/bin/php artisan ppb:line-expire-processing'
@@ -22,9 +22,11 @@ su -s /bin/sh ppb-v2 -c 'cd /www/wwwroot/ppbaos.com && /www/server/php/84/bin/ph
 
 ## 3. D21 Expert 發布
 
-每日 11:00、16:00（`0 11,16 * * *`）。寶塔是此指令唯一的啟停控制。指令只檢查 REST base 為 `expert`、站台為 `https://csdatw.com` 且 WP 使用者與應用程式密碼非空白。
+每日 11:00、16:00（`0 11,16 * * *`）。切換前保留 `PPB_EXPERT_WINDOW_PUBLISH_ENABLED=false`（預設值）。先在專案目錄執行 `php artisan ppb:expert-window-publish --dry-run`，不需啟用開關、不寫入發布紀錄、不呼叫 WP 或 GPT。核對前後 90 分鐘內各場 game_id、expert_id 及 create／update 數量，已發布的場次不能列為 create。
 
-**即使 LINE 關閉、處於測試模式或 WP 發布總開關關閉，手動執行也可能正式發文。** 切換前不要執行。後台存檔重發仍受 LINE、正式模式、LinePolicy 及 WP 發布總開關限制。
+停用舊站自動發布並核對完畢後，設定 `PPB_EXPERT_WINDOW_PUBLISH_ENABLED=true` 並依部署流程刷新設定快取，再啟用下方排程。另須 `APP_ENV=production`、`PPB_LINE_LOGIN_ENABLED=true`、`PPB_LINE_MODE=production`、正式 LINE 頻道及 provider 通過 LinePolicy、`PPB_LINE_WP_PUBLISH_ENABLED=true`、`PPB_LINE_WP_EXPERT_REST_BASE=expert` 和第 7 項的 WP 站台與憑證。專屬開關僅管定時指令，不改後台重發條件。
+
+寶塔請對非零退出碼告警。created／updated 為成功，skipped 表示處理中或狀態已變更。pending 可用已知 ID 更新，uncertain 需先人工對帳，configuration_error 應核對設定。單場失敗會繼續其餘場次，最後彙報 failed。切勿以正式指令試跑。
 
 ```sh
 su -s /bin/sh ppb-v2 -c 'cd /www/wwwroot/ppbaos.com && /www/server/php/84/bin/php artisan ppb:expert-window-publish'
@@ -94,3 +96,15 @@ su -s /bin/sh ppb-v2 -c 'cd /www/wwwroot/ppbaos.com && /www/server/php/84/bin/ph
 - 一般短文及 BONUS 月勝率只計勝、敗，四捨五入至整數百分比。當月無結算分別送 0%／0-0 與「未分析」。近十場跨月依推薦時間降冪取最新十筆一般短文，再分別計算勝與敗。未結算佔名額但不計勝敗，分母固定 10，未滿十筆兩欄均送「未達10場」。這與公開頁先排除代班及未結算的口徑不同。
 - 先備齊全部資料並驗證 JSON。空名冊或空姓名會中止。先 POST `/wp-json/yl/v1/delete-analyst-entries`，必須 HTTP 200 才繼續。再逐位 POST `/wp-json/yl/v1/add-analyst`，檢查 2xx。拒絕重新導向及明示失敗回應。每筆記錄 V2 分析師 ID 與狀態，任一失敗回傳非零，單筆新增失敗仍會處理其餘分析師。
 - WP 兩步驟無跨請求交易。若清空後中斷或新增失敗，官網可能是空榜或缺人。先停排程並確認 WP 實際資料，再依[切換及復原步驟](LOCAL_CUTOVER.md#6-月評鑑與官網排行榜排程切換)處理，禁止只憑逾時訊息盲目重送。
+
+### 排行榜快照與復原
+
+- 使用執行排程的同一台主機與服務帳號，確認 `storage/app/private/wp-ranking/` 可寫且跨部署保留。快照 `snapshots.enc` 以 APP_KEY 加密，請保護金鑰與檔案並一同納入備份計畫。首次執行前另備份 WP 榜單，V2 無法從外掛讀回舊榜。
+- 一般同步在刪榜前寫入 pending（最近一次準備的名冊）並保留 last-success（最近完整成功批次）。檔案損壞或寫入失敗時停止。僅在所有新增回應成功且筆數符合時更新 last-success，上一份不同的成功榜保留為 previous。核對依據為 API 回應，仍須從官網抽驗。失敗後先停排程，避免新批次覆蓋 pending。
+- 復原前確認 WP 沒有未完成請求，先預覽，再選一份完整重建。可將下方 last-success 換成 pending（重送本批）或 previous（回退上一版）。不可合用 `--month`。正式復原同樣會清空官網榜單，沿用相同互斥鎖與發布條件。
+
+```sh
+php artisan ppb:sync-analyst-ranking --restore=last-success --dry-run
+# 確認內容與 WP 狀態後才執行
+php artisan ppb:sync-analyst-ranking --restore=last-success
+```

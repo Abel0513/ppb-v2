@@ -3,7 +3,7 @@ namespace App\Services\Ppb\Line;
 
 use App\Models\{PpbAssignment, PpbGame, PpbAnalyst};
 use App\Services\Ppb\{ScheduleVersion, VerifiedWpRecorder};
-use Illuminate\Support\Facades\{DB, Http, Schema};
+use Illuminate\Support\Facades\{DB, Http, Log, Schema};
 
 class LineOperations
 {
@@ -87,9 +87,10 @@ class LineOperations
     /** Artisan command only; no remote access or automatic repost. */
     public function expire(): int
     {
-        if (!Schema::hasTable('ppb_line_manuscript_states')) return 0;
+        $count = $this->expirePublications('ppb_game_expert_publications', 'wp_expert_id', 'pending')
+            + $this->expirePublications('ppb_standalone_posts', 'wp_post_id', 'submitted');
+        if (!Schema::hasTable('ppb_line_manuscript_states')) return $count;
         $ids = DB::table('ppb_line_manuscript_states')->where('wp_status', 'processing')->where('updated_at', '<', now()->subMinutes(15))->orderBy('assignment_id')->limit(500)->pluck('assignment_id');
-        $count = 0;
         foreach ($ids as $id) {
             $hint = PpbAssignment::findOrFail($id);
             $count += DB::transaction(function () use ($hint) {
@@ -102,6 +103,28 @@ class LineOperations
                 return 1;
             });
         }
+        return $count;
+    }
+
+    private function expirePublications(string $table, string $identity, string $retry): int
+    {
+        if (!Schema::hasTable($table)) return 0;
+
+        $stale = DB::table($table)->where('status', 'processing')->where('updated_at', '<', now()->subMinutes(15));
+        $count = 0;
+        foreach ((clone $stale)->orderBy('id')->limit(500)->get() as $row) {
+            $known = $row->wp_site === 'https://csdatw.com' && (int) $row->$identity > 0;
+            $status = $known ? $retry : 'uncertain';
+            // A concurrent completion or ID write invalidates this observation. Fence late callbacks too.
+            $changed = (clone $stale)->where('id', $row->id)->where('wp_request_id', $row->wp_request_id)
+                ->where($identity, $row->$identity)->where('wp_site', $row->wp_site)
+                ->update(['status' => $status, 'wp_request_id' => null, 'updated_at' => now()]);
+            if ($changed) {
+                Log::warning('WP processing expired', ['table' => $table, 'id' => $row->id, 'status' => $status]);
+                $count++;
+            }
+        }
+
         return $count;
     }
 
