@@ -118,7 +118,7 @@ class LongNumberSync
                 app(ScheduleManager::class)->scope((string) $game->month_key, (int) $game->game_type);
                 $g = PpbGame::whereKey($game->id)->lockForUpdate()->firstOrFail();
                 ScheduleVersion::assert($version, ScheduleVersion::game($g));
-                if ($g->hasUnresolvedWp() || $this->source($g) !== $source) {
+                if ($g->hasUnresolvedWp(lock: true) || $this->source($g) !== $source) {
                     throw new LongNumberException('SWAP_PUBLICATION_BUSY');
                 }
                 DB::table('ppb_publications')->insert(['game_id' => $g->id, 'wp_site' => 'https://csdatw.com', 'wp_post_id' => 'line-'.$request, 'status' => 'uploading', 'created_at' => now(), 'updated_at' => now()]);

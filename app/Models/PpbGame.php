@@ -2,6 +2,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\{DB, Schema};
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /** Stable game ID: G/E labels are mutable until the first verified WP publication. */
@@ -28,12 +29,26 @@ class PpbGame extends Model
     public function hasVerifiedWp(): bool {
         return $this->wp_locked_at !== null || $this->publications()->where('status','published')->whereNotNull('verified_at')->exists();
     }
-    /** Upload outcome unresolved: hold all renumber/cancel operations until reconciled. */
-    public function hasUnresolvedWp(): bool {
-        return (\Illuminate\Support\Facades\Schema::hasTable('ppb_expert_publications') && \Illuminate\Support\Facades\DB::table('ppb_expert_publications as ep')->join('ppb_assignments as a','a.id','=','ep.assignment_id')->where('a.game_id',$this->id)->whereIn('ep.status',['processing','uncertain'])->exists()) || $this->publications()->where('status','!=','failed')
-            ->where(function ($q) {
-                $q->where('status','!=','published')->orWhereNull('verified_at');
-            })->exists();
+    public function hasUnresolvedExpert(bool $lock = false): bool
+    {
+        return Schema::hasTable('ppb_game_expert_publications')
+            && DB::table('ppb_game_expert_publications')->where('game_id', $this->id)
+                ->whereIn('status', ['processing', 'uncertain'])
+                ->when($lock, fn ($query) => $query->lockForUpdate())->first(['game_id']) !== null;
+    }
+
+    /** Writers hold the game lock and need current reads even inside an outer transaction. */
+    public function hasUnresolvedWp(bool $lock = false): bool
+    {
+        if ($this->hasUnresolvedExpert($lock)) return true;
+        if (Schema::hasTable('ppb_expert_publications') && DB::table('ppb_expert_publications as ep')
+            ->join('ppb_assignments as a', 'a.id', '=', 'ep.assignment_id')->where('a.game_id', $this->id)
+            ->whereIn('ep.status', ['processing', 'uncertain'])
+            ->when($lock, fn ($query) => $query->lockForUpdate())->first(['ep.id']) !== null) return true;
+
+        return $this->publications()->where('status', '!=', 'failed')
+            ->where(fn ($q) => $q->where('status', '!=', 'published')->orWhereNull('verified_at'))
+            ->orderBy('id')->when($lock, fn ($query) => $query->lockForUpdate())->first(['id']) !== null;
     }
     /** PPB INS1 2026-11-05 | These relations forbid renumbering even when WP is absent. */
     public function hasRenumberBlockingHistory(): bool {

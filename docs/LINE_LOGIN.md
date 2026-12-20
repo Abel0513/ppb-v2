@@ -121,18 +121,19 @@ production 也必須符合 pinned LINE realm、active／allowlist；兩外部開
 
 WordPress adapter 只接受固定正式 HTTPS host，禁止 redirect，TLS 驗證不關閉；
 不採舊碼的關閉 TLS、任意 author_id 或任意 URL。**不採用舊 WP post ID／候選／文章 URL**，
-只重用本 adapter 先前發布並二次 GET 驗證的 ID；使用 `v2-line-{assignment}` slug 避免撞舊文章。
+只重用本 adapter 已驗證的 ID。長文建文前在同一交易的 `line.publish_started` 事件保存指派 ID、`wp_request_id` 和實際 slug（如 `1231_L01`）。
 首次 publish 的 author 使用 ppb_analysts.author_id；回應後驗證 posts/{id} 的 publish／author／ID，
 再走既有 VerifiedWpRecorder 保留不可逆編號鎖。處理中建立 uploading 收據阻擋改號；
 逾時／回應不符停在 uncertain（畫面「發布待核對」），不自動再建文章。
 `ppb:line-expire-processing` 將指派稿件 updated_at 超過 15 分鐘的 processing 改 uncertain、寫事件。Expert 與獨立長文依遠端 ID 分流處理，
 由[寶塔計劃任務](BT_CRON.md)每 5 分鐘執行。逾時檢查不依賴 LINE 功能開關，不呼叫外部服務。
-管理端「核對並重設」先 GET 固定 WP posts（slug=v2-line-{assignment}、status=any、context=edit），
-成功空陣列才 pending 並將 line-UUID 占位列 failed；找到唯一且作者／slug／publish 狀態皆符的文章，
-才採用 ID、VerifiedWpRecorder 鎖號並標 published。錯誤、作者不符、草稿、重複候選都保留原狀寫拒絕事件。
-status=any 不等於可以把草稿宣稱成已發布，此為對「找到→published」文字的必要限制。
-核對前後驗版本，提交順序 scope→game→assignment→state；整個復原只有 GET，沒有 WP 寫入。
-uncertain 重送稿會回 pending，但未核對的 uploading 占位收據仍會擋再次發布；管理端核對後才可重試。
+管理端「核對並重設」只讀取 WP。已有文章 ID 時按 ID 查詢。未知 ID 時依賽事、指派與請求 ID 取回原 slug，
+以 `status=any`、`context=edit` 查詢 posts，不重算日期或流水號。只有未保存 slug 的舊請求才查 `v2-line-{assignment}`。
+必須找到唯一且 ID、作者、發布狀態與查詢條件相符的文章，才採用 ID、鎖號、標記 published 並結清占位列。
+空結果、遠端錯誤、草稿、作者不符或多筆候選均無法證明發布結果。保留待對帳請求，請人工核對，勿重複建文。
+核對前後驗版本，提交順序 scope→game→assignment→state。
+uncertain 重送稿會回 pending，但未結清的請求仍阻擋再次發布與整場刪除。對帳未確認時回到 uncertain。
+Expert 處於 processing 或 uncertain 時不可編輯賽事、改稿或換人。
 晚到的舊 worker 不得覆蓋逾時／已核對的新狀態；不把外部 HTTP 放進可重試 DB transaction。
 
 原碼 `gptAdjustment` 的長文校正／標題／連續英文後附翻譯／末尾推薦格式也已接成第三個

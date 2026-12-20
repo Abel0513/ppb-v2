@@ -138,7 +138,8 @@ class LineManuscriptEffects
             $s = DB::table('ppb_submissions')->where('assignment_id', $a->id)->lockForUpdate()->sole();
             $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->lockForUpdate()->first();
             if ($a->kind !== 'long' || $s->kind !== 'long') return null;
-            if ($state && $state->wp_request_id && DB::table('ppb_publications')->where('wp_post_id', 'line-'.$state->wp_request_id)->where('status', '!=', 'failed')->exists()) return null;
+            if ($state?->wp_request_id && ! DB::table('ppb_publications')->where('game_id', $game->id)
+                ->where('wp_post_id', 'line-'.$state->wp_request_id)->where('status', 'failed')->lockForUpdate()->first()) return null;
             $approvedUpdate = $s->status === 'approved' && $state && $state->wp_post_id
                 && DB::table('ppb_publications')->where('game_id', $game->id)->where('wp_site', $site)
                     ->where('wp_post_id', (string) $state->wp_post_id)->where('status', 'published')->whereNotNull('verified_at')->exists();
@@ -154,8 +155,11 @@ class LineManuscriptEffects
                 'wp_status' => 'processing', 'wp_site' => $site, 'wp_request_id' => $request, 'updated_at' => now()]);
             DB::table('ppb_publications')->insert(['game_id' => $game->id, 'wp_site' => $site,
                 'wp_post_id' => 'line-'.$request, 'status' => 'uploading', 'created_at' => now(), 'updated_at' => now()]);
-            LineAudit::event($game->id, 'line.publish_started', ['assignment_id' => $a->id]);
-            return compact('game', 'a', 's', 'state', 'analyst', 'request');
+            $slug = $state->wp_post_id ? null : $this->newSlug();
+            LineAudit::event($game->id, 'line.publish_started', [
+                'assignment_id' => $a->id, 'wp_request_id' => $request, 'slug' => $slug,
+            ]);
+            return compact('game', 'a', 's', 'state', 'analyst', 'request', 'slug');
         }); // No transaction retries around external calls.
         if (!$job) return null;
         try {
@@ -271,13 +275,16 @@ class LineManuscriptEffects
             'post_author' => (int) $job['analyst']->author_id, 'categories' => [117], 'tags' => [145, 151, 119],
             'post_title' => trim(preg_replace('/\s+/u', ' ', preg_replace('/<\/?[A-Za-z][A-Za-z0-9:-]*(?:\s[^<>]*?)?\s*\/?>/u', '', $formatted['title']))), 'replacements' => ['{{content}}' => $formatted['content']]];
         if ($job['state']->wp_post_id) $payload['target_post_id'] = (int) $job['state']->wp_post_id;
-        else {
-            // WPF:924-935,953: today's long picks that already have an article link, plus one.
-            $day=\Carbon\CarbonImmutable::now('Asia/Taipei')->startOfDay();
-            $count=DB::table('ppb_line_manuscript_states as m')->join('ppb_assignments as a','a.id','=','m.assignment_id')->join('ppb_games as g','g.id','=','a.game_id')
-                ->where('a.kind','long')->whereNotNull('m.wp_post_id')->where('g.recommended_at','>=',$day->utc())->where('g.recommended_at','<',$day->addDay()->utc())->count();
-            $payload['slug']=now('Asia/Taipei')->format('md').'_L'.str_pad((string)($count+1),2,'0',STR_PAD_LEFT);
-        }
+        else $payload['slug'] = $job['slug'] ?? $this->newSlug();
         return $payload;
+    }
+
+    private function newSlug(): string
+    {
+        // WPF:924-935,953: today's long picks that already have an article link, plus one.
+        $day=\Carbon\CarbonImmutable::now('Asia/Taipei')->startOfDay();
+        $count=DB::table('ppb_line_manuscript_states as m')->join('ppb_assignments as a','a.id','=','m.assignment_id')->join('ppb_games as g','g.id','=','a.game_id')
+            ->where('a.kind','long')->whereNotNull('m.wp_post_id')->where('g.recommended_at','>=',$day->utc())->where('g.recommended_at','<',$day->addDay()->utc())->count();
+        return $day->format('md').'_L'.str_pad((string)($count+1),2,'0',STR_PAD_LEFT);
     }
 }

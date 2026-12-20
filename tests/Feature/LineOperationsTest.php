@@ -96,15 +96,67 @@ class LineOperationsTest extends TestCase
         $this->production();Http::swap((new Factory)->preventStrayRequests()->fake(['*'=>Http::response(['post_id'=>123])]));
         app(LineManuscriptEffects::class)->run(1,'long');Http::assertNothingSent();
     }
-    public function test_reconcile_absent_resets_pending_and_releases_placeholder_without_publishing(): void
+    public function test_lost_create_response_is_reconciled_using_the_persisted_slug_after_midnight(): void
     {
-        $this->businessDatabase();$this->attempt();$this->production();$this->staff();
-        Http::swap((new Factory)->preventStrayRequests()->fake(['*'=>Http::response([])]));
-        $this->postJson(self::BASE.'1/line-reconcile',['revision_token'=>$this->revision()])->assertRedirect();
-        $s=DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->first();self::assertSame('pending',$s->wp_status);self::assertNull($s->wp_request_id);
-        self::assertSame('failed',DB::table('ppb_publications')->value('status'));self::assertSame(1,DB::table('ppb_schedule_events')->where('event','line.reconcile_reset')->count());
-        Http::assertSentCount(1);Http::assertSent(fn($r)=>$r->method()==='GET'&&$r['slug']==='v2-line-1'&&$r['status']==='any'&&$r['context']==='edit');
+        $this->businessDatabase();
+        $this->sendManuscript(1, true)->assertOk();
+        $this->production();
+        $this->staff();
+        $remote = $event = null;
+        $requests = [];
+        Http::swap((new Factory)->preventStrayRequests()->fake(function ($request) use (&$remote, &$event, &$requests) {
+            $requests[] = [$request->method(), $request['slug']];
+            if ($request->method() === 'POST') {
+                $event = json_decode(DB::table('ppb_schedule_events')->where('event', 'line.publish_started')
+                    ->sole()->detail_json, true, flags: JSON_THROW_ON_ERROR);
+                $remote = ['id'=>123, 'author'=>$request['post_author'], 'slug'=>strtolower($request['slug']), 'status'=>'publish'];
+                throw new \Illuminate\Http\Client\ConnectionException('模擬建文後連線中斷');
+            }
+            return Http::response([$remote]);
+        }));
+        $effects = app(LineManuscriptEffects::class);
+        $effects->run(1, 'long');
+        $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', 1)->sole();
+        self::assertSame('uncertain', $state->wp_status);
+        self::assertNull($state->wp_post_id);
+        self::assertSame('1231_L01', $event['slug']);
+        self::assertSame($state->wp_request_id, $event['wp_request_id']);
+        self::assertSame(1, $event['assignment_id']);
+
+        $this->travel(1)->day();
+        $this->postJson(self::BASE.'1/line-reconcile', ['revision_token'=>$this->revision()])->assertRedirect();
+        $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id'=>1, 'wp_status'=>'published',
+            'wp_post_id'=>123, 'wp_request_id'=>null]);
+        $this->assertDatabaseHas('ppb_publications', ['wp_post_id'=>'line-'.$state->wp_request_id, 'status'=>'failed']);
+        $effects->run(1, 'long');
+        self::assertSame([['POST','1231_L01'], ['GET','1231_L01']], $requests);
     }
+
+    public function test_unknown_create_survives_resubmission_delete_and_inconclusive_reconciliation(): void
+    {
+        $this->businessDatabase();
+        $this->attempt();
+        $this->sendManuscript(1, true, ['text'=>'重新送出'])->assertOk()->assertJsonPath('publication_status', 'pending');
+        $this->production();
+        $this->staff();
+        $this->deleteJson('https://v2.csdatw.xyz/admin/games/1', [
+            'revision_token'=>ScheduleVersion::game(PpbGame::findOrFail(1)),
+        ])->assertUnprocessable()->assertJsonValidationErrors('schedule');
+        Http::assertNothingSent();
+        $this->assertDatabaseHas('ppb_submissions', ['assignment_id'=>1, 'analysis_text'=>'重新送出']);
+        $this->assertDatabaseHas('ppb_games', ['id'=>1]);
+        foreach ([200, 503] as $status) {
+            Http::swap((new Factory)->preventStrayRequests()->fake(['*'=>Http::response([], $status)]));
+            $this->postJson(self::BASE.'1/line-reconcile', ['revision_token'=>$this->revision()])->assertUnprocessable();
+            $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id'=>1, 'wp_status'=>'uncertain',
+                'wp_request_id'=>'11111111-1111-4111-8111-111111111111']);
+            self::assertSame('uploading', DB::table('ppb_publications')->sole()->status);
+            app(LineManuscriptEffects::class)->run(1, 'long');
+            Http::assertSentCount(1);
+            Http::assertSent(fn ($r) => $r->method()==='GET' && $r['slug']==='v2-line-1');
+        }
+    }
+
     public function test_reconcile_adopts_only_verified_own_published_slug_and_latches_number(): void
     {
         $this->businessDatabase();$this->attempt();$this->production();$this->staff();

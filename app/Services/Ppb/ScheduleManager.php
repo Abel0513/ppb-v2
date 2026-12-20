@@ -47,9 +47,7 @@ class ScheduleManager
             ->whereNotNull('verified_at')->orderBy('id')->lockForUpdate()->first(['id'])!==null;
     }
     private function unresolvedWp(PpbGame $game): bool {
-        return (Schema::hasTable('ppb_expert_publications') && DB::table('ppb_expert_publications as ep')->join('ppb_assignments as a','a.id','=','ep.assignment_id')->where('a.game_id',$game->id)->whereIn('ep.status',['processing','uncertain'])->lockForUpdate()->first(['ep.id'])!==null) || $game->publications()->where('status','!=','failed')
-            ->where(fn($q)=>$q->where('status','!=','published')->orWhereNull('verified_at'))
-            ->orderBy('id')->lockForUpdate()->first(['id'])!==null;
+        return $game->hasUnresolvedWp(lock: true);
     }
     private function assignmentHistory(PpbAssignment $assignment): bool {
         return $this->lineHistory([$assignment->id]) || $assignment->substitutions()->orderBy('id')->lockForUpdate()->first(['id'])!==null
@@ -367,10 +365,12 @@ class ScheduleManager
             $locked=PpbGame::whereKey($game->id)->lockForUpdate()->firstOrFail();
             $children=$locked->assignments()->orderBy('id')->lockForUpdate()->get();
             ScheduleVersion::assert($expectedVersion,ScheduleVersion::game($locked,$children, lock: true));
-            $states = collect();
+            $states = $requests = collect();
             if (Schema::hasTable('ppb_line_manuscript_states')) {
-                $states = DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $children->pluck('id'))
-                    ->orderBy('assignment_id')->lockForUpdate()->pluck('wp_status');
+                $manuscripts = DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $children->pluck('id'))
+                    ->orderBy('assignment_id')->lockForUpdate()->get();
+                $states = $manuscripts->pluck('wp_status');
+                $requests = $manuscripts->pluck('wp_request_id')->filter()->unique();
             }
             if (Schema::hasTable('ppb_game_expert_publications')) {
                 $states = $states->concat(DB::table('ppb_game_expert_publications')->where('game_id', $locked->id)
@@ -378,7 +378,7 @@ class ScheduleManager
             }
             if ($states->contains('processing')) $this->reject('目前有官網發布作業進行中，請稍後再試。');
             if ($states->contains('uncertain')) $this->reject('官網發布結果尚待核對，請先完成對帳再刪除賽事。');
-            $this->assertGameRemoval($locked);
+            $this->assertGameRemoval($locked, $requests);
             if ($locked->status==='cancelled') $this->reject('已取消賽事保留歷史，不再刪除。');
             $longIds = $children->where('kind', 'long')->pluck('id');
             $posts = $longIds->isNotEmpty() && Schema::hasTable('ppb_line_manuscript_states')
@@ -508,8 +508,19 @@ class ScheduleManager
         if($old)DB::table('ppb_line_manuscript_states')->where('assignment_id',$a->id)->update($proof);
         else DB::table('ppb_line_manuscript_states')->insert($proof+['assignment_id'=>$a->id,'created_at'=>now()]);
     }
-    private function assertGameRemoval(PpbGame $game):void
+    private function assertGameRemoval(PpbGame $game, iterable $requests): void
     {
+        $message = '官網發布結果尚待核對，請先完成對帳再刪除賽事。';
+        if ($this->unresolvedWp($game)) $this->reject($message);
+        // A verified publication retires its line-UUID placeholder as failed.
+        // A missing placeholder is not evidence that the request was resolved.
+        foreach ($requests as $request) {
+            if (!$game->publications()->where('wp_post_id', 'line-'.$request)
+                ->where('status', 'failed')->lockForUpdate()->first(['id'])) {
+                $this->reject($message);
+            }
+        }
+
         // Final D20 decision: this game's attendance/Expert rows are removed atomically.
         // Other games' waiver references and scoring references remain protected.
         $this->assertSubmissionRefs(DB::table('ppb_submissions')->where('game_id',$game->id)->pluck('id')->all(),(int)$game->id);
