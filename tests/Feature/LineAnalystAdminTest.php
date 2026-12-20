@@ -268,7 +268,7 @@ class LineAnalystAdminTest extends TestCase
         $put(7,$d)->assertRedirect();self::assertSame(1,DB::table('ppb_line_binding_history')->count());
         $put(8,$d)->assertStatus(302)->assertSessionHasErrors(['line_id'=>LineBindingAdmin::MANUAL_ERRORS['LINE_PENDING_BIND_CONFLICT']]);self::assertNull(DB::table('ppb_analysts')->where('id',8)->value('line_id'));
         $put(7,$e)->assertRedirect();self::assertSame('pending',DB::table('ppb_line_pending_contacts')->value('status'));self::assertSame(2,DB::table('ppb_line_binding_history')->count());
-        $this->get('https://v2.csdatw.xyz/admin/analysts/7/edit')->assertOk()->assertDontSee($e)->assertSee('Ueee…eeee')->assertSee('value=""',false);
+        $this->get('https://v2.csdatw.xyz/admin/analysts/7/edit')->assertOk()->assertDontSee($e)->assertDontSee('Ueee…eeee')->assertDontSee('name="line_id"',false);
         $put(7,'')->assertRedirect();self::assertSame($e,DB::table('ppb_analysts')->where('id',7)->value('line_id'));self::assertSame(2,DB::table('ppb_line_binding_history')->count());
         config(['ppb_line.admin_production_bind_enabled'=>false]);$put(7,$d)->assertStatus(302)->assertSessionHasErrors(['line_id'=>LineBindingAdmin::MANUAL_ERRORS['LINE_PROD_BIND_DISABLED']]);
         $this->staff(true,true,true,false);$put(7,$d)->assertStatus(302)->assertSessionHasErrors(['line_id'=>LineBindingAdmin::MANUAL_ERRORS['LINE_OWNER_REQUIRED']]);Http::assertNothingSent();

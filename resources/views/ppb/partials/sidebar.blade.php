@@ -3,7 +3,7 @@
     $ppbUser = auth('ppb')->user();
     $ppbCanSchedules = $ppbUser?->hasPpbPermission('schedules.view');
     $ppbCanEvaluate = $ppbUser?->hasPpbPermission('evaluations.view');
-    // Only a real active owner role may see System Settings; permissions alone are insufficient.
+    // Only a real active owner role may see accounts and roles; permissions alone are insufficient.
     $ppbIsOwner = $ppbUser && $ppbUser->is_active
         && $ppbUser->roles()->where('ppb_roles.code', 'owner')->exists();
     $ppbHome = route('ppb.games.index');
@@ -36,7 +36,7 @@
         <a class="admin-submenu-item {{ request()->routeIs('ppb.schedule.articles') ? 'active' : '' }}" href="{{ route('ppb.schedule.articles') }}">分析文排班總覽</a>
         <a class="admin-submenu-item {{ request()->routeIs('ppb.schedule.videos*') ? 'active' : '' }}" href="{{ route('ppb.schedule.videos') }}">影音排班</a>
         <a class="admin-submenu-item {{ request()->routeIs('ppb.schedule.attendance*') ? 'active' : '' }}" href="{{ route('ppb.schedule.attendance') }}">出缺勤紀錄表</a>
-        <a class="admin-submenu-item {{ request()->routeIs('ppb.analyst-list*', 'ppb.analysts.*') ? 'active' : '' }}" href="{{ route('ppb.analyst-list') }}">分析師列表</a>
+        <a class="admin-submenu-item {{ request()->routeIs('ppb.analyst-list*') ? 'active' : '' }}" href="{{ route('ppb.analyst-list') }}">分析師列表</a>
         <a class="admin-submenu-item {{ request()->routeIs('ppb.performance*') ? 'active' : '' }}" href="{{ route('ppb.performance') }}">戰績排行榜</a>
       </div>
     </div>
@@ -68,25 +68,24 @@
       <span class="admin-menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 12h6M9 16h6"/></svg></span><span>稿件管理</span>
     </a>
     @endif
-    @if($ppbCanSchedules)
-    <a class="admin-menu-item {{ request()->routeIs('ppb.analysts.*') ? 'active' : '' }}" href="{{ route('ppb.analysts.index') }}">
-      <span class="admin-menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v2"/><path d="M16 5a3 3 0 0 1 0 6M21 20v-2a5 5 0 0 0-3-4.6"/></svg></span><span>分析師管理</span>
-    </a>
-    @endif
     @if($ppbCanSchedules && $ppbWorkbenchId !== '')
     <a class="admin-menu-item" href="{{ 'https://liff.line.me/'.rawurlencode($ppbWorkbenchId) }}" target="_blank" rel="noopener noreferrer">
       <span class="admin-menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3"/><path d="M5 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2"/></svg></span><span>分析師工作台</span>
     </a>
     @endif
-    {{-- PPB_UI3_20261104 | Owner-only menu; AccountController/RoleController also enforce owner server-side. --}}
-    @if($ppbIsOwner)
+    @if($ppbIsOwner || $ppbCanSchedules)
     <div class="admin-menu-group" data-admin-menu-group="system">
       <button class="admin-menu-group-title" type="button" data-admin-menu-group-toggle="1" aria-expanded="true">
         <span class="admin-menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg></span><span>系統設定</span><span class="admin-menu-group-arrow">›</span>
       </button>
       <div class="admin-submenu">
+        @if($ppbIsOwner)
         <a class="admin-submenu-item {{ request()->routeIs('ppb.accounts.*') ? 'active' : '' }}" href="{{ route('ppb.accounts.index') }}">帳號管理</a>
         <a class="admin-submenu-item {{ request()->routeIs('ppb.roles.*') ? 'active' : '' }}" href="{{ route('ppb.roles.index') }}">角色與權限</a>
+        @endif
+        @if($ppbCanSchedules)
+        <a class="admin-submenu-item {{ request()->routeIs('ppb.analysts.*') ? 'active' : '' }}" href="{{ route('ppb.analysts.index') }}">分析師管理</a>
+        @endif
       </div>
     </div>
     @endif

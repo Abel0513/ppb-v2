@@ -47,8 +47,8 @@ class SidebarNavigationTest extends TestCase {
  public function test_exact_groups_labels_order_destinations_and_the_only_new_tab_link():void {
   [$x,$html]=$this->sidebar();$groups=[];
   foreach($x->query('//nav/*[self::a or self::div]') as $item)$groups[]=$item->nodeName==='a'?trim($item->lastElementChild->textContent):trim($x->query('./button/span[not(@class)]',$item)->item(0)->textContent);
-  self::assertSame(['首頁','排班管理','分析師頁面','薪資評級','分析師管理','分析師工作台','系統設定'],$groups);
-  $expected=[['首頁','/admin/games'],['賽事排班總覽','/admin/schedule/overview'],['分析文排班總覽','/admin/schedule/articles'],['影音排班','/admin/schedule/videos'],['出缺勤紀錄表','/admin/schedule/attendance'],['分析師列表','/admin/analyst-list'],['戰績排行榜','/admin/performance'],['分析師輪值表','/analysts/rotation'],['戰績排行榜','/admin/performance'],['薪資/評級異動','/admin/rating/index'],['分析師薪資','/admin/rating/salary'],['分析師評級異動','/admin/rating/change'],['分析師管理','/admin/analysts'],['分析師工作台','https://liff.line.me/synthetic-workbench'],['帳號管理','/admin/accounts'],['角色與權限','/admin/roles']];
+  self::assertSame(['首頁','排班管理','分析師頁面','薪資評級','分析師工作台','系統設定'],$groups);
+  $expected=[['首頁','/admin/games'],['賽事排班總覽','/admin/schedule/overview'],['分析文排班總覽','/admin/schedule/articles'],['影音排班','/admin/schedule/videos'],['出缺勤紀錄表','/admin/schedule/attendance'],['分析師列表','/admin/analyst-list'],['戰績排行榜','/admin/performance'],['分析師輪值表','/analysts/rotation'],['戰績排行榜','/admin/performance'],['薪資/評級異動','/admin/rating/index'],['分析師薪資','/admin/rating/salary'],['分析師評級異動','/admin/rating/change'],['分析師工作台','https://liff.line.me/synthetic-workbench'],['帳號管理','/admin/accounts'],['角色與權限','/admin/roles'],['分析師管理','/admin/analysts']];
   $actual=[];foreach($x->query('//nav//a') as $a){$href=$a->getAttribute('href');$actual[]=[trim($a->textContent),str_starts_with($href,'https://liff.line.me/')?$href:parse_url($href,PHP_URL_PATH)];}
   self::assertSame($expected,$actual);$tabs=$x->query('//nav//a[@target="_blank"]');self::assertSame(1,$tabs->length);self::assertSame('分析師工作台',trim($tabs->item(0)->textContent));self::assertSame('noopener noreferrer',$tabs->item(0)->getAttribute('rel'));
   self::assertSame(0,$x->query('//nav//a[contains(@href,"/admin/games/readonly") or contains(@href,"/admin/csda/users")]')->length);
@@ -57,15 +57,18 @@ class SidebarNavigationTest extends TestCase {
   self::assertSame('App\\Http\\Controllers\\Ppb\\GameController@index',Route::getRoutes()->getByName('ppb.games.index')->getActionName());
   self::assertSame('App\\Http\\Controllers\\Ppb\\PublicAnalystController@rotation',Route::getRoutes()->getByName('ppb.public.rotation')->getActionName());
  }
- public function test_existing_permission_gates_and_active_owner_only_settings_are_preserved():void {
-  foreach([[[],false,true,[]],[['schedules.view'],false,true,['首頁','排班管理','分析師頁面','分析師管理','分析師工作台']],[['evaluations.view'],false,true,['薪資評級']],[['accounts.view','accounts.manage'],false,true,[]],[[],true,true,['系統設定']],[[],true,false,[]]] as [$permissions,$owner,$active,$expected]){
+ public function test_system_submenu_respects_owner_and_schedule_permissions():void {
+  foreach([[[],false,true,[]],[['schedules.view'],false,true,['首頁','排班管理','分析師頁面','分析師工作台','系統設定']],[['evaluations.view'],false,true,['薪資評級']],[['accounts.view','accounts.manage'],false,true,[]],[[],true,true,['系統設定']],[[],true,false,[]]] as [$permissions,$owner,$active,$expected]){
    [$x]=$this->sidebar($permissions,$owner,$active);$labels=[];
    foreach($x->query('//nav/*[self::a or self::div]') as $item)$labels[]=$item->nodeName==='a'?trim($item->lastElementChild->textContent):trim($x->query('./button/span[not(@class)]',$item)->item(0)->textContent);
    self::assertSame($expected,$labels);
+   $settings = $owner && $active ? ['帳號管理','角色與權限'] : [];
+   if (in_array('schedules.view', $permissions, true)) $settings[] = '分析師管理';
+   self::assertSame($settings, $this->text($x->query('//div[@data-admin-menu-group="system"]/div[@class="admin-submenu"]/a')));
   }
  }
  public static function activeRoutes():array {
-  return [['ppb.games.index',['首頁']],['ppb.dashboard',['首頁']],['ppb.games.show',['首頁']],['ppb.games.readonly',['首頁']],['ppb.schedule.overview',['賽事排班總覽']],['ppb.schedule.articles',['分析文排班總覽']],['ppb.schedule.videos',['影音排班']],['ppb.schedule.videos.page',['影音排班']],['ppb.schedule.attendance.page',['出缺勤紀錄表']],['ppb.analyst-list.page',['分析師列表']],['ppb.analysts.index',['分析師列表','分析師管理']],['ppb.performance',['戰績排行榜','戰績排行榜']],['ppb.public.rotation',['分析師輪值表']],['ppb.rating.index',['薪資/評級異動']],['ppb.rating.salary.page',['分析師薪資']],['ppb.rating.change.page',['分析師評級異動']],['ppb.accounts.edit',['帳號管理']],['ppb.roles.index',['角色與權限']],['ppb.line-analysts.index',[]]];
+  return [['ppb.games.index',['首頁']],['ppb.dashboard',['首頁']],['ppb.games.show',['首頁']],['ppb.games.readonly',['首頁']],['ppb.schedule.overview',['賽事排班總覽']],['ppb.schedule.articles',['分析文排班總覽']],['ppb.schedule.videos',['影音排班']],['ppb.schedule.videos.page',['影音排班']],['ppb.schedule.attendance.page',['出缺勤紀錄表']],['ppb.analyst-list.page',['分析師列表']],['ppb.analysts.index',['分析師管理']],['ppb.analysts.create',['分析師管理']],['ppb.analysts.edit',['分析師管理']],['ppb.performance',['戰績排行榜','戰績排行榜']],['ppb.public.rotation',['分析師輪值表']],['ppb.rating.index',['薪資/評級異動']],['ppb.rating.salary.page',['分析師薪資']],['ppb.rating.change.page',['分析師評級異動']],['ppb.accounts.edit',['帳號管理']],['ppb.roles.index',['角色與權限']],['ppb.line-analysts.index',[]]];
  }
  #[DataProvider('activeRoutes')]
  public function test_active_links_follow_the_current_named_route(string $route,array $expected):void {

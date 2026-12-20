@@ -1,0 +1,93 @@
+<?php
+
+namespace Tests\Feature;
+
+use Illuminate\Support\Facades\DB;
+use Tests\Support\LineAdminFixture;
+use Tests\TestCase;
+
+class AnalystProfileFormTest extends TestCase
+{
+    use LineAdminFixture;
+
+    private const INDEX = 'https://v2.csdatw.xyz/admin/analysts';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->database();
+        $this->staff();
+        DB::statement('ALTER TABLE ppb_analysts ADD COLUMN internal_notes TEXT');
+    }
+
+    public function test_create_and_edit_show_named_levels_and_only_editable_fields(): void
+    {
+        DB::table('ppb_analysts')->where('id', 7)->update(['rating_level' => 0, 'analyst_level' => 0]);
+        foreach (['/create', '/7/edit'] as $path) {
+            $response = $this->get(self::INDEX.$path)->assertOk()
+                ->assertSeeText('初始級別（選填）')->assertSeeText('資歷（選填）')
+                ->assertSeeText('隨機產生')->assertSeeText('排班預覽')
+                ->assertDontSeeText('LINE 身分來源關聯')->assertDontSeeText('目前 LINE ID');
+            $dom = new \DOMDocument();
+            $dom->loadHTML($response->getContent(), LIBXML_NOERROR);
+            $xpath = new \DOMXPath($dom);
+            foreach (['display_name', 'account_id', 'line_id', 'line_name'] as $field) {
+                self::assertSame(0, $xpath->query("//*[@name='$field']")->length);
+            }
+            foreach ([
+                'rating_level' => ['' => '未提供', 3 => 'S級', 2 => 'A級', 1 => 'B級', 0 => 'C級'],
+                'analyst_level' => ['' => '未提供', 0 => '新銳分析師', 1 => '資深分析師'],
+            ] as $field => $expected) {
+                $options = [];
+                $selected = null;
+                foreach ($xpath->query("//select[@name='$field']/option") as $option) {
+                    $options[$option->getAttribute('value')] = $option->textContent;
+                    if ($option->hasAttribute('selected')) $selected = $option->getAttribute('value');
+                }
+                self::assertSame($expected, $options);
+                self::assertSame($path === '/create' ? null : '0', $selected);
+            }
+            self::assertSame(1, $xpath->query('//button[@id="random-colors" and @type="button"]')->length);
+            self::assertSame(1, $xpath->query('//output[@for="color background"]')->length);
+        }
+    }
+
+    public function test_omitted_associations_default_to_null_and_survive_profile_edits(): void
+    {
+        $input = ['name' => 'New profile', 'status' => 'active', 'user_type' => 0, 'internal_notes' => 'Note'];
+        $saved = ['display_name' => 'Alias', 'account_id' => 42, 'line_id' => 'U'.str_repeat('a', 32), 'line_name' => 'Private'];
+        $this->post(self::INDEX, $input)->assertRedirect(self::INDEX);
+        $this->assertDatabaseHas('ppb_analysts', $input + array_fill_keys(array_keys($saved), null));
+
+        DB::table('ppb_analysts')->where('id', 7)->update($saved);
+        $input['name'] = 'Updated profile';
+        $input += ['rating_level' => 3, 'analyst_level' => 1, 'color' => '#FFFFFF', 'background' => '#3730A3'];
+        $this->put(self::INDEX.'/7', $input)->assertRedirect(self::INDEX);
+        $this->assertDatabaseHas('ppb_analysts', ['id' => 7] + $input + $saved);
+    }
+
+    public function test_every_random_schedule_color_pair_meets_wcag_normal_text_contrast(): void
+    {
+        $html = $this->get(self::INDEX.'/create')->assertOk()->getContent();
+        self::assertSame(1, preg_match('/const palette = (.+);/', $html, $matches));
+        $pairs = json_decode($matches[1], true, flags: JSON_THROW_ON_ERROR);
+        self::assertGreaterThanOrEqual(6, count($pairs));
+        self::assertCount(count($pairs), array_unique(array_column($pairs, 1)));
+        foreach ($pairs as [$color, $background]) {
+            $a = $this->luminance($color);
+            $b = $this->luminance($background);
+            self::assertGreaterThanOrEqual(4.5, (max($a, $b) + 0.05) / (min($a, $b) + 0.05), "$color / $background");
+        }
+    }
+
+    private function luminance(string $hex): float
+    {
+        self::assertMatchesRegularExpression('/^#[0-9A-F]{6}$/', $hex);
+        [$r, $g, $b] = array_map(function ($channel) {
+            $v = hexdec($channel) / 255;
+            return $v <= 0.04045 ? $v / 12.92 : (($v + 0.055) / 1.055) ** 2.4;
+        }, str_split(substr($hex, 1), 2));
+
+        return 0.2126 * $r + 0.7152 * $g + 0.0722 * $b;
+    }
+}
