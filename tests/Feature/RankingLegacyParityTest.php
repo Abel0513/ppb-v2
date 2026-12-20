@@ -27,7 +27,7 @@ class RankingLegacyParityTest extends TestCase
         self::assertSame(['分析師','本月戰績','本月勝敗','近10場勝率','近10場勝敗','BONUS勝敗','BONUS勝率'],array_map(fn($n)=>$n->textContent,iterator_to_array($x->query('//th'))));
         self::assertSame(0,$x->query('//th[1]/@data-sort')->length);self::assertSame('sort-desc',$x->query('//th[2]')->item(0)->getAttribute('class'));
         self::assertSame(1,$x->query('//body/div[@class="banner"]/img[@alt="Banner"]')->length);self::assertSame(0,$x->query('//div[@class="container"]//div[@class="banner"]')->length);
-        self::assertStringNotContainsString('favicon.ico',$html);self::assertStringNotContainsString('admin-sidebar',$html);self::assertStringContainsString('id="tabsContainer"',$html);
+        self::assertStringContainsString(view('ppb.partials.favicon')->render(),$html);self::assertStringNotContainsString('admin-sidebar',$html);self::assertStringContainsString('id="tabsContainer"',$html);
     }
     public function test_json_adapter_preserves_all_nulls_and_numbers_without_recalculation():void
     {

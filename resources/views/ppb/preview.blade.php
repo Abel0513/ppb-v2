@@ -5,7 +5,7 @@
 <div class="admin-layout">@include('ppb.partials.sidebar')
 <div class="admin-main">@include('ppb.partials.topbar')
 <main class="admin-content"><div class="admin-content-inner">
-<section class="dashboard-welcome"><div class="dashboard-welcome-content"><span class="dashboard-welcome-label">PPB MANAGEMENT SYSTEM</span><h2 class="dashboard-welcome-title">皮皮寶管理後台</h2><p class="dashboard-welcome-description">分析師、賽事排班、投稿、評鑑與薪酬作業的統一管理中心。此畫面為介面預覽，數字沒有使用正式資料。</p></div></section>
+<section class="dashboard-welcome"><div class="dashboard-welcome-content"><span class="dashboard-welcome-label">皮皮寶管理後台</span><h2 class="dashboard-welcome-title">皮皮寶管理後台</h2><p class="dashboard-welcome-description">分析師、賽事排班、投稿、評鑑與薪酬作業的統一管理中心。此畫面為介面預覽，數字沒有使用正式資料。</p></div></section>
 <section class="dashboard-stats-grid">
  <article class="dashboard-stat-card"><div class="dashboard-stat-header"><p class="dashboard-stat-label">分析師人數</p><div class="dashboard-stat-icon">人</div></div><p class="dashboard-stat-value">—</p><p class="dashboard-stat-note">正式資料尚未建立或遷移</p></article>
  <article class="dashboard-stat-card"><div class="dashboard-stat-header"><p class="dashboard-stat-label">本月賽事班表</p><div class="dashboard-stat-icon">▦</div></div><p class="dashboard-stat-value">—</p><p class="dashboard-stat-note">A3 資料表已建立</p></article>

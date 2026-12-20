@@ -6,12 +6,12 @@
     @php
       // Section label for the heading breadcrumb, matching the sidebar groups.
       $ppbSection = match (true) {
-          request()->routeIs('ppb.performance', 'ppb.performance.*') => ['報表', 'chart'],
-          request()->routeIs('ppb.evaluations.*') => [($report['subject']['label'] ?? '').' - 分析師個人戰績', 'doc'],
-          request()->routeIs('ppb.rating.*') => ['薪資與評級', 'doc'],
-          request()->routeIs('ppb.csda.*') => ['CSDA 用戶', 'user'],
-          request()->routeIs('ppb.accounts.*', 'ppb.roles.*') => ['系統設定', 'gear'],
-          default => ['作業管理', 'calendar'],
+          request()->routeIs('ppb.accounts.*', 'ppb.roles.*', 'ppb.analysts.*', 'ppb.line-analysts.*') => ['系統設定', 'gear'],
+          request()->routeIs('ppb.rating.*') => ['薪資評級', 'doc'],
+          request()->routeIs('ppb.manuscripts.*') => ['稿件管理', 'doc'],
+          request()->routeIs('ppb.performance', 'ppb.performance.*') => ['排班管理', 'chart'],
+          request()->routeIs('ppb.schedule.*', 'ppb.analyst-list*', 'ppb.evaluations.*') => ['排班管理', 'calendar'],
+          default => ['首頁', 'calendar'],
       };
       $ppbIcons = [
           'calendar' => '<rect x="4" y="5" width="16" height="16" rx="2"/><path d="M4 10h16M9 3v5M15 3v5"/>',

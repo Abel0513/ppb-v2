@@ -44,6 +44,20 @@ class SidebarNavigationTest extends TestCase {
   $html=view('ppb.partials.sidebar')->render();$dom=new \DOMDocument;@$dom->loadHTML('<?xml encoding="UTF-8">'.$html);return [new \DOMXPath($dom),$html];
  }
  private function text($nodes):array{return array_map(fn($n)=>trim($n->textContent),iterator_to_array($nodes));}
+ public function test_topbar_breadcrumb_matches_the_sidebar_section():void {
+  $sections=[
+   '首頁'=>['ppb.dashboard','ppb.games.index','ppb.games.show','ppb.games.edit'],
+   '排班管理'=>['ppb.schedule.overview','ppb.schedule.articles','ppb.schedule.videos','ppb.schedule.attendance','ppb.analyst-list','ppb.performance','ppb.performance.summary','ppb.evaluations.show'],
+   '薪資評級'=>['ppb.rating.index','ppb.rating.salary','ppb.rating.change'],
+   '系統設定'=>['ppb.analysts.index','ppb.analysts.create','ppb.analysts.edit','ppb.accounts.index','ppb.roles.edit'],
+   '稿件管理'=>['ppb.manuscripts.index','ppb.manuscripts.show'],
+  ];
+  foreach($sections as $section=>$routes)foreach($routes as $route){
+   [$sidebar]=$this->sidebar(['schedules.view','schedules.manage','evaluations.view'],true,true,$route);
+   self::assertContains($section,$this->text($sidebar->query('//nav//span[not(@class)]')),$route);
+   self::assertStringContainsString('<span>管理後台</span><span>'.$section.'</span>',view('ppb.partials.topbar')->render(),$route);
+  }
+ }
  public function test_exact_groups_labels_order_destinations_and_the_only_new_tab_link():void {
   [$x,$html]=$this->sidebar();$groups=[];
   foreach($x->query('//nav/*[self::a or self::div]') as $item)$groups[]=$item->nodeName==='a'?trim($item->lastElementChild->textContent):trim($x->query('./button/span[not(@class)]',$item)->item(0)->textContent);

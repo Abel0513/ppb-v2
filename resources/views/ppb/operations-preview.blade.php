@@ -5,7 +5,7 @@
 @section('body')
 <div class="admin-layout">@include('ppb.partials.sidebar')
 <div class="admin-main">@include('ppb.partials.topbar')<main class="admin-content"><div class="admin-content-inner">
-<div class="eyebrow">ANALYST & SCHEDULING</div><h1 class="heading">分析師與賽事班表</h1><p class="sub">分析師身分、賽事資訊與工作排班分開管理；代班保留歷程。</p>
+<h1 class="heading">分析師與賽事班表</h1><p class="sub">分析師身分、賽事資訊與工作排班分開管理；代班保留歷程。</p>
 <div class="banner">A3 靜態展示｜尚未匯入真實分析師或班表，不會透過 HTTP 提交任何資料。登入操作僅限日後自有 HTTPS 網域。</div>
 <section class="cards"><div class="card"><div class="kpi-label">分析師主檔</div><div class="kpi-number">—</div><div class="kpi-note">等待正式建立／遷移</div></div>
 <div class="card"><div class="kpi-label">賽事班表</div><div class="kpi-number">—</div><div class="kpi-note">依實際資料顯示</div></div>

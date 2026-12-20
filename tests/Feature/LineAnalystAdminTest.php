@@ -40,7 +40,11 @@ class LineAnalystAdminTest extends TestCase
             $document = new \DOMDocument();
             $document->loadHTML($response->getContent(), LIBXML_NOERROR);
             $xpath = new \DOMXPath($document);
-            self::assertSame($columns, $xpath->query('(//table)[1]/thead/tr/th')->length);
+            $headers = $xpath->query('(//table)[1]/thead/tr/th');
+            self::assertSame($columns, $headers->length);
+            self::assertSame('狀態', $headers->item(3)->textContent);
+            self::assertSame('編輯', $headers->item(4)->textContent);
+            if ($owner) self::assertSame('LINE 顯示名稱', $headers->item(5)->textContent);
             self::assertSame($columns, $xpath->query('(//table)[1]/tbody/tr[1]/td')->length);
 
             $this->get(self::INDEX.'?q=NoSuchAnalyst')->assertOk()
@@ -309,8 +313,8 @@ class LineAnalystAdminTest extends TestCase
     public function test_missing_lifecycle_schema_is_readable_but_cannot_write():void
     {
         $this->database();$this->staff();$d=$this->contact();Schema::drop('ppb_line_binding_history');
-        $this->get(self::INDEX)->assertOk()->assertSee('綁定歷史與軟解除 migration 尚未就緒');$this->bind($d)->assertConflict()->assertJsonPath('message','LINE_BINDING_HISTORY_REQUIRED');
-        Schema::drop('ppb_line_bindings');$this->get(self::INDEX)->assertOk()->assertSee('LINE 頻道設定或資料表尚未就緒。');Http::assertNothingSent();
+        $this->get(self::INDEX)->assertOk()->assertSee('目前無法記錄綁定異動，請聯繫管理員。')->assertDontSeeText('migration');$this->bind($d)->assertConflict()->assertJsonPath('message','LINE_BINDING_HISTORY_REQUIRED');
+        Schema::drop('ppb_line_bindings');$this->get(self::INDEX)->assertOk()->assertSee('目前無法載入 LINE 待綁定清單，請聯繫管理員。');Http::assertNothingSent();
     }
 
 }

@@ -5,7 +5,7 @@
 @section('title',$analyst ? '編輯分析師' : '新增分析師')
 @section('body')
 <div class="admin-layout">@include('ppb.partials.sidebar')
-<div class="admin-main">@include('ppb.partials.topbar')<main class="admin-content"><div class="admin-content-inner"><div class="eyebrow">ANALYST PROFILE</div><h1 class="heading">{{ $analyst ? '編輯分析師' : '新增分析師' }}</h1>
+<div class="admin-main">@include('ppb.partials.topbar')<main class="admin-content"><div class="admin-content-inner"><h1 class="heading">{{ $analyst ? '編輯分析師' : '新增分析師' }}</h1>
 <div class="card form-panel">@if($errors->any())<div class="error">{{ $errors->first() }}</div>@endif
 <form method="post" action="{{ $analyst ? route('ppb.analysts.update',$analyst) : route('ppb.analysts.store') }}">@csrf @if($analyst)@method('PUT')@endif
 <label class="field-label" for="name">姓名</label><input class="field" id="name" name="name" required maxlength="100" value="{{ old('name',$analyst?->name) }}">

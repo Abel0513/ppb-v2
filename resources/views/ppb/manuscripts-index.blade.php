@@ -14,7 +14,7 @@
 <div class="admin-layout">@include('ppb.partials.sidebar')
 <div class="admin-main">@include('ppb.partials.topbar')
 <main class="admin-content"><div class="admin-content-inner manuscripts">
-<div class="eyebrow">MANUSCRIPTS</div><h1 class="heading">稿件管理</h1>
+<h1 class="heading">稿件管理</h1>
 <section class="card">
     <h2>長文列表</h2>
     <form class="search-row ppb-list-filters" method="get" action="{{ route('ppb.manuscripts.index') }}">
