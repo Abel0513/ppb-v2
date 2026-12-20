@@ -14,6 +14,11 @@ use Illuminate\View\View;
 /** Owner-only role/permission matrix. The owner role is permanently read-only. */
 class RoleController extends Controller
 {
+    private const UNUSED = [
+        'dashboard.view', 'picks.view', 'picks.manage', 'attendance.view', 'attendance.manage',
+        'payroll.view', 'payroll.manage', 'integrations.view', 'integrations.manage',
+    ];
+
     private function ownerOnly(): void
     {
         abort_unless(Auth::guard('ppb')->user()?->roles()->where('code', 'owner')->exists(), 403);
@@ -22,7 +27,9 @@ class RoleController extends Controller
     public function index(): View
     {
         $this->ownerOnly();
-        return view('ppb.roles-index', ['roles' => PpbRole::withCount('permissions')->orderBy('id')->get()]);
+        return view('ppb.roles-index', ['roles' => PpbRole::withCount([
+            'permissions' => fn ($query) => $query->whereNotIn('ppb_permissions.code', self::UNUSED),
+        ])->orderBy('id')->get()]);
     }
 
     public function edit(PpbRole $role): View
@@ -32,7 +39,7 @@ class RoleController extends Controller
         abort_unless(in_array($role->code, ['manager', 'analyst'], true), 404);
         return view('ppb.roles-edit', [
             'role' => $role,
-            'permissions' => PpbPermission::orderBy('category')->orderBy('id')->get()->groupBy('category'),
+            'permissions' => PpbPermission::whereNotIn('code', self::UNUSED)->orderBy('category')->orderBy('id')->get()->groupBy('category'),
             'selected' => $role->permissions()->pluck('ppb_permissions.id')->all(),
         ]);
     }
@@ -44,10 +51,11 @@ class RoleController extends Controller
         abort_unless(in_array($role->code, ['manager', 'analyst'], true), 404);
         $data = $request->validate([
             'permissions' => ['sometimes', 'array'],
-            'permissions.*' => ['required', 'integer', 'distinct', 'exists:ppb_permissions,id'],
+            'permissions.*' => ['required', 'integer', 'distinct', \Illuminate\Validation\Rule::exists('ppb_permissions', 'id')->whereNotIn('code', self::UNUSED)],
         ]);
         DB::transaction(function () use ($request, $role, $data) {
-            $role->permissions()->sync($data['permissions'] ?? []);
+            $hidden = $role->permissions()->whereIn('ppb_permissions.code', self::UNUSED)->pluck('ppb_permissions.id');
+            $role->permissions()->sync($hidden->merge($data['permissions'] ?? []));
             DB::table('ppb_auth_audits')->insert([
                 'account_id' => Auth::guard('ppb')->id(),
                 'event' => 'role.permissions_updated#'.$role->id,

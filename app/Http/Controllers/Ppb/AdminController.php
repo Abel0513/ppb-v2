@@ -4,7 +4,9 @@ namespace App\Http\Controllers\Ppb;
 
 use App\Http\Controllers\Controller;
 use App\Http\Middleware\PpbRequireSecureHost;
+use App\Http\Middleware\PpbCan;
 use App\Models\PpbAccount;
+use App\Services\Ppb\Line\LinePolicy;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -26,8 +28,7 @@ class AdminController extends Controller
     {
         $canLogin = PpbRequireSecureHost::eligible($request);
         if ($canLogin && Auth::guard('ppb')->check()) {
-            // PPB_UI3_20261104 | Go straight to the live schedule.
-            return redirect()->route('ppb.games.index');
+            return redirect()->route($this->landing($request->user('ppb')));
         }
 
         return view('ppb.login', compact('canLogin'));
@@ -69,8 +70,56 @@ class AdminController extends Controller
             'created_at' => now(),
         ]);
 
-        // PPB_UI3_20261104 | Preserve protected deep links, default to the live schedule.
-        return redirect()->intended(route('ppb.games.index'));
+        $intended = $request->session()->pull('url.intended');
+        if (is_string($intended) && $this->canVisit($request, $account, $intended)) {
+            return redirect()->to($intended);
+        }
+
+        return redirect()->route($this->landing($account));
+    }
+
+    private function canVisit(Request $request, PpbAccount $account, string $url): bool
+    {
+        if (!str_starts_with($url, $request->getSchemeAndHttpHost().'/admin/')) {
+            return false;
+        }
+        try {
+            $route = app('router')->getRoutes()->match(Request::create($url));
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface) {
+            return false;
+        }
+
+        if ($route->named('ppb.accounts.*', 'ppb.roles.*', 'ppb.line-analysts.*')) {
+            return $account->roles()->where('code', 'owner')->exists();
+        }
+        $guarded = false;
+        foreach ($route->middleware() as $middleware) {
+            if (str_starts_with($middleware, PpbCan::class.':')) {
+                $guarded = true;
+                if (!$account->hasPpbPermission(explode(':', $middleware, 2)[1])) {
+                    return false;
+                }
+            }
+        }
+
+        return $guarded;
+    }
+
+    private function landing(PpbAccount $account): string
+    {
+        foreach ([
+            'schedules.view' => 'ppb.games.index',
+            'evaluations.view' => 'ppb.rating.index',
+            'schedules.manage' => 'ppb.manuscripts.index',
+        ] as $permission => $route) {
+            if ($account->hasPpbPermission($permission)) {
+                return $route;
+            }
+        }
+
+        $policy = app(LinePolicy::class);
+        return config('ppb_line.enabled') && $policy->ready() && $policy->liffId('analyst') !== ''
+            ? 'ppb.line.liff.analyst' : 'ppb.dashboard';
     }
 
     private function upgradeLegacyPassword(string $username, #[\SensitiveParameter] string $plain): ?PpbAccount
@@ -101,9 +150,14 @@ class AdminController extends Controller
         });
     }
 
-    public function dashboard(): View
+    public function dashboard(): View|RedirectResponse
     {
         $account = Auth::guard('ppb')->user();
+
+        $route = $this->landing($account);
+        if ($route !== 'ppb.dashboard') {
+            return redirect()->route($route);
+        }
 
         return view('ppb.dashboard', [
             'account' => $account,

@@ -9,8 +9,7 @@
         <main class="admin-content"><div class="admin-content-inner">
             <div class="eyebrow">ADMINISTRATION OVERVIEW</div>
             <h1 class="heading">歡迎回來，{{ $account->name }}</h1>
-            <p class="sub">已通過身份驗證與權限檢查，這是新版管理中心的第一版。</p>
-            <div class="banner">第三階段已建立分析師主檔、賽事排班及代班歷程；實際資料尚待建立或核對遷入。</div>
+            <p class="sub">此帳號尚無可使用的後台頁面。若需使用後台，請聯繫管理員調整權限。</p>
             <div class="card"><h2 class="card-title">目前帳號權限</h2>
                 <div class="roles">
                     @foreach($roleNames as $roleName)

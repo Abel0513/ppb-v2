@@ -6,7 +6,7 @@
     // Only a real active owner role may see accounts and roles; permissions alone are insufficient.
     $ppbIsOwner = $ppbUser && $ppbUser->is_active
         && $ppbUser->roles()->where('ppb_roles.code', 'owner')->exists();
-    $ppbHome = route('ppb.games.index');
+    $ppbHome = route($ppbCanSchedules ? 'ppb.games.index' : 'ppb.dashboard');
     // Same LIFF source as the seventh /help button; no legacy URL fallback.
     $ppbWorkbenchId = app(\App\Services\Ppb\Line\LinePolicy::class)->liffId('analyst');
 @endphp

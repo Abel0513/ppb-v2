@@ -27,7 +27,7 @@
         if (!result.ok) throw new Error('login rejected');
         location.replace(result.url);
     } catch (_) {
-        status.textContent = 'LINE 登入未完成。請確認已加入測試名單並完成綁定，或重新登入。';
+        status.textContent = 'LINE 登入未完成，請確認已完成帳號綁定，或重新登入。';
     }
 })();
 </script>

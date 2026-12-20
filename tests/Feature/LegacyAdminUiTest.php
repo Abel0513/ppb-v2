@@ -1297,6 +1297,41 @@ class LegacyAdminUiTest extends TestCase
         self::assertTrue(DB::table('ppb_submissions')->where('id',700)->exists());
     }
 
+    public function test_legacy_public_analyst_entries_keep_query_and_only_list_public_names(): void
+    {
+        foreach (['Analyst' => '/analysts/list', 'AnalystPerformance' => '/analysts/performance'] as $controller => $target) {
+            foreach (["/eveonline_{$controller}_index.html?", "/Admin/$controller/index?", "/Admin/$controller/index.html?",
+                      "/index.php?s=/Admin/$controller/index&", "/index.php?s=/$controller/index&"] as $entry) {
+                $this->get(self::HOST.$entry.'month=2026-11&p=2')->assertStatus(302)
+                    ->assertRedirect(self::HOST.$target.'?month=2026-11&p=2');
+            }
+        }
+        Schema::table('ppb_analysts', fn ($table) => $table->integer('sort_id')->nullable());
+        DB::table('ppb_analysts')->insert(['name'=>'Internal', 'display_name'=>'Public Name', 'line_name'=>'Secret LINE']);
+        DB::table('ppb_analysts')->insert(['name'=>'Disabled', 'status'=>'inactive']);
+        $this->get(self::HOST.'/analysts/list')->assertOk()->assertSee('Public Name')
+            ->assertDontSee('Internal')->assertDontSee('Secret LINE')->assertDontSee('Disabled');
+        $this->mock(\App\Services\Ppb\PublicPages\AnalystResults::class)->shouldReceive('page')
+            ->with('2026-11')->twice()->andReturn(['selected'=>'2026-11']);
+        $this->get(self::HOST.'/analysts/performance?month=2026-11')->assertOk()->assertSee('data-selected-month="2026-11"', false);
+        $this->actor(['schedules.view']);
+        $this->get(self::HOST.'/admin/performance/page?month=2026-11')->assertOk()->assertSee('data-selected-month="2026-11"', false);
+    }
+
+    public function test_ranking_bookmark_and_frame_use_schedule_permission_and_only_valid_months(): void
+    {
+        $this->actor(['evaluations.view']);
+        $this->get(self::HOST.'/Admin/AnalystPerformance/index')->assertForbidden();
+        $this->get(self::HOST.'/admin/performance')->assertForbidden();
+        $this->actor(['schedules.view']);
+        $this->get(self::HOST.'/Admin/AnalystPerformance/index?month=2026-11')->assertRedirect(self::HOST.'/admin/performance?month=2026-11');
+        foreach (['2026-11', '2026-13', '2026-00', '2026-1', 'bad'] as $month) {
+            $suffix = $month === '2026-11' ? '?month='.$month : '';
+            $this->get(self::HOST.'/admin/performance?month='.$month.'&extra=1')->assertOk()
+                ->assertSee('src="'.self::HOST.'/admin/performance/page'.$suffix.'"', false);
+        }
+    }
+
     public function test_ranking_admin_highlights_only_the_schedule_link_and_retains_the_ranking_iframe():void
     {
         $this->actor(['schedules.view']);$before=DB::table('ppb_schedule_events')->count();

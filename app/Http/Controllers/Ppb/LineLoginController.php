@@ -118,11 +118,11 @@ class LineLoginController extends Controller
         $request->session()->forget(['ppb_line_identity', 'ppb_line_oauth', 'ppb_line_liff']);
         $request->session()->regenerate(true);
         $request->session()->regenerateToken();
-        return response('已登出分析師身分。');
+        return response()->view('ppb.line.logged-out');
     }
 
     private function denied(string $reason = 'LINE_AUTH_DENIED')
     {
-        return response('LINE 登入未獲授權或已逾時，請重新登入；測試帳號須由管理者預先綁定。', 403)->header('X-Ppb-Line-Reason', $reason);
+        return response('LINE 登入未獲授權或已逾時，請重新登入；若尚未綁定帳號，請聯繫管理員協助綁定。', 403)->header('X-Ppb-Line-Reason', $reason);
     }
 }

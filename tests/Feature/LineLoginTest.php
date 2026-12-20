@@ -168,12 +168,16 @@ class LineLoginTest extends TestCase
     }
     public function test_liff_success_and_replay_csrf_logout(): void
     {
-        $this->fake();$this->bindings();$this->get(self::HOST.'/liff/analyst');
+        $this->fake();$this->bindings();$this->get(self::HOST.'/liff/analyst')
+            ->assertOk()->assertSee('LINE 登入未完成，請確認已完成帳號綁定，或重新登入。')->assertDontSee('測試名單');
         $payload=['challenge'=>session('ppb_line_liff.state'),'access_token'=>'synthetic-access','analyst_id'=>999];
         $this->postJson(self::HOST.'/auth/line/liff',$payload)->assertRedirect(self::HOST.'/analyst');
         self::assertSame(7,session('ppb_line_identity.analyst_id'));Http::assertSentCount(2);
-        $this->postJson(self::HOST.'/auth/line/liff',$payload)->assertForbidden()->assertHeader('X-Ppb-Line-Reason','LINE_FLOW_INVALID');
-        $this->post(self::HOST.'/auth/line/logout')->assertOk();
+        $this->postJson(self::HOST.'/auth/line/liff',$payload)->assertForbidden()->assertHeader('X-Ppb-Line-Reason','LINE_FLOW_INVALID')
+            ->assertSee('LINE 登入未獲授權或已逾時，請重新登入；若尚未綁定帳號，請聯繫管理員協助綁定。')->assertDontSee('測試帳號');
+        $this->post(self::HOST.'/auth/line/logout')->assertOk()->assertViewIs('ppb.line.logged-out')
+            ->assertSee('已登出分析師身分。')->assertSee('重新登入')->assertSee('href="'.self::HOST.'/auth/line"', false)
+            ->assertSessionMissing('ppb_line_identity');
         $this->get(self::HOST.'/analyst')->assertForbidden()->assertHeader('X-Ppb-Line-Reason','LINE_SESSION_MISSING');
         $this->get(self::HOST.'/liff/analyst');$this->app->instance('env','local');
         $this->postJson(self::HOST.'/auth/line/liff',['challenge'=>session('ppb_line_liff.state'),'access_token'=>'synthetic-access'])->assertStatus(419);

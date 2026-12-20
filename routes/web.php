@@ -23,6 +23,10 @@ Route::get('/eveonline_AdminSchedule_analyststatsLiff.html',[\App\Http\Controlle
 Route::get('/eveonline_AdminSchedule_getAnalystAvailableMonths.html',[\App\Http\Controllers\Ppb\PublicAnalystStatsController::class,'months'])->middleware('throttle:60,1')->name('ppb.public.analyst_months');
 
 // Read-only public legacy-parity pages: no admin/LINE authentication or write routes.
+Route::get('/analysts/list', [\App\Http\Controllers\Ppb\PublicAnalystController::class, 'directory'])
+    ->middleware('throttle:60,1')->name('ppb.public.analysts');
+Route::get('/analysts/performance/script', fn () => response()->file(resource_path('js/analyst-performance.js'),
+    ['Content-Type' => 'application/javascript; charset=UTF-8']))->name('ppb.public.ranking.script');
 Route::get('/analysts/performance',[\App\Http\Controllers\Ppb\PublicAnalystController::class,'ranking'])->middleware('throttle:60,1')->name('ppb.public.ranking');
 Route::get('/analysts/rotation',[\App\Http\Controllers\Ppb\PublicAnalystController::class,'rotation'])->middleware('throttle:60,1')->name('ppb.public.rotation');
 

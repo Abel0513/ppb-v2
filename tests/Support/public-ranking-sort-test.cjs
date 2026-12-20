@@ -1,5 +1,5 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
-const code=fs.readFileSync('public/assets/ppb/analyst-performance.js','utf8');
+const code=fs.readFileSync('resources/js/analyst-performance.js','utf8');
 const classes=(initial='')=>({values:new Set(initial.split(' ').filter(Boolean)),add(v){this.values.add(v)},remove(v){this.values.delete(v)},contains(v){return this.values.has(v)}});
 const headers=['month_rate','month_record','recent10_rate','recent10_record','bonus_record','bonus_rate'].map(key=>({key,classList:classes(key==='month_rate'?'sort-desc':''),getAttribute(){return key},addEventListener(type,fn){this.click=()=>fn.call(this)}}));
 let rows=[],tabs=[];const requests=[];
@@ -30,3 +30,17 @@ console.log('Legacy ranking JS: AJAX/tabs/render/styles/sort/nulls/zero-win/stab
 
 context.isLogin=true;context.renderTable([{...record('<b>Safe</b>',55),stats_url:'/admin/evaluations/v2/107'}]);assert(tbody.html.includes('<a href="/admin/evaluations/v2/107">&lt;b&gt;Safe&lt;/b&gt;</a>'));
 context.isLogin=false;context.renderTable([{...record('Guest',55),stats_url:'/admin/evaluations/legacy/4'}]);assert(!tbody.html.includes('<a '));
+
+body.dataset.selectedMonth='2026-11';
+context.loadAvailableMonths();
+requests.shift().respond({code:1,data:[{value:'2026-12',label:'12月'},{value:'2026-11',label:'11月'}]});
+assert(tabs[1].classList.contains('active'));
+assert.equal(requests[0].url,'/data?month=2026-11');
+requests.shift().respond({code:1,data:[]});
+assert(tbody.html.includes('colspan="7"'));
+for (const load of [context.loadAvailableMonths,context.loadMonthData]) {
+    load('2026-11');
+    requests.shift().respond({},503);
+    assert(tbody.html.includes('colspan="7"') && tbody.html.includes('失敗'));
+}
+assert(!code.includes('colspan="6"'));

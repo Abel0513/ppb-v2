@@ -44,6 +44,8 @@ final class LegacyMd5LoginUpgradeTest extends TestCase
     {
         $plain = bin2hex(random_bytes(12));
         $account = $this->account('legacy_md5:'.Hash::make(md5($plain)));
+        (new \Database\Seeders\PpbSecuritySeeder)->run();
+        $account->roles()->attach(\App\Models\PpbRole::where('code', 'owner')->value('id'));
         $credentials = ['username' => 'Fixture', 'password' => $plain];
         $this->withSession(['url.intended' => self::HOST.'/admin/accounts']);
         $sessionId = session()->getId();

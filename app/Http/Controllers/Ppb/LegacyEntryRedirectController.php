@@ -22,6 +22,9 @@ final class LegacyEntryRedirectController
         'adminschedule/scheduleoverview' => ['/schedule-overview', true],
         'adminschedule/analysisscheduleoverview' => ['/analysis-schedule', true],
         'adminschedule/shiftpublic' => ['/analysts/rotation', true],
+        'analyst/index' => ['/analysts/list', true],
+        'adminschedule/analystlist' => ['/analysts/list', true],
+        'analystperformance/index' => ['/analysts/performance', true],
         'adminschedule/analystperformance' => ['/analysts/performance', true],
         'adminschedule/videoschedule' => ['/admin/schedule/videos', false],
         'adminschedule/attendancerecord' => ['/admin/schedule/attendance', false],
@@ -83,6 +86,12 @@ final class LegacyEntryRedirectController
         if ($key === 'adminschedule/analyststats') return $this->stats($request, $ids);
         if (!isset(self::MAP[$key]) || str_starts_with($key, 'index/')) abort(404);
         [$target] = self::MAP[$key];
+        // This bookmark also served the authenticated admin ranking.
+        if ($key === 'analystperformance/index' && ($account = $request->user('ppb'))) {
+            abort_unless(\App\Http\Middleware\PpbRequireSecureHost::eligible($request)
+                && $account->hasPpbPermission('schedules.view'), 403);
+            $target = route('ppb.performance');
+        }
         $query = $request->query();
         return new RedirectResponse($target.($query ? '?'.http_build_query($query) : ''), 302);
     }
