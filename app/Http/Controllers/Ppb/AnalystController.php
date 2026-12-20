@@ -70,19 +70,13 @@ class AnalystController extends Controller
 
     private function form(?PpbAnalyst $analyst): View
     {
-        $accounts = PpbAccount::query()->whereHas('roles', fn ($r) => $r->where('code', 'analyst'))
-            ->where(function ($q) use ($analyst) {
-                $q->whereDoesntHave('roles', fn ($r) => $r->where('code','owner'));
-            })->where(function ($q) use ($analyst) {
-                $q->whereDoesntHave('roles', fn ($r) => $r->where('code','manager'));
-            })->whereNotIn('id', function ($q) use ($analyst) {
-                $q->select('account_id')->from('ppb_analysts')->whereNotNull('account_id');
-                if ($analyst) $q->where('id', '<>', $analyst->id);
-            })->orderBy('name')->get(['id', 'name', 'email']);
-        $canPrivate=Auth::guard('ppb')->user()->hasPpbPermission('accounts.manage');
-        if($analyst&&!$canPrivate){$analyst=clone $analyst;$analyst->offsetUnset('line_id');$analyst->offsetUnset('line_name');$analyst->syncOriginal();}
-        $lineOwner=$this->lineOwner();$lineBlocked=$lineOwner?app(LineBindingAdmin::class)->manualBlocked():null;
-        return view('ppb.analysts-form', compact('analyst','accounts','canPrivate','lineOwner','lineBlocked'));
+        if ($analyst) {
+            $analyst = clone $analyst;
+            unset($analyst->line_id, $analyst->line_name);
+            $analyst->syncOriginal();
+        }
+
+        return view('ppb.analysts-form', compact('analyst'));
     }
 
     public function store(Request $request): RedirectResponse

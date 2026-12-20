@@ -58,9 +58,8 @@ class LineAdminReviewFixTest extends TestCase
         self::assertSame($before,DB::table('ppb_analysts')->orderBy('id')->get()->toJson());self::assertSame([],$writes,'Preflight must reject before any transactional write');
         self::assertSame('Unsaved edited name',session('_old_input.name'));self::assertSame(2,session('_old_input.rating_level'));self::assertNull(session('_old_input.line_id'));
         self::assertStringNotContainsString($user,$response->getContent());self::assertStringNotContainsString($user,serialize(session()->all()));self::assertStringNotContainsString($user,json_encode($handler->getRecords()));
-        $page=$this->withCookie(config('session.cookie'),session()->getId())->get($url)->assertOk()->assertSee('Unsaved edited name')->assertSee('Unsaved display')->assertDontSee($user)->assertSee(LineBindingAdmin::MANUAL_ERRORS[$code]);
-        if($case==='nonowner')$page->assertDontSee('name="line_id"',false)->assertSee('僅 owner 可修改');
-        if(in_array($case,['test','flag','index','history'],true)){self::assertMatchesRegularExpression('/<input[^>]+name="line_id"[^>]+disabled/',$page->getContent());}
+        $page=$this->withCookie(config('session.cookie'),session()->getId())->get($url)->assertOk()->assertSee('Unsaved edited name')->assertDontSee('Unsaved display')->assertDontSee($user)->assertSee(LineBindingAdmin::MANUAL_ERRORS[$code]);
+        $page->assertDontSee('name="line_id"', false)->assertDontSee('name="line_name"', false);
         Http::assertNothingSent();
     }
     public function test_r1_store_preflight_and_transactional_conflict_return_to_form_without_partial_saves():void

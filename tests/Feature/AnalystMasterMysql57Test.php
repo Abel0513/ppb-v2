@@ -60,7 +60,7 @@ class AnalystMasterMysql57Test extends TestCase
             foreach(['name','display_name','color','background','line_id','line_name'] as $key)self::assertSame($input[$key],$model->$key);
             self::assertSame(123,$model->wp_photo);self::assertSame(0,$model->author_id);self::assertSame(3,$model->rating_level);self::assertSame(1,$model->analyst_level);self::assertNull($model->account_id);
             self::assertArrayNotHasKey('line_id',$model->toArray());self::assertArrayNotHasKey('line_name',$model->toArray());
-            $this->get(self::HOST.'/admin/analysts/'.$id.'/edit')->assertOk()->assertDontSee($privateLine)->assertSee(\App\Support\Ppb\MaskedLineId::mask($privateLine))->assertSee('Synthetic private display');
+            $this->get(self::HOST.'/admin/analysts/'.$id.'/edit')->assertOk()->assertDontSee($privateLine)->assertDontSee(\App\Support\Ppb\MaskedLineId::mask($privateLine))->assertDontSee('Synthetic private display');
             $this->actor();$form=$this->get(self::HOST.'/admin/analysts/'.$id.'/edit')->assertOk()->assertDontSee($privateLine)->assertDontSee('Synthetic private display');
             self::assertNull($form->viewData('analyst')->getRawOriginal('line_id'));
             $this->get(self::HOST.'/admin/analysts')->assertOk()->assertDontSee($privateLine)->assertDontSee('Synthetic private display');

@@ -328,7 +328,8 @@ class LegacyAdminUiTest extends TestCase
         // 作業管理 now owns the single 分析師列表 entry (the old 報表 duplicate is gone).
         self::assertSame(0, substr_count($list->getContent(), '>分析師列表</a>'));
         $this->get(self::HOST.'/admin/performance')->assertOk()->assertSee('ppbRankingFrame')
-            ->assertDontSee('>薪資與評級<', false)->assertDontSee('>系統設定<', false);
+            ->assertDontSee('>薪資與評級<', false)->assertSee('>系統設定<', false)->assertSee('>分析師管理<', false)
+            ->assertDontSee('>帳號管理<', false)->assertDontSee('>角色與權限<', false);
         $this->get(self::HOST.'/admin/rating/index/page')->assertForbidden();
         $this->get(self::HOST.'/admin/rating/summary/legacy/4')->assertForbidden();
 

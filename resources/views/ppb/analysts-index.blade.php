@@ -13,6 +13,7 @@
 .line-admin .data-table td:not(:last-child){white-space:nowrap}
 .line-admin section .data-table td:last-child{min-width:300px}
 .line-admin .line-actions{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.line-admin .data-table .line-actions .action{min-height:30px;padding:4px 10px;font-size:12px;line-height:1.4;border-radius:7px}
 .line-admin dialog{width:min(400px,85vw);box-sizing:border-box;border:0;border-radius:12px;padding:24px}
 .line-admin dialog::backdrop{background:rgba(15,23,42,.45)}
 .line-admin dialog .field{display:block;width:100%;margin-top:8px}
