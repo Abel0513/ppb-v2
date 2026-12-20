@@ -31,10 +31,16 @@ final class JbotScoresClient
         $matches = array_filter($day['rows'], static fn ($row) => is_array($row)
             && ($row['league'] ?? null) === $game['league']
             && ($row['away'] ?? null) === $game['away']
-            && ($row['home'] ?? null) === $game['home']
-            && (! array_key_exists('lottery_no', $row)
-                || ((is_int($row['lottery_no']) || is_string($row['lottery_no']))
-                    && (string) $row['lottery_no'] === $game['number'])));
+            && ($row['home'] ?? null) === $game['home']);
+        $requireNumber = count($matches) > 1 || ($game['duplicate'] ?? false);
+        $matches = array_filter($matches, static function ($row) use ($game, $requireNumber) {
+            if (! array_key_exists('lottery_no', $row)) {
+                return ! $requireNumber;
+            }
+
+            return (is_int($row['lottery_no']) || is_string($row['lottery_no']))
+                && (string) $row['lottery_no'] !== '' && (string) $row['lottery_no'] === $game['number'];
+        });
         if (count($matches) !== 1) {
             return ['error' => $matches ? 'ambiguous match' : 'no exact match'];
         }

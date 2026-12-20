@@ -50,10 +50,12 @@ class AnalystPortal
             && ((int)$a->current_analyst_id===$id || $this->open($a));
     }
 
-    public function editable(PpbAssignment $assignment, PpbGame $game, ?object $row, ?string $uploadKind = null): bool
+    public function editable(PpbAssignment $assignment, PpbGame $game, ?object $row, ?string $uploadKind = null, ?object $fixture = null, bool $autosave = false): bool
     {
         $now = CarbonImmutable::now('UTC');
-        return !app(GameStartTime::class)->hasStarted($game) && $assignment->status === 'active' && $game->status === 'scheduled' && $game->recommended_at
+        $start = app(GameStartTime::class)->actual($game, $fixture);
+        // Without either start, preserve the manual submission window but never autosave blindly.
+        return ($start ? $now->lt($start) : !$autosave) && $assignment->status === 'active' && $game->status === 'scheduled' && $game->recommended_at
             && $game->recommended_at->gte(SubmissionDeadline::lowerBound($now))
             && ($uploadKind !== 'short' || $game->recommended_at->lte($now->addDay())); // LLF:53; long keeps only its lower bound.
     }
@@ -75,7 +77,8 @@ class AnalystPortal
             ->orderBy('game_id')->orderBy('kind')->orderBy('slot_no')->get();
         $out = [];
         foreach ($assignments as $a) {
-            if (in_array($page, ['upload', 'longtext'], true) && app(GameStartTime::class)->hasStarted($a->game)) continue;
+            $start = app(GameStartTime::class)->actual($a->game);
+            if (in_array($page, ['upload', 'longtext'], true) && $start && $now->gte($start)) continue;
             $open = $this->open($a);
             if ($page === 'schedule' ? ((int) $a->current_analyst_id !== $id || $open) : !$this->accessible($a, $id, $page === 'longtext' ? 'long' : 'short')) continue;
             $rows = $this->rows($a->id); $row = $rows->count() === 1 ? $rows->first() : null; $game = $a->game;
@@ -100,6 +103,7 @@ class AnalystPortal
                 'play_type' => [1 => '讓分', 2 => '不讓分', 3 => '大小分', 4 => '特殊玩法', 5 => '手動填寫'][$game->play_type] ?? '',
                 'play_value' => $game->play_value,
                 'publication_status' => DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->value('wp_status') ?? 'pending',
+                'can_autosave' => $page === 'upload' && $start !== null && (int) $a->current_analyst_id === $id,
                 'locked' => $locked, 'editable' => ! $locked && $own && $this->editable($a, $game, $row, $page === 'upload' ? 'short' : 'long'),
                 'revision_token' => $revision, 'draft' => $draft ? ['recommend_pick'=>$draft->recommend_pick,'short_analysis'=>$draft->body,'seq'=>(int)$draft->draft_seq,'stale'=>$draft->base_revision!==$revision] : null];
         }

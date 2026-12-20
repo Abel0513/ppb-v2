@@ -55,12 +55,18 @@ const picks={{ Illuminate\Support\Js::from($picks) }};
 const form=document.getElementById('submission-form'), select=document.getElementById('game-select'), text=document.getElementById('analysis-text'), rec=document.getElementById('recommend-pick');
 const count=()=>document.getElementById('char-num').textContent=Array.from(text.value).length;
 text.addEventListener('input',count);
-select?.addEventListener('change',()=>{const pick=picks.find(p=>String(p.pick_id)===select.value);text.value=pick?.short_analysis??'';if(rec)rec.value=pick?.recommend_pick??'';document.getElementById('revision-token').value=pick?.revision_token||'';document.getElementById('play-type-text').textContent=pick?.play_type?'推薦玩法：'+pick.play_type+' '+(pick.play_value||''):'';const status=document.getElementById('draft-status');if(status)status.textContent='';count();});
+const localDrafts=new Map();
+select?.addEventListener('change',()=>{const server=picks.find(p=>String(p.pick_id)===select.value);const pick={...server,...localDrafts.get(select.value)};text.value=pick?.short_analysis??'';if(rec)rec.value=pick?.recommend_pick??'';document.getElementById('revision-token').value=pick?.revision_token||'';document.getElementById('play-type-text').textContent=pick?.play_type?'推薦玩法：'+pick.play_type+' '+(pick.play_value||''):'';const status=document.getElementById('draft-status');if(status)status.textContent='';count();});
 @if($page==='upload')
 // D18 / DSH:1265-1303: each assignment has its own 800ms timer; both fields are official saves.
 const AUTOSAVE_DEBOUNCE_MS=800, autosaveTimers=new Map(), autosaveQueues=new Map();
 const saveDraft=()=>{if(!select?.value)return;const selected=select.value;clearTimeout(autosaveTimers.get(selected));
 const payload={pick_id:selected,recommend_pick:rec.value,short_analysis:text.value};
+localDrafts.set(selected,payload);
+if(picks.find(p=>String(p.pick_id)===selected)?.can_autosave===false){
+    document.getElementById('draft-status').textContent='暫存於本頁，請按「確認上傳」完成送出。';
+    return;
+}
 const show=message=>{if(select.value===selected)document.getElementById('draft-status').textContent=message;};
 autosaveTimers.set(selected,setTimeout(()=>{show('儲存中...');const previous=autosaveQueues.get(selected)||Promise.resolve();
 const job=previous.catch(()=>{}).then(async()=>{try{const response=await fetch({{ Illuminate\Support\Js::from(route('ppb.line.upload.autosave')) }},{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-TOKEN':form.querySelector('input[name="_token"]').value},body:JSON.stringify({...payload,revision_token:picks.find(p=>String(p.pick_id)===selected)?.revision_token})});
@@ -75,7 +81,7 @@ if(response.status===423){
 }
 if(!response.ok || !result.saved || !result.revision_token)throw new Error(result.message||'儲存失敗');
 const pick=picks.find(p=>String(p.pick_id)===selected);if(pick){pick.recommend_pick=payload.recommend_pick.trim();pick.short_analysis=payload.short_analysis.trim();pick.draft=null;pick.revision_token=result.revision_token;}
-if(select.value===selected)document.getElementById('revision-token').value=result.revision_token;show('✓ 已儲存');return true;
+if(select.value===selected)document.getElementById('revision-token').value=result.revision_token;if(localDrafts.get(selected)===payload){localDrafts.delete(selected);show('✓ 已儲存');}return true;
 }catch(e){show('✗ '+(e instanceof TypeError?'連線失敗，請稍後再試。':e.message||'儲存失敗'));return false;}});autosaveQueues.set(selected,job);},AUTOSAVE_DEBOUNCE_MS));};
 text.addEventListener('input',saveDraft);rec.addEventListener('input',saveDraft);
 let submitting=false;
@@ -109,7 +115,21 @@ document.getElementById('tab-text')?.addEventListener('click',()=>{modeInput.val
 document.getElementById('tab-file')?.addEventListener('click',()=>{modeInput.value='file';mode();});
 mode();
 if(select?.value)select.dispatchEvent(new Event('change'));
-form.addEventListener('reset',()=>{@if($page==='upload') clearTimeout(autosaveTimers.get(select.value)); @endif setTimeout(()=>{mode();count();document.getElementById('revision-token').value='';const play=document.getElementById('play-type-text');if(play)play.textContent='';},0);});
+@if($page==='longtext')
+text.addEventListener('input',()=>{
+    if(select?.value)localDrafts.set(select.value,{short_analysis:text.value});
+});
+@endif
+form.addEventListener('reset',()=>{
+    if(select)localDrafts.delete(select.value);
+    @if($page==='upload') clearTimeout(autosaveTimers.get(select.value)); @endif
+    // Native reset restores the default selection after the reset event.
+    setTimeout(()=>{
+        mode();
+        if(select)select.dispatchEvent(new Event('change'));
+        else count();
+    },0);
+});
 @if($page!=='upload')
 form.addEventListener('submit',()=>{const button=document.getElementById('submit-button');button.disabled=true;button.textContent='上傳中...';});
 @endif

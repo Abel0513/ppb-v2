@@ -227,4 +227,40 @@ class AutoJudgeTest extends TestCase
             ->expectsOutputToContain('本批比分查詢全部失敗')->assertFailed();
         $this->assertDatabaseCount('ppb_pick_results', 0);
     }
+
+    public function test_postponement_changes_window_and_taipei_lookup_day_and_rechecks_before_write(): void
+    {
+        DB::table('ppb_games')->update(['starts_at'=>'2026-12-31 17:00:00']);
+        Http::fake(function () {
+            DB::table('ppb_games')->update(['starts_at'=>now('UTC')->addHour()]);
+            return Http::response([$this->row()]);
+        });
+        $this->check();
+        Http::assertNothingSent();
+        $this->travel(6)->hours();
+        $this->check();
+        Http::assertSent(fn ($r) => $r['date']==='2027-01-01' && $r['sport']==='FTB');
+        $this->assertDatabaseCount('ppb_pick_results', 0);
+    }
+
+    public function test_override_inside_window_even_when_fixture_expired(): void
+    {
+        DB::table('ppb_games')->update(['starts_at'=>'2026-12-31 10:00:00']);
+        DB::table('ppb_sport_fixtures')->update(['starts_at'=>'2026-12-28 10:00:00']);
+        Http::fakeSequence()->push([$this->row()]);
+        $this->check();
+        $this->assertDatabaseHas('ppb_pick_results', ['source_id'=>3,'result_state'=>1]);
+    }
+
+    public function test_local_doubleheader_requires_unique_matching_lottery_number(): void
+    {
+        $other = (array) DB::table('ppb_sport_fixtures')->sole();
+        DB::table('ppb_sport_fixtures')->insert(['id'=>2,'starts_at'=>'2026-12-31 14:00:00'] + $other);
+        Http::fakeSequence()->push([$this->row()])->push([['lottery_no'=>'1060'] + $this->row(), $this->row()]);
+        $this->check();
+        $this->assertDatabaseCount('ppb_pick_results', 0);
+        $this->travel(1)->hours();
+        $this->check();
+        $this->assertDatabaseHas('ppb_pick_results', ['source_id'=>3,'result_state'=>1]);
+    }
 }

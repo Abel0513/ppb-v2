@@ -276,4 +276,31 @@ class LineManuscriptEffectsTest extends TestCase
         $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id'=>3,'score_typos'=>10,'score_tone'=>5]);
         Http::assertSentCount(1);
     }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('adminSlots')]
+    public function test_workbench_autosave_only_can_be_scored_and_rescored_after_edit(string $kind, string $slot): void
+    {
+        $this->businessDatabase();
+        DB::table('ppb_games')->update(['starts_at'=>now('UTC')->addHours(2)]);
+        DB::table('ppb_assignments')->where('id',3)->update(['kind'=>$kind]);
+        DB::table('ppb_submissions')->where('id',3)->delete();
+        $save = fn ($text) => $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave', [
+            'pick_id'=>3, 'revision_token'=>$this->token(3), 'recommend_pick'=>'推大分', 'short_analysis'=>$text,
+        ])->assertOk();
+        $save('原稿');
+        $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id'=>3,'content_sha256'=>hash('sha256','原稿')]);
+        DB::table('ppb_line_manuscript_states')->where('assignment_id',3)->update(['score_typos'=>20,'score_tone'=>10]);
+        $save(' 修訂稿 ');
+        $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id'=>3,'score_typos'=>null,'score_tone'=>null,
+            'content_sha256'=>hash('sha256','修訂稿')]);
+        Http::assertNothingSent();
+        $this->productionEffects();
+        config(['ppb_line.gpt_scoring_enabled'=>true]);
+        Http::fake(['https://api.openai.com/v1/chat/completions'=>Http::response([
+            'choices'=>[['message'=>['content'=>'{"typo":10,"tone":5}']]],
+        ])]);
+        $this->artisan('ppb:retry-manuscript-score 3')->assertSuccessful();
+        $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id'=>3,'score_typos'=>10,'score_tone'=>5]);
+        Http::assertSentCount(1);
+    }
 }

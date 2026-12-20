@@ -33,7 +33,7 @@ final class WorkbenchAutosave
                 }
                 abort_if($row?->status === 'scheduled', 409, 'LINE_PUBLICATION_IN_PROGRESS');
                 abort_unless(hash_equals($portal->version($a, $row, $game), $data['revision_token'] ?? ''), 409, 'LINE_REVISION_STALE');
-                abort_unless($game->starts_at && $portal->editable($a, $game, $row, 'short'), 422);
+                abort_unless($portal->editable($a, $game, $row, 'short', autosave: true), 422);
                 if ($row && $row->assignment_id === null) {
                     DB::table('ppb_submissions')->where('id', $row->id)->whereNull('assignment_id')->update(['assignment_id' => $a->id]);
                 }
