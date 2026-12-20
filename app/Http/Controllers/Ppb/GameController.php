@@ -102,7 +102,7 @@ class GameController extends Controller
         $dateValid=$matchDate!=='' && preg_match('/^20\d{2}-(0[1-9]|1[0-2])-([0-3]\d)$/',$matchDate)
             && checkdate((int)substr($matchDate,5,2),(int)substr($matchDate,8,2),(int)substr($matchDate,0,4));
         $codeValid=$matchNo!=='' && preg_match('/^([GE])([1-9]\d{0,5})$/i',$matchNo,$codeParts);
-        $games=PpbGame::query()->when(!$overview,fn($q)=>$q->with(['assignments.currentAnalyst']))
+        $games=PpbGame::query()->when(!$overview,fn($q)=>$q->with(['assignments.currentAnalyst','submissions']))
             ->withCount(['assignments','submissions','publications'])
             ->when($month!=='',fn($q)=>$q->where('month_key',$month))
             ->when(in_array($type,['1','2'],true),fn($q)=>$q->where('game_type',(int)$type))
@@ -445,6 +445,8 @@ class GameController extends Controller
     public function create(): View { return view('ppb.games-form',array_merge(['game'=>null],$this->formData(null))); }
     public function edit(PpbGame $game): View {
         abort_if($game->status==='cancelled',422,'已取消賽事只能查看歷史。');
+        // Capture the revision before reading form values so a concurrent upload cannot validate stale text.
+        $game->load('submissions');
         return view('ppb.games-form',array_merge(compact('game'),$this->formData($game)));
     }
     public function show(PpbGame $game): View {
@@ -695,6 +697,8 @@ class GameController extends Controller
         $visibility=$this->longVisibility($request,$game);
         $sync=app(\App\Services\Ppb\Line\LongNumberSync::class);
         if(array_key_exists('lottery_no',$request->all())&&$request->input('lottery_no')!==$oldLotteryNumber&&$sync->hasPublication($game)){
+            // Reject stale form data before the number synchronizer contacts WordPress.
+            ScheduleVersion::assert($version, ScheduleVersion::game($game));
             $source=$sync->source($game);
             // ADM:1430: an empty legacy form author is not a request to replace the published author.
             $combined=$visibility&&filled($request->input('long_id'))&&(int)$request->input('long_id')!==$source['analyst_id'];

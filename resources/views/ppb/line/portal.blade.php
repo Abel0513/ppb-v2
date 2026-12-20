@@ -71,13 +71,37 @@ if(response.status===423){
     if(option&&!option.disabled){option.disabled=true;option.textContent='【上稿已鎖定】'+option.textContent;}
     if(select.value===selected){show('已曠職，上稿已鎖定。');select.value='';}
     document.getElementById('submit-button').disabled=!Array.from(select.options).some(item=>item.value&&!item.disabled);
-    return;
+    return false;
 }
 if(!response.ok || !result.saved || !result.revision_token)throw new Error(result.message||'儲存失敗');
 const pick=picks.find(p=>String(p.pick_id)===selected);if(pick){pick.recommend_pick=payload.recommend_pick.trim();pick.short_analysis=payload.short_analysis.trim();pick.draft=null;pick.revision_token=result.revision_token;}
-if(select.value===selected)document.getElementById('revision-token').value=result.revision_token;show('✓ 已儲存');
-}catch(e){show('✗ '+(e instanceof TypeError?'連線失敗，請稍後再試。':e.message||'儲存失敗'));}});autosaveQueues.set(selected,job);},AUTOSAVE_DEBOUNCE_MS));};
+if(select.value===selected)document.getElementById('revision-token').value=result.revision_token;show('✓ 已儲存');return true;
+}catch(e){show('✗ '+(e instanceof TypeError?'連線失敗，請稍後再試。':e.message||'儲存失敗'));return false;}});autosaveQueues.set(selected,job);},AUTOSAVE_DEBOUNCE_MS));};
 text.addEventListener('input',saveDraft);rec.addEventListener('input',saveDraft);
+let submitting=false;
+form.addEventListener('submit',async event=>{
+    event.preventDefault();
+    if(submitting || !select.value)return;
+    submitting=true;
+    const selected=select.value, button=document.getElementById('submit-button');
+    const reset=form.querySelector('button[type="reset"]');
+    clearTimeout(autosaveTimers.get(selected));
+    select.disabled=reset.disabled=button.disabled=text.readOnly=rec.readOnly=true;
+    button.textContent='上傳中...';
+    const pending=autosaveQueues.get(selected);
+    const saved=!pending || await pending;
+    select.disabled=reset.disabled=text.readOnly=rec.readOnly=false;
+    if(!saved || select.value!==selected){
+        submitting=false;
+        button.textContent='確認上傳';
+        button.disabled=!Array.from(select.options).some(item=>item.value&&!item.disabled);
+        const status=document.getElementById('draft-status');
+        status.textContent+=' 尚未送出，請保留內容並確認儲存狀態後再試。';
+        return;
+    }
+    document.getElementById('revision-token').value=picks.find(p=>String(p.pick_id)===selected).revision_token;
+    form.submit();
+});
 @endif
 const modeInput=document.getElementById('mode-input');
 const mode=()=>{if(!document.getElementById('panel-file'))return;const fileMode=modeInput?.value==='file';document.getElementById('tab-text').className='tab'+(fileMode?'':' active');document.getElementById('tab-file').className='tab'+(fileMode?' active':'');if(!document.getElementById('panel-file'))return;document.getElementById('panel-file').hidden=!fileMode;document.getElementById('panel-text').hidden=fileMode;text.disabled=fileMode;text.required=!fileMode;const input=document.getElementById('file-input');input.disabled=!fileMode;input.required=fileMode;};
@@ -86,7 +110,9 @@ document.getElementById('tab-file')?.addEventListener('click',()=>{modeInput.val
 mode();
 if(select?.value)select.dispatchEvent(new Event('change'));
 form.addEventListener('reset',()=>{@if($page==='upload') clearTimeout(autosaveTimers.get(select.value)); @endif setTimeout(()=>{mode();count();document.getElementById('revision-token').value='';const play=document.getElementById('play-type-text');if(play)play.textContent='';},0);});
-form.addEventListener('submit',()=>{@if($page==='upload') clearTimeout(autosaveTimers.get(select.value)); @endif const button=document.getElementById('submit-button');button.disabled=true;button.textContent='上傳中...';});
+@if($page!=='upload')
+form.addEventListener('submit',()=>{const button=document.getElementById('submit-button');button.disabled=true;button.textContent='上傳中...';});
+@endif
 })();
 </script>
 @endif

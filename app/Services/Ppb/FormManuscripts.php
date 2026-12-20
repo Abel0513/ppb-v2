@@ -1,36 +1,79 @@
 <?php
 namespace App\Services\Ppb;
+
+use App\Models\PpbAssignment;
 use App\Models\PpbGame;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 final class FormManuscripts
 {
-    /** ADM:1373-1380,1422: same form's raw text values; never substitute marker or score fields. */
-    public function apply(PpbGame $game,array $patch):void
+    /** Browser form submissions normalize textarea line endings. Preserve the original bytes on a no-op. */
+    private function normalized(string $text): string
     {
-        foreach($game->assignments()->where('status','active')->whereIn('kind',['pick','bonus'])->lockForUpdate()->get() as $a){
-            $key=$a->kind==='bonus'?'b':(string)$a->slot_no;if(!isset($patch[$key]))continue;
-            $rows=DB::table('ppb_submissions')->where('assignment_id',$a->id)->lockForUpdate()->get();
-            if($rows->count()>1)throw ValidationException::withMessages(['schedule'=>'稿件資料重複，請先核對。']);
-            $row=$rows->first();$values=['updated_at'=>now()];
-            if(array_key_exists('recommend',$patch[$key]))$values['recommend_pick']=$patch[$key]['recommend'];
-            if(array_key_exists('analysis',$patch[$key]))$values['analysis_text']=$patch[$key]['analysis'];
-            if($row){
-                // Imported manuscript display must use the now-edited native copy, retaining source proof.
-                if($row->status==='legacy_imported'&&$row->legacy_source_pick_id!==null){
-                    $state=DB::table('ppb_line_manuscript_states')->where('assignment_id',$a->id)->lockForUpdate()->first();
-                    $archive=DB::table('ppb_legacy_pick_contents')->where('source_pick_id',$row->legacy_source_pick_id)->where('game_id',$game->id)->where('kind',$a->kind)->first();
-                    $values+=['recommend_pick'=>(string)($archive?->recommend_pick??$row->recommend_pick),'analysis_text'=>(string)($archive?->short_analysis??$row->analysis_text)];
-                    $proof=['legacy_source_pick_id'=>$row->legacy_source_pick_id,'source_analyst_id'=>$state?->source_analyst_id??$row->submitted_analyst_id,'content_sha256'=>hash('sha256',$values['analysis_text']),'updated_at'=>now()];
-                    if($state)DB::table('ppb_line_manuscript_states')->where('assignment_id',$a->id)->update($proof);
-                    else DB::table('ppb_line_manuscript_states')->insert($proof+['assignment_id'=>$a->id,'created_at'=>now()]);
-                    $values+=['status'=>'submitted','submitted_at'=>$row->submitted_at??now()];
-                }
-                DB::table('ppb_submissions')->where('id',$row->id)->update($values);
-            }elseif(($values['recommend_pick']??'')!==''||($values['analysis_text']??'')!==''){
-                DB::table('ppb_submissions')->insert($values+['assignment_id'=>$a->id,'game_id'=>$game->id,'kind'=>$a->kind,'submitted_analyst_id'=>$a->current_analyst_id,'status'=>'submitted','submitted_at'=>now(),'created_at'=>now()]);
+        return str_replace(["\r\n", "\r"], "\n", $text);
+    }
+
+    /** @return array{array, ?array} Changed fields and optional archive defaults. */
+    public function changes(PpbAssignment $a, ?object $row, array $fields): array
+    {
+        $imported = $row?->status === 'legacy_imported' && $row->legacy_source_pick_id !== null;
+        $archive = $imported ? DB::table('ppb_legacy_pick_contents')->where('source_pick_id', $row->legacy_source_pick_id)
+            ->where('game_id', $a->game_id)->where('kind', $a->kind)->first() : null;
+        $original = [
+            'recommend_pick' => (string) ($archive?->recommend_pick ?? $row?->recommend_pick),
+            'analysis_text' => (string) ($archive?->short_analysis ?? $row?->analysis_text),
+        ];
+        $values = [];
+        foreach (['recommend' => 'recommend_pick', 'analysis' => 'analysis_text'] as $field => $column) {
+            $input = (string) ($fields[$field] ?? $original[$column]);
+            // A single-line input strips line breaks from an imported recommendation.
+            if ($column === 'recommend_pick' && $input === str_replace(["\r", "\n"], '', $original[$column])) continue;
+            if ($this->normalized($input) !== $this->normalized($original[$column])) {
+                $values[$column] = $input;
             }
+        }
+        return [$values, $imported ? $original : null];
+    }
+
+    public function apply(PpbGame $game, array $patch): void
+    {
+        foreach ($game->assignments()->where('status', 'active')->whereIn('kind', ['pick', 'bonus'])->lockForUpdate()->get() as $a) {
+            $key = $a->kind === 'bonus' ? 'b' : (string) $a->slot_no;
+            if (!isset($patch[$key])) continue;
+            $rows = DB::table('ppb_submissions')->where('assignment_id', $a->id)->lockForUpdate()->get();
+            if ($rows->count() > 1) throw ValidationException::withMessages(['schedule' => '稿件資料重複，請先核對。']);
+            $row = $rows->first();
+            [$values, $archive] = $this->changes($a, $row, $patch[$key]);
+            if (!$values) continue;
+            $bodyChanged = isset($values['analysis_text']);
+            $imported = $archive !== null;
+            if ($imported) {
+                $values += $archive + ['status' => 'submitted', 'submitted_at' => $row->submitted_at ?? now()];
+            }
+            $values['updated_at'] = now();
+            if ($row) {
+                DB::table('ppb_submissions')->where('id', $row->id)->update($values);
+            } else {
+                DB::table('ppb_submissions')->insert($values + ['assignment_id' => $a->id, 'game_id' => $game->id,
+                    'kind' => $a->kind, 'submitted_analyst_id' => $a->current_analyst_id,
+                    'status' => 'submitted', 'submitted_at' => now(), 'created_at' => now()]);
+            }
+
+            if (!$bodyChanged && !$imported) continue;
+            $query = DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id);
+            $state = $query->lockForUpdate()->first();
+            $metadata = ['updated_at' => now()];
+            if ($bodyChanged || !$state?->content_sha256) {
+                $metadata['content_sha256'] = hash('sha256', $values['analysis_text']);
+            }
+            if ($bodyChanged) $metadata += ['score_typos' => null, 'score_tone' => null];
+            if ($imported) {
+                $metadata += ['legacy_source_pick_id' => $row->legacy_source_pick_id,
+                    'source_analyst_id' => $state?->source_analyst_id ?? $row->submitted_analyst_id];
+            }
+            if ($state) $query->update($metadata);
+            else DB::table('ppb_line_manuscript_states')->insert($metadata + ['assignment_id' => $a->id, 'created_at' => now()]);
         }
     }
 }

@@ -4,8 +4,9 @@ const view=fs.readFileSync('resources/views/ppb/line/portal.blade.php','utf8');
 let source=view.slice(view.indexOf('const AUTOSAVE_DEBOUNCE_MS='));source=source.slice(0,source.indexOf('\n@endif'));
 source=source.replace(/\{\{ Illuminate\\Support\\Js::from\(route\('ppb.line.upload.autosave'\)\) \}\}/,"'/synthetic-autosave'");
 let clock=0,next=0,fail=false;const timers=new Map(),requests=[],status={textContent:''},revision={value:''};
-const select={value:'3'},rec={value:' 第一推 ',listeners:{},addEventListener(k,f){this.listeners[k]=f;}},text={value:' 第一段\n\n第二段 ',listeners:{},addEventListener(k,f){this.listeners[k]=f;}};
-const context={Map,Promise,Error,select,rec,text,picks:[{pick_id:3},{pick_id:4}],form:{querySelector(){return {value:'synthetic-csrf'};}},document:{getElementById(id){return id==='draft-status'?status:revision;}},
+const submissions=[],button={},reset={};
+const select={value:'3',options:[{value:'3'},{value:'4'}]},rec={value:' 第一推 ',listeners:{},addEventListener(k,f){this.listeners[k]=f;}},text={value:' 第一段\n\n第二段 ',listeners:{},addEventListener(k,f){this.listeners[k]=f;}};
+const context={Map,Promise,Error,select,rec,text,picks:[{pick_id:3},{pick_id:4}],form:{addEventListener(k,f){this[k+'Handler']=f;},submit(){assert.equal(select.disabled,false);submissions.push([select.value,revision.value,text.value]);},querySelector(q){if(q.includes('reset'))return reset;return {value:'synthetic-csrf'};}},document:{getElementById(id){return id==='submit-button'?button:id==='draft-status'?status:revision;}},
 setTimeout(f,ms){assert.equal(ms,800);const id=++next;timers.set(id,{at:clock+ms,f});return id;},clearTimeout(id){timers.delete(id);},
 async fetch(url,o){assert.equal(url,'/synthetic-autosave');requests.push(JSON.parse(o.body));return {ok:!fail,async json(){return fail?{message:'測試失敗'}:{saved:true,revision_token:'synthetic-revision'};}};}};
 vm.runInNewContext(source,context);
@@ -25,5 +26,27 @@ assert.equal(requests.at(-1).recommend_pick,'正式推薦');assert.equal(request
 assert.equal(requests.at(-1).revision_token,'official');
 context.fetch=async()=>({ok:false,status:403,async json(){throw new SyntaxError('HTML');}});
 text.listeners.input();await tick(3600);assert.match(status.textContent,/請重新登入/);
+const submit=()=>context.form.submitHandler({preventDefault(){}});
+await submit();
+assert.match(status.textContent,/尚未送出/);
+assert.equal(submissions.length,0);
+assert.equal(button.disabled,false);
+assert.equal(text.value,'正式稿\n\n第二段!');
+let finish;
+context.fetch=()=>new Promise(resolve=>{finish=resolve;});
+text.listeners.input();await tick(4400);
+const failed=submit();
+finish({ok:false,status:409,async json(){return {message:'版本已過期'};}});
+await failed;
+assert.equal(submissions.length,0);
+assert.match(status.textContent,/版本已過期.*尚未送出/);
+text.listeners.input();await tick(5200);
+text.value='最後修訂';text.listeners.input();
+const waiting=submit();await submit();await tick(6000);
+assert.equal(submissions.length,0);
+assert.equal(timers.size,0);
+finish({ok:true,async json(){return {saved:true,revision_token:'new-token'};}});
+await waiting;
+assert.deepEqual(submissions,[['3','new-token','最後修訂']]);
 console.log('D18 autosave: 800ms boundary, independent assignment timers, both fields, blank save, success/error statuses PASS');
 })().catch(e=>{console.error(e);process.exitCode=1;});
