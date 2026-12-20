@@ -3,6 +3,7 @@
 return [
     'admin_production_bind_enabled' => env('PPB_LINE_ADMIN_PRODUCTION_BIND_ENABLED', false),
     'long_number_swap_enabled' => env('PPB_LONG_NUMBER_SWAP_ENABLED', false),
+    'expert_window_publish_enabled' => env('PPB_EXPERT_WINDOW_PUBLISH_ENABLED', false),
     'wp_expert_rest_base' => env('PPB_LINE_WP_EXPERT_REST_BASE', ''),
     'standalone_category_templates' => [376 => 27624],
     'standalone_default_template' => 20855,

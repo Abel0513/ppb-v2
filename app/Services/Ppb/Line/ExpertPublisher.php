@@ -28,11 +28,29 @@ class ExpertPublisher
         return config('ppb_line.enabled') && config('ppb_line.mode')==='production' && app(LinePolicy::class)->ready()
             && config('ppb_line.wp_publish_enabled') && $this->configured();
     }
-    /** Entry point exclusively for ppb:expert-window-publish, controlled by BaoTa. */
-    public function publishWindowGame(PpbGame $game): void
+    public function windowEnabled(): bool
     {
-        if ($this->configured()) $this->send($game);
+        return config('ppb_line.expert_window_publish_enabled') === true
+            && app()->environment('production') && config('app.env') === 'production'
+            && $this->enabled();
     }
+
+    // Preview and the locked write must agree on which identities are safe to use.
+    public function windowAction(?object $row): string
+    {
+        if (!$row) return 'create';
+        if ($row->status === 'processing') return 'skipped';
+        if ($row->wp_site !== 'https://csdatw.com') return 'uncertain';
+        if ((int) $row->wp_expert_id > 0) return 'update';
+
+        return $row->status === 'pending' && $row->wp_expert_id === null ? 'create' : 'uncertain';
+    }
+
+    public function publishWindowGame(PpbGame $game): string
+    {
+        return $this->windowEnabled() ? $this->send($game, true) : 'configuration_error';
+    }
+
     public function republishExisting(PpbGame $game): void
     {
         // ADM:1482-1485: backend saving updates only an existing game Expert.
@@ -42,18 +60,23 @@ class ExpertPublisher
     {
         if ($this->enabled()) $this->send($hint);
     }
-    private function send(PpbGame|PpbAssignment $hint): void
+    private function send(PpbGame|PpbAssignment $hint, bool $window = false): string
     {
         $gameId=$hint instanceof PpbAssignment?$hint->game_id:$hint->id;
-        $job=DB::transaction(function()use($gameId){
+        $job=DB::transaction(function()use($gameId,$window){
             $game=PpbGame::whereKey($gameId)->lockForUpdate()->firstOrFail();
             $row=DB::table('ppb_game_expert_publications')->where('game_id',$gameId)->lockForUpdate()->first();
-            if($row && ($row->status==='processing' || ($row->status==='uncertain' && $row->wp_expert_id===null)))return null;
+            if ($window && $game->status !== 'scheduled') return 'skipped';
+            $action = $this->windowAction($row);
+            if (!in_array($action, ['create', 'update'], true)) return $action;
             $request=(string)Str::uuid();$values=['status'=>'processing','wp_request_id'=>$request,'updated_at'=>now()];
             if($row)DB::table('ppb_game_expert_publications')->where('id',$row->id)->update($values);
             else DB::table('ppb_game_expert_publications')->insert($values+['game_id'=>$gameId,'wp_site'=>'https://csdatw.com','created_at'=>now()]);
             return compact('game','row','request');
-        });if(!$job)return;
+        });
+        if (is_string($job)) return $job;
+        $claim = fn () => DB::table('ppb_game_expert_publications')->where('game_id', $gameId)
+            ->where('wp_request_id', $job['request']);
         try{
             // No external request in a DB transaction. Unknown creates are never resent; known identities use PUT.
             $payload=$this->payload($job['game']);
@@ -64,24 +87,27 @@ class ExpertPublisher
                 $res=$client->post($base,$payload['post']);$id=$res->json('id');
                 if($res->status()!==201||!is_int($id)||$id<=0)throw new \RuntimeException();
                 // WPF:525: persist the identity immediately, before the second ACF request.
-                DB::table('ppb_game_expert_publications')->where('game_id',$gameId)->where('wp_request_id',$job['request'])->whereNull('wp_expert_id')->update(['wp_expert_id'=>$id,'updated_at'=>now()]);
+                if (!$claim()->where('status', 'processing')->whereNull('wp_expert_id')
+                    ->update(['wp_expert_id'=>$id,'updated_at'=>now()])) return 'uncertain';
             }
             $acf=$client->post('https://csdatw.com/wp-json/acf/v3/expert/'.$id,['fields'=>$payload['fields']]);
             if(!$acf->successful())throw new \RuntimeException();
-            DB::table('ppb_game_expert_publications')->where('game_id',$gameId)->where('wp_request_id',$job['request'])->update([
-                'status'=>'published','payload_sha256'=>hash('sha256',json_encode($payload,JSON_THROW_ON_ERROR)),'updated_at'=>now()]);
+            if (!$claim()->where('status', 'processing')->update([
+                'status'=>'published','payload_sha256'=>hash('sha256',json_encode($payload,JSON_THROW_ON_ERROR)),'updated_at'=>now()])) return 'uncertain';
             // WPF:508-540: HTTP status only; no author readback and no game-publication latch.
             LineAudit::event($gameId,'line.expert_published',['expert_id'=>(int)$id]);
+            return $job['row']?->wp_expert_id ? 'updated' : 'created';
         }catch(\Throwable $e){
             // Decide from the persisted identity, not an uncommitted/ambiguous POST response.
             $retry=DB::transaction(function()use($gameId,$job){
                 $row=DB::table('ppb_game_expert_publications')->where('game_id',$gameId)->where('wp_request_id',$job['request'])->lockForUpdate()->first();
-                if(!$row)return null;
+                if (!$row || $row->status !== 'processing') return null;
                 $known=$row->wp_expert_id!==null;
                 DB::table('ppb_game_expert_publications')->where('id',$row->id)->update(['status'=>$known?'pending':'uncertain','updated_at'=>now()]);
                 return $known;
             });
             if($retry!==null)LineAudit::event($gameId,$retry?'line.expert_retry_pending':'line.expert_uncertain',[]);
+            return $retry ? 'pending' : 'uncertain';
         }
     }
     public function picks(PpbGame $game): array

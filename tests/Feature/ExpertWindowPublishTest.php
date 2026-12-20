@@ -17,6 +17,8 @@ class ExpertWindowPublishTest extends TestCase
     private function prepare():void
     {
         $this->businessDatabase();
+        $this->app['env'] = 'production';
+        config(['app.env'=>'production', 'ppb_line.expert_window_publish_enabled'=>true]);
         // Taipei midnight boundary makes a mistaken local-as-UTC comparison fail.
         $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-12 00:30:00','Asia/Taipei'));
         config(['ppb_line.mode'=>'production','ppb_line.provider_id'=>'200','ppb_line.channel_id'=>'201',
@@ -76,14 +78,14 @@ class ExpertWindowPublishTest extends TestCase
     }
     public static function closedGates():array
     {
-        return [['wp_expert_rest_base','posts'],['wp_user','  '],['wp_app_password','  '],
+        return [['expert_window_publish_enabled',false],['wp_expert_rest_base','posts'],['wp_user','  '],['wp_app_password','  '],
             ['wp_site','https://other.invalid'],['wp_user',''],['wp_app_password','']];
     }
     #[DataProvider('closedGates')]
     public function test_closed_publisher_gate_leaves_http_and_publication_table_untouched(string $key,mixed $value):void
     {
         $this->prepare();$this->game(1,0);config(['ppb_line.'.$key=>$value]);
-        $this->artisan('ppb:expert-window-publish')->assertSuccessful();Http::assertNothingSent();
+        $this->artisan('ppb:expert-window-publish')->assertFailed();Http::assertNothingSent();
         self::assertSame(0,DB::table('ppb_game_expert_publications')->count());
     }
     public static function masterGates():array
@@ -91,30 +93,41 @@ class ExpertWindowPublishTest extends TestCase
         return [['enabled',false],['mode','test'],['provider_id','other'],['channel_id','other'],['wp_publish_enabled',false]];
     }
     #[DataProvider('masterGates')]
-    public function test_only_window_command_bypasses_master_gates(string $key,mixed $value):void
+    public function test_window_command_requires_master_gates(string $key,mixed $value):void
     {
         $this->prepare();$this->game(1,0);$this->fake();
         config(['ppb_line.'.$key=>$value]);
-        $this->artisan('ppb:expert-window-publish')->assertSuccessful();
-        Http::assertSentCount(2);
-        $game=\App\Models\PpbGame::findOrFail(1);
-        $publisher=app(ExpertPublisher::class);
-        self::assertFalse($publisher->enabled());
-        $publisher->republishExisting($game);
-        Http::assertSentCount(2);
-        $this->artisan('ppb:expert-window-publish')->assertSuccessful();
-        Http::assertSentCount(4);
+        $this->artisan('ppb:expert-window-publish')->assertFailed();
+        self::assertSame('configuration_error', app(ExpertPublisher::class)->publishWindowGame(PpbGame::findOrFail(1)));
+        Http::assertNothingSent();
     }
+
+    public function test_preview_works_with_gates_closed_without_writes(): void
+    {
+        $this->prepare();
+        $this->game(1, 0);
+        $this->game(2, 0);
+        $this->fake();
+        DB::table('ppb_game_expert_publications')->insert(['game_id'=>1,'wp_site'=>'https://csdatw.com','wp_expert_id'=>123,'status'=>'published']);
+        config(['app.env'=>'staging']);
+        $this->artisan('ppb:expert-window-publish')->assertFailed();
+        config(['ppb_line.expert_window_publish_enabled'=>false]);
+        $this->artisan('ppb:expert-window-publish --dry-run')->expectsOutputToContain('expert_id=123 action=update')
+            ->expectsOutputToContain('create=1 update=1')->assertSuccessful();
+        self::assertSame('published', DB::table('ppb_game_expert_publications')->sole()->status);
+        Http::assertNothingSent();
+    }
+
     public function test_one_throwing_game_does_not_prevent_the_next_game():void
     {
         $this->prepare();$this->game(1,-1);$this->game(2,0);$this->fake();
         $publisher=new class extends ExpertPublisher {
             public array $visited=[];
-            public function publishWindowGame(\App\Models\PpbGame $hint):void
+            public function publishWindowGame(\App\Models\PpbGame $hint):string
             {
                 $this->visited[]=$hint->id;
                 if($hint->id===1)throw new \RuntimeException('SYNTHETIC_ERROR_NOT_FOR_OUTPUT');
-                parent::publishWindowGame($hint);
+                return parent::publishWindowGame($hint);
             }
         };
         $this->app->instance(ExpertPublisher::class,$publisher);
@@ -129,10 +142,10 @@ class ExpertWindowPublishTest extends TestCase
             if($r->method()==='POST'&&str_ends_with($r->url(),'/wp/v2/expert'))return $r['title']==='20261212_1'?Http::response([],500):Http::response(['id'=>1002],201);
             return Http::response([],200);
         }));
-        $this->artisan('ppb:expert-window-publish')->assertSuccessful();
+        $this->artisan('ppb:expert-window-publish')->expectsOutputToContain('uncertain=1 failed=1')->assertFailed();
         self::assertSame('uncertain',DB::table('ppb_game_expert_publications')->where('game_id',1)->value('status'));
         self::assertSame('published',DB::table('ppb_game_expert_publications')->where('game_id',2)->value('status'));
-        $this->artisan('ppb:expert-window-publish')->assertSuccessful();
+        $this->artisan('ppb:expert-window-publish')->expectsOutputToContain('uncertain=1 failed=1')->assertFailed();
         self::assertCount(1,Http::recorded(fn($r)=>$r->method()==='POST'&&($r['title']??null)==='20261212_1'));Http::assertSentCount(5);
     }
     public function test_next_scheduled_window_retries_failed_known_id_updates_without_a_create():void
@@ -144,11 +157,53 @@ class ExpertWindowPublishTest extends TestCase
             if($r->method()==='PUT')return Http::response([],++$puts===1?503:200);
             return Http::response([],200);
         }));
-        $this->artisan('ppb:expert-window-publish')->assertSuccessful();
+        $this->artisan('ppb:expert-window-publish')->expectsOutputToContain('pending=1 failed=1')->assertFailed();
         self::assertSame('pending',DB::table('ppb_game_expert_publications')->sole()->status);
         $this->artisan('ppb:expert-window-publish')->assertSuccessful();
         self::assertSame('published',DB::table('ppb_game_expert_publications')->sole()->status);self::assertSame(2,$puts);
         Http::assertNotSent(fn($r)=>$r->method()==='POST'&&str_ends_with($r->url(),'/wp/v2/expert'));
     }
 
+
+    public function test_expiry_only_requeues_known_ids_and_fences_late_workers(): void
+    {
+        $this->prepare();
+        $this->fake();
+        foreach ([1=>321, 2=>null, 3=>null] as $id=>$remote) {
+            $this->game($id, 0);
+            $row = ['status'=>'processing', 'updated_at'=>now()->subMinutes($id===3 ? 15 : 16),
+                'wp_site'=>'https://csdatw.com', 'wp_request_id'=>(string)\Illuminate\Support\Str::uuid()];
+            DB::table('ppb_game_expert_publications')->insert($row+['game_id'=>$id, 'wp_expert_id'=>$remote]);
+            DB::table('ppb_standalone_posts')->insert($row+['id'=>$id,'wp_post_id'=>$remote,'submitted_analyst_id'=>7,
+                'author_analyst_id'=>7,'category_id'=>1,'template_id'=>1,'request_id'=>$row['wp_request_id'],'content_sha256'=>str_repeat('a',64)]);
+        }
+        $this->artisan('ppb:line-expire-processing')->expectsOutput('expired=4')->assertSuccessful();
+        $this->artisan('ppb:line-expire-processing')->expectsOutput('expired=0')->assertSuccessful();
+        foreach (['ppb_game_expert_publications'=>'pending','ppb_standalone_posts'=>'submitted'] as $table=>$retry) {
+            self::assertSame([$retry,'uncertain','processing'],DB::table($table)->orderBy('id')->pluck('status')->all());
+            self::assertSame(1, DB::table($table)->whereNotNull('wp_request_id')->count());
+        }
+        Http::assertNothingSent();
+        $this->artisan('ppb:expert-window-publish')->assertFailed();
+        Http::assertSentCount(2);
+        Http::assertSent(fn($r)=>$r->method()==='PUT' && str_ends_with($r->url(),'/expert/321'));
+    }
+
+    public function test_create_response_arriving_after_expiry_cannot_publish_or_send_acf(): void
+    {
+        $this->prepare();
+        $this->game(1, 0);
+        Http::swap((new Factory)->preventStrayRequests()->fake(function () {
+            $this->travel(16)->minutes();
+            self::assertSame(1, app(\App\Services\Ppb\Line\LineOperations::class)->expire());
+
+            return Http::response(['id'=>987], 201);
+        }));
+        $this->artisan('ppb:expert-window-publish')->assertFailed();
+        $this->artisan('ppb:expert-window-publish')->assertFailed();
+        $this->assertDatabaseHas('ppb_game_expert_publications', [
+            'game_id'=>1, 'status'=>'uncertain', 'wp_request_id'=>null, 'wp_expert_id'=>null,
+        ]);
+        Http::assertSentCount(1);
+    }
 }
