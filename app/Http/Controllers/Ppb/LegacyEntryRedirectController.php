@@ -19,6 +19,8 @@ final class LegacyEntryRedirectController
         'index/logindl' => ['/admin/login', true],
         'index/quit' => ['/admin/login', true],
         'adminschedule/shift' => ['/admin/games', false],
+        'adminschedule/scheduleoverview' => ['/schedule-overview', true],
+        'adminschedule/analysisscheduleoverview' => ['/analysis-schedule', true],
         'adminschedule/shiftpublic' => ['/analysts/rotation', true],
         'adminschedule/analystperformance' => ['/analysts/performance', true],
         'adminschedule/videoschedule' => ['/admin/schedule/videos', false],

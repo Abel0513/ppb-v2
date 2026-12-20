@@ -79,14 +79,13 @@
     @if($wpHeld)<label class="field-label">賽事編號<input class="field" value="{{ $game->display_code }}" readonly></label>@endif
 {{-- Follow-up 2026-12-16: the owner approved same-month date moves from the edit screen; keep 賽事日期 right after 台彩賽事編號. --}}
 <label class="field-label">賽事日期 <input class="field" type="date" name="match_date" id="matchDate" value="{{ $dateValue }}" @readonly($metadataHeld) required></label>
-@if($isEdit)
 {{-- M2: the old 修改賽事 dialog has no type/slot/start-time fields; submit the stored values. --}}
+<input type="hidden" name="game_type" value="{{ old('game_type', $game->game_type) }}">
 <input type="hidden" name="match_time" value="{{ $timeValue }}">
 @unless($metadataHeld)<input type="hidden" name="starts_local" value="{{ old('starts_local',$game?->starts_at?->timezone('Asia/Taipei')->format('Y-m-d\TH:i')) }}">@endunless
-@endif
 @else
 <label class="field-label">賽事類型
-@if($isEdit || $isInsert)<input type="hidden" name="game_type" value="{{ $isEdit ? $game->game_type : $insertType }}">@endif
+@if($isInsert)<input type="hidden" name="game_type" value="{{ $insertType }}">@endif
 <select class="field" name="game_type" id="gameType" @disabled($isEdit || $isInsert)><option value="1" @selected((string)old('game_type',$game?->game_type ?? ($isInsert ? $insertType : '1'))==='1')>日常賽事</option><option value="2" @selected((string)old('game_type',$game?->game_type ?? ($isInsert ? $insertType : '1'))==='2')>額外加場</option></select></label>
 <label class="field-label">賽事日期 <input class="field" type="date" name="match_date" id="matchDate" value="{{ $dateValue }}" @unless($isEdit) min="{{ now('Asia/Taipei')->toDateString() }}" @endunless @readonly($metadataHeld) required></label>
 <label class="field-label">推薦時段 @if($metadataHeld)<input type="hidden" name="match_time" value="{{ $timeValue }}">@endif<select class="field" name="match_time" @disabled($metadataHeld) required><option value="">請選擇時段</option><option value="11:00" @selected($timeValue==='11:00')>11點</option><option value="16:00" @selected($timeValue==='16:00')>16點</option></select></label>

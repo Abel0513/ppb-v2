@@ -32,6 +32,42 @@ class ScheduleDateDialogFollowupTest extends TestCase
         $i=array_search('台彩賽事編號',$labels,true);self::assertNotFalse($i);self::assertSame('賽事日期',$labels[$i+1]);
         self::assertSame(1,$x->query('//input[@name="revision_token"]')->length);
     }
+    public function test_rendered_edit_page_and_modal_submit_the_stored_game_type(): void
+    {
+        $this->scheduleDatabase();
+        $this->staff();
+        foreach ([1, 2] as $type) {
+            $this->postJson(self::HOST.'/admin/games', $this->manual(['game_type' => $type]))->assertRedirect();
+            $game = PpbGame::where('game_type', $type)->sole();
+            foreach (['' => '獨立頁', '?modal=1' => '彈窗'] as $query => $label) {
+                $html = $this->get(self::HOST."/admin/games/{$game->id}/edit".$query)->assertOk()->getContent();
+                $dom = new \DOMDocument();
+                @$dom->loadHTML('<?xml encoding="UTF-8">'.$html);
+                $xpath = new \DOMXPath($dom);
+                $form = $xpath->query('//form[@id="ppbScheduleForm"]')->item(0);
+                $fields = [];
+                foreach ($xpath->query('.//*[@name and not(@disabled)]', $form) as $field) {
+                    if ($field->getAttribute('type') === 'checkbox' && !$field->hasAttribute('checked')) continue;
+                    $value = match ($field->tagName) {
+                        'select' => ($xpath->query('./option[@selected]', $field)->item(0)
+                            ?? $field->getElementsByTagName('option')->item(0))->getAttribute('value'),
+                        'textarea' => preg_replace('/^\r?\n/', '', $field->textContent),
+                        default => $field->getAttribute('value'),
+                    };
+                    $fields[] = urlencode($field->getAttribute('name')).'='.urlencode($value);
+                }
+                parse_str(implode('&', $fields), $payload);
+                self::assertSame('PUT', $payload['_method']);
+                $payload['manual_play'] = $label.'修改玩法';
+                $this->put($form->getAttribute('action'), $payload)->assertSessionHasNoErrors()
+                    ->assertRedirect(route('ppb.games.show', $game));
+                self::assertSame(1, $xpath->query('.//input[@type="hidden" and @name="game_type"]', $form)->length);
+                self::assertSame((string) $type, $payload['game_type']);
+                self::assertSame($payload['manual_play'], $game->fresh()->play_value);
+            }
+        }
+    }
+
     public function test_edit_moves_date_within_same_month():void
     {
         $this->scheduleDatabase();$this->staff();
