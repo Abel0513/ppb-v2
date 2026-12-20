@@ -20,13 +20,31 @@ class LineWebhookTest extends TestCase
         DB::statement('CREATE TABLE ppb_line_pending_contacts (id INTEGER PRIMARY KEY,realm_hash TEXT,user_hash TEXT,line_user_id_encrypted TEXT NOT NULL,line_display_name_encrypted TEXT,status TEXT,created_at DATETIME,updated_at DATETIME,UNIQUE(realm_hash,user_hash))');
         DB::statement('CREATE TABLE ppb_line_webhook_receipts (id INTEGER PRIMARY KEY,realm_hash TEXT,event_hash TEXT,status TEXT,result_code TEXT,created_at DATETIME,updated_at DATETIME,UNIQUE(realm_hash,event_hash))');
         $this->messaging=new class extends LineMessaging {
+            public bool $replyOk=true;
             public array $replies=[],$pushes=[];
             public function profile(string $user): ?string {return 'Synthetic LINE contact';}
-            public function reply(string $token,array $message): bool {$this->replies[]=$message;return true;}
+            public function reply(string $token,array $message): bool {$this->replies[]=$message;return $this->replyOk;}
             public function push(string $user,string $text): bool {$this->pushes[]=$text;return true;}
         };
         $this->app->instance(LineMessaging::class,$this->messaging);
     }
+    public function test_menu_and_schedule_reply_failures_release_receipt_for_redelivery(): void
+    {
+        $this->setupWebhook();
+        config(['ppb_line.webhook_menu_keyword'=>'/help', 'ppb_line.webhook_schedule_keyword'=>'查詢班表']);
+        foreach (['/help'=>'MENU', '查詢班表'=>'SCHEDULE'] as $keyword=>$code) {
+            $event = $this->event(['message'=>['text'=>$keyword]]);
+            $this->messaging->replyOk = false;
+            $this->send([$event])->assertStatus(503);
+            $this->assertDatabaseMissing('ppb_line_webhook_receipts', ['result_code'=>$code]);
+            $this->messaging->replyOk = true;
+            $this->send([$event])->assertOk();
+            $this->assertDatabaseHas('ppb_line_webhook_receipts', ['status'=>'done', 'result_code'=>$code]);
+            $this->send([$event])->assertOk();
+        }
+        self::assertCount(4, $this->messaging->replies);
+    }
+
     private function event(array $fields=[],string $user='a'): array
     {
         return array_replace_recursive(['type'=>'message','webhookEventId'=>'synthetic-'.++$this->sequence,'replyToken'=>'synthetic-reply',

@@ -56,7 +56,7 @@ const form=document.getElementById('submission-form'), select=document.getElemen
 const count=()=>document.getElementById('char-num').textContent=Array.from(text.value).length;
 text.addEventListener('input',count);
 const localDrafts=new Map();
-select?.addEventListener('change',()=>{const server=picks.find(p=>String(p.pick_id)===select.value);const pick={...server,...localDrafts.get(select.value)};text.value=pick?.short_analysis??'';if(rec)rec.value=pick?.recommend_pick??'';document.getElementById('revision-token').value=pick?.revision_token||'';document.getElementById('play-type-text').textContent=pick?.play_type?'推薦玩法：'+pick.play_type+' '+(pick.play_value||''):'';const status=document.getElementById('draft-status');if(status)status.textContent='';count();});
+select?.addEventListener('change',()=>{const file=document.getElementById('file-input');if(file)file.value='';const server=picks.find(p=>String(p.pick_id)===select.value);const pick={...server,...localDrafts.get(select.value)};text.value=pick?.short_analysis??'';if(rec)rec.value=pick?.recommend_pick??'';document.getElementById('revision-token').value=pick?.revision_token||'';document.getElementById('play-type-text').textContent=pick?.play_type?'推薦玩法：'+pick.play_type+' '+(pick.play_value||''):'';const status=document.getElementById('draft-status');if(status)status.textContent='';count();});
 @if($page==='upload')
 // D18 / DSH:1265-1303: each assignment has its own 800ms timer; both fields are official saves.
 const AUTOSAVE_DEBOUNCE_MS=800, autosaveTimers=new Map(), autosaveQueues=new Map();
@@ -82,7 +82,7 @@ if(response.status===423){
 if(!response.ok || !result.saved || !result.revision_token)throw new Error(result.message||'儲存失敗');
 const pick=picks.find(p=>String(p.pick_id)===selected);if(pick){pick.recommend_pick=payload.recommend_pick.trim();pick.short_analysis=payload.short_analysis.trim();pick.draft=null;pick.revision_token=result.revision_token;}
 if(select.value===selected)document.getElementById('revision-token').value=result.revision_token;if(localDrafts.get(selected)===payload){localDrafts.delete(selected);show('✓ 已儲存');}return true;
-}catch(e){show('✗ '+(e instanceof TypeError?'連線失敗，請稍後再試。':e.message||'儲存失敗'));return false;}});autosaveQueues.set(selected,job);},AUTOSAVE_DEBOUNCE_MS));};
+}catch(e){if(e instanceof TypeError && autosaveQueues.get(selected)===job)autosaveQueues.delete(selected);show('✗ '+(e instanceof TypeError?'連線失敗，請稍後再試。':e.message||'儲存失敗'));return false;}});autosaveQueues.set(selected,job);},AUTOSAVE_DEBOUNCE_MS));};
 text.addEventListener('input',saveDraft);rec.addEventListener('input',saveDraft);
 let submitting=false;
 form.addEventListener('submit',async event=>{
@@ -97,6 +97,7 @@ form.addEventListener('submit',async event=>{
     const pending=autosaveQueues.get(selected);
     const saved=!pending || await pending;
     select.disabled=reset.disabled=text.readOnly=rec.readOnly=false;
+    if(!saved && autosaveQueues.get(selected)===pending)autosaveQueues.delete(selected);
     if(!saved || select.value!==selected){
         submitting=false;
         button.textContent='確認上傳';

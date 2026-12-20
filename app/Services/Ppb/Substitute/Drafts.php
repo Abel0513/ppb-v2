@@ -63,28 +63,38 @@ final class Drafts
         return 'ppb:substitute:v86:'.$game->id.':'.$p->id.':'.hash('sha256', json_encode([$g, $game->recommended_at, $p->kind, $p->current_analyst_id, $p->original_analyst_id, $p->submission_id], JSON_THROW_ON_ERROR));
     }
 
-    // Publication overlay only. Never count an AI draft as a submitted manuscript.
-    public function overlay(PpbGame $game, array $rows): void
+    public function read(string $key): ?array
     {
+        $draft = Cache::get($key);
+        if (!is_array($draft)) return null;
+        foreach (['title', 'body', 'label'] as $field) {
+            if (!is_string($draft[$field] ?? null) || trim($draft[$field]) === '') return null;
+        }
+        return $draft;
+    }
+
+    // Only mutate the publisher's in-memory rows. Required seats must all be covered.
+    public function overlay(PpbGame $game, array $rows, array $required = []): bool
+    {
+        $missing = array_fill_keys($required, true);
         try {
             $empty = array_filter($rows, $this->vacant(...));
-            if (! $empty || ! Cache::has('ppb:prepared:'.$game->id)) {
-                return;
-            }
+            if (!$empty || !Cache::has('ppb:prepared:'.$game->id)) return !$missing;
             $g = $this->context($game);
-            if (! $g) {
-                return;
-            }
+            if (!$g) return !$missing;
+
             foreach ($empty as $p) {
-                $draft = Cache::get($this->key($game, $g, $p));
-                if (! $draft) {
-                    continue;
-                }
+                $draft = $this->read($this->key($game, $g, $p));
+                if (!$draft) continue;
                 $p->analysis_text = $draft['body'];
                 $p->recommend_pick = $draft['title'];
                 $p->generatedLabel = $draft['label'];
+                unset($missing[$p->id]);
             }
-        } catch (\Throwable) {/* Unavailable optional cache must not block human content. */
+        } catch (\Throwable) {
+            // Optional drafts must not block ordinary human-only publications.
+            return !$required;
         }
+        return !$missing;
     }
 }

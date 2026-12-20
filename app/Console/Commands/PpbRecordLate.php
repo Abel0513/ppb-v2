@@ -120,7 +120,9 @@ class PpbRecordLate extends Command
                 continue;
             }
             try {
-                if (Cache::get($claim) !== $slots || ! Cache::has('ppb:prepared:'.$gameId)) {
+                $game = PpbGame::findOrFail($gameId);
+                if (Cache::get($claim) !== $slots
+                    || !app(\App\Services\Ppb\Substitute\Drafts::class)->overlay($game, $publisher->picks($game), $slots)) {
                     if ($this->call('ppb:substitute', ['--game' => (string) $gameId, '--only' => $slots]) !== self::SUCCESS
                         || ! Cache::put($claim, $slots, 86400)) {
                         throw new \RuntimeException('代稿準備失敗');
@@ -132,12 +134,13 @@ class PpbRecordLate extends Command
 
                     continue;
                 }
-                $result = $publisher->publish($game);
+                $result = $publisher->publish($game, $slots);
                 if (! in_array($result, ['created', 'updated'], true)) {
                     unset($targets[$gameId]);
                     $failed = true;
                     $reason = match ($result) {
                         'uncertain' => '遠端結果不明，請先對帳，勿重複建文',
+                        'drafts_missing' => '代班草稿失效，請重新補跑',
                         'pending' => '更新失敗，可補跑重試',
                         'configuration_error' => '請檢查發布開關與設定',
                         default => '尚未確認發布成功，請稍後核對',

@@ -43,6 +43,35 @@ class LineManuscriptEffectsTest extends TestCase
         self::assertSame(10,$records->first()['score_typos']);self::assertSame(5,$records->first()['score_language_appropriateness']);
         Http::assertSentCount(1);Http::assertSent(fn($r)=>$r->url()==='https://api.openai.com/v1/chat/completions'&&$r['model']==='gpt-4o');
     }
+    public function test_workbench_scores_pick_and_bonus_once_per_body_and_preserves_scores_on_recommendation_edits(): void
+    {
+        $this->businessDatabase();
+        DB::table('ppb_games')->update(['starts_at'=>now('UTC')->addHours(2)]);
+        $testConfig = config('ppb_line');
+        $this->productionEffects();
+        config(['ppb_line.gpt_scoring_enabled'=>true]);
+        Http::swap((new Factory)->preventStrayRequests()->fake(['https://api.openai.com/v1/chat/completions'=>Http::response([
+            'choices'=>[['message'=>['content'=>'{"typo":10,"tone":5}']]],
+        ])]));
+        $save = fn ($body, $pick) => app(\App\Services\Ppb\Line\WorkbenchAutosave::class)->save(7, [
+            'pick_id'=>3, 'revision_token'=>$this->token(3), 'recommend_pick'=>$pick, 'short_analysis'=>$body,
+        ]);
+        foreach (['pick','bonus'] as $kind) {
+            DB::table('ppb_assignments')->where('id',3)->update(['kind'=>$kind]);
+            DB::table('ppb_submissions')->where('id',3)->update(['kind'=>$kind]);
+            $save($kind.' 正文', '推主');
+            $save($kind.' 正文', '推客');
+            $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id'=>3, 'content_sha256'=>hash('sha256', $kind.' 正文'),
+                'score_typos'=>10, 'score_tone'=>5]);
+        }
+        Http::assertSentCount(2);
+        config(['ppb_line'=>$testConfig]);
+        $this->sendManuscript(3, false, ['short_analysis'=>'bonus 正文', 'recommend_pick'=>'再改推薦'])->assertOk();
+        $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id'=>3, 'score_typos'=>10, 'score_tone'=>5]);
+        $this->sendManuscript(3)->assertOk();
+        $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id'=>3, 'score_typos'=>null, 'score_tone'=>null]);
+    }
+
     public function test_gpt_response_cannot_attach_to_overwritten_text(): void
     {
         $this->businessDatabase();$this->sendManuscript(3)->assertOk();$this->productionEffects();config(['ppb_line.gpt_scoring_enabled'=>true]);

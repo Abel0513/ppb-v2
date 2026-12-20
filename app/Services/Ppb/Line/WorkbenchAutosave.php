@@ -18,7 +18,7 @@ final class WorkbenchAutosave
         $hint = PpbAssignment::findOrFail($data['pick_id']);
         abort_unless($hint->status === 'active' && (int) $hint->current_analyst_id === $analyst && in_array($hint->kind, ['pick', 'bonus'], true), 404);
         try {
-            [$assignment, $saved] = DB::transaction(function () use ($hint, $analyst, $data) {
+            [$assignment, $saved, $changed] = DB::transaction(function () use ($hint, $analyst, $data) {
                 $game = PpbGame::whereKey($hint->game_id)->lockForUpdate()->firstOrFail();
                 $a = PpbAssignment::whereKey($hint->id)->lockForUpdate()->firstOrFail();
                 // ULF:739-741 identity; D7 owner decision additionally applies the shared kickoff gate.
@@ -49,10 +49,19 @@ final class WorkbenchAutosave
                 $portal->syncState($a, $row, $state, $values['analysis_text']);
                 DB::table('ppb_manuscript_drafts')->where('assignment_id', $a->id)->where('analyst_id', $analyst)->delete();
 
-                return [$a, DB::table('ppb_submissions')->where('assignment_id', $a->id)->sole()];
+                return [$a, DB::table('ppb_submissions')->where('assignment_id', $a->id)->sole(),
+                    $values['analysis_text'] !== '' && $values['analysis_text'] !== (string) $row?->analysis_text];
             });
         } catch (QueryException $e) {
             abort(503, 'LINE_AUTOSAVE_UNAVAILABLE');
+        }
+        if ($changed) {
+            try {
+                app(LineManuscriptEffects::class)->run((int) $assignment->id, 'short');
+            } catch (\Throwable) {
+                // The write already committed. Scoring is recoverable via ppb:retry-manuscript-score.
+                \Illuminate\Support\Facades\Log::warning('自動儲存已完成，稿件評分待補評。', ['assignment_id' => $assignment->id]);
+            }
         }
         app(UploadLotteryNumber::class)->fill((int) $hint->game_id);
 

@@ -82,6 +82,33 @@ class LineParityCorrectionsTest extends TestCase
         $event=DB::table('ppb_schedule_events')->where('event','line.effects_unavailable')->sole();
         self::assertStringNotContainsString('PRIVATE',$event->detail_json);self::assertSame(['assignment_id'=>3],json_decode($event->detail_json,true));
     }
+    public function test_liff_listing_query_count_does_not_grow_with_assignment_count(): void
+    {
+        $this->businessDatabase();
+        $portal = app(AnalystPortal::class);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-31 11:31:00', 'Asia/Taipei'));
+        DB::table('ppb_games')->update(['recommended_at'=>now('UTC')->subMinutes(31)]);
+        $measure = function () use ($portal) {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $rows = $portal->picks(7, '2026-12', 'upload');
+            DB::disableQueryLog();
+            return [count(DB::getQueryLog()), count($rows)];
+        };
+        $measure();
+        [$queries, $before] = $measure();
+        foreach (range(10, 29) as $id) {
+            DB::table('ppb_assignments')->insert(['id'=>$id, 'game_id'=>1, 'current_analyst_id'=>7, 'original_analyst_id'=>7,
+                'kind'=>'pick', 'slot_no'=>$id, 'status'=>'active']);
+        }
+        [$afterQueries, $after] = $measure();
+        self::assertSame($before + 20, $after);
+        self::assertSame($queries, $afterQueries);
+        $list = collect($portal->picks(7, '2026-12', 'upload'))->keyBy('pick_id');
+        self::assertFalse($list[3]['locked']);
+        self::assertTrue($list[10]['locked']);
+    }
+
     public function test_legacy_sentinel_opens_without_querying_attendance(): void
     {
         $this->businessDatabase();DB::table('ppb_legacy_pick_contents')->insert(['source_pick_id'=>80,'game_id'=>1,'kind'=>'pick','legacy_analyst_id'=>1,'legacy_is_substitute'=>1]);

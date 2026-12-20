@@ -50,13 +50,16 @@ class LineWebhook
         $menu=(string)config('ppb_line.webhook_menu_keyword');
         if(is_string($text) && $menu!=='' && $text===$menu){
             $message=app(LineHelpMenu::class)->message();
-            if($token!=='')$this->messaging->reply($token,$message);return 'MENU';
+            abort_unless($token !== '' && $this->messaging->reply($token, $message), 503, 'LINE 選單回覆失敗，請稍後重試。');
+            return 'MENU';
         }
         if($temporary){$this->reply($token,'未綁定!!請通知管理者綁定分析師編號。');return 'PENDING';}
         // Schedule is intentionally AFTER temporary/unbound blocking.
         $schedule=(string)config('ppb_line.webhook_schedule_keyword');
         if(is_string($text) && $schedule!=='' && $text===$schedule){
-            $this->reply($token,mb_substr($this->scheduleText((int)$analyst->id),0,4900));return 'SCHEDULE';
+            abort_unless($this->reply($token, mb_substr($this->scheduleText((int) $analyst->id), 0, 4900)),
+                503, 'LINE 班表回覆失敗，請稍後重試。');
+            return 'SCHEDULE';
         }
         if($event['type']==='postback')return $this->select($user,(int)$analyst->id,(string)($event['postback']['data']??''),$token,$eventHash);
         $message=$event['message']??[];$kind='short';$recommend='';$analysis='';$rawFile=null;

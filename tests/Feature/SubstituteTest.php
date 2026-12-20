@@ -836,6 +836,32 @@ class SubstituteTest extends TestCase
         self::assertSame(1, DB::table('ppb_evaluation_attendance')->sole()->revision);
     }
 
+    public function test_expert_retry_rebuilds_missing_or_invalid_draft_despite_ready_marker(): void
+    {
+        $attempts = 0;
+        $this->batch(11, wp: function ($request) use (&$attempts) {
+            if (str_contains($request->url(), '/acf/')) return Http::response([], ++$attempts < 3 ? 503 : 200);
+            return Http::response(['id'=>321], 201);
+        });
+        $this->travel(31)->minutes();
+        $this->artisan('ppb:record-late')->assertFailed();
+        $game = PpbGame::findOrFail(1);
+        $drafts = app(Drafts::class);
+        $seat = collect(app(ExpertPublisher::class)->picks($game))->firstWhere('id', 3);
+        $key = $drafts->key($game, $drafts->context($game), $seat);
+        self::assertNotNull($drafts->read($key));
+        Cache::forget($key);
+        self::assertTrue(Cache::has('ppb:prepared:1'));
+        $this->artisan('ppb:record-late --stage=2')->assertFailed();
+        self::assertNotNull($drafts->read($key));
+        Cache::put($key, ['body'=>'缺少推薦欄位']);
+        $this->artisan('ppb:record-late --stage=2')->assertSuccessful();
+        self::assertNotNull($drafts->read($key));
+        self::assertSame(3, $attempts);
+        $this->assertDatabaseCount('ppb_evaluation_attendance', 1);
+        self::assertCount(1, $this->messages());
+    }
+
     public function test_unknown_expert_creation_is_not_reposted_or_marked_complete(): void
     {
         $this->batch(16, wp: fn () => Http::response([], 503));

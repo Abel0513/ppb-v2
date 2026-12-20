@@ -52,6 +52,9 @@ class IntegratedWorkflowTest extends TestCase
             config(['app.url'=>self::HOST,'database.connections.mysql'=>['driver'=>'mysql','database'=>'mysql','username'=>'root','password'=>'','unix_socket'=>$container->socket(),'host'=>'127.0.0.1','port'=>1,'charset'=>'utf8mb4','collation'=>'utf8mb4_unicode_ci','prefix'=>'','strict'=>true]]);
             DB::purge('mysql');DB::setDefaultConnection('mysql');DB::connection()->setPdo($pdo);
             DB::statement('ALTER TABLE ppb_legacy_pick_contents ADD legacy_analyst_id BIGINT NULL');
+            DB::statement("CREATE TABLE ppb_line_manuscript_states (assignment_id BIGINT PRIMARY KEY, content_sha256 CHAR(64),
+                source_analyst_id BIGINT NULL, legacy_source_pick_id BIGINT NULL, score_typos INT NULL, score_tone INT NULL, wp_status VARCHAR(16) DEFAULT 'pending',
+                open_substitute BOOLEAN DEFAULT FALSE, created_at DATETIME, updated_at DATETIME)");
             EvaluationIntegrationFixture::create();Http::preventStrayRequests();
             $reader=Mockery::mock(LegacyReader::class);$reader->shouldReceive('profiles')->andReturn([]);$this->app->instance(LegacyReader::class,$reader);
             $this->get(self::HOST.'/admin/evaluations/v2/9')->assertRedirect();
@@ -67,6 +70,7 @@ class IntegratedWorkflowTest extends TestCase
             $gid=(int)$game->id;$aid=(int)$game->assignments()->where('kind','pick')->where('slot_no',1)->first()->id;
             $before=$this->report(9);self::assertCount(0,$before['current']['selected']['records']);
             $this->submit($gid,$aid)->assertRedirect();
+            $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id'=>$aid, 'content_sha256'=>hash('sha256','Integration manuscript')]);
             $sid=(int)DB::table('ppb_submissions')->where('game_id',$gid)->value('id');
             $this->postJson(self::HOST.'/admin/manuscripts/submissions/'.$sid.'/review',['decision'=>'approved','revision_token'=>$this->token($gid,$aid)])->assertRedirect();
             $authored=$this->report(9);self::assertCount(1,$authored['current']['selected']['records']);self::assertSame($sid,$authored['current']['selected']['records'][0]['_source_id']);

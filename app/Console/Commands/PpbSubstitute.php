@@ -58,7 +58,7 @@ final class PpbSubstitute extends Command
                 $odds = [];
                 // Reserve the current market before doing any historical backfill.
                 foreach ($slots as $slot) {
-                    if ($slot->kind === 'bonus' && ($dry || ! Cache::has($drafts->key($game, $g, $slot)))) {
+                    if ($slot->kind === 'bonus' && ($dry || ! $drafts->read($drafts->key($game, $g, $slot)))) {
                         try {
                             $odds = $form->odds($g);
                         } catch (\Throwable) {
@@ -72,7 +72,7 @@ final class PpbSubstitute extends Command
                 }
                 foreach ($slots as $p) {
                     $key = $drafts->key($game, $g, $p);
-                    if (! $dry && ($cached = Cache::get($key))) {
+                    if (! $dry && ($cached = $drafts->read($key))) {
                         $compare[] = $cached['body'];
                         $count++;
 
@@ -114,7 +114,12 @@ final class PpbSubstitute extends Command
                             if ($g['start']->isPast()) {
                                 throw new \RuntimeException;
                             }
-                            if (! Cache::add($key, $market + compact('body'), now()->addDays(7)) && ! Cache::has($key)) {
+                            // Keep the first valid concurrent preparation. Replace malformed entries only.
+                            $draft = $market + compact('body');
+                            if (!Cache::add($key, $draft, now()->addDays(7)) && !$drafts->read($key)) {
+                                Cache::put($key, $draft, now()->addDays(7));
+                            }
+                            if (!$drafts->read($key)) {
                                 throw new \RuntimeException;
                             }
                         }
