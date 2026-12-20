@@ -1019,6 +1019,28 @@ class LegacyAdminUiTest extends TestCase
         self::assertSame(1, substr_count($response->getContent(), '<span class="article-tag">分析文</span>'));
     }
 
+    public function test_legacy_public_schedule_links_keep_filters_and_open_without_login(): void
+    {
+        $this->assertGuest('ppb');
+        foreach ([
+            'scheduleOverview' => ['/schedule-overview', '賽事排班總覽'],
+            'analysisScheduleOverview' => ['/analysis-schedule', '分析文排班總覽'],
+        ] as $action => [$target, $title]) {
+            $filters = 'p=2&match_date=2026-11-01';
+            foreach ([
+                "/eveonline_AdminSchedule_{$action}.html?$filters",
+                "/Admin/AdminSchedule/$action?$filters",
+                "/index.php?s=/Admin/AdminSchedule/$action&$filters",
+            ] as $entry) {
+                $response = $this->get(self::HOST.$entry)->assertStatus(302)
+                    ->assertHeader('Location', $target.'?'.$filters);
+                $this->get(self::HOST.$response->headers->get('Location'))->assertOk()
+                    ->assertSee("<title>$title</title>", false)->assertDontSee('admin-sidebar')->assertDontSee('_token');
+            }
+        }
+        $this->assertGuest('ppb');
+    }
+
     public function test_public_schedule_overview_is_read_only_for_guests(): void
     {
         PpbGame::unguarded(fn () => PpbGame::query()->create([
