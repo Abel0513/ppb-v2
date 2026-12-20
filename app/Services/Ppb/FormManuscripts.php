@@ -45,9 +45,14 @@ final class FormManuscripts
             if ($rows->count() > 1) throw ValidationException::withMessages(['schedule' => '稿件資料重複，請先核對。']);
             $row = $rows->first();
             [$values, $archive] = $this->changes($a, $row, $patch[$key]);
-            if (!$values) continue;
             $bodyChanged = isset($values['analysis_text']);
             $imported = $archive !== null;
+            $query = DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id);
+            $state = $imported || $bodyChanged ? $query->lockForUpdate()->first() : null;
+            // Reassigning an import must materialize the archive under the new author for evaluations.
+            $reassigned = $imported && $state?->source_analyst_id !== null
+                && (int) $state->source_analyst_id !== (int) $a->current_analyst_id;
+            if (!$values && !$reassigned) continue;
             if ($imported) {
                 $values += $archive + ['status' => 'submitted', 'submitted_at' => $row->submitted_at ?? now()];
             }
@@ -61,8 +66,6 @@ final class FormManuscripts
             }
 
             if (!$bodyChanged && !$imported) continue;
-            $query = DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id);
-            $state = $query->lockForUpdate()->first();
             $metadata = ['updated_at' => now()];
             if ($bodyChanged || !$state?->content_sha256) {
                 $metadata['content_sha256'] = hash('sha256', $values['analysis_text']);
