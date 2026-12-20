@@ -94,7 +94,7 @@ class LineManuscriptEffects
                 ? json_decode(preg_replace('/^```(?:json)?\s*(.*?)\s*```$/s', '$1', trim($raw)), true) : null;
             $valid = in_array($scores['typo'] ?? null, [0, 10, 20], true)
                 && in_array($scores['tone'] ?? null, [0, 5, 10], true);
-        } catch (Throwable) {
+        } catch (\Throwable) {
             $valid = false;
         }
 
