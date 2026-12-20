@@ -46,7 +46,7 @@
       </button>
       <div class="admin-submenu">
         <a class="admin-submenu-item {{ request()->routeIs('ppb.public.rotation') ? 'active' : '' }}" href="{{ route('ppb.public.rotation') }}">分析師輪值表</a>
-        <a class="admin-submenu-item {{ request()->routeIs('ppb.performance*') ? 'active' : '' }}" href="{{ route('ppb.performance') }}">戰績排行榜</a>
+        <a class="admin-submenu-item {{ request()->routeIs('ppb.public.ranking') ? 'active' : '' }}" href="{{ route('ppb.public.ranking') }}">戰績排行榜</a>
       </div>
     </div>
     @endif
