@@ -146,6 +146,52 @@ final class ScheduledAnalystTasksTest extends TestCase
             'last10_rate' => '未達10場', 'last10_record' => '未達10場', 'bonus_rate' => '未分析'], Http::recorded()[2][0]->data());
     }
 
+    public function test_plugin_counts_and_ids_confirm_full_sync_and_encrypted_snapshot_restore(): void
+    {
+        $this->production();
+        $this->pick(20, '2026-12-10 10:00:00', 1);
+        $this->pick(21, '2026-12-11 10:00:00', 2, 'bonus');
+        $entries = [
+            7 => ['analyst' => 'Synthetic 7', 'monthly_rate' => '100%', 'monthly_record' => '1-0',
+                'last10_rate' => '未達10場', 'last10_record' => '未達10場', 'bonus_rate' => '0%'],
+            8 => ['analyst' => 'Synthetic 8', 'monthly_rate' => '0%', 'monthly_record' => '0-0',
+                'last10_rate' => '未達10場', 'last10_record' => '未達10場', 'bonus_rate' => '未分析'],
+        ];
+        $sequence = Http::fakeSequence();
+        foreach ([12, 0] as $deleted) {
+            $sequence->push(['deleted' => $deleted], 200)
+                ->push(['entry_id' => 101], 200)->push(['entry_id' => 102], 201);
+        }
+
+        $this->artisan(self::SYNC)->expectsOutput('added=2 failed=0')->assertSuccessful();
+        Http::assertSentCount(3);
+        $snapshots = app(RankingSnapshots::class);
+        $expected = ['month' => '2026-12', 'entries' => $entries, 'count' => 2];
+        self::assertStringNotContainsString('Synthetic 7', Storage::disk('local')->get(RankingSnapshots::PATH));
+        self::assertSame($expected, $snapshots->read()['last-success']);
+
+        // Changing the roster distinguishes replay from a fresh calculation.
+        DB::table('ppb_analysts')->where('id', 7)->update(['name' => '新名稱']);
+        $this->artisan(self::SYNC, ['--restore' => 'last-success'])->expectsOutput('added=2 failed=0')->assertSuccessful();
+        self::assertSame($expected, $snapshots->read()['last-success']);
+        $payloads = [[], ...array_values($entries)];
+        Http::assertSentCount(2 * count($payloads));
+        foreach (Http::recorded() as $i => [$request]) {
+            $slot = $i % count($payloads);
+            self::assertSame('POST', $request->method());
+            self::assertSame(self::WP.($slot === 0 ? 'delete-analyst-entries' : 'add-analyst'), $request->url());
+            self::assertSame($payloads[$slot], $request->data());
+        }
+    }
+
+    public function test_plugin_accepts_positive_digit_string_ids_and_consistent_flags(): void
+    {
+        $this->production();
+        Http::fakeSequence()->push(['deleted' => 0, 'success' => true])
+            ->push(['entry_id' => '101'])->push(['entry_id' => '102', 'status' => 'success'], 201);
+        $this->artisan(self::SYNC)->assertSuccessful();
+    }
+
     public function test_dry_run_needs_no_credentials_and_nine_regular_picks_are_not_ten(): void
     {
         foreach (range(10, 18) as $id) {
@@ -219,7 +265,7 @@ final class ScheduledAnalystTasksTest extends TestCase
 
     public static function badDeletes(): array
     {
-        return [[201, []], [302, []], [500, []], [200, ['success' => false]]];
+        return [[201, ['deleted' => 12]], [302, ['deleted' => 12]], [500, ['deleted' => 12]], [200, ['success' => false]]];
     }
 
     #[DataProvider('badDeletes')]
@@ -229,6 +275,35 @@ final class ScheduledAnalystTasksTest extends TestCase
         Http::fakeSequence()->push($body, $status);
         $this->artisan(self::SYNC)->expectsOutputToContain("delete failed: HTTP $status")->assertFailed();
         Http::assertSentCount(1);
+    }
+
+    public static function invalidPluginResults(): array
+    {
+        return [
+            'add result on delete' => [true, ['entry_id' => 101], 200],
+            'delete result on add' => [false, ['deleted' => 12], 200],
+            'accepted but incomplete' => [false, ['success' => true], 202],
+            'unexpected no content' => [false, ['entry_id' => 101], 204],
+            'redirect' => [false, ['entry_id' => 101], 302],
+        ];
+    }
+
+    #[DataProvider('invalidPluginResults')]
+    public function test_invalid_plugin_result_never_promotes_snapshot(bool $deleting, array $body, int $status): void
+    {
+        $this->production();
+        $sequence = Http::fakeSequence()->push(['ok' => true])->push(['ok' => true])->push(['ok' => true]);
+        if (! $deleting) {
+            $sequence->push(['deleted' => 12]);
+        }
+        $sequence->push($body, $status);
+        $this->artisan(self::SYNC)->assertSuccessful();
+        $snapshots = app(RankingSnapshots::class);
+        $before = $snapshots->read()['last-success'];
+        DB::table('ppb_analysts')->where('id', 7)->update(['name' => '新名稱']);
+        $this->artisan(self::SYNC)->expectsOutputToContain("failed: HTTP $status")->assertFailed();
+        Http::assertSentCount($deleting ? 4 : 5);
+        self::assertSame($before, $snapshots->read()['last-success']);
     }
 
     public function test_add_failure_stops_before_remaining_analysts(): void
@@ -272,6 +347,11 @@ final class ScheduledAnalystTasksTest extends TestCase
     public static function ambiguousResponses(): array
     {
         return [
+            [['deleted' => 12, 'ok' => false]], [['deleted' => 12, 'errors' => ['失敗']]],
+            [['entry_id' => 101, 'success' => 'false']], [['entry_id' => 101, 'error' => 'boom']],
+            [['entry_id' => 101, 'status' => 'failed']], [['deleted' => -1]], [['deleted' => 1.5]],
+            [['deleted' => true]], [['entry_id' => 0]], [['entry_id' => '0']], [['entry_id' => -1]],
+            [['entry_id' => true]], [['entry_id' => '1.5']], [['entry_id' => '1e2']], ['true'],
             [['success'=>'false']], [['success'=>'0']], [['success'=>0]], [['success'=>false]],
             [['ok'=>false]], [['ok'=>true, 'success'=>'false']], [['success'=>true, 'status'=>'failed']],
             [['message'=>'unknown']], [[]], [['status'=>'error']], [['ok'=>true, 'error'=>'失敗']],
@@ -280,7 +360,7 @@ final class ScheduledAnalystTasksTest extends TestCase
     }
 
     #[DataProvider('ambiguousResponses')]
-    public function test_ambiguous_http_200_aborts_both_operations_and_preserves_success(array $body): void
+    public function test_ambiguous_http_200_aborts_both_operations_and_preserves_success(array|string $body): void
     {
         $this->production();
         Http::fakeSequence()->push(['ok'=>true])->push(['status'=>'ok'])->push(['success'=>true])

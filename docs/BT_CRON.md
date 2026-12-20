@@ -98,7 +98,11 @@ su -s /bin/sh ppb-v2 -c 'cd /www/wwwroot/ppbaos.com && /www/server/php/84/bin/ph
 - 既有正式設定須滿足 `APP_ENV=production`、`PPB_LINE_MODE=production`、`PPB_LINE_WP_PUBLISH_ENABLED=true`、`PPB_LINE_WP_SITE=https://csdatw.com`。Basic Auth 使用既有 `PPB_LINE_WP_USER` 及 `PPB_LINE_WP_APP_PASSWORD`，不要寫在任務或日誌內。無須開啟 LINE 私訊。使用共用快取的跨月份互斥鎖（最長一小時）。
 - 名冊為 user_type 0、1（含停用），只排除姓名完全等於「暫存」者。取 name，依 submitted_analyst_id 歸屬，包含代班。沿用 AnalystResults 的 V2 勝負更正優先序、匯入推薦時間（台北）與原生賽事推薦時間（UTC 轉台北）。不計長文。
 - 一般短文及 BONUS 月勝率只計勝、敗，四捨五入至整數百分比。當月無結算分別送 0%／0-0 與「未分析」。近十場跨月依推薦時間降冪取最新十筆一般短文，再分別計算勝與敗。未結算佔名額但不計勝敗，分母固定 10，未滿十筆兩欄均送「未達10場」。這與公開頁先排除代班及未結算的口徑不同。
-- 先備齊全部資料並驗證 JSON。空名冊或空姓名會中止。先 POST `/wp-json/yl/v1/delete-analyst-entries`，必須 HTTP 200 才繼續。再逐位 POST `/wp-json/yl/v1/add-analyst`，檢查 2xx。刪除與新增回應皆須明確包含 JSON 布林值 `success: true`、`ok: true` 或字串 `status: "ok"`、`status: "success"` 其中之一。所有出現的狀態欄位必須一致成功，且不得帶有非空 `error` 或 `errors`。上線前請對照外掛回應格式。拒絕重新導向、空陣列及無法確認的回應。任一失敗立即停止並回傳非零，保留上次成功快照。
+- 先備齊全部資料並驗證 JSON。空名冊或空姓名會中止。同步與快照復原均沿用舊系統 `WordPressApiController` 的外掛回應欄位。
+  - 清空榜單（`DeleteEntries`）先 POST `/wp-json/yl/v1/delete-analyst-entries`，僅接受 HTTP 200。JSON 的 `deleted` 須為非負整數，原本空榜回傳 `{"deleted":0}` 也算成功。
+  - 逐位新增（`BatchAddEntries`）再 POST `/wp-json/yl/v1/add-analyst`，僅接受 HTTP 200 或 201。JSON 的 `entry_id` 須為正整數或代表正整數的十進位數字字串，如 `{"entry_id":101}` 或 `{"entry_id":"101"}`。
+  - 兩步驟均可用明確成功旗標代替該步驟的結果欄位。`success`、`ok` 只接受布林值 `true`，`status` 只接受 `"ok"` 或 `"success"`。任一旗標不符或帶非空 `error`、`errors`，即使有合法筆數或 ID 也視為失敗。
+  - 拒絕重新導向、空陣列與無法確認成功的回應。任一失敗立即停止並回傳非零，保留 `last-success`。
 - WP 兩步驟無跨請求交易。若清空後中斷或新增失敗，官網可能是空榜或缺人。先停排程並確認 WP 實際資料，再依[切換及復原步驟](LOCAL_CUTOVER.md#6-月評鑑與官網排行榜排程切換)處理，禁止只憑逾時訊息盲目重送。
 
 ### 排行榜快照與復原

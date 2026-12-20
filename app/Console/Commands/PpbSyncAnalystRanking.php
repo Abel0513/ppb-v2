@@ -137,8 +137,9 @@ final class PpbSyncAnalystRanking extends Command
             $response = Http::withBasicAuth(config('ppb_line.wp_user'), config('ppb_line.wp_app_password'))
                 ->asJson()->withoutRedirecting()->connectTimeout(5)->timeout(20)->post($url, $payload);
             $body = $response->json();
-            $ok = ($analystId === null ? $response->ok() : $response->successful())
-                && $this->confirmed($body);
+            $deleting = $analystId === null;
+            $ok = ($response->ok() || (! $deleting && $response->created()))
+                && $this->confirmed($body, $deleting);
         } catch (\Throwable) {
             // Do not print credentials, payloads, raw exception messages or WP responses.
             $this->error("WP $operation failed: transport error");
@@ -157,7 +158,7 @@ final class PpbSyncAnalystRanking extends Command
         return true;
     }
 
-    private function confirmed(mixed $body): bool
+    private function confirmed(mixed $body, bool $deleting): bool
     {
         if (! is_array($body)) return false;
         foreach (['error', 'errors'] as $field) {
@@ -173,6 +174,16 @@ final class PpbSyncAnalystRanking extends Command
             $confirmed = true;
         }
 
-        return $confirmed;
+        if ($confirmed) return true;
+
+        // The yl plugin also reports success through the operation-specific result alone.
+        if ($deleting) {
+            return is_int($body['deleted'] ?? null) && $body['deleted'] >= 0;
+        }
+
+        $id = $body['entry_id'] ?? null;
+
+        return (is_int($id) && $id > 0)
+            || (is_string($id) && preg_match('/^0*[1-9][0-9]*$/D', $id) === 1);
     }
 }
