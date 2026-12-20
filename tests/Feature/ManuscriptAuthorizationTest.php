@@ -56,6 +56,41 @@ class ManuscriptAuthorizationTest extends TestCase
         $this->actor(71,true,false);
         $this->get('https://v2.csdatw.xyz/admin/manuscripts')->assertForbidden();
     }
+    // MySQL 5.7 cannot reopen a TEMPORARY table within a UNION. Use the isolated
+    // RAM-only workflow fixture for the positive catalog request.
+    public function test_long_catalog_on_mysql57(): void
+    {
+        $server = new \Tests\Support\DisposableMysql57;
+        try {
+            $pdo = $server->pdo();
+            \Tests\Support\ScheduleSharedFixture::create($pdo, bin2hex(random_bytes(16)));
+            \Tests\Support\ScheduleSharedFixture::reset($pdo);
+            config(['database.connections.mysql' => [
+                'driver' => 'mysql', 'database' => 'mysql', 'username' => 'root', 'password' => '',
+                'unix_socket' => $server->socket(), 'charset' => 'utf8mb4', 'collation' => 'utf8mb4_unicode_ci', 'strict' => true,
+            ]]);
+            DB::purge('mysql');
+            DB::setDefaultConnection('mysql');
+            DB::connection()->setPdo($pdo);
+            DB::statement('ALTER TABLE ppb_legacy_pick_contents ADD legacy_analyst_id BIGINT NULL');
+            DB::statement('ALTER TABLE ppb_legacy_wp_articles ADD wp_post_id BIGINT NULL');
+            DB::statement('CREATE TEMPORARY TABLE ppb_legacy_analyst_links (legacy_analyst_id BIGINT, analyst_id BIGINT)');
+            DB::statement('CREATE TEMPORARY TABLE ppb_line_manuscript_states (assignment_id BIGINT, wp_status VARCHAR(16), wp_post_id BIGINT)');
+            $this->actor(71, true);
+            $url = 'https://v2.csdatw.xyz/admin/manuscripts';
+            $this->get($url)->assertOk()->assertDontSee('Fixture match');
+            $id = DB::table('ppb_submissions')->insertGetId([
+                'game_id' => 1, 'kind' => 'long', 'submitted_analyst_id' => 9, 'status' => 'submitted', 'analysis_text' => 'Long fixture',
+            ]);
+            $this->get($url.'?q=G1')->assertOk()->assertSee('Fixture match');
+            $this->get($url.'/submission/'.$id)->assertOk()->assertSee('Long fixture');
+        } finally {
+            DB::disconnect('mysql');
+            unset($pdo);
+            $server->destroy();
+        }
+    }
+
     public function test_real_w2_authorization_versions_history_and_staff_workflow():void
     {
         $name='ppb-w2-'.bin2hex(random_bytes(6));$socket=sys_get_temp_dir().'/'.$name;mkdir($socket,0777);chmod($socket,0777);
@@ -92,7 +127,6 @@ class ManuscriptAuthorizationTest extends TestCase
             self::assertSame(0,$writes);self::assertSame(0,DB::table('ppb_submissions')->count());
 
             $this->actor(71,true); // Explicit staff permission, no analyst account link.
-            $this->get('https://v2.csdatw.xyz/admin/manuscripts')->assertOk()->assertSee('Fixture match');
             $this->get('https://v2.csdatw.xyz/admin/games/1/manuscripts')->assertNotFound();
             $newToken=$this->token();$this->postSave($newToken,['submitted_analyst_id'=>10,'last_edited_by_account_id'=>70,'line_id'=>'untrusted'])->assertRedirect();
             $id=(int)DB::table('ppb_submissions')->value('id');

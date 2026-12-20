@@ -1,25 +1,51 @@
-{{-- PPB W2 2026-11-06 | Authenticated manuscript work list. --}}
 @extends('ppb.layout')
 @section('title','稿件管理')
 @push('styles')
 <link rel="stylesheet" href="{{ asset('assets/ppb/ppb-v2-lists.css') }}?v=20261126">
+<style>
+.manuscripts .search-row.ppb-list-filters{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px}
+.manuscripts .search-row label{display:inline-flex;align-items:center;gap:8px;max-width:100%;white-space:nowrap}
+.manuscripts .search-row .field{min-width:0}
+.manuscripts td{white-space:nowrap}
+.manuscripts td:nth-child(2){min-width:12em;white-space:normal;overflow-wrap:anywhere}
+</style>
 @endpush
 @section('body')
 <div class="admin-layout">@include('ppb.partials.sidebar')
 <div class="admin-main">@include('ppb.partials.topbar')
-<main class="admin-content"><div class="admin-content-inner">
-<div class="eyebrow">MANUSCRIPTS</div><h1 class="heading">稿件投稿與核稿</h1>
-<p class="sub">依既有賽事指派管理短文、BONUS、長文。歷史匯入稿件維持唯讀；此處不會向 WordPress 發布。</p>
-@if(session('status'))<div class="notice">{{ session('status') }}</div>@endif
-@if($errors->any())<div class="error">{{ $errors->first() }}</div>@endif
-<div class="card"><div class="table-scroll"><table class="data-table"><thead><tr><th>賽事</th><th>推薦時間（台灣）</th><th>對戰</th><th>稿件數</th></tr></thead><tbody>
-@forelse($games as $game)
-<tr><td><strong>{{ $game->display_code }}</strong></td><td>{{ $game->recommended_at?->timezone('Asia/Taipei')->format('Y/m/d H:i') ?: '—' }}</td>
-<td>{{ $game->matchup_text ?: $game->away_team.' @ '.$game->home_team }}</td><td>{{ $game->submissions_count }}</td></tr>
-@empty<tr><td colspan="4" class="empty">目前沒有可存取的稿件賽事。</td></tr>@endforelse
-</tbody></table></div>
-@include('ppb.legacy-admin.pager', ['paginator' => $games])
-</div>
-@if($admin)<p class="small-note"><a class="link" href="{{ route('ppb.games.index') }}">返回排班管理</a></p>@endif
+<main class="admin-content"><div class="admin-content-inner manuscripts">
+<div class="eyebrow">MANUSCRIPTS</div><h1 class="heading">稿件管理</h1>
+<section class="card">
+    <h2>長文列表</h2>
+    <form class="search-row ppb-list-filters" method="get" action="{{ route('ppb.manuscripts.index') }}">
+        <label>關鍵字<input class="field" type="search" name="q" maxlength="255" placeholder="賽事、分析師或標題" value="{{ request('q') }}"></label>
+        <label>分析師<select class="field" name="analyst">
+            <option value="">全部分析師</option>
+            @foreach($analysts as $id => $name)
+                <option value="{{ $id }}" @selected(request('analyst') == $id)>{{ $name }}</option>
+            @endforeach
+        </select></label>
+        <button class="action" type="submit">搜尋</button>
+        <a class="link" href="{{ route('ppb.manuscripts.index') }}">清除篩選</a>
+    </form>
+    <div class="table-scroll"><table class="data-table">
+        <thead><tr><th>日期</th><th>賽事／獨立長文</th><th>分析師</th><th>來源</th><th>版本</th><th>最新上傳時間（台灣）</th><th>發布狀態</th><th>瀏覽</th></tr></thead>
+        <tbody>
+        @forelse($rows as $row)
+            <tr>
+                <td>{{ $row->date }}</td>
+                <td>@if($row->type === 'standalone')<small>獨立長文</small><br>@endif<strong>{{ $row->label }}</strong></td>
+                <td>{{ $row->name }}</td><td>{{ $row->origin }}</td>
+                <td>{{ $row->version_no ? 'v'.$row->version_no : '—' }}</td><td>{{ $row->time }}</td>
+                <td>{{ $row->publication }}</td>
+                <td><a class="action" href="{{ route('ppb.manuscripts.show', [$row->type, $row->subject]) }}">瀏覽</a></td>
+            </tr>
+        @empty
+            <tr><td colspan="8" class="empty">沒有符合條件的長文。</td></tr>
+        @endforelse
+        </tbody>
+    </table></div>
+    @include('ppb.legacy-admin.pager', ['paginator' => $rows])
+</section>
 </div></main></div></div>
 @endsection
