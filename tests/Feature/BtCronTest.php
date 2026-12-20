@@ -11,7 +11,7 @@ class BtCronTest extends TestCase
     public function test_bt_commands_are_available_but_never_scheduled_by_laravel(): void
     {
         $commands = Artisan::all();
-        foreach (['line-expire-processing', 'sync-official-schedule', 'expert-window-publish', 'record-late', 'auto-judge'] as $name) {
+        foreach (['line-expire-processing', 'sync-official-schedule', 'expert-window-publish', 'record-late', 'auto-judge', 'create-monthly-evaluations', 'sync-analyst-ranking'] as $name) {
             $command = 'ppb:'.$name;
             self::assertArrayHasKey($command, $commands);
             foreach (Schedule::events() as $event) {

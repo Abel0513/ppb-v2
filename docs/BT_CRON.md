@@ -1,8 +1,8 @@
 # V2 寶塔計劃任務清單
 
-**切換前五項全部停用，正式切換時才在寶塔逐項啟用。** 第 4 項分三條規則，其他指令各建立一個 Shell 任務。時間均為 Asia/Taipei（UTC+8），請先確認寶塔使用的時區。兩個時段的任務以同一條多小時規則設定。下列 cron 表達式供核對時間，執行內容只貼各自的 Shell 指令。
+**切換前七項（共九條規則）全部停用，正式切換時才在寶塔逐項啟用。** 第 4 項分三條規則，其他指令各建立一個 Shell 任務。時間均為 Asia/Taipei（UTC+8），請先確認寶塔使用的時區。兩個時段的任務以同一條多小時規則設定。下列 cron 表達式供核對時間，執行內容只貼各自的 Shell 指令。
 
-停用寶塔任務只會停止後續觸發。手動執行指令仍會處理資料，請勿在正式站以「立即執行」測試。這五項不再由 Laravel scheduler 觸發，也不再有 Laravel 排程的重疊鎖。請在寶塔使用防重複執行設定，避免同一任務並行。
+停用寶塔任務只會停止後續觸發。手動執行指令仍會處理資料，請勿在正式站以「立即執行」測試。這七項均由寶塔觸發，未註冊 Laravel scheduler，也沒有 Laravel 排程的重疊鎖。請在寶塔使用防重複執行設定，避免同一任務並行。
 
 ## 1. LINE 發布逾時檢查
 
@@ -66,3 +66,31 @@ su -s /bin/sh ppb-v2 -c 'cd /www/wwwroot/ppbaos.com && /www/server/php/84/bin/ph
 ```sh
 su -s /bin/sh ppb-v2 -c 'cd /www/wwwroot/ppbaos.com && /www/server/php/84/bin/php artisan ppb:auto-judge'
 ```
+
+## 6. 建立當月評鑑
+
+每月 1 日 01:30（`30 1 1 * *`），取台北當月。取代舊站 `/Line_Pipibao_createMonthlyEvaluations.html`。
+
+```sh
+su -s /bin/sh ppb-v2 -c 'cd /www/wwwroot/ppbaos.com && /www/server/php/84/bin/php artisan ppb:create-monthly-evaluations'
+```
+
+- 使用 V2 評鑑名冊（user_type 0、1，含停用與暫存）及既有 legacy／v2 身分對應。以身分種類、身分 ID、月份為唯一鍵，已有紀錄跳過，含人工評分與匯入紀錄。不重算評級或薪資。
+- 沿用 EvaluationReport 初始值。交稿、合規、專業為 NULL，第一至第四週各 40，第五週在當月至少 29 天時為 40，否則 NULL。互動平均 40，回饋、主動性、勝率加分、額外調整均為 0。新列 revision 1、actor_id NULL，每筆有 monthly_create 事件。
+- 輸出 month、created、skipped。補建指定月份可加 `--month=YYYY-MM`（替換為實際月份）。這會寫入 V2，重跑應為 created=0。若遇評鑑寫入鎖，等人工存檔結束後重跑同月。
+
+## 7. 同步 WordPress 分析師排行榜
+
+每日 02:00（`0 2 * * *`），取台北昨天所屬月份，故每月 1 日仍發布上月成績。取代舊站 `/WordPress_WordPressApi_updateAnalystRanking.html`。
+
+```sh
+su -s /bin/sh ppb-v2 -c 'cd /www/wwwroot/ppbaos.com && /www/server/php/84/bin/php artisan ppb:sync-analyst-ranking'
+```
+
+**上方指令會刪除並重建整份官網排行榜。** 只想核對資料時請務必加 `--dry-run`。讀取 V2 本機資料並輸出 JSON，不連 WP，不需要 WP 憑證。輸出含姓名，請保留在受控終端。兩種模式皆可用 `--month=YYYY-MM` 指定統計月，正式指定月份仍會替換同一份榜單。
+
+- 既有正式設定須滿足 `APP_ENV=production`、`PPB_LINE_MODE=production`、`PPB_LINE_WP_PUBLISH_ENABLED=true`、`PPB_LINE_WP_SITE=https://csdatw.com`。Basic Auth 使用既有 `PPB_LINE_WP_USER` 及 `PPB_LINE_WP_APP_PASSWORD`，不要寫在任務或日誌內。無須開啟 LINE 私訊。使用共用快取的跨月份互斥鎖（最長一小時）。
+- 名冊為 user_type 0、1（含停用），只排除姓名完全等於「暫存」者。取 name，依 submitted_analyst_id 歸屬，包含代班。沿用 AnalystResults 的 V2 勝負更正優先序、匯入推薦時間（台北）與原生賽事推薦時間（UTC 轉台北）。不計長文。
+- 一般短文及 BONUS 月勝率只計勝、敗，四捨五入至整數百分比。當月無結算分別送 0%／0-0 與「未分析」。近十場跨月依推薦時間降冪取最新十筆一般短文，再分別計算勝與敗。未結算佔名額但不計勝敗，分母固定 10，未滿十筆兩欄均送「未達10場」。這與公開頁先排除代班及未結算的口徑不同。
+- 先備齊全部資料並驗證 JSON。空名冊或空姓名會中止。先 POST `/wp-json/yl/v1/delete-analyst-entries`，必須 HTTP 200 才繼續。再逐位 POST `/wp-json/yl/v1/add-analyst`，檢查 2xx。拒絕重新導向及明示失敗回應。每筆記錄 V2 分析師 ID 與狀態，任一失敗回傳非零，單筆新增失敗仍會處理其餘分析師。
+- WP 兩步驟無跨請求交易。若清空後中斷或新增失敗，官網可能是空榜或缺人。先停排程並確認 WP 實際資料，再依[切換及復原步驟](LOCAL_CUTOVER.md#6-月評鑑與官網排行榜排程切換)處理，禁止只憑逾時訊息盲目重送。

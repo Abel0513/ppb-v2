@@ -82,3 +82,24 @@ WHERE p.wp_site='https://csdatw.com' AND p.wp_expert_id>0;
 隔離舊庫與 reader socket，重啟長駐程序。核對後台總表、評級薪資、分析師列表與明細、出缺勤、班表評分、影片回執、長文作者和專家照片。確認 /analysts/performance、/analysts/performance/months、/analysts/performance/data 與 /eveonline_AdminSchedule_analyststatsLiff.html?id=18 有正確資料。新增、存檔、刪除及重建請在隔離副本驗證。確認 ±90 分鐘內每筆已發賽事對應同一 wp_expert_id 且已鎖號。禁止用正式 ppb:expert-window-publish 做試跑，該命令會對外發文。
 
 全部核對通過並經驗收後才關閉舊庫、恢復 V2 流量與單一發佈排程。若尚未開放寫入即失敗，維持停寫，還原切換前 V2 備份及原版程式，核實後再恢復原服務。MySQL DDL 不能靠交易回滾。開放寫入後如有異常，先停寫並保存增量與外部發文紀錄，再對帳及制定復原步驟，避免覆蓋新資料。
+
+## 6. 月評鑑與官網排行榜排程切換
+
+本節的部署與預覽在第 5 節恢復排程前完成。兩項均由[寶塔](BT_CRON.md)執行，無新增 migration。舊機另站 csdatw.xyz 的 `csda_pdf_sync.php --daily` 依業主查證只從 Google Drive 下載 PDF，保持原狀。
+
+1. 在寶塔建立第 6、7 項並保持停用，核實台北時區、帳號、PHP 版本和防重複執行。切換前保存舊任務設定和最後成功時間，驗證 V2 備份、WP 現有榜單備份及其還原方法，確認 WP 帳號有兩個 API 的權限。不要對正式刪除端點做連線測試。
+2. 部署後依既有流程重建 config cache，核實正式站點與發布開關。於 V2 專案目錄用服務帳號執行下列唯讀預覽。選擇已核對的統計月份，比對舊站六個欄位、姓名、人數、跨月與未結算案例。首日驗收應確認評鑑取本月而榜單取上月。
+
+```sh
+php artisan ppb:sync-analyst-ranking --dry-run
+php artisan ppb:sync-analyst-ranking --dry-run --month=2026-12
+```
+
+3. 凍結舊排程時停用 `createMonthlyEvaluations` 與 `updateAnalystRanking`，確認舊寫入已結束。完成最後歷史匯入及對帳後才補建當月缺列。以服務帳號執行下列指令兩次，第二次應顯示 created=0。核對 created + skipped 等於當前 user_type 0、1 名冊人數，抽驗既有人工分數與 revision 未改。若切換跨月，按漏跑的月份另加 `--month=YYYY-MM`。
+
+```sh
+php artisan ppb:create-monthly-evaluations
+```
+
+4. 第 5 節驗收通過後只啟用 V2 任務。若已錯過 02:00，確認舊站最後成功批次後再決定是否補跑。需補跑時，先用相同月份 dry-run 核對，再執行寶塔第 7 項正式指令。成功應為 delete OK、每人 add OK、failed=0，added 等於預覽人數。從 WP 前台或管理端核對姓名、月勝率、月勝敗、近十場勝率／勝敗及 BONUS 勝率。
+5. 任一失敗應通知維運。月評鑑可在解決錯誤後重跑，不要刪除可能已編輯的評鑑。WP 刪除失敗時不新增，逾時則先確認是否已刪除。若部分成功，停用同步並排除權限、資料或連線問題，再用同一月份預覽與完整重建。無法立即修復時由 WP 維運依備份還原。回退程式前停用兩項，確保只有一個寫入來源，關庫後不得直接重啟依賴舊庫的任務。
