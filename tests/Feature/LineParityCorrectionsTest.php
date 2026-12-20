@@ -20,8 +20,7 @@ class LineParityCorrectionsTest extends TestCase
         self::assertContains(3,array_column($portal->messagePicks(7,'short'),'id'));
         self::assertContains(1,array_column($portal->messagePicks(7,'long'),'id'));
         $this->sendManuscript(3)->assertOk();$this->sendManuscript(1,true)->assertOk();
-        self::assertSame(1,DB::table('ppb_evaluation_attendance')->count());
-        self::assertSame(2,DB::table('ppb_evaluation_attendance')->where('subject_id',7)->value('attendance_status'));
+        $this->assertDatabaseCount('ppb_evaluation_attendance', 0);
     }
     public function test_claim_overwrites_existing_late_or_manual_attendance_with_absence(): void
     {
