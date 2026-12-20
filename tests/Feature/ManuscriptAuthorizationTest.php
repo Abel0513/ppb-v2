@@ -72,9 +72,6 @@ class ManuscriptAuthorizationTest extends TestCase
             DB::purge('mysql');
             DB::setDefaultConnection('mysql');
             DB::connection()->setPdo($pdo);
-            DB::statement('ALTER TABLE ppb_legacy_pick_contents ADD legacy_analyst_id BIGINT NULL');
-            DB::statement('ALTER TABLE ppb_legacy_wp_articles ADD wp_post_id BIGINT NULL');
-            DB::statement('CREATE TEMPORARY TABLE ppb_legacy_analyst_links (legacy_analyst_id BIGINT, analyst_id BIGINT)');
             DB::statement('CREATE TEMPORARY TABLE ppb_line_manuscript_states (assignment_id BIGINT, wp_status VARCHAR(16), wp_post_id BIGINT)');
             $this->actor(71, true);
             $url = 'https://v2.csdatw.xyz/admin/manuscripts';
