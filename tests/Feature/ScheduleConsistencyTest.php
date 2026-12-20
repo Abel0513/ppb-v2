@@ -94,6 +94,12 @@ class ScheduleConsistencyTest extends TestCase
             preg_match('/name="revision_token" value="([a-f0-9]{64})"/',$edit->getContent(),$match);$payload['revision_token']=$match[1];
             $this->putJson('https://v2.csdatw.xyz/admin/games/1',$payload)->assertRedirect();
             $detail=$this->get('https://v2.csdatw.xyz/admin/games/1')->assertOk();
+            $detail->assertSee('<td>生效中</td>', false)
+                ->assertDontSee('<td>active</td>', false)
+                ->assertDontSee('WP 系統尚未接入本階段的實際上傳功能')
+                ->assertSee('未記錄 WP 成功發布｜編號可調整')
+                ->assertSee('指派完整度：短文 5/5');
+            self::assertSame('active', PpbAssignment::findOrFail(1)->status);
             self::assertTrue(str_contains($detail->getContent(),'data-assignment-revision='));
             $oldAssignment=ScheduleVersion::assignment(PpbAssignment::findOrFail(1));
             $statusUrl='https://v2.csdatw.xyz/admin/assignments/1/status';
