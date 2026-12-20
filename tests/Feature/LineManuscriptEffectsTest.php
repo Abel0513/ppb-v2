@@ -153,4 +153,52 @@ class LineManuscriptEffectsTest extends TestCase
         self::assertSame($expected,app(LineManuscriptEffects::class)->run(1,'long'));
         self::assertSame('published',DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_status'));Http::assertSentCount(2);
     }
+
+    public static function invalidScores(): array
+    {
+        return [
+            ['{"typo":"10","tone":5}'], ['{"typo":true,"tone":0}'], ['{"typo":10,"tone":null}'],
+            ['{"typo":21,"tone":5}'], ['{"typo":10,"tone":-1}'], ['{"typo":10,"tone":11}'],
+            ['{"typo":15,"tone":5}'], ['{"typo":0}'], ['無效格式'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('invalidScores')]
+    public function test_invalid_score_pair_falls_back_and_can_be_retried_once(string $raw): void
+    {
+        $this->businessDatabase();
+        $this->sendManuscript(3)->assertOk();
+        $this->productionEffects();
+        config(['ppb_line.gpt_scoring_enabled'=>true]);
+        Http::swap((new Factory)->preventStrayRequests());
+        Http::fake(['https://api.openai.com/v1/chat/completions'=>Http::sequence()
+            ->push(['choices'=>[['message'=>['content'=>$raw]]]])
+            ->push(['choices'=>[['message'=>['content'=>'{"typo":10,"tone":5}']]]])]);
+        app(LineManuscriptEffects::class)->run(3, 'short', true);
+        $this->assertDatabaseHas('ppb_line_manuscript_states',['assignment_id'=>3,'score_typos'=>20,'score_tone'=>10]);
+        $events = DB::table('ppb_schedule_events')->where('event','line.gpt_score')->orderByDesc('id');
+        self::assertSame('fallback',json_decode($events->value('detail_json'),true)['source']);
+        $this->artisan('ppb:retry-manuscript-score 3')->assertSuccessful();
+        $this->assertDatabaseHas('ppb_line_manuscript_states',['assignment_id'=>3,'score_typos'=>10,'score_tone'=>5]);
+        self::assertSame('ai',json_decode($events->value('detail_json'),true)['source']);
+        $this->artisan('ppb:retry-manuscript-score 3')->assertFailed();
+        Http::assertSentCount(2);
+        Http::assertNotSent(fn($r)=>$r['model']!=='gpt-5.4');
+    }
+
+    public function test_retry_unscored_keeps_genuine_full_scores_and_never_publishes_long_posts(): void
+    {
+        $this->businessDatabase();
+        $this->sendManuscript(3)->assertOk();
+        $this->sendManuscript(1,true)->assertOk();
+        $this->productionEffects();
+        config(['ppb_line.gpt_scoring_enabled'=>true,'ppb_line.wp_publish_enabled'=>true]);
+        Http::swap((new Factory)->preventStrayRequests()->fake(['https://api.openai.com/v1/chat/completions'=>
+            Http::response(['choices'=>[['message'=>['content'=>'{"typo":20,"tone":10}']]]])]));
+        $this->artisan('ppb:retry-manuscript-score 1')->assertFailed();
+        $this->artisan('ppb:retry-manuscript-score 3')->assertSuccessful();
+        $this->artisan('ppb:retry-manuscript-score 3')->assertFailed();
+        Http::assertSentCount(1);
+        $this->assertDatabaseHas('ppb_line_manuscript_states',['assignment_id'=>3,'score_typos'=>20,'score_tone'=>10]);
+    }
 }

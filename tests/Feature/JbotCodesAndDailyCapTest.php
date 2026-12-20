@@ -32,19 +32,19 @@ class JbotCodesAndDailyCapTest extends TestCase
     }
     public function test_mapping_values_are_exactly_the_fifteen_documented_codes_and_default_is_disabled():void
     {
-        $this->scheduleDatabase();$c=require config_path('ppb_schedule.php');$codes=(new \ReflectionClass(JbotSuggester::class))->getConstant('CODES');$expected=['NBA','MLB','CPB','NPB','KBO','FTB','ICE','TNS','VLB','BSK','BSE','BAD','TBT','LOL','CST'];self::assertSame($expected,$codes);$mapped=array_values(array_unique(array_merge(array_values($c['jbot_sport_map']['leagues']),array_values($c['jbot_sport_map']['sports']))));sort($mapped);sort($codes);self::assertSame($codes,$mapped);self::assertFalse($c['jbot_enabled']);self::assertSame(300,$c['jbot_daily_call_cap']);
+        $this->scheduleDatabase();$c=require config_path('ppb_schedule.php');$codes=(new \ReflectionClass(JbotSuggester::class))->getConstant('CODES');$expected=['NBA','MLB','CPB','NPB','KBO','FTB','ICE','TNS','VLB','BSK','BSE','BAD','TBT','LOL','CST'];self::assertSame($expected,$codes);$mapped=array_values(array_unique(array_merge(array_values($c['jbot_sport_map']['leagues']),array_values($c['jbot_sport_map']['sports']))));sort($mapped);sort($codes);self::assertSame($codes,$mapped);self::assertFalse($c['jbot_enabled']);self::assertSame(300,\App\Services\Ppb\JbotPlan::DAILY_LIMIT);
     }
     public function test_cap_prevents_a_new_http_call_even_when_within_the_global_interval():void
     {
-        $this->setupJbot();$this->fixture(2,['starts_at'=>'2026-12-11 04:00:00']);config(['ppb_schedule.jbot_daily_call_cap'=>1]);Http::fake(['*'=>Http::response($this->response())]);self::assertSame('ok',$this->suggest()['status']);$r=$this->suggest(2);self::assertSame('daily_limit',$r['status']);self::assertSame('今日 JBOT 查詢次數已達上限',$r['message']);self::assertNull($r['suggestion']);self::assertSame(1,Cache::get($this->key()));Http::assertSentCount(1);
+        $this->setupJbot();$this->fixture(2,['starts_at'=>'2026-12-11 04:00:00']);Cache::put($this->key(),299,172800);Http::fake(['*'=>Http::response($this->response())]);self::assertSame('ok',$this->suggest()['status']);$r=$this->suggest(2);self::assertSame('daily_limit',$r['status']);self::assertSame('今日 JBOT 查詢次數已達上限',$r['message']);self::assertNull($r['suggestion']);self::assertSame(300,Cache::get($this->key()));Http::assertSentCount(1);
     }
     public function test_fresh_and_stale_cache_do_not_consume_additional_quota_at_the_cap():void
     {
-        $this->setupJbot();config(['ppb_schedule.jbot_daily_call_cap'=>1]);Http::fake(['*'=>Http::response($this->response())]);self::assertSame('ok',$this->suggest()['status']);self::assertSame('ok',$this->suggest()['status']);$this->travel(601)->seconds();self::assertSame('ok',$this->suggest()['status']);self::assertSame(1,Cache::get($this->key()));Http::assertSentCount(1);
+        $this->setupJbot();Cache::put($this->key(),299,172800);Http::fake(['*'=>Http::response($this->response())]);self::assertSame('ok',$this->suggest()['status']);self::assertSame('ok',$this->suggest()['status']);$this->travel(601)->seconds();self::assertSame('ok',$this->suggest()['status']);self::assertSame(300,Cache::get($this->key()));Http::assertSentCount(1);
     }
     public function test_taipei_midnight_changes_the_counter_but_keeps_the_previous_day_for_two_days():void
     {
-        $this->setupJbot();config(['ppb_schedule.jbot_daily_call_cap'=>1]);$this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-10 15:59:50','UTC'));$old=$this->key();Http::fake(['*'=>Http::response($this->response())]);self::assertSame('ok',$this->suggest()['status']);$this->travel(11)->seconds();Cache::forget('ppb:jbot:v1:NBA:2026-12-10');self::assertNotSame($old,$this->key());self::assertSame('ok',$this->suggest()['status']);self::assertSame(1,Cache::get($old));self::assertSame(1,Cache::get($this->key()));Http::assertSentCount(2);$this->travel(172790)->seconds();self::assertNull(Cache::get($old));
+        $this->setupJbot();$this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-10 15:59:50','UTC'));$old=$this->key();Http::fake(['*'=>Http::response($this->response())]);self::assertSame('ok',$this->suggest()['status']);$this->travel(11)->seconds();Cache::forget('ppb:jbot:v1:NBA:2026-12-10');self::assertNotSame($old,$this->key());self::assertSame('ok',$this->suggest()['status']);self::assertSame(1,Cache::get($old));self::assertSame(1,Cache::get($this->key()));Http::assertSentCount(2);$this->travel(172790)->seconds();self::assertNull(Cache::get($old));
     }
     public function test_numeric_upstream_usage_includes_the_legacy_consumption_and_never_decreases():void
     {
@@ -70,18 +70,29 @@ class JbotCodesAndDailyCapTest extends TestCase
     }
     public function test_http_errors_count_as_attempts_and_do_not_allow_over_budget_retries():void
     {
-        $this->setupJbot();config(['ppb_schedule.jbot_daily_call_cap'=>1]);Http::fake(['*'=>Http::response([],500)]);self::assertSame('error',$this->suggest()['status']);$this->travel(31)->seconds();self::assertSame('daily_limit',$this->suggest()['status']);self::assertSame(1,Cache::get($this->key()));Http::assertSentCount(1);
+        $this->setupJbot();Cache::put($this->key(),299,172800);Http::fake(['*'=>Http::response([],500)]);self::assertSame('error',$this->suggest()['status']);$this->travel(31)->seconds();self::assertSame('daily_limit',$this->suggest()['status']);self::assertSame(300,Cache::get($this->key()));Http::assertSentCount(1);
     }
     public function test_removing_only_response_caches_does_not_reset_daily_consumption():void
     {
-        $this->setupJbot();config(['ppb_schedule.jbot_daily_call_cap'=>1]);Http::fake(['*'=>Http::response($this->response())]);self::assertSame('ok',$this->suggest()['status']);Cache::forget('ppb:jbot:v1:NBA:2026-12-10');Cache::forget('ppb:jbot:v1:NBA:2026-12-10:stale');self::assertSame('daily_limit',$this->suggest()['status']);self::assertSame(1,Cache::get($this->key()));Http::assertSentCount(1);
+        $this->setupJbot();Cache::put($this->key(),299,172800);Http::fake(['*'=>Http::response($this->response())]);self::assertSame('ok',$this->suggest()['status']);Cache::forget('ppb:jbot:v1:NBA:2026-12-10');Cache::forget('ppb:jbot:v1:NBA:2026-12-10:stale');self::assertSame('daily_limit',$this->suggest()['status']);self::assertSame(300,Cache::get($this->key()));Http::assertSentCount(1);
     }
 
-    public static function nonpositiveCaps():array{return [[0],[-1]];}
-    #[\PHPUnit\Framework\Attributes\DataProvider('nonpositiveCaps')]
-    public function test_nonpositive_cap_remains_zero_and_makes_no_http_request(int $cap):void
+    public static function intervals(): array { return [[1,8],[9,9],[60,9]]; }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('intervals')]
+    public function test_preview_and_suggestions_share_interval_and_paid_quota(int $configured, int $seconds): void
     {
-        $this->setupJbot();config(['ppb_schedule.jbot_daily_call_cap'=>$cap]);self::assertSame('daily_limit',$this->suggest()['status']);self::assertNull(Cache::get($this->key()));Http::assertNothingSent();
+        $this->setupJbot();
+        config(['ppb_schedule.jbot_min_interval_seconds'=>$configured,'ppb_schedule.jbot_daily_call_cap'=>250]);
+        Cache::put($this->key(),298);
+        Http::fake(['*'=>Http::response($this->response())]);
+        $client = app(\App\Services\Ppb\Judging\JbotScoresClient::class);
+        self::assertSame(299,$client->fetch('NBA','2026-12-09',preview:true)['used']);
+        $this->travel($seconds-1)->seconds();
+        self::assertSame('busy',$this->suggest()['status']);
+        $this->travel(1)->second();
+        self::assertSame('ok',$this->suggest()['status']);
+        self::assertSame('JBOT daily cap',$client->fetch('NBA','2026-12-09',preview:true)['error']);
+        Http::assertSentCount(2);
     }
-
 }

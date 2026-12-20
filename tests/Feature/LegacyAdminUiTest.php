@@ -1256,6 +1256,18 @@ class LegacyAdminUiTest extends TestCase
     }
 
     public static function deletablePublicationStates():array{return [['submitted'],['published']];}
+    public function test_score_event_labels_distinguish_ai_from_defaults_without_exposing_hashes(): void
+    {
+        $this->cancellationReadFixtureSchema();
+        $this->actor(['schedules.view','schedules.manage']);
+        PpbGame::unguarded(fn()=>PpbGame::create(['id'=>700,'month_key'=>'2026-11','game_type'=>1,'game_number'=>1,'active_number'=>1,'status'=>'scheduled','recommended_at'=>'2026-11-01 03:00:00','matchup_text'=>'Synthetic Away@Home']));
+        foreach (['ai','fallback'] as $source) {
+            \App\Services\Ppb\Line\LineAudit::event(700, 'line.gpt_score', ['assignment_id'=>8,'source'=>$source,'hash'=>'synthetic-hash']);
+        }
+        $this->get(self::HOST.'/admin/games/700')->assertOk()->assertSee('指派 #8')
+            ->assertSee('AI 評分成功')->assertSee('評分失敗，已採用預設分數，可補評')->assertDontSee('synthetic-hash');
+    }
+
     #[DataProvider('deletablePublicationStates')]
     public function test_d20_submitted_and_published_games_allow_deletion_from_list_only(string $status):void
     {
@@ -1582,6 +1594,30 @@ class LegacyAdminUiTest extends TestCase
         foreach([1,2] as $_)$this->postJson(self::HOST.'/admin/rating/rebuild-monthly')->assertOk()->assertJsonPath('code',1)->assertJsonPath('data.rating_month','2026-11')->assertJsonPath('data.success',1)->assertJsonPath('data.fail',0);
         $this->postJson(self::HOST.'/admin/rating/rebuild-monthly',['month'=>'bad'])->assertOk()->assertJsonPath('msg','月份格式錯誤，格式必須是 YYYY-MM');
         $this->actor(['evaluations.view']);$this->postJson(self::HOST.'/admin/rating/rebuild-monthly')->assertForbidden();$this->get(self::HOST.'/admin/rating/rebuild-monthly')->assertStatus(405);
+    }
+    public function test_monthly_rebuild_distinguishes_partial_and_total_failure(): void
+    {
+        $this->seedReport();
+        $this->actor(['evaluations.view','evaluations.manage']);
+        DB::table('ppb_analysts')->insert(['id'=>405,'name'=>'測試乙','rating_level'=>1,'analyst_level'=>1]);
+        $writer=Mockery::mock(\App\Services\Ppb\Evaluation\EvaluationWriter::class);
+        $writer->shouldReceive('save')->times(4)->andReturnUsing(function ($subject) {
+            static $first = true;
+            if ($first) {
+                $first = false;
+                return ['revision'=>1];
+            }
+            abort(409,'private detail');
+        });
+        $this->app->instance(\App\Services\Ppb\Evaluation\EvaluationWriter::class,$writer);
+        foreach ([[207,2,1],[500,0,0]] as [$status,$code,$success]) {
+            $response=$this->postJson(self::HOST.'/admin/rating/rebuild-monthly')
+                ->assertStatus($status)->assertJsonPath('code',$code)->assertJsonPath('data.success',$success)
+                ->assertJsonPath('data.fail',2-$success)->assertJsonCount(2-$success,'data.failures')
+                ->assertJsonFragment(['reason'=>'評鑑資料已變更，請重新整理後重試'])->assertDontSee('private detail');
+            self::assertStringContainsString('測試乙',$response->json('msg'));
+            self::assertStringContainsString($success?'部分成功':'全部失敗',$response->json('msg'));
+        }
     }
     public function test_batch3a_rating_export_is_select_only_and_contains_no_names():void {
         $this->seedReport();$writes=[];DB::listen(function($q)use(&$writes){if(preg_match('/^(insert|update|delete)/i',$q->sql))$writes[]=$q->sql;});

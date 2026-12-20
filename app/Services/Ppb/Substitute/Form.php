@@ -61,7 +61,7 @@ final class Form
                 }
                 $transient = ($response['http'] ?? 0) >= 500 || in_array($response['error'] ?? '', ['JBOT timeout', 'JBOT network', 'invalid JBOT response', 'JBOT lock busy'], true);
                 if (in_array($response['http'] ?? 0, [401, 403, 429], true) ||
-                    in_array($response['error'] ?? '', ['JBOT preview reserve', 'JBOT daily cap', 'missing JBOT configuration', 'JBOT backoff'], true)) {
+                    in_array($response['error'] ?? '', ['JBOT daily cap', 'missing JBOT configuration', 'JBOT backoff'], true)) {
                     $this->offline = $response['error'];
                 }
                 if (! $transient || $attempt >= 2) {

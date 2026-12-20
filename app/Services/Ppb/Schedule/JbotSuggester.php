@@ -1,5 +1,6 @@
 <?php
 namespace App\Services\Ppb\Schedule;
+use App\Services\Ppb\JbotPlan;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\{Cache,DB,Http};
 class JbotSuggester
@@ -43,9 +44,8 @@ class JbotSuggester
                 if(config('ppb_schedule.jbot_base_url')!==self::URL)return ['status'=>'error'];
                 $dailyKey='ppb:jbot:daily:'.CarbonImmutable::now('Asia/Taipei')->format('Y-m-d');
                 $used=(int)Cache::get($dailyKey,0);
-                $cap=max(0,min(300,(int)config('ppb_schedule.jbot_daily_call_cap',300)));
-                if($used >= $cap)return Cache::get($key.':stale')??['status'=>'daily_limit'];
-                if($last!==null&&$now-(float)$last<max(5,(int)config('ppb_schedule.jbot_min_interval_seconds',8)))return Cache::get($key.':stale')??['status'=>'busy'];
+                if($used >= JbotPlan::DAILY_LIMIT)return Cache::get($key.':stale')??['status'=>'daily_limit'];
+                if($last!==null&&$now-(float)$last<JbotPlan::interval())return Cache::get($key.':stale')??['status'=>'busy'];
                 // One shared cache lock covers reservation, HTTP and usage reconciliation.
                 // Production uses CACHE_STORE=database; tests use their isolated in-memory store.
                 Cache::put($dailyKey,$used+1,172800);

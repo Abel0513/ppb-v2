@@ -102,8 +102,14 @@ class AnalystController extends Controller
         $data = $this->validated($request, $analyst);
         try{$this->write(function () use ($request, $data, $analyst) {
             if ($data['status']==='inactive' && PpbAssignment::where('current_analyst_id',$analyst->id)
-                ->where('status','active')->exists()) {
-                abort(422,'這位分析師仍有進行中的排班；請先完成或重新指派後再停用。');
+                ->where('status','active')->whereHas('game', fn ($q) => $q->where('status','scheduled')
+                    ->where(fn ($dates) => $dates->where('starts_at','>',now())->orWhereNull('starts_at')))
+                ->with('game')->get()->contains(function ($assignment) {
+                    $game = $assignment->game;
+                    $start = app(\App\Services\Ppb\GameStartTime::class)->actual($game) ?? $game->recommended_at;
+                    return !$start || $start->isFuture();
+                })) {
+                abort(422,'這位分析師仍有尚未開賽的有效排班，請先重新指派後再停用。');
             }
             $this->lineWrite($data,$analyst);
             $analyst->update(\Illuminate\Support\Arr::except($data,['line_id']));

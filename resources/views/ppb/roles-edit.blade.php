@@ -10,6 +10,7 @@
         <div class="card form-panel">
             @if($errors->any())<div class="error">{{ $errors->first() }}</div>@endif
             <form method="post" action="{{ route('ppb.roles.update', $role) }}">@csrf @method('PUT')
+                <input type="hidden" name="revision_token" value="{{ old('revision_token', $revisionToken) }}">
                 @foreach($permissions as $category => $group)
                     <h2 class="group-title">{{ ['accounts' => '帳號與角色', 'schedules' => '排班管理', 'evaluations' => '分析師評鑑'][$category] ?? '其他權限' }}</h2>
                     <div class="option-row">

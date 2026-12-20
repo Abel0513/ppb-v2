@@ -94,7 +94,7 @@ LIFF 取 getAccessToken()，伺服器先 GET LINE `/oauth2/v2.1/verify` 核對 c
 | getScheduleList | 本人、非開放，推薦時間 ≥ now−1h，未來無月份／24h 上限；已接的代班場次保留在代班者班表並標【代班】，修正舊站消失 BUG。 |
 | getVideoSchedule | **原碼實際是今天至本月底、只比對 guest1/2/3**；切換前第 2 批調整為台北今天起 31 天，跨月仍可查看本人來賓班表，不顯示本月已過日期或只任主持／剪輯的場次。 |
 | getLongTextSchedule／uploadLongText | 本人 long、推薦時間 ≥ now−1h，無未來上限、不列別人開放的 long；只接 long，送出重驗下限與開賽時間，更新同一已驗證的 WP post ID。 |
-| checkShortTextWithGPT | 五項原 prompt；只存 typo／tone，缺鍵各 20／10，低分不擋稿。LIFF gpt-4o、私訊 gpt-5.4，timeout20；以正文 SHA 防止分數寫入較新的稿件。旗標預設關。 |
+| checkShortTextWithGPT | 五項原 prompt；只存 typo／tone，任一欄不合規則整組改用 20／10，低分不擋稿。LIFF gpt-4o、私訊 gpt-5.4，timeout20；以正文 SHA 防止分數寫入較新的稿件。旗標預設關。 |
 | publishPost | 獨立預設關閉的 WP flag；沿原 clone-from-template 契約（20855、category117、tags145/151/119），伺服器作者欄位，原段落／標題／推薦樣式經轉義。只在 production realm 運行；首次建 V2 文章，重送帶同一已驗證的 target_post_id。 |
 | getAnalystStats | 這支方法**只回 analyst_id/name**，計算仍在未提供的 AdminSchedule::analyststatsLiff；V2 續用既有 EvaluationPerformance 本人摘要，不冒稱已完整還原另一支頁面。 |
 | User::linelogin | 原成功導向 /User_Liff_dashboard.html；V2 導 /analyst，顯示「分析師工作台」佔位與四個入口，無廣播／世足寫入。 |
@@ -512,3 +512,11 @@ LINE 回覆／推播而不碰 WP／GPT。每案使用新 Http fake，避免吞 s
 ### 投稿入口補齊（000023，尚未部署）
 
 新增不綁賽事長文 `/liff/longtext?mode=standalone`、短文草稿與私有原稿版本；詳見 [MANUSCRIPT_ARCHIVE.md](MANUSCRIPT_ARCHIVE.md)。新設定名稱：`PPB_LINE_STANDALONE_AUTHOR_PICKER_IDS`、`PPB_LINE_WP_EXPERT_REST_BASE`。Expert REST base 預設空白。LINE 路徑仍受原有開關控制，另見[寶塔指令例外](BT_CRON.md)。新 migration 只 create，維持 migrate=false，不曾在正式執行。
+
+## 短文與 BONUS 補評
+
+依指派編號執行 `php artisan ppb:retry-manuscript-score 123`，123 請換成實際的 ppb_assignments.id。此指令只要求 GPT 評分，不會發送 LINE 或發布 WordPress。沿用正式環境、LINE 身分與 GPT 評分開關。請勿用正式金鑰測試。
+
+- 僅接受整數 typo（0、10、20）及 tone（0、5、10）。逾時、HTTP 錯誤或格式不符都使用整組預設值，並在 ppb_schedule_events 的 line.gpt_score 事件中標明 source 為 fallback，正常取得的分數標為 ai。
+- 限目前稿件內容符合且尚未評分或上次為 fallback。失敗重評沿用原模型入口，未評分稿依最新版本的投稿來源選擇模型，無來源時採 LIFF 模型。成功回傳 0，略過或失敗回傳非零。
+- 上線前已存且無來源標記的完整分數無法區分 AI 滿分與預設分數，為避免誤覆寫，補評不會變更這些紀錄。

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Ppb;
 
 use App\Http\Controllers\Controller;
+use App\Services\Ppb\AdminRevision;
 use App\Models\PpbPermission;
 use App\Models\PpbRole;
 use Illuminate\Http\RedirectResponse;
@@ -37,10 +38,12 @@ class RoleController extends Controller
         $this->ownerOnly();
         abort_if($role->code === 'owner', 403, '系統管理員權限不可在此調整。');
         abort_unless(in_array($role->code, ['manager', 'analyst'], true), 404);
+        $selected = $role->permissions()->pluck('ppb_permissions.id')->all();
         return view('ppb.roles-edit', [
             'role' => $role,
             'permissions' => PpbPermission::whereNotIn('code', self::UNUSED)->orderBy('category')->orderBy('id')->get()->groupBy('category'),
-            'selected' => $role->permissions()->pluck('ppb_permissions.id')->all(),
+            'selected' => $selected,
+            'revisionToken' => AdminRevision::token($role, $selected),
         ]);
     }
 
@@ -54,6 +57,8 @@ class RoleController extends Controller
             'permissions.*' => ['required', 'integer', 'distinct', \Illuminate\Validation\Rule::exists('ppb_permissions', 'id')->whereNotIn('code', self::UNUSED)],
         ]);
         DB::transaction(function () use ($request, $role, $data) {
+            $role = PpbRole::whereKey($role->id)->lockForUpdate()->firstOrFail();
+            AdminRevision::check($role, $request->input('revision_token'));
             $hidden = $role->permissions()->whereIn('ppb_permissions.code', self::UNUSED)->pluck('ppb_permissions.id');
             $role->permissions()->sync($hidden->merge($data['permissions'] ?? []));
             DB::table('ppb_auth_audits')->insert([

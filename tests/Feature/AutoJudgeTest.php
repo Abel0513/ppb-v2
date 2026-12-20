@@ -139,16 +139,15 @@ class AutoJudgeTest extends TestCase
     public function test_shared_daily_budget_and_single_fetch_for_multiple_slots(): void
     {
         $this->add(4, '兩隊是否都進球：是', 'bonus');
-        config(['ppb_schedule.jbot_daily_call_cap' => 2]);
         $key = 'ppb:jbot:daily:2026-12-31';
-        Cache::put($key, 2);
+        Cache::put($key, 300);
         Http::fake(['*' => Http::response(['data' => ['matches' => [$this->row()]]])]);
         $this->check();
         Http::assertNothingSent();
-        Cache::put($key, 1);
+        Cache::put($key, 299);
         $this->check();
         Http::assertSentCount(1);
-        self::assertSame(2, Cache::get($key));
+        self::assertSame(300, Cache::get($key));
         $this->assertDatabaseHas('ppb_pick_results', ['source_id' => 4, 'result_state' => 2]);
         $this->assertDatabaseCount('ppb_pick_results', 2);
     }

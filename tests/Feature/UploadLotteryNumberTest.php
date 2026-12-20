@@ -43,7 +43,7 @@ class UploadLotteryNumberTest extends TestCase
     {
         $this->prepare();
         if($case==='disabled')config(['ppb_schedule.jbot_enabled'=>false]);
-        if($case==='quota')config(['ppb_schedule.jbot_daily_call_cap'=>0]);
+        if($case==='quota')\Illuminate\Support\Facades\Cache::put('ppb:jbot:daily:'.now('Asia/Taipei')->toDateString(),300);
         if($case==='manual_number')DB::table('ppb_games')->where('id',1)->update(['notes'=>json_encode(['lottery_no'=>'123'])]);
         if($case==='missing_fixture')DB::table('ppb_games')->where('id',1)->update(['fixture_id'=>null]);
         if($case==='actual_time_differs')DB::table('ppb_games')->where('id',1)->update(['starts_at'=>now('UTC')->addHours(3)]);
