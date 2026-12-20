@@ -4,6 +4,16 @@ use Illuminate\Http\Request;
 use App\Services\Ppb\PublicPages\{AnalystResults,AnalystRotation};
 class PublicAnalystController
 {
+    public function directory()
+    {
+        $names = \Illuminate\Support\Facades\DB::table('ppb_analysts')
+            ->whereIn('user_type', [0, 1])->where('status', 'active')
+            ->orderBy('sort_id')->orderBy('id')->get(['name', 'display_name'])
+            ->map(fn ($analyst) => $analyst->display_name ?: $analyst->name);
+
+        return view('ppb.public.analysts', compact('names'));
+    }
+
     public function ranking(Request $request,AnalystResults $service)
     {
         $data=$request->validate(['month'=>['nullable','date_format:Y-m']]);

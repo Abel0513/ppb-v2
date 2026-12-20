@@ -54,11 +54,7 @@ Route::prefix('admin')->middleware([
     'auth:ppb',
     PpbEnsureActive::class,
 ])->group(function () {
-    // PPB_UI3_20261104 | No separate dashboard; keep the named route for compatibility.
-    // Access to the schedule homepage still requires HTTPS, login, an active account and permission.
-    Route::get('/', fn () => redirect()->route('ppb.games.index'))
-        ->middleware(PpbCan::class.':schedules.view')
-        ->name('ppb.dashboard');
+    Route::get('/', [AdminController::class, 'dashboard'])->name('ppb.dashboard');
     // A2 account and permission administration; all endpoints inherit HTTPS + auth middleware.
     Route::get('/accounts', [AccountController::class, 'index'])->middleware(PpbCan::class.':accounts.view')->name('ppb.accounts.index');
     Route::get('/accounts/create', [AccountController::class, 'create'])->middleware(PpbCan::class.':accounts.manage')->name('ppb.accounts.create');
@@ -178,7 +174,7 @@ Route::prefix('admin')->middleware([
 
 // Compatibility applies only to this Laravel V2 host; old server routes are unchanged.
 Route::middleware([PpbRequireSecureHost::class,'auth:ppb',PpbEnsureActive::class,PpbCan::class.':evaluations.view'])->group(function(){
-    foreach(['/Admin/AnalystRating/index'=>'ppb.rating.index','/Admin/AnalystRating/salary'=>'ppb.rating.salary','/Admin/AnalystRating/rating'=>'ppb.rating.change','/Admin/AnalystPerformance/index'=>'ppb.performance'] as $legacyEntry=>$destination){
+    foreach(['/Admin/AnalystRating/index'=>'ppb.rating.index','/Admin/AnalystRating/salary'=>'ppb.rating.salary','/Admin/AnalystRating/rating'=>'ppb.rating.change'] as $legacyEntry=>$destination){
         foreach([$legacyEntry,$legacyEntry.'.html'] as $entry)Route::get($entry,fn(\Illuminate\Http\Request $request)=>redirect()->route($destination,['month'=>$request->query('month')]));
     }
 });

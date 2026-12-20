@@ -19,6 +19,10 @@
 @section('legacy-content')
 {{-- Owner-verified Index/index.tpl: main-content > iframe-shell; admin-card reuses the ported white/rounded/bordered shell. --}}
 <div class="admin-card ppb-ranking-shell">
-    <iframe id="ppbRankingFrame" title="分析師戰績表" src="{{ route('ppb.performance.page') }}"></iframe>
+    @php
+        $month = request()->query('month');
+        $params = is_string($month) && preg_match('/\A[0-9]{4}-(?:0[1-9]|1[0-2])\z/', $month) ? ['month' => $month] : [];
+    @endphp
+    <iframe id="ppbRankingFrame" title="分析師戰績表" src="{{ route('ppb.performance.page', $params) }}"></iframe>
 </div>
 @endsection

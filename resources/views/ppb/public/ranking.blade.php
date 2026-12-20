@@ -275,7 +275,7 @@
         }
     </style>
 </head>
-<body data-stats-links="{{ auth('ppb')->user()?->hasPpbPermission('evaluations.view') ? '1' : '0' }}" data-months-url="{{ route('ppb.public.ranking.months') }}" data-analysts-url="{{ $analystsUrl }}">
+<body data-selected-month="{{ $selected ?? '' }}" data-stats-links="{{ auth('ppb')->user()?->hasPpbPermission('evaluations.view') ? '1' : '0' }}" data-months-url="{{ route('ppb.public.ranking.months') }}" data-analysts-url="{{ $analystsUrl }}">
     <!-- Banner 圖片 -->
     <div class="banner">
         <img src="/Public/ui/images/analyst_performance.jpg" alt="Banner">
@@ -312,6 +312,6 @@
         </div>
     </div>
 
-    <script src="{{ asset('assets/ppb/analyst-performance.js') }}?v=20261212" defer></script>
+    <script src="{{ route('ppb.public.ranking.script') }}" defer></script>
 </body>
 </html>

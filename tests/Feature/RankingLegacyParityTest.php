@@ -16,7 +16,7 @@ class RankingLegacyParityTest extends TestCase
         preg_match('~<script>(.*?)</script>~s',$source,$script);
         $ported=str_replace(["'/eveonline_AnalystPerformance_getAvailableMonths.html'","'/eveonline_AnalystPerformance_getAnalystList.html?month='",'html += analyst.name;'],['document.body.dataset.monthsUrl',"document.body.dataset.analystsUrl + '?month='",'html += escapeAnalystName(analyst.name);'],$script[1]);
         // Server source has the authenticated branch omitted from the original guest capture.
-        self::assertStringContainsString("link.textContent = analyst.name",file_get_contents(public_path('assets/ppb/analyst-performance.js')));
+        self::assertStringContainsString("link.textContent = analyst.name",file_get_contents(resource_path('js/analyst-performance.js')));
 
     }
     public function test_original_page_is_shared_standalone_with_header_order_banner_and_existing_favicon():void
@@ -36,6 +36,9 @@ class RankingLegacyParityTest extends TestCase
     }
     public function test_actual_shared_javascript_runs_ajax_tabs_colored_results_and_all_legacy_sort_rules_in_node():void
     {
+        $script = $this->get('/analysts/performance/script')->assertOk()
+            ->assertHeader('Content-Type', 'application/javascript; charset=UTF-8');
+        self::assertSame(resource_path('js/analyst-performance.js'), $script->baseResponse->getFile()->getPathname());
         $process=new Process([getenv('PPB_TEST_NODE')?:'node',base_path('tests/Support/public-ranking-sort-test.cjs')],base_path());$process->setTimeout(15);$process->run();self::assertTrue($process->isSuccessful(),$process->getErrorOutput().$process->getOutput());self::assertStringContainsString('PASS',$process->getOutput());
     }
     public function test_admin_routes_require_original_permission_and_public_json_routes_are_get_only():void
