@@ -15,7 +15,6 @@
 @if($game->status==='cancelled')<span class="admin-badge admin-badge-neutral">已取消｜{{ $game->active_number?'保留編號':'釋出編號' }}</span>@elseif($ready)<span class="admin-badge admin-badge-success">人員已補齊</span>@else<span class="admin-badge admin-badge-neutral">待補人員，不符合 WP 上傳門檻</span>@endif
 </div>
 <p class="small-note">指派完整度：短文 {{ $game->assignments->where('kind','pick')->where('status','active')->count() }}/5；BONUS {{ $game->assignments->where('kind','bonus')->where('status','active')->count() }}/1；核稿 {{ $game->reviewer_analyst_id ? '已選' : '未選' }}；長文 {{ $game->has_long_article ? ($game->assignments->where('kind','long')->where('status','active')->count().'/1') : '未安排' }}。</p>
-<p class="small-note">WP 系統尚未接入本階段的實際上傳功能。人員完整度是上傳前檢查，不能當成文章已成功發布。</p>
 <p class="small-note">玩法：{{ [1=>'讓分',2=>'不讓分',3=>'大小分',4=>'特殊玩法',5=>'手動玩法'][$game->play_type] ?? $game->legacyPrediction() ?? '—' }} {{ $game->play_value }}／盤口：{{ [1=>'兩路盤',2=>'三路盤'][$game->market_type] ?? '—' }}。{{ $game->starts_at ? '實際開賽：'.$game->starts_at->timezone('Asia/Taipei')->format('Y-m-d H:i') : '尚未設定實際開賽時間' }}</p>
 @if($game->status==='cancelled')<p class="small-note">取消原因：{{ $game->cancel_reason }}</p>@endif
 </div>
@@ -25,7 +24,7 @@
 <tr data-assignment-id="{{ $a->id }}" data-assignment-revision="{{ \App\Services\Ppb\ScheduleVersion::assignment($a) }}"><td><strong>{{ $a->kind==='pick'?'短文 '.$a->slot_no:($a->kind==='bonus'?'BONUS':($a->kind==='long'?'長文':'影片')) }}</strong></td>
 <td>{{ $a->originalAnalyst?->display_name ?: $a->originalAnalyst?->name }}</td>
 <td>{{ $a->currentAnalyst?->display_name ?: $a->currentAnalyst?->name }}</td>
-<td>{{ $a->status }}</td><td>{{ $a->substitutions->count() }} 次</td></tr>
+<td>{{ $a->status === 'active' ? '生效中' : $a->status }}</td><td>{{ $a->substitutions->count() }} 次</td></tr>
 @if(config('ppb_line.enabled') && auth('ppb')->user()->hasPpbPermission('schedules.manage') && \Illuminate\Support\Facades\Schema::hasTable('ppb_line_manuscript_states'))
 @php $lineState=\Illuminate\Support\Facades\DB::table('ppb_line_manuscript_states')->where('assignment_id',$a->id)->first(); $lineVersion=app(\App\Services\Ppb\Line\LineOperations::class)->version($a); @endphp
 <tr><td colspan="5">
