@@ -108,7 +108,8 @@ class PpbRecordLate extends Command
         // No external calls under database locks. A failed game can retry independently.
         foreach ($jobs as $gameId => $slots) {
             $claim = $key.'substitute:'.$gameId;
-            if (Cache::has($claim)) {
+            $published = $key.'expert:'.$gameId;
+            if (Cache::get($published) === $slots) {
                 continue;
             }
             $lock = Cache::lock($claim.':lock', 1800);
@@ -119,8 +120,11 @@ class PpbRecordLate extends Command
                 continue;
             }
             try {
-                if ($this->call('ppb:substitute', ['--game' => (string) $gameId, '--only' => $slots]) !== self::SUCCESS) {
-                    throw new \RuntimeException('代稿準備失敗');
+                if (Cache::get($claim) !== $slots || ! Cache::has('ppb:prepared:'.$gameId)) {
+                    if ($this->call('ppb:substitute', ['--game' => (string) $gameId, '--only' => $slots]) !== self::SUCCESS
+                        || ! Cache::put($claim, $slots, 86400)) {
+                        throw new \RuntimeException('代稿準備失敗');
+                    }
                 }
                 $game = PpbGame::findOrFail($gameId);
                 if ($game->status !== 'scheduled' || app(GameStartTime::class)->hasStarted($game)) {
@@ -128,9 +132,23 @@ class PpbRecordLate extends Command
 
                     continue;
                 }
-                $publisher->publish($game);
-                if (! Cache::put($claim, true, 86400)) {
-                    throw new \RuntimeException('代稿紀錄寫入失敗');
+                $result = $publisher->publish($game);
+                if (! in_array($result, ['created', 'updated'], true)) {
+                    unset($targets[$gameId]);
+                    $failed = true;
+                    $reason = match ($result) {
+                        'uncertain' => '遠端結果不明，請先對帳，勿重複建文',
+                        'pending' => '更新失敗，可補跑重試',
+                        'configuration_error' => '請檢查發布開關與設定',
+                        default => '尚未確認發布成功，請稍後核對',
+                    };
+                    Log::warning('代稿官網發布未完成', compact('gameId', 'result'));
+                    $this->error("賽事 $gameId Expert 發布未完成（{$result}）：{$reason}。");
+
+                    continue;
+                }
+                if (! Cache::put($published, $slots, 86400)) {
+                    throw new \RuntimeException('發布紀錄寫入失敗');
                 }
             } catch (\Throwable $e) {
                 unset($targets[$gameId]);

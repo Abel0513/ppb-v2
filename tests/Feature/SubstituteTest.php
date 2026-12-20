@@ -26,7 +26,7 @@ class SubstituteTest extends TestCase
         return 'C'.str_repeat((string) $level, 32);
     }
 
-    private function batch(int $hour, string $kind = 'pick', ?callable $line = null): void
+    private function batch(int $hour, string $kind = 'pick', ?callable $line = null, ?callable $wp = null): void
     {
         $time = CarbonImmutable::parse("2026-12-31 $hour:00", 'Asia/Taipei');
         $this->travelTo($time);
@@ -42,7 +42,8 @@ class SubstituteTest extends TestCase
             'ppb_line.wp_expert_rest_base' => 'expert', 'ppb_line.wp_site' => 'https://csdatw.com',
             'ppb_line.wp_user' => 'synthetic', 'ppb_line.wp_app_password' => 'synthetic']);
         $this->withSession(['ppb_line_identity' => $this->lineIdentity()]);
-        Http::fake(function ($r) use ($line) {
+        Http::fake(function ($r) use ($line, $wp) {
+            if ($wp && str_contains($r->url(), 'csdatw.com')) return $wp($r);
             if (str_contains($r->url(), 'api.line.me')) {
                 return $line ? $line($r) : Http::response([]);
             }
@@ -762,11 +763,12 @@ class SubstituteTest extends TestCase
         $this->travel(31)->minutes();
         $publisher=\Mockery::mock(ExpertPublisher::class)->makePartial();
         $publisher->shouldReceive('publish')->once()->ordered()->andThrow(new \RuntimeException('synthetic'));
-        $publisher->shouldReceive('publish')->once()->ordered()->andReturnNull();
+        $publisher->shouldReceive('publish')->once()->ordered()->andReturn('created');
         $this->app->instance(ExpertPublisher::class,$publisher);
         $this->artisan('ppb:record-late')->assertFailed();
         self::assertSame([], $this->messages());
-        self::assertFalse(Cache::has('ppb:deadline:2026123116:2:substitute:1'));
+        self::assertTrue(Cache::has('ppb:deadline:2026123116:2:substitute:1'));
+        self::assertFalse(Cache::has('ppb:deadline:2026123116:2:done:1'));
         $this->artisan('ppb:record-late')->assertSuccessful();
         self::assertCount(1,$this->messages());
         $this->assertDatabaseCount('ppb_evaluation_attendance',1);
@@ -793,5 +795,114 @@ class SubstituteTest extends TestCase
         self::assertFalse(Cache::has('ppb:prepared:1'));
         $this->artisan('ppb:substitute --game=1 --only=3')->assertSuccessful();
         self::assertTrue(Cache::has('ppb:prepared:1'));
+    }
+
+    public function test_expert_retry_uses_existing_id_without_preparing_or_recording_again(): void
+    {
+        $calls = [];
+        $this->batch(11, wp: function ($request) use (&$calls) {
+            $calls[] = $request->method().' '.parse_url($request->url(), PHP_URL_PATH);
+            return match (count($calls)) {
+                1 => Http::response(['id'=>321], 201),
+                2 => Http::response([], 503),
+                default => Http::response([]),
+            };
+        });
+        $this->travel(31)->minutes();
+        $prefix = 'ppb:deadline:2026123111:2:';
+        $this->artisan('ppb:record-late')->expectsOutputToContain('pending')->assertFailed();
+        $this->assertDatabaseHas('ppb_game_expert_publications', ['wp_expert_id'=>321, 'status'=>'pending']);
+        self::assertTrue(Cache::has($prefix.'substitute:1'));
+        self::assertFalse(Cache::has($prefix.'expert:1'));
+        self::assertFalse(Cache::has($prefix.'done:1'));
+        self::assertSame([], $this->messages());
+        // The separate Expert consensus prompt may run again when rebuilding the WP payload.
+        $draftCalls = fn () => Http::recorded(function ($request) {
+            if (! str_contains($request->url(), 'api.openai.com')) return false;
+            $input = json_decode($request['messages'][1]['content'], true);
+            return isset($input['推薦方向']) || isset($input['候選稿']);
+        })->count();
+        $count = $draftCalls();
+        self::assertGreaterThan(0, $count);
+        $this->artisan('ppb:record-late --stage=2')->assertSuccessful();
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        self::assertSame($count, $draftCalls());
+        self::assertSame(['POST /wp-json/wp/v2/expert', 'POST /wp-json/acf/v3/expert/321',
+            'PUT /wp-json/wp/v2/expert/321', 'POST /wp-json/acf/v3/expert/321'], $calls);
+        self::assertTrue(Cache::has($prefix.'expert:1'));
+        self::assertTrue(Cache::has($prefix.'done:1'));
+        self::assertCount(1, $this->messages());
+        self::assertSame(1, DB::table('ppb_schedule_events')->where('event','absence.recorded')->count());
+        self::assertSame(1, DB::table('ppb_evaluation_attendance')->sole()->revision);
+    }
+
+    public function test_unknown_expert_creation_is_not_reposted_or_marked_complete(): void
+    {
+        $this->batch(16, wp: fn () => Http::response([], 503));
+        $this->travel(31)->minutes();
+        foreach (range(1, 2) as $attempt) {
+            $this->artisan('ppb:record-late --stage=2')->expectsOutputToContain('請先對帳')->assertFailed();
+            self::assertFalse(Cache::has('ppb:deadline:2026123116:2:done:1'));
+        }
+        $this->assertDatabaseHas('ppb_game_expert_publications', ['status'=>'uncertain', 'wp_expert_id'=>null]);
+        self::assertCount(1, Http::recorded(fn ($r) => str_contains($r->url(), 'csdatw.com')));
+        self::assertSame([], $this->messages());
+    }
+
+    public function test_disabled_expert_is_not_a_successful_publication(): void
+    {
+        $this->batch(11);
+        $this->travel(31)->minutes();
+        config(['ppb_line.wp_publish_enabled'=>false]);
+        $this->artisan('ppb:record-late')->expectsOutputToContain('configuration_error')->assertFailed();
+        self::assertSame([], $this->messages());
+        self::assertFalse(Cache::has('ppb:deadline:2026123111:2:done:1'));
+        config(['ppb_line.wp_publish_enabled'=>true]);
+        $this->artisan('ppb:record-late --stage=2')->assertSuccessful();
+        self::assertCount(1, $this->messages());
+    }
+
+    public function test_group_retry_does_not_republish_expert(): void
+    {
+        $attempt = 0;
+        $this->batch(11, line: function () use (&$attempt) {
+            return Http::response([], ++$attempt === 1 ? 503 : 200);
+        });
+        $this->travel(31)->minutes();
+        $this->artisan('ppb:record-late')->assertFailed();
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        self::assertSame(2, $attempt);
+        self::assertCount(1, Http::recorded(fn ($r) => str_contains($r->url(), '/acf/')));
+    }
+
+    public function test_group_messages_split_on_games_and_retry_only_unsent_sections(): void
+    {
+        $attempts = $delivered = [];
+        $this->batch(11, line: function ($request) use (&$attempts, &$delivered) {
+            $text = $request['messages'][0]['text'];
+            $attempts[] = $text;
+            if (count($attempts) === 2) return Http::response([], 503);
+            $delivered[] = $text;
+            return Http::response([]);
+        });
+        $games = [];
+        foreach (range(1, 100) as $id) {
+            $games[$id] = ['heading'=>"G$id ".str_repeat('🏀', 80), 'analysts'=>[7=>true]];
+        }
+        $send = fn () => app(\App\Services\Ppb\Line\DeadlineReminders::class)->deliver($games, 'test:batch:', '請盡快上稿');
+        self::assertSame(['level_0 發送未獲受理'], $send());
+        self::assertCount(2, $attempts);
+        self::assertSame([], $send());
+        self::assertSame($attempts[1], $attempts[2]);
+        self::assertSame([], $send());
+        self::assertCount(count($delivered)+1, $attempts);
+        $ids = [];
+        foreach ($delivered as $text) {
+            self::assertLessThanOrEqual(4800, strlen(mb_convert_encoding($text, 'UTF-16LE', 'UTF-8')) / 2);
+            self::assertStringEndsWith("提醒您，以上人員尚未上傳!\n請盡快上稿", $text);
+            preg_match_all('/G(\d+) 🏀{80}\n推薦\+短文 Synthetic 7/u', $text, $matches);
+            array_push($ids, ...array_map('intval', $matches[1]));
+        }
+        self::assertSame(range(1, 100), $ids);
     }
 }

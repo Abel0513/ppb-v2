@@ -103,6 +103,7 @@ final class PpbSyncAnalystRanking extends Command
                     $added++;
                 } else {
                     $failed++;
+                    break;
                 }
             }
             $this->info("added=$added failed=$failed");
@@ -137,9 +138,7 @@ final class PpbSyncAnalystRanking extends Command
                 ->asJson()->withoutRedirecting()->connectTimeout(5)->timeout(20)->post($url, $payload);
             $body = $response->json();
             $ok = ($analystId === null ? $response->ok() : $response->successful())
-                && is_array($body) && empty($body['error']) && empty($body['errors'])
-                && (! array_key_exists('success', $body) || (bool) $body['success'])
-                && (! array_key_exists('ok', $body) || (bool) $body['ok']);
+                && $this->confirmed($body);
         } catch (\Throwable) {
             // Do not print credentials, payloads, raw exception messages or WP responses.
             $this->error("WP $operation failed: transport error");
@@ -148,12 +147,32 @@ final class PpbSyncAnalystRanking extends Command
         }
 
         if (! $ok) {
-            $this->error("WP $operation failed: HTTP ".$response->status());
+            $detail = $response->successful() ? '（未確認操作成功，已停止同步）' : '';
+            $this->error("WP $operation failed: HTTP ".$response->status().$detail);
 
             return false;
         }
         $this->info("WP $operation OK");
 
         return true;
+    }
+
+    private function confirmed(mixed $body): bool
+    {
+        if (! is_array($body)) return false;
+        foreach (['error', 'errors'] as $field) {
+            if (! in_array($body[$field] ?? null, [null, false, '', []], true)) return false;
+        }
+
+        // Every supplied indicator must agree. Never coerce strings such as "false".
+        $confirmed = false;
+        foreach (['success', 'ok', 'status'] as $field) {
+            if (! array_key_exists($field, $body)) continue;
+            $allowed = $field === 'status' ? ['ok', 'success'] : [true];
+            if (! in_array($body[$field], $allowed, true)) return false;
+            $confirmed = true;
+        }
+
+        return $confirmed;
     }
 }

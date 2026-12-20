@@ -116,7 +116,7 @@ final class ScheduledAnalystTasksTest extends TestCase
     {
         $this->production();
         $this->travel(30)->minutes();
-        Http::fakeSequence()->push([], 200)->push([], 201)->push([], 200);
+        Http::fakeSequence()->push(['success'=>true], 200)->push(['ok'=>true], 201)->push(['status'=>'ok'], 200);
         foreach (range(10, 16) as $id) {
             $this->pick($id, "2026-11-$id 12:00:00", $id === 10 ? 1 : 2);
         }
@@ -209,7 +209,7 @@ final class ScheduledAnalystTasksTest extends TestCase
                 throw new \RuntimeException('Must not leak credentials');
             }
 
-            return Http::response([], 200);
+            return Http::response(['status'=>'success'], 200);
         });
         $this->artisan(self::SYNC)->expectsOutput('WP delete failed: transport error')->assertFailed();
         self::assertSame(1, $attempts);
@@ -231,21 +231,21 @@ final class ScheduledAnalystTasksTest extends TestCase
         Http::assertSentCount(1);
     }
 
-    public function test_add_failures_are_reported_and_remaining_analysts_are_still_processed(): void
+    public function test_add_failure_stops_before_remaining_analysts(): void
     {
         $this->production();
-        Http::fakeSequence()->push([])->push(['error' => 'private'], 503)->push([]);
+        Http::fakeSequence()->push(['success'=>true])->push(['error' => 'private'], 503);
         $this->artisan(self::SYNC)->expectsOutput('WP add analyst_id=7 failed: HTTP 503')
-            ->expectsOutput('WP add analyst_id=8 OK')->expectsOutput('added=1 failed=1')->assertFailed();
-        Http::assertSentCount(3);
+            ->expectsOutput('added=0 failed=1')->assertFailed();
+        Http::assertSentCount(2);
     }
 
     public function test_failed_batch_preserves_success_and_can_replay_either_snapshot(): void
     {
         $this->production();
-        Http::fakeSequence()->push([])->push([])->push([])
-            ->push([])->push('<html>error</html>')->push([])
-            ->push([])->push([])->push([])->push([])->push([])->push([]);
+        Http::fakeSequence()->push(['ok'=>true])->push(['ok'=>true])->push(['ok'=>true])
+            ->push(['ok'=>true])->push(['ok'=>true])->push('<html>error</html>')
+            ->push(['ok'=>true])->push(['ok'=>true])->push(['ok'=>true])->push(['ok'=>true])->push(['ok'=>true])->push(['ok'=>true]);
         $this->artisan(self::SYNC)->assertSuccessful();
         DB::table('ppb_analysts')->where('id', 7)->update(['name' => 'Changed']);
         $this->artisan(self::SYNC)->expectsOutputToContain('expected=2 confirmed=1')->assertFailed();
@@ -267,5 +267,34 @@ final class ScheduledAnalystTasksTest extends TestCase
         Storage::disk('local')->put(RankingSnapshots::PATH, 'invalid');
         $this->artisan(self::SYNC)->assertFailed();
         Http::assertNothingSent();
+    }
+
+    public static function ambiguousResponses(): array
+    {
+        return [
+            [['success'=>'false']], [['success'=>'0']], [['success'=>0]], [['success'=>false]],
+            [['ok'=>false]], [['ok'=>true, 'success'=>'false']], [['success'=>true, 'status'=>'failed']],
+            [['message'=>'unknown']], [[]], [['status'=>'error']], [['ok'=>true, 'error'=>'失敗']],
+            [['status'=>'success', 'errors'=>['失敗']]], [['success'=>true, 'error'=>'0']],
+        ];
+    }
+
+    #[DataProvider('ambiguousResponses')]
+    public function test_ambiguous_http_200_aborts_both_operations_and_preserves_success(array $body): void
+    {
+        $this->production();
+        Http::fakeSequence()->push(['ok'=>true])->push(['status'=>'ok'])->push(['success'=>true])
+            ->push($body)->push(['success'=>true])->push($body);
+        $this->artisan(self::SYNC)->assertSuccessful();
+        $snapshots = app(RankingSnapshots::class);
+        $before = $snapshots->read()['last-success'];
+        DB::table('ppb_analysts')->where('id', 7)->update(['name'=>'新名稱']);
+        $this->artisan(self::SYNC)->assertFailed();
+        Http::assertSentCount(4);
+        self::assertSame($before, $snapshots->read()['last-success']);
+        $this->artisan(self::SYNC)->assertFailed();
+        Http::assertSentCount(6);
+        self::assertSame($before, $snapshots->read()['last-success']);
+        self::assertNotSame($before, $snapshots->read()['pending']);
     }
 }

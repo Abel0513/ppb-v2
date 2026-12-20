@@ -32,7 +32,7 @@ class LineWebhookController
             $rate='ppb-line-dm-rate:'.$realm.':'.$policy->userHash($user);
             abort_if(RateLimiter::tooManyAttempts($rate,120),429,'LINE_WEBHOOK_RATE');RateLimiter::hit($rate,60);
             $eventHash=hash_hmac('sha256',$eventId,(string)config('app.key'));
-            $lock=Cache::lock('ppb-line-dm-lock:'.$realm.':'.$policy->userHash($user),120);
+            $lock=Cache::lock('ppb-line-dm-lock:'.$realm.':'.$policy->userHash($user), LineWebhook::PROCESSING_SECONDS);
             abort_unless($lock->get(),503,'LINE_WEBHOOK_BUSY');
             try{
                 $key = ['realm_hash'=>$realm, 'event_hash'=>$eventHash];

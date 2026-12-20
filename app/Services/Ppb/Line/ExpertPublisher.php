@@ -56,9 +56,9 @@ class ExpertPublisher
         // ADM:1482-1485: backend saving updates only an existing game Expert.
         if($this->existing($game)!==null)$this->publish($game);
     }
-    public function publish(PpbGame|PpbAssignment $hint): void
+    public function publish(PpbGame|PpbAssignment $hint): string
     {
-        if ($this->enabled()) $this->send($hint);
+        return $this->enabled() ? $this->send($hint) : 'configuration_error';
     }
     private function send(PpbGame|PpbAssignment $hint, bool $window = false): string
     {
