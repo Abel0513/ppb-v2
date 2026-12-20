@@ -31,11 +31,34 @@ class LineMessaging
         if (!$this->maySend()) return;
         $this->send('push', ['to'=>$user,'messages'=>[['type'=>'text','text'=>$text]]]);
     }
-    private function send(string $action, array $body): void
+
+    public static function isGroupId(string $id): bool
     {
-        $token=(string)config('ppb_line.messaging_api_token');if($token==='')return;
-        try { Http::withToken($token)->withoutRedirecting()->timeout(10)->post('https://api.line.me/v2/bot/message/'.$action,$body); }
-        catch (\Throwable $e) { /* Never retry a consumed reply token or log transport payloads. */ }
+        return preg_match('/^C[0-9a-f]{32}$/D', $id) === 1;
+    }
+
+    /** Scheduled notifications never accept a personal destination. */
+    public function pushReminder(string $group, string $text): bool
+    {
+        if (config('ppb_line.mode') !== 'production' || !self::isGroupId($group) || !$this->maySend()) {
+            return false;
+        }
+
+        return $this->send('push', ['to' => $group, 'messages' => [['type' => 'text', 'text' => $text]]]);
+    }
+
+    private function send(string $action, array $body): bool
+    {
+        $token = (string) config('ppb_line.messaging_api_token');
+        if ($token === '') return false;
+
+        try {
+            return Http::withToken($token)->withoutRedirecting()->timeout(10)
+                ->post('https://api.line.me/v2/bot/message/'.$action, $body)->successful();
+        } catch (\Throwable) {
+            // Never retry a consumed reply token or log transport payloads.
+            return false;
+        }
     }
     /** Signed source ID only; profile response identity must agree. Never log URL/body/errors. */
     public function profile(string $user): ?string

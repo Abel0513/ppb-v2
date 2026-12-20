@@ -21,7 +21,12 @@ class SubstituteTest extends TestCase
 {
     use LineBusinessFixture;
 
-    private function batch(int $hour, string $kind = 'pick'): void
+    private function group(int $level): string
+    {
+        return 'C'.str_repeat((string) $level, 32);
+    }
+
+    private function batch(int $hour, string $kind = 'pick', ?callable $line = null): void
     {
         $time = CarbonImmutable::parse("2026-12-31 $hour:00", 'Asia/Taipei');
         $this->travelTo($time);
@@ -30,14 +35,18 @@ class SubstituteTest extends TestCase
         DB::table('ppb_analysts')->where('id', 7)->update(['line_id' => 'U'.str_repeat('a', 32)]);
         DB::statement('DROP TABLE ppb_line_bindings');
         config(['ppb_line.mode' => 'production', 'ppb_line.provider_id' => '200', 'ppb_line.channel_id' => '201',
+            'ppb_line.reminder_groups' => ['level_0' => $this->group(0), 'level_1' => $this->group(1)],
             'ppb_line.webhook_enabled' => true, 'ppb_line.messaging_send_enabled' => true,
             'ppb_line.messaging_channel_id' => '202', 'ppb_line.production_messaging_channel_id' => '202',
             'ppb_line.messaging_api_token' => 'synthetic', 'ppb_line.wp_publish_enabled' => true,
             'ppb_line.wp_expert_rest_base' => 'expert', 'ppb_line.wp_site' => 'https://csdatw.com',
             'ppb_line.wp_user' => 'synthetic', 'ppb_line.wp_app_password' => 'synthetic']);
         $this->withSession(['ppb_line_identity' => $this->lineIdentity()]);
-        Http::fake(function ($r) {
-            if (str_contains($r->url(), 'api.line.me') || str_contains($r->url(), '/acf/')) {
+        Http::fake(function ($r) use ($line) {
+            if (str_contains($r->url(), 'api.line.me')) {
+                return $line ? $line($r) : Http::response([]);
+            }
+            if (str_contains($r->url(), '/acf/')) {
                 return Http::response([]);
             }
             if (str_ends_with($r->url(), '/wp/v2/expert')) {
@@ -54,7 +63,7 @@ class SubstituteTest extends TestCase
     private function messages(): array
     {
         return Http::recorded(fn ($r) => str_contains($r->url(), 'api.line.me'))->map(function ($pair) {
-            self::assertSame('U'.str_repeat('a', 32), $pair[0]['to']);
+            self::assertSame($this->group(0), $pair[0]['to']);
 
             return $pair[0]['messages'][0]['text'];
         })->values()->all();
@@ -71,12 +80,13 @@ class SubstituteTest extends TestCase
         $this->batch($hour, $kind);
         $this->travel(-30)->minutes();
         $this->artisan('ppb:record-late')->assertSuccessful();
-        $expected = ["🆘請於時限前{$hour}點前 盡速上傳!"];
+        $prefix = "G1 洛杉磯湖人 @ 明尼蘇達灰狼\n推薦+短文 Synthetic 7\n\n提醒您，以上人員尚未上傳!\n";
+        $expected = [$prefix."🆘請於時限前{$hour}點前 盡速上傳!"];
         self::assertSame($expected, $this->messages());
         $this->assertDatabaseCount('ppb_evaluation_attendance', 0);
         $this->travel(45)->minutes();
         $this->artisan('ppb:record-late')->assertSuccessful();
-        $expected[] = '🆘已遲到，請盡快上稿，逾期未上稿將記曠職並安排代班人員上稿。';
+        $expected[] = $prefix.'🆘已遲到，請盡快上稿，逾期未上稿將記曠職並安排代班人員上稿。';
         self::assertSame($expected, $this->messages());
         Http::assertSentCount(2);
         self::assertFalse(Cache::has('ppb:prepared:1'));
@@ -85,7 +95,7 @@ class SubstituteTest extends TestCase
         $this->travel(15)->minutes();
         $this->sendManuscript(3)->assertStatus(423);
         $this->artisan('ppb:record-late')->expectsOutputToContain('ready=1 failed=0')->assertSuccessful();
-        $expected[] = '🆘已曠職，已安排代班人員上稿。';
+        $expected[] = $prefix.'🆘已曠職，已安排代班人員上稿。';
         self::assertSame($expected, $this->messages());
         $this->assertDatabaseHas('ppb_evaluation_attendance', ['subject_id' => 7, 'attendance_status' => 2, 'revision' => 2]);
         $this->artisan('ppb:record-late')->assertSuccessful();
@@ -108,6 +118,130 @@ class SubstituteTest extends TestCase
         self::assertSame('123', $fields[$photo]);
         DB::table('ppb_analysts')->where('id', 18)->update(['wp_photo' => ' ']);
         self::assertSame('15950', app(ExpertPublisher::class)->payload(PpbGame::find(1))['fields'][$photo]);
+    }
+
+    private function missingInBothGroups(): void
+    {
+        DB::table('ppb_analysts')->where('id', 8)->update(['analyst_level' => 1, 'line_id' => null]);
+        DB::table('ppb_submissions')->where('id', 2)->update(['analysis_text' => null, 'recommend_pick' => null]);
+    }
+
+    public function test_group_rosters_use_real_names_without_bindings_and_deduplicate_only_within_a_game(): void
+    {
+        $this->batch(11);
+        $this->missingInBothGroups();
+        DB::table('ppb_analysts')->where('id', 7)->update(['name' => '新銳甲', 'display_name' => 'Alias', 'line_id' => null]);
+        DB::table('ppb_analysts')->where('id', 18)->update(['analyst_level' => 0]);
+        DB::table('ppb_submissions')->where('id', 1)->update(['analysis_text' => '', 'recommend_pick' => '']);
+        $second = (array) DB::table('ppb_games')->first();
+        DB::table('ppb_games')->insert(['id' => 2, 'matchup_text' => '另一場', 'active_number' => null] + $second);
+        foreach ([[1, 18], [2, 7]] as [$game, $analyst]) {
+            DB::table('ppb_assignments')->insert(['game_id' => $game, 'kind' => 'bonus', 'slot_no' => 1,
+                'current_analyst_id' => $analyst, 'original_analyst_id' => $analyst, 'status' => 'active']);
+        }
+        $this->travel(-30)->minutes();
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        Http::assertSentCount(2);
+        $end = "\n\n提醒您，以上人員尚未上傳!\n🆘請於時限前11點前 盡速上傳!";
+        foreach ([
+            0 => "G1 洛杉磯湖人 @ 明尼蘇達灰狼\n推薦+短文 新銳甲\n推薦+短文 潔西\n\nG1 另一場\n推薦+短文 新銳甲",
+            1 => "G1 洛杉磯湖人 @ 明尼蘇達灰狼\n推薦+短文 Synthetic 8",
+        ] as $level => $roster) {
+            Http::assertSent(fn ($r) => $r->url() === 'https://api.line.me/v2/bot/message/push'
+                && $r['to'] === $this->group($level) && $r['messages'] === [['type' => 'text', 'text' => $roster.$end]]);
+        }
+        $this->assertDatabaseCount('ppb_evaluation_attendance', 0);
+    }
+
+    public static function lineFailures(): array
+    {
+        return [[0, 400], [1, 401], [0, 429], [1, 500], [0, 302], [1, null]];
+    }
+
+    #[DataProvider('lineFailures')]
+    public function test_only_failed_group_retries_without_blocking_attendance_locks_substitute_or_wp(int $failed, ?int $status): void
+    {
+        $attempts = [0, 0];
+        $this->batch(16, 'pick', function ($request) use (&$attempts, $failed, $status) {
+            $level = array_search($request['to'], [$this->group(0), $this->group(1)], true);
+            ++$attempts[$level];
+            if ($level === $failed && $attempts[$level] === 1) {
+                if ($status === null) throw new \RuntimeException('synthetic network failure');
+                return Http::response([], $status);
+            }
+            return Http::response([], 202);
+        });
+        $this->missingInBothGroups();
+        $this->travel(30)->minutes();
+        $this->artisan('ppb:record-late')->expectsOutputToContain("level_$failed not accepted")->assertFailed();
+        self::assertSame([1, 1], $attempts);
+        foreach ([7, 8] as $id) {
+            $this->assertDatabaseHas('ppb_evaluation_attendance', ['subject_id' => $id, 'attendance_status' => 2]);
+        }
+        $this->sendManuscript(3)->assertStatus(423);
+        self::assertTrue(Cache::has('ppb:prepared:1'));
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        self::assertSame($failed === 0 ? [2, 1] : [1, 2], $attempts);
+        self::assertCount(1, Http::recorded(fn ($r) => str_ends_with($r->url(), '/acf/v3/expert/321')));
+        self::assertSame(2, DB::table('ppb_schedule_events')->where('event', 'absence.recorded')->count());
+    }
+
+    public function test_missing_invalid_or_shared_group_never_falls_back_to_a_personal_push(): void
+    {
+        $this->batch(11);
+        $this->travel(15)->minutes();
+        foreach ([null, '', 'U'.str_repeat('a', 32), 'C_invalid', $this->group(1)] as $bad) {
+            config(['ppb_line.reminder_groups.level_0' => $bad]);
+            $this->artisan('ppb:record-late')->expectsOutputToContain('level_0 invalid group configuration')->assertFailed();
+        }
+        Http::assertNothingSent();
+        $this->assertDatabaseHas('ppb_evaluation_attendance', ['subject_id' => 7, 'attendance_status' => 1]);
+        config(['ppb_line.reminder_groups.level_0' => $this->group(0)]);
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        self::assertCount(1, $this->messages());
+    }
+
+    public function test_a_missing_group_does_not_block_the_other_and_the_repaired_group_can_retry(): void
+    {
+        $this->batch(16);
+        $this->missingInBothGroups();
+        $this->travel(15)->minutes();
+        config(['ppb_line.reminder_groups.level_1' => '']);
+        $this->artisan('ppb:record-late')->expectsOutputToContain('level_1 invalid group configuration')->assertFailed();
+        self::assertCount(1, $this->messages());
+        config(['ppb_line.reminder_groups.level_1' => $this->group(1)]);
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        Http::assertSentCount(2);
+        Http::assertSent(fn ($r) => $r['to'] === $this->group(1)
+            && str_contains($r['messages'][0]['text'], 'Synthetic 8')
+            && str_contains($r['messages'][0]['text'], '已遲到'));
+    }
+
+    public function test_test_mode_cannot_push_to_reminder_groups_even_with_test_messaging_enabled(): void
+    {
+        $this->batch(11);
+        config(['ppb_line.mode' => 'test', 'ppb_line.provider_id' => '100',
+            'ppb_line.channel_id' => '101', 'ppb_line.messaging_channel_id' => '102']);
+        $this->travel(-30)->minutes();
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        Http::assertNothingSent();
+    }
+
+    public function test_disabled_delivery_and_in_flight_lock_do_not_mark_a_group_sent(): void
+    {
+        $this->batch(11);
+        $this->travel(-30)->minutes();
+        config(['ppb_line.messaging_send_enabled' => false]);
+        $this->artisan('ppb:record-late')->assertFailed();
+        config(['ppb_line.messaging_send_enabled' => true]);
+        Cache::lock('ppb:deadline:2026123111:0:line:level_0:lock', 60)->get(function () {
+            $this->artisan('ppb:record-late')->assertSuccessful();
+        });
+        Http::assertNothingSent();
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        self::assertCount(1, $this->messages());
     }
 
     #[DataProvider('batches')]
@@ -194,6 +328,7 @@ class SubstituteTest extends TestCase
         $this->businessDatabase();
         Http::preventStrayRequests();
         config(['cache.default' => 'array', 'ppb_schedule.jbot_token' => '', 'ppb_line.gpt_api_key' => 'test']);
+        DB::statement('ALTER TABLE ppb_analysts ADD COLUMN analyst_level INTEGER');
         DB::statement('ALTER TABLE ppb_analysts ADD COLUMN wp_photo TEXT');
         DB::table('ppb_analysts')->insert(['id' => 18, 'name' => '潔西', 'wp_photo' => '15950']);
         DB::statement('ALTER TABLE ppb_games ADD COLUMN fixture_id INTEGER');
