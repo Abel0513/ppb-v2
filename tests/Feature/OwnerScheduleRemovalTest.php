@@ -50,8 +50,10 @@ class OwnerScheduleRemovalTest extends TestCase
     {
         $this->prepare();$this->published();$this->staff();
         if($result==='flag_off')config(['ppb_line.wp_delete_enabled'=>false]);
-        $attempts=0;Http::swap((new Factory)->preventStrayRequests()->fake(function($r)use($result,&$attempts){
-            $attempts++;self::assertSame(0,DB::transactionLevel());self::assertSame(['post_id'=>123,'force'=>true],$r->data());self::assertNotNull(PpbGame::find(1));
+        $attempts = [];
+        Http::swap((new Factory)->preventStrayRequests()->fake(function($r)use($result,&$attempts){
+            // Assert outside the callback: the best-effort caller catches all throwables.
+            $attempts[] = [DB::transactionLevel(), PpbGame::find(1), $r->data()];
             if($result==='exception')throw new \Illuminate\Http\Client\ConnectionException('synthetic');
             return Http::response(['ok'=>$result==='ok'],$result==='http'?500:200);
         }));
@@ -59,9 +61,91 @@ class OwnerScheduleRemovalTest extends TestCase
         $this->deleteJson('https://v2.csdatw.xyz/admin/games/1',['revision_token'=>ScheduleVersion::game(PpbGame::find(1))])->assertRedirect();
         self::assertNull(PpbGame::find(1));foreach(['ppb_assignments','ppb_submissions','ppb_publications','ppb_line_manuscript_states'] as $table)self::assertSame(0,DB::table($table)->count(),$table);
         self::assertSame(1,PpbGame::find(2)->game_number);self::assertSame(2,PpbGame::find(3)->game_number);self::assertSame(2,PpbGame::find(4)->game_number);
-        self::assertSame(1,DB::table('ppb_schedule_events')->where('event','game.deleted')->count());self::assertSame($result==='flag_off'?0:1,$attempts);
+        self::assertSame(1,DB::table('ppb_schedule_events')->where('event','game.deleted')->count());self::assertSame($result==='flag_off' ? [] : [[0, null, ['post_id'=>123,'force'=>true]]], $attempts);
         if($result==='flag_off')Http::assertNothingSent();elseif($result!=='exception')Http::assertSentCount(1);
     }
+    private function seedHistory(): void
+    {
+        Schema::create('ppb_legacy_wp_articles', function ($table) {
+            $table->integer('source_pick_id')->primary();
+            $table->integer('game_id');
+        });
+        foreach ([1, 2] as $game) {
+            $row = ['source_pick_id' => 100 + $game, 'game_id' => $game];
+            DB::table('ppb_legacy_wp_articles')->insert($row);
+            DB::table('ppb_legacy_pick_contents')->insert($row + ['kind' => 'long']);
+        }
+        DB::table('ppb_assignments')->insert(['id'=>10, 'game_id'=>2, 'kind'=>'long', 'status'=>'active']);
+        foreach ([['assignment',1,1], ['assignment',1,2], ['assignment',3,1], ['standalone',1,1], ['assignment',10,1]] as [$type,$id,$version]) {
+            DB::table('ppb_manuscript_versions')->insert([
+                'subject_type'=>$type, 'subject_id'=>$id, 'version_no'=>$version, 'analyst_id'=>7,
+                'kind'=>$type === 'standalone' ? 'standalone' : ($id === 3 ? 'pick' : 'long'),
+                'source'=>'liff', 'raw_text'=>'fixture', 'raw_sha256'=>hash('sha256','fixture'), 'created_at'=>now(),
+            ]);
+        }
+    }
+
+    public function test_delete_cleans_only_the_games_history_and_preserves_standalone_with_same_id(): void
+    {
+        $this->prepare();
+        $this->staff();
+        $this->finalDecisionRelations();
+        $this->seedHistory();
+        $this->deleteJson('https://v2.csdatw.xyz/admin/games/1', ['revision_token'=>ScheduleVersion::game(PpbGame::find(1))])->assertRedirect();
+        foreach (['ppb_legacy_pick_contents', 'ppb_legacy_wp_articles'] as $table) {
+            self::assertSame([2], DB::table($table)->pluck('game_id')->all());
+        }
+        self::assertSame(['standalone'=>1, 'assignment'=>10], DB::table('ppb_manuscript_versions')
+            ->orderBy('id')->pluck('subject_id','subject_type')->all());
+        $this->assertDatabaseCount('ppb_manuscript_versions', 2);
+        Http::assertNothingSent();
+    }
+
+    public function test_stale_revision_and_late_conflict_never_send_wp_delete_and_restore_history(): void
+    {
+        $this->prepare();
+        $this->staff();
+        $this->published();
+        $this->finalDecisionRelations();
+        $this->seedHistory();
+        Http::fake();
+        $url = 'https://v2.csdatw.xyz/admin/games/1';
+        $stale = ScheduleVersion::game(PpbGame::find(1));
+        DB::table('ppb_games')->where('id', 1)->update(['play_value'=>'changed']);
+        $this->deleteJson($url, ['revision_token'=>$stale])->assertConflict();
+        Http::assertNothingSent();
+
+        // Force a second conflict after the dependent deletes, just before the game DELETE.
+        PpbGame::deleting(static fn () => abort(409));
+        $this->deleteJson($url, ['revision_token'=>ScheduleVersion::game(PpbGame::find(1))])->assertConflict();
+        Http::assertNothingSent();
+        self::assertNotNull(PpbGame::find(1));
+        $this->assertDatabaseCount('ppb_manuscript_versions', 5);
+        $this->assertDatabaseCount('ppb_legacy_pick_contents', 2);
+        $this->assertDatabaseCount('ppb_legacy_wp_articles', 2);
+        $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id'=>1, 'wp_post_id'=>123]);
+    }
+
+    public function test_wp_delete_is_discarded_if_an_outer_transaction_rolls_back(): void
+    {
+        $this->prepare();
+        $this->staff();
+        $this->published();
+        Http::fake();
+        DB::beginTransaction();
+        try {
+            $this->deleteJson('https://v2.csdatw.xyz/admin/games/1', [
+                'revision_token' => ScheduleVersion::game(PpbGame::find(1)),
+            ])->assertRedirect();
+            self::assertNull(PpbGame::find(1));
+            Http::assertNothingSent();
+        } finally {
+            DB::rollBack();
+        }
+        self::assertNotNull(PpbGame::find(1));
+        Http::assertNothingSent();
+    }
+
     public static function protectedRefs():array{return [['cancelled'],['score'],['orphan_score'],['foreign_waiver']];}
     #[DataProvider('protectedRefs')]
     public function test_d20_undecided_relations_and_cancelled_games_fail_before_wp_with_clear_reason(string $case):void

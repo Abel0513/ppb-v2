@@ -15,6 +15,8 @@ use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
@@ -450,32 +452,9 @@ class GameController extends Controller
             'assignments.currentAnalyst:id,name,display_name',
             'assignments.substitutions.fromAnalyst:id,name',
             'assignments.substitutions.toAnalyst:id,name']);
-        $analysts=PpbAnalyst::where('status','active')->orderBy('name')->get(['id','name','display_name']);
         $events=DB::table('ppb_schedule_events')->where('game_id',$game->id)
             ->orderByDesc('id')->limit(20)->get();
-        // PPB CT2 2026-11-05 | Legacy manuscript archive: read-only display.
-        // This is not the WordPress publish state or editable submission workflow.
-        $canSeeManuscripts=(bool) (auth('ppb')->user()?->hasPpbPermission('schedules.manage') ?? false);
-        $legacyPicks=$canSeeManuscripts
-            ? DB::table('ppb_legacy_pick_contents')->where('game_id',$game->id)
-                ->orderByRaw("CASE kind WHEN 'pick' THEN 1 WHEN 'bonus' THEN 2 ELSE 3 END")
-                ->orderBy('source_pick_id')->get()
-            : collect();
-        // PPB CT4 | 2026-11-05 | Only independently REST-verified historical long WP posts.
-        // No anonymous article body exposure; admin schedules.manage only.
-        $wpVerifiedByPick=$canSeeManuscripts
-            ? DB::table('ppb_legacy_wp_articles')->where('game_id',$game->id)->get()->keyBy('source_pick_id')
-            : collect();
-        $archivedPickIds=[];
-        foreach (DB::table('ppb_schedule_events')->where('game_id',$game->id)
-            ->where('event','legacy_archived_pick')->pluck('detail_json') as $detail) {
-            $decoded=json_decode((string)$detail,true);
-            if (is_array($decoded) && isset($decoded['source_pick_id'])) {
-                $archivedPickIds[(int)$decoded['source_pick_id']]=true;
-            }
-        }
-        $deletionBlock=$canSeeManuscripts?app(ScheduleManager::class)->deletionBlockReason($game):null;
-        return view('ppb.games-show',compact('deletionBlock','game','analysts','events','legacyPicks','archivedPickIds','canSeeManuscripts','wpVerifiedByPick'));
+        return view('ppb.games-show',compact('game','events'));
     }
     // Owner 2026-12-14 §2: distinguish an unchecked box from omitted disabled controls.
     private function longVisibility(Request $request,?PpbGame $game):bool {
@@ -689,7 +668,20 @@ class GameController extends Controller
         return ScheduleManager::matchupText(trim((string)$league),trim((string)$matchup));
     }
 
-    public function update(Request $request,PpbGame $game,ScheduleManager $manager): RedirectResponse {
+    public function update(Request $request, PpbGame $game, ScheduleManager $manager): RedirectResponse|Response
+    {
+        try {
+            return $this->saveUpdate($request, $game, $manager);
+        } catch (HttpExceptionInterface $e) {
+            if ($e->getStatusCode() !== 409 || $request->query('modal') !== '1' || $request->expectsJson()) {
+                throw $e;
+            }
+
+            return response()->view('ppb.games-edit-conflict', compact('game'), 409);
+        }
+    }
+
+    private function saveUpdate(Request $request,PpbGame $game,ScheduleManager $manager): RedirectResponse {
         $version=$request->validate(['revision_token'=>['required','regex:/^[a-f0-9]{64}$/D']])['revision_token'];
         if($game->status==='cancelled')throw ValidationException::withMessages(['schedule'=>'已取消的賽事只能查看歷史。']);
         // D19 / shift_edit_modal.tpl:8,539; ADM:1377-1378: full form carries raw text back.
@@ -808,11 +800,11 @@ class GameController extends Controller
     }
     public function destroy(Request $request,PpbGame $game,ScheduleManager $manager): RedirectResponse {
         $version=$request->validate(['revision_token'=>['required','regex:/^[a-f0-9]{64}$/D']])['revision_token'];
-        // D20 / ADM:1722-1792: unresolved V2 FK rules reject before any external action.
-        $manager->preflightDelete($game,$version);
-        // ADM:1754-1757: long posts only, ignore deletion result; never delete an Expert article.
-        app(\App\Services\Ppb\Line\LongPostDeletion::class)->attempt($game,$version);
-        $manager->delete($game,$version);
+        $posts = $manager->delete($game, $version);
+        if ($posts) {
+            // Wait for any outer transaction as well. Never send WP requests from a retried transaction.
+            DB::afterCommit(fn () => app(\App\Services\Ppb\Line\LongPostDeletion::class)->attemptPosts($game->id, $posts));
+        }
         return redirect()->route('ppb.games.index')->with('status','賽事已刪除，可安全補位的編號已調整。');
     }
 }

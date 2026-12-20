@@ -1231,7 +1231,11 @@ class LegacyAdminUiTest extends TestCase
         foreach(['/admin/games','/admin/games/700'] as $path){
             $page=$this->get(self::HOST.$path)->assertOk();
             foreach(['取消賽事','ppbCancelGame','ppb-shift-cancel-open','data-cancel-url','/games/700/cancel'] as $gone)$page->assertDontSee($gone,false);
-            $page->assertSee('delete-game',false);
+            if ($path === '/admin/games') {
+                $page->assertSee('delete-game-700', false)->assertSee('data-game-edit-conflict', false);
+            } else {
+                $page->assertDontSee('delete-game', false);
+            }
         }
         self::assertFalse(\Illuminate\Support\Facades\Route::has('ppb.games.cancel'));
         $before=DB::table('ppb_games')->get()->toJson();$events=DB::table('ppb_schedule_events')->get()->toJson();
@@ -1253,17 +1257,27 @@ class LegacyAdminUiTest extends TestCase
 
     public static function deletablePublicationStates():array{return [['submitted'],['published']];}
     #[DataProvider('deletablePublicationStates')]
-    public function test_d20_submitted_and_published_games_show_delete_in_both_views_and_http_delete_succeeds(string $status):void
+    public function test_d20_submitted_and_published_games_allow_deletion_from_list_only(string $status):void
     {
         $this->cancellationReadFixtureSchema();$this->actor(['schedules.view','schedules.manage']);
         \Illuminate\Support\Facades\Http::preventStrayRequests();
         PpbGame::unguarded(fn()=>PpbGame::create(['id'=>700,'month_key'=>'2026-11','game_type'=>1,'game_number'=>1,'active_number'=>1,'status'=>'scheduled','recommended_at'=>'2026-11-01 03:00:00','matchup_text'=>'Synthetic Away@Home']));
         DB::table('ppb_submissions')->insert(['id'=>700,'game_id'=>700,'kind'=>'pick','status'=>$status,'analysis_text'=>'Synthetic manuscript']);
         if($status==='published')DB::table('ppb_publications')->insert(['game_id'=>700,'status'=>'published','verified_at'=>now()]);
-        foreach(['/admin/games','/admin/games/700'] as $path){
-            $page=$this->get(self::HOST.$path)->assertOk();
-            $page->assertSee('action="'.self::HOST.'/admin/games/700"',false)->assertSee('刪除賽事')->assertSee('此賽事及其全部稿件')->assertSee('同月同類型規則補位')->assertSee('不刪除官網 Expert 文章');
-        }
+        $this->get(self::HOST.'/admin/games')->assertOk()
+            ->assertSee('action="'.self::HOST.'/admin/games/700"',false)->assertSee('刪除賽事')
+            ->assertSee('此賽事及其全部稿件')->assertSee('同月同類型規則補位')->assertSee('不刪除官網 Expert 文章');
+        DB::enableQueryLog();
+        $this->get(self::HOST.'/admin/games/700')->assertOk()
+            ->assertSee('返回列表')->assertSee(route('ppb.games.index', ['month'=>'2026-11', 'type'=>1]))
+            ->assertSee('編號與 WP 上傳狀態')->assertSee('分析師指派')->assertSee('異動紀錄')
+            ->assertDontSee('賽事管理')->assertDontSee('編輯／補齊分析師')->assertDontSee('/admin/games/700/edit')
+            ->assertDontSee('刪除賽事')->assertDontSee('action="'.self::HOST.'/admin/games/700"',false)
+            ->assertDontSee('舊版稿件與 WordPress 對帳')->assertDontSee('WP 系統尚未接入本階段');
+        $sql = implode("\n", array_column(DB::getQueryLog(), 'query'));
+        DB::disableQueryLog();
+        self::assertStringNotContainsString('ppb_legacy_pick_contents', $sql);
+        self::assertStringNotContainsString('ppb_legacy_wp_articles', $sql);
         $this->deleteJson(self::HOST.'/admin/games/700',['revision_token'=>\App\Services\Ppb\ScheduleVersion::game(PpbGame::findOrFail(700))])->assertRedirect();
         self::assertFalse(DB::table('ppb_games')->where('id',700)->exists());self::assertFalse(DB::table('ppb_submissions')->where('game_id',700)->exists());self::assertFalse(DB::table('ppb_publications')->where('game_id',700)->exists());
         \Illuminate\Support\Facades\Http::assertNothingSent();
@@ -1276,7 +1290,8 @@ class LegacyAdminUiTest extends TestCase
         DB::table('ppb_submissions')->insert(['id'=>700,'game_id'=>700,'kind'=>'pick','status'=>'submitted']);
         DB::table('ppb_evaluation_attendance')->insert(['game_id'=>701,'subject_type'=>'v2','subject_id'=>1,'waived_submission_id'=>700]);
         $before=DB::table('ppb_schedule_events')->count();
-        foreach(['/admin/games','/admin/games/700'] as $path)$this->get(self::HOST.$path)->assertOk()->assertDontSee('action="'.self::HOST.'/admin/games/700"',false)->assertSee('稿件有評鑑豁免參照');
+        $this->get(self::HOST.'/admin/games')->assertOk()->assertDontSee('action="'.self::HOST.'/admin/games/700"',false)->assertSee('稿件有評鑑豁免參照');
+        $this->get(self::HOST.'/admin/games/700')->assertOk()->assertDontSee('刪除賽事')->assertDontSee('稿件有評鑑豁免參照');
         self::assertSame($before,DB::table('ppb_schedule_events')->count());self::assertSame(0,DB::table('ppb_schedule_scopes')->count());
         $this->deleteJson(self::HOST.'/admin/games/700',['revision_token'=>\App\Services\Ppb\ScheduleVersion::game(PpbGame::findOrFail(700))])->assertUnprocessable();
         self::assertTrue(DB::table('ppb_submissions')->where('id',700)->exists());

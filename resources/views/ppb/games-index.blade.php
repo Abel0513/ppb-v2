@@ -324,6 +324,8 @@
               event.preventDefault();
               close();
             });
+            // A failed PUT shares the detail URL. Keep the retry link inside the dialog.
+            if(frame.contentDocument.querySelector('[data-game-edit-conflict]'))return;
             if(/^\/admin\/games\/\d+\/?$/.test(loc.pathname)){
               window.location.assign(loc.href);
             } else if(loc.pathname==='/admin/games'){

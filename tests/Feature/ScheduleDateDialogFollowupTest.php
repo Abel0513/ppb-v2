@@ -68,6 +68,29 @@ class ScheduleDateDialogFollowupTest extends TestCase
         }
     }
 
+    public function test_stale_modal_edit_offers_a_fresh_form_and_preserves_standalone_and_json_conflicts(): void
+    {
+        config(['app.debug' => false]);
+        $this->scheduleDatabase();
+        $this->staff();
+        $this->postJson(self::HOST.'/admin/games', $this->manual())->assertRedirect();
+        $game = PpbGame::sole();
+        $url = self::HOST.'/admin/games/'.$game->id;
+        $stale = ScheduleVersion::game($game);
+        $game->update(['play_value' => '他人修改']);
+        $payload = $this->manual(['revision_token' => $stale]);
+        $this->put($url, $payload)->assertConflict()->assertDontSee('data-game-edit-conflict');
+        $this->putJson($url.'?modal=1', $payload)->assertConflict()->assertDontSee('data-game-edit-conflict');
+        $this->put($url.'?modal=1', $payload)->assertConflict()
+            ->assertSee('data-game-edit-conflict')->assertSee('這次修改未儲存')->assertSee('重新載入賽事')
+            ->assertSee('href="'.$url.'/edit?modal=1"', false)->assertDontSee($stale);
+        self::assertSame('他人修改', $game->fresh()->play_value);
+        $retry = $this->get($url.'/edit?modal=1')->assertOk()->assertSee('他人修改');
+        self::assertSame(1, preg_match('/name="revision_token" value="([a-f0-9]{64})"/', $retry->getContent(), $matches));
+        self::assertNotSame($stale, $matches[1]);
+        $this->put($url.'?modal=1', $this->manual(['revision_token' => $matches[1]]))->assertSessionHasNoErrors()->assertRedirect($url);
+    }
+
     public function test_edit_moves_date_within_same_month():void
     {
         $this->scheduleDatabase();$this->staff();
