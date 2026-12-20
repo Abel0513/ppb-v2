@@ -10,10 +10,15 @@
 <form method="post" action="{{ $analyst ? route('ppb.analysts.update',$analyst) : route('ppb.analysts.store') }}">@csrf @if($analyst)@method('PUT')@endif
 <label class="field-label" for="name">姓名</label><input class="field" id="name" name="name" required maxlength="100" value="{{ old('name',$analyst?->name) }}">
 <label class="field-label" for="status">狀態</label><select class="field" name="status" id="status"><option value="active" @selected(old('status',$analyst?->status ?? 'active')==='active')>啟用</option><option value="inactive" @selected(old('status',$analyst?->status)==='inactive')>停用</option></select>
-<label class="field-label" for="user_type">身分類型（依舊版欄位備註）</label><select class="field" id="user_type" name="user_type">@foreach([0=>'0：分析師',1=>'1：核稿＋分析師',2=>'2：核稿',3=>'3：主持人'] as $type=>$label)<option value="{{ $type }}" @selected((string)old('user_type',$analyst?->user_type ?? 0)===(string)$type)>{{ $label }}</option>@endforeach</select>
-<p class="small-note">排班目前可選：短文／BONUS／長文為類型 0、1；核稿為類型 1、2。類型 3 為主持人，不代表停用；主持人不參與分析稿或核稿指派。</p>
-<label class="field-label" for="color">排班文字色（選填，#RRGGBB）</label><input class="field" id="color" name="color" maxlength="7" pattern="#[0-9a-fA-F]{6}" value="{{ old('color',$analyst?->color) }}">
-<label class="field-label" for="background">排班背景色（選填，#RRGGBB；舊欄位 background，不是履歷）</label><input class="field" id="background" name="background" maxlength="7" pattern="#[0-9a-fA-F]{6}" value="{{ old('background',$analyst?->background) }}">
+<label class="field-label" for="user_type">身分類型</label>
+<select class="field" id="user_type" name="user_type">
+    @foreach([0=>'分析師', 1=>'核稿＋分析師', 2=>'核稿', 3=>'主持人'] as $type => $label)
+        <option value="{{ $type }}" @selected((string)old('user_type',$analyst?->user_type ?? 0)===(string)$type)>{{ $label }}</option>
+    @endforeach
+</select>
+<p class="small-note">短文／BONUS／長文可指派給「分析師」或「核稿＋分析師」。核稿可指派給「核稿＋分析師」或「核稿」。主持人不參與分析稿或核稿指派。</p>
+<label class="field-label" for="color">排班文字色（選填）</label><input class="field" id="color" name="color" maxlength="7" pattern="#[0-9a-fA-F]{6}" value="{{ old('color',$analyst?->color) }}">
+<label class="field-label" for="background">排班背景色（選填）</label><input class="field" id="background" name="background" maxlength="7" pattern="#[0-9a-fA-F]{6}" value="{{ old('background',$analyst?->background) }}">
 {{-- Hue-ordered pairs. The form test verifies WCAG contrast for every combination offered. --}}
 @php
     $schedulePalette = [
