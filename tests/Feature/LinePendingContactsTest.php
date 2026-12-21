@@ -50,6 +50,8 @@ class LinePendingContactsTest extends TestCase
         self::assertSame(7,(int)DB::table('ppb_line_bindings')->where('user_hash',$row->user_hash)->value('analyst_id'));self::assertSame($formal,DB::table('ppb_analysts')->get()->toJson());self::assertSame($business,$this->businessSnapshot());
         $audit=DB::table('ppb_auth_audits')->value('event');self::assertSame('line#1:7',$audit);self::assertStringNotContainsString('U'.str_repeat('d',32),$audit);
         $this->get(self::INDEX)->assertOk()->assertDontSee('Synthetic LINE contact');$this->bind($row)->assertConflict();Http::assertNothingSent();
+        $this->mock(\App\Services\Ppb\Line\LineMessaging::class)
+            ->shouldReceive('reply')->twice()->andReturn(true);
         // The very next signed DM from this identity can select and save, without clearing anything else.
         config(['ppb_line.enabled'=>true,'ppb_line.webhook_enabled'=>true]);$seq=0;
         $send=function(array $fields=[])use(&$seq){$event=array_replace_recursive(['type'=>'message','webhookEventId'=>'synthetic-ui-'.++$seq,'replyToken'=>'synthetic','source'=>['type'=>'user','userId'=>'U'.str_repeat('d',32)],'message'=>['type'=>'text','text'=>"推薦\n".str_repeat('文',30)]],$fields);$body=json_encode(['destination'=>config('ppb_line.webhook_destination'),'events'=>[$event]]);$sig=base64_encode(hash_hmac('sha256',$body,'synthetic',true));return $this->call('POST','https://v2.csdatw.xyz/api/line/webhook',[],[],[],['CONTENT_TYPE'=>'application/json','HTTP_ACCEPT'=>'application/json','HTTP_X_LINE_SIGNATURE'=>$sig],$body);};

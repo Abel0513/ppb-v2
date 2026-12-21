@@ -17,7 +17,7 @@
 @if($pick['recommend_pick']!=='')<p class="pick-label">推薦投注</p><p class="pick-value">{{ $pick['recommend_pick'] }}</p>@endif
 @if($pick['short_analysis']!=='')<p class="pick-label">{{ $pick['is_long']?'分析文':'短文' }}</p><p class="pick-value preserve-text">{{ $pick['short_analysis'] }}</p>@endif</div>@empty<p class="empty">目前沒有待上傳場次</p>@endforelse
 @else
-<form method="post" enctype="multipart/form-data" action="{{ route(($standalone??false)?'ppb.line.longtext.standalone':($page==='longtext'?'ppb.line.longtext':'ppb.line.upload')) }}" id="submission-form">
+<form method="post" enctype="multipart/form-data" action="{{ route(($standalone??false)?'ppb.line.longtext.standalone':($page==='longtext'?'ppb.line.longtext':'ppb.line.upload')) }}" id="submission-form" data-viewer="{{ $viewer }}" data-token-url="{{ route('ppb.line.session-token') }}">
 @csrf<input type="hidden" name="request_id" value="{{ (string) Illuminate\Support\Str::uuid() }}"><input type="hidden" name="revision_token" id="revision-token">
 @if($page==='longtext')<nav><a href="{{ route('ppb.line.liff.longtext') }}">賽事長文</a> · <a href="{{ route('ppb.line.liff.longtext',['mode'=>'standalone']) }}">不綁賽事</a></nav>@endif
 @if($standalone??false)
@@ -55,6 +55,52 @@ const picks={{ Illuminate\Support\Js::from($picks) }};
 const form=document.getElementById('submission-form'), select=document.getElementById('game-select'), text=document.getElementById('analysis-text'), rec=document.getElementById('recommend-pick');
 const count=()=>document.getElementById('char-num').textContent=Array.from(text.value).length;
 text.addEventListener('input',count);
+// Retry only an explicit CSRF rejection. Keep the same request ID, file and revision.
+async function postWithSession(url, options) {
+    const csrf = form.querySelector('input[name="_token"]');
+    const send = () => {
+        if (options.body instanceof FormData) options.body.set('_token', csrf.value);
+        return fetch(url, {...options, method:'POST', redirect:'error',
+            headers:{...options.headers, Accept:'application/json', 'X-CSRF-TOKEN':csrf.value}});
+    };
+    const response = await send();
+    if (response.status !== 419) return response;
+    const refresh = await fetch(form.dataset.tokenUrl, {cache:'no-store', redirect:'error', headers:{Accept:'application/json'}});
+    const session = refresh.ok && await refresh.json().catch(() => null);
+    if (!session?.token || !session.viewer || session.viewer !== form.dataset.viewer) {
+        throw new Error('登入身分已變更或失效，請保留本頁內容並重新登入原帳號。');
+    }
+    csrf.value = csrf.defaultValue = session.token;
+    const retry = await send();
+    if (retry.status === 419) throw new Error('登入狀態已更新，內容仍在本頁，請重新登入後再試。');
+    return retry;
+}
+
+async function sendManuscript() {
+    const button = document.getElementById('submit-button');
+    const body = new FormData(form);
+    form.inert = true;
+    button.disabled = true;
+    button.textContent = '上傳中...';
+    try {
+        const response = await postWithSession(form.action, {body});
+        const data = await response.json().catch(() => null);
+        if (!response.ok || !(data?.code === 200 || data?.id)) {
+            throw new Error(({403:'請確認登入身分與上傳權限。',409:'稿件版本已變更，請先備份內容再重新整理。',
+                422:'請確認稿件格式、內容及截稿時間。',423:'已曠職，上稿已鎖定。'})[response.status]
+                || data?.msg || '無法確認送出結果，請先核對稿件。');
+        }
+        alert(data.msg || '獨立長文已儲存。');
+        location.reload();
+        return true;
+    } catch (error) {
+        alert((error instanceof TypeError ? '連線異常，請先確認送出結果。' : error.message) + ' 已保留本頁內容。');
+        form.inert = false;
+        button.disabled = false;
+        button.textContent = '確認上傳';
+        return false;
+    }
+}
 const localDrafts=new Map();
 select?.addEventListener('change',()=>{const file=document.getElementById('file-input');if(file)file.value='';const server=picks.find(p=>String(p.pick_id)===select.value);const pick={...server,...localDrafts.get(select.value)};text.value=pick?.short_analysis??'';if(rec)rec.value=pick?.recommend_pick??'';document.getElementById('revision-token').value=pick?.revision_token||'';document.getElementById('play-type-text').textContent=pick?.play_type?'推薦玩法：'+pick.play_type+' '+(pick.play_value||''):'';const status=document.getElementById('draft-status');if(status)status.textContent='';count();});
 @if($page==='upload')
@@ -69,7 +115,7 @@ if(picks.find(p=>String(p.pick_id)===selected)?.can_autosave===false){
 }
 const show=message=>{if(select.value===selected)document.getElementById('draft-status').textContent=message;};
 autosaveTimers.set(selected,setTimeout(()=>{show('儲存中...');const previous=autosaveQueues.get(selected)||Promise.resolve();
-const job=previous.catch(()=>{}).then(async()=>{try{const response=await fetch({{ Illuminate\Support\Js::from(route('ppb.line.upload.autosave')) }},{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-TOKEN':form.querySelector('input[name="_token"]').value},body:JSON.stringify({...payload,revision_token:picks.find(p=>String(p.pick_id)===selected)?.revision_token})});
+const job=previous.catch(()=>{}).then(async()=>{try{const response=await postWithSession({{ Illuminate\Support\Js::from(route('ppb.line.upload.autosave')) }},{headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,revision_token:picks.find(p=>String(p.pick_id)===selected)?.revision_token})});
 const result=await response.json().catch(() => ({})) || {};
 if ([401,403,419].includes(response.status)) throw new Error('登入已失效或權限不足，請重新登入。');
 if(response.status===423){
@@ -107,7 +153,7 @@ form.addEventListener('submit',async event=>{
         return;
     }
     document.getElementById('revision-token').value=picks.find(p=>String(p.pick_id)===selected).revision_token;
-    form.submit();
+    submitting = await sendManuscript();
 });
 @endif
 const modeInput=document.getElementById('mode-input');
@@ -132,7 +178,10 @@ form.addEventListener('reset',()=>{
     },0);
 });
 @if($page!=='upload')
-form.addEventListener('submit',()=>{const button=document.getElementById('submit-button');button.disabled=true;button.textContent='上傳中...';});
+form.addEventListener('submit', event => {
+    event.preventDefault();
+    if (!form.inert) void sendManuscript();
+});
 @endif
 })();
 </script>

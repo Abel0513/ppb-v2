@@ -19,6 +19,27 @@ class LiffUploadParityTest extends TestCase
         DB::table('ppb_analysts')->update(['name'=>'', 'display_name'=>'']);
     }
 
+    public function test_session_token_refresh_requires_the_analyst_and_returns_current_uncached_token(): void
+    {
+        $this->prepare();
+        $url = 'https://v2.csdatw.xyz/liff/session-token';
+        $first = $this->getJson($url)->assertOk()->assertJsonStructure(['token','viewer']);
+        self::assertStringContainsString('no-store', $first->headers->get('Cache-Control'));
+        $viewer = $first->json('viewer');
+        $this->get('https://v2.csdatw.xyz/liff/upload')->assertOk()->assertSee($viewer);
+        $this->withSession(['_token'=>str_repeat('z', 40)])->getJson($url)->assertOk()
+            ->assertJsonPath('viewer', $viewer)->assertJsonPath('token', str_repeat('z', 40));
+        $this->flushSession();
+        $this->getJson($url)->assertForbidden();
+    }
+
+    public function test_liff_session_rotation_keeps_original_payload_and_only_retries_once(): void
+    {
+        $process = new \Symfony\Component\Process\Process(['node', base_path('tests/Support/liff-session-test.cjs')], base_path());
+        $process->mustRun();
+        self::assertStringContainsString('preserved files PASS', $process->getOutput());
+    }
+
     private function offer(bool $legacy = false): void
     {
         DB::table('ppb_assignments')->where('id',3)->update(['current_analyst_id'=>8, 'original_analyst_id'=>8]);

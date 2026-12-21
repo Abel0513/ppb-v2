@@ -4,7 +4,7 @@
 <meta name="robots" content="noindex,nofollow"><meta name="csrf-token" content="{{ csrf_token() }}">
 <title>CSDA 分析師工作台</title>@include('ppb.partials.favicon')
 <link rel="stylesheet" href="https://maxcdn.bootstrapcdn.com/font-awesome/4.7.0/css/font-awesome.min.css">
-<link rel="stylesheet" href="{{ asset('assets/ppb/workbench-legacy.css') }}?v=20261213">
+<link rel="stylesheet" href="{{ asset('assets/ppb/workbench-legacy.css') }}?v=20261222a">
 </head>
 <body data-assigned-upload-url="{{ route('ppb.line.longtext') }}" data-standalone-upload="{{ route('ppb.line.longtext.standalone') }}">
 {{-- dashboard.tpl:723-770; POST logout retains V2 CSRF/session boundary. --}}
@@ -21,7 +21,6 @@
     <div class="card-header"><span class="tag {{ $game->game_type===1?'tag-g':'tag-e' }}">{{ $game->display_code }}</span><span class="date {{ $timeClass }}">{{ $date?->format('m/d') }}({{ $date?['日','一','二','三','四','五','六'][(int)$date->format('w')]:'' }})  {{ $date?->format('H') }}點</span><span class="date {{ $timeClass }}">{{ $game->lotteryNumber() ?: '8888' }}</span><span>{{ $game->matchup_text }}</span>
         <span class="header-recommend">@if($game->play_type===4)推 {{ $game->play_value }}@elseif($game->play_type===5){{ $game->play_value }}@else
 推 {{ [1=>'讓分',2=>'不讓分',3=>'大小分',4=>'特殊玩法'][$game->play_type]??'' }} {{ $game->play_type===1&&is_numeric($game->play_value)&&$game->play_value>0&&!str_contains((string)$game->play_value,'+')?'+'.$game->play_value:$game->play_value }}@endif</span>
-        <span class="save-status" id="status_{{ $game->id }}" aria-live="polite"></span>
     </div>
     <table class="pick-table"><thead><tr><th>類型</th><th>推薦投注</th><th>分析短文</th></tr></thead><tbody>
     {{-- DSH:807-898: render only my rows; compare verified analyst ID, never display name. --}}
@@ -37,7 +36,7 @@
         <td data-label="分析短文">@if(preg_match('~^https?://~i',$slot['recommend']))<a class="analysis-link" href="{{ $slot['recommend'] }}" target="_blank" rel="noopener noreferrer">{{ $slot['recommend'] }}</a>@else—@endif</td>
     @elseif($slot['editable'])
         <td data-label="推薦投注"><input class="input-field" type="text" name="recommend_pick" form="{{ $formId }}" data-pick="{{ $slot['assignment_id'] }}" data-card="{{ $game->id }}" data-field="recommend_pick" value="{{ $slot['recommend'] }}">@if($suffix)<span class="substitute-note">{{ $suffix }}</span>@endif</td>
-        <td data-label="分析短文"><form data-workbench-autosave id="{{ $formId }}" data-revision="{{ $slot['revision_token'] }}" data-card="{{ $game->id }}" data-pick-id="{{ $slot['assignment_id'] }}" action="{{ route('ppb.line.upload.autosave') }}" method="post">@csrf<input class="input-field" type="text" name="short_analysis" data-pick="{{ $slot['assignment_id'] }}" data-card="{{ $game->id }}" data-field="short_analysis" value="{{ $slot['analysis'] }}"></form></td>
+        <td data-label="分析短文"><form data-workbench-autosave id="{{ $formId }}" data-revision="{{ $slot['revision_token'] }}" data-card="{{ $game->id }}" data-pick-id="{{ $slot['assignment_id'] }}" action="{{ route('ppb.line.upload.autosave') }}" method="post">@csrf<input class="input-field" type="text" name="short_analysis" data-pick="{{ $slot['assignment_id'] }}" data-card="{{ $game->id }}" data-field="short_analysis" value="{{ $slot['analysis'] }}"><span class="save-status" data-save-status aria-live="polite"></span></form></td>
     @else
         <td data-label="推薦投注"><input class="input-readonly" type="text" readonly value="{{ $slot['recommend'].$suffix }}"></td><td data-label="分析短文"><input class="input-readonly" type="text" readonly value="{{ $slot['analysis'] }}"></td>
     @endif
@@ -57,5 +56,5 @@
 </div></div>
 </div></div></div>
 @include('ppb.line.workbench-modals')
-<script src="{{ asset('assets/ppb/workbench-autosave.js') }}?v=20261221" defer></script><script src="{{ asset('assets/ppb/workbench-legacy.js') }}?v=20261213c" defer></script>
+<script src="{{ asset('assets/ppb/workbench-autosave.js') }}?v=20261222a" defer></script><script src="{{ asset('assets/ppb/workbench-legacy.js') }}?v=20261222a" defer></script>
 </body></html>

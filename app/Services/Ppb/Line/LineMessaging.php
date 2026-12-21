@@ -62,7 +62,9 @@ class LineMessaging
             Log::error('LINE 發送連線失敗', ['action'=>$action, 'status'=>null, 'body'=>null, 'error'=>$e::class]);
             return false;
         }
-        if ($response->successful()) return true;
+        $reply = $action === 'reply' ? $response->json() : null;
+        if ($response->successful() && empty($reply['error']) && empty($reply['errorCode'])
+            && empty($reply['error_code']) && empty($reply['errors'])) return true;
 
         // LINE can echo invalid fields. Keep the response, masking credentials and destinations.
         $private = array_filter([$token, $body['replyToken'] ?? null, $body['to'] ?? null, $body['messages'][0]['text'] ?? null]);

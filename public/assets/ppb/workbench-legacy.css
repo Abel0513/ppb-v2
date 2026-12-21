@@ -87,6 +87,7 @@ body {
     font-size: 12px; font-weight: 600; padding: 3px 10px;
     border-radius: 4px; white-space: nowrap; display: none;
 }
+.pick-table .save-status { max-width: 100%; white-space: normal; overflow-wrap: anywhere; box-sizing: border-box; }
 .save-status.saving { display: inline-flex; color: #b45309; background: #fef3c7; }
 .save-status.saved  { display: inline-flex; color: #15803d; background: #dcfce7; }
 .save-status.error  { display: inline-flex; color: #b91c1c; background: #fee2e2; }
