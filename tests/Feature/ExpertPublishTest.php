@@ -61,7 +61,7 @@ class ExpertPublishTest extends TestCase
     {
         $this->businessDatabase();$this->production();DB::statement('ALTER TABLE ppb_analysts ADD COLUMN wp_photo INTEGER');
         DB::table('ppb_analysts')->where('id',7)->update(['wp_photo'=>77]);
-        DB::table('ppb_submissions')->where('id',3)->update(['recommend_pick'=>'推大分']);
+        DB::table('ppb_submissions')->where('id',3)->update(['status'=>'submitted','recommend_pick'=>'推大分']);
         $json=['majority'=>'原樣合盤'];for($i=1;$i<=5;$i++)$json['analyst'.$i]=['recommend'=>$i===1?'大分':'','recommend_pick'=>$i===1?'推薦投注':''];
         $this->fake(json_encode($json,JSON_UNESCAPED_UNICODE));app(ExpertPublisher::class)->publish(PpbGame::find(1));
         $gameInfo=['matchup'=>'A @ H','play_type'=>1,'market_type'=>1,'play_value'=>null];$normalPicks=[['recommend_pick'=>'推大分']];$expected=include base_path('tests/Fixtures/legacy/expert-recommend-prompt.php');
@@ -117,8 +117,8 @@ class ExpertPublishTest extends TestCase
         DB::table('ppb_analysts')->where('id',7)->update(['name'=>'甲','wp_photo'=>70]);DB::table('ppb_analysts')->where('id',8)->update(['name'=>'乙','wp_photo'=>80]);
         DB::table('ppb_assignments')->where('id',3)->update(['original_analyst_id'=>8]);
         DB::table('ppb_assignments')->insert(['id'=>4,'game_id'=>1,'kind'=>'pick','slot_no'=>4,'current_analyst_id'=>7,'original_analyst_id'=>8,'status'=>'active']);
-        DB::table('ppb_submissions')->insert(['id'=>4,'assignment_id'=>4,'game_id'=>1,'kind'=>'pick','submitted_analyst_id'=>7,'analysis_text'=>'次篇','recommend_pick'=>'次推']);
-        DB::table('ppb_submissions')->where('id',3)->update(['recommend_pick'=>'首推']);$this->production();
+        DB::table('ppb_submissions')->insert(['id'=>4,'assignment_id'=>4,'game_id'=>1,'kind'=>'pick','submitted_analyst_id'=>7,'status'=>'approved','analysis_text'=>'次篇','recommend_pick'=>'次推']);
+        DB::table('ppb_submissions')->where('id',3)->update(['status'=>'submitted','recommend_pick'=>'首推']);$this->production();
         $this->fake(json_encode(['analyst1'=>['recommend'=>'主隊','recommend_pick'=>'首投'],'analyst2'=>['recommend'=>'大分','recommend_pick'=>'次投'],'majority'=>'合盤'],JSON_UNESCAPED_UNICODE));
         $fields=app(ExpertPublisher::class)->payload(PpbGame::find(1))['fields'];
         self::assertSame('潔西',$fields['分析師1']);self::assertSame('15950',$fields['分析師1照片']);self::assertSame('次篇',$fields['分析師1推薦短文']);
@@ -136,6 +136,8 @@ class ExpertPublishTest extends TestCase
         $this->get('https://v2.csdatw.xyz/admin/games/1/manuscripts')->assertNotFound();
         $this->post('https://v2.csdatw.xyz/admin/manuscripts/assignments/3/save',['revision_token'=>$this->manuscriptToken(3),'mode'=>'save','recommend_pick'=>'新推薦','analysis_text'=>'後台修訂短文'])->assertRedirect();
         self::assertSame('後台修訂短文',DB::table('ppb_submissions')->where('assignment_id',3)->value('analysis_text'));
+        Http::assertNothingSent();
+        $this->post('https://v2.csdatw.xyz/admin/manuscripts/assignments/3/save',['revision_token'=>$this->manuscriptToken(3),'mode'=>'submit','recommend_pick'=>'新推薦','analysis_text'=>'後台修訂短文'])->assertRedirect();
         self::assertCount(1,Http::recorded(fn($r)=>$r->method()==='PUT'&&str_ends_with($r->url(),'/expert/321')));
         self::assertCount(1,Http::recorded(fn($r)=>str_contains($r->url(),'/acf/v3/expert/321')));
         Http::assertNotSent(fn($r)=>$r->method()==='POST'&&str_ends_with($r->url(),'/wp/v2/expert'));
@@ -194,6 +196,7 @@ class ExpertPublishTest extends TestCase
     public function test_d17_unassigned_slots_ignore_nonempty_gpt_recommendations_even_on_success():void
     {
         $this->businessDatabase();$this->production();$json=['majority'=>'合盤'];foreach(range(1,5) as $i)$json['analyst'.$i]=['recommend'=>'主隊','recommend_pick'=>'不應填到空位'];
+        DB::table('ppb_submissions')->where('id',3)->update(['status'=>'submitted']);
         $this->fake(json_encode($json,JSON_UNESCAPED_UNICODE));app(ExpertPublisher::class)->publish(PpbGame::find(1));
         $fields=Http::recorded(fn($r)=>str_contains($r->url(),'/acf/v3/'))->first()[0]['fields'];self::assertSame('主隊',$fields['分析師1推薦']);
         foreach(range(2,5) as $i){self::assertSame('',$fields['分析師'.$i.'推薦']);self::assertSame('',$fields['分析師'.$i.'推薦投注']);}

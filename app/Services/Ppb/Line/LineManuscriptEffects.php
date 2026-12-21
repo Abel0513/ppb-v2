@@ -2,7 +2,7 @@
 namespace App\Services\Ppb\Line;
 
 use App\Models\{PpbAssignment, PpbAnalyst, PpbGame};
-use App\Services\Ppb\{VerifiedWpRecorder, GameStartTime};
+use App\Services\Ppb\GameStartTime;
 use Illuminate\Support\Facades\{DB, Http};
 use Illuminate\Support\Str;
 
@@ -155,13 +155,15 @@ class LineManuscriptEffects
                 'wp_status' => 'processing', 'wp_site' => $site, 'wp_request_id' => $request, 'updated_at' => now()]);
             DB::table('ppb_publications')->insert(['game_id' => $game->id, 'wp_site' => $site,
                 'wp_post_id' => 'line-'.$request, 'status' => 'uploading', 'created_at' => now(), 'updated_at' => now()]);
-            $slug = $state->wp_post_id ? null : $this->newSlug();
+            $slug = $state->wp_post_id ? null : now('Asia/Taipei')->format('Ymd').'-l-'.$request;
             LineAudit::event($game->id, 'line.publish_started', [
                 'assignment_id' => $a->id, 'wp_request_id' => $request, 'slug' => $slug,
             ]);
             return compact('game', 'a', 's', 'state', 'analyst', 'request', 'slug');
         }); // No transaction retries around external calls.
         if (!$job) return null;
+        $sent = false;
+        $publication = app(LongPublication::class);
         try {
             $job['render_text']=app(LineRenderSnapshot::class)->prepare($job,fn()=>$this->renderInput($job['s']->analysis_text));
             $payload = $this->payload($job);
@@ -169,56 +171,52 @@ class LineManuscriptEffects
             if(!$version)$archive->unavailable();
             if($job['render_text']!==$job['s']->analysis_text)$archive->attachAdjusted($version->id,$job['render_text']);
             $archive->attachRender($version->id,$payload['replacements']['{{content}}']);
-            $res = Http::withBasicAuth($user, $password)->withoutRedirecting()->timeout(30)
-                ->post($site.'/wp-json/yl/v1/clone-from-template', $payload);
+            $proof = $publication->prepare($job, $version, $payload);
+            $client = Http::withBasicAuth($user, $password)->withoutRedirecting()->timeout(30);
+            $client->beforeSending(function () use (&$sent) {
+                $sent = true;
+            });
+            $res = $client->post($site.'/wp-json/yl/v1/clone-from-template', $payload);
             $postId = $res->json('post_id');
             if (!$res->successful() || !(is_int($postId) && $postId > 0)) throw new \RuntimeException('LINE_WP_UNCERTAIN');
             if ($job['state']->wp_post_id && (int) $job['state']->wp_post_id !== $postId) throw new \RuntimeException('LINE_WP_ID_MISMATCH');
             $verify = Http::withBasicAuth($user, $password)->withoutRedirecting()->timeout(15)
                 ->get($site.'/wp-json/wp/v2/posts/'.$postId, ['context' => 'edit']);
-            if (!$verify->successful() || $verify->json('id') !== $postId || $verify->json('status') !== 'publish'
-                || $verify->json('author') !== (int) $job['analyst']->author_id) throw new \RuntimeException('LINE_WP_UNVERIFIED');
-            if(!app(LongTextFormatter::class)->validPublishedContent($verify->json('content.raw'), $verify->json('content.rendered'))){
-                LineAudit::event($job['game']->id,'line.publish_content_mismatch',['assignment_id'=>$job['a']->id,'request_id'=>$job['request']]);
-                throw new \RuntimeException('LINE_WP_CONTENT_MISMATCH');
-            }
-            $verifiedUrl=null;
-            foreach([$verify->json('link'),$res->json('view'),$res->json('link')] as $url){
-                if(!is_string($url)||strlen($url)>2048||preg_match('/[\x00-\x20\x7f]/',$url)||!filter_var($url,FILTER_VALIDATE_URL))continue;
-                $parts=parse_url($url);
-                if(($parts['scheme']??null)==='https'&&($parts['host']??null)==='csdatw.com'&&!isset($parts['user'])&&!isset($parts['pass'])&&(!isset($parts['port'])||$parts['port']===443)){$verifiedUrl=$url;break;}
-            }
-            $published=DB::transaction(function () use ($job, $site, $postId, $verify, $version, $verifiedUrl) {
+            if (!$verify->ok()) throw new \RuntimeException('LINE_WP_UNVERIFIED');
+            $result = $publication->verify($verify->json(), $proof, $postId, (int)$job['analyst']->author_id, $res->json());
+            $published = DB::transaction(function () use ($job, $publication, $result) {
                 $scope = $job['game'];
                 DB::table('ppb_schedule_scopes')->insertOrIgnore(['month_key' => $scope->month_key, 'game_type' => $scope->game_type]);
                 DB::table('ppb_schedule_scopes')->where('month_key', $scope->month_key)->where('game_type', $scope->game_type)->lockForUpdate()->first();
-                PpbGame::whereKey($scope->id)->lockForUpdate()->firstOrFail();
-                PpbAssignment::whereKey($job['a']->id)->lockForUpdate()->firstOrFail();
+                $game = PpbGame::whereKey($scope->id)->lockForUpdate()->firstOrFail();
+                $a = PpbAssignment::whereKey($job['a']->id)->lockForUpdate()->firstOrFail();
                 $current = DB::table('ppb_line_manuscript_states')->where('assignment_id', $job['a']->id)->lockForUpdate()->first();
                 if (!$current || $current->wp_status !== 'processing' || $current->wp_request_id !== $job['request']) {
                     LineAudit::event($scope->id, 'line.publish_late_result', ['assignment_id' => $job['a']->id]);
                     return false;
                 }
-                app(ManuscriptArchive::class)->attachPublished($version->id,(string)($verify->json('content.raw')?:($verify->json('content.rendered')??'')),new WpId('post',$postId));
-                app(VerifiedWpRecorder::class)->recordVerifiedPublication($job['game'], $site, new WpId('post', $postId));
-                DB::table('ppb_line_manuscript_states')->where('assignment_id', $job['a']->id)->where('wp_request_id', $job['request'])
-                    ->update(['wp_status' => 'published', 'wp_post_id' => $postId, 'updated_at' => now()]);
-                // WPF:485-490: long recommend_pick is the actual returned article link, never a guessed URL.
-                if($verifiedUrl!==null)DB::table('ppb_submissions')->where('id',$job['s']->id)->update(['recommend_pick'=>$verifiedUrl,'updated_at'=>now()]);
-                DB::table('ppb_publications')->where('wp_site', $site)->where('wp_post_id', 'line-'.$job['request'])
-                    ->update(['status' => 'failed', 'updated_at' => now()]); // resolved placeholder, never a verified post
-                LineAudit::event($scope->id, 'line.publish_verified', ['assignment_id' => $job['a']->id, 'post_id' => $postId, 'placeholder_number'=>$job['game']->lotteryNumber()===null]);
+                if (!$publication->finish($game, $a, $current, $result)) throw new \RuntimeException('LINE_WP_STALE');
                 return true;
             });
-            if ($published && config('ppb_line.long_number_swap_enabled')) {
-                app(LongNumberSwap::class)->remember($job['game'], $job['a']->id, $verify->json(), $payload['replacements']['{{content}}'], $payload['post_title']);
+            if ($published) {
+                $publication->remember($job['game'], $hint->id, $result);
+                return $result['url'];
             }
-            if($published)return $verifiedUrl;
-
         } catch (\Throwable $e) {
-            DB::table('ppb_line_manuscript_states')->where('assignment_id', $hint->id)->where('wp_request_id', $job['request'])
-                ->update(['wp_status' => 'uncertain', 'updated_at' => now()]);
-            // Unresolved publication holds numbering; no automatic retry/create on timeout.
+            DB::transaction(function () use ($hint, $job, $sent, $site, $e) {
+                $query = DB::table('ppb_line_manuscript_states')->where('assignment_id', $hint->id)
+                    ->where('wp_request_id', $job['request']);
+                if (!$query->lockForUpdate()->first()) return;
+                if (!$sent) {
+                    DB::table('ppb_publications')->where('game_id', $hint->game_id)->where('wp_site', $site)
+                        ->where('wp_post_id', 'line-'.$job['request'])->where('status', 'uploading')->delete();
+                }
+                $query->update(['wp_status'=>$sent ? 'uncertain' : 'pending',
+                    'wp_request_id'=>$sent ? $job['request'] : null, 'updated_at'=>now()]);
+                $event = !$sent ? 'line.publish_prepare_failed' :
+                    ($e->getMessage() === 'LINE_WP_CONTENT_MISMATCH' ? 'line.publish_content_mismatch' : 'line.publish_uncertain');
+                LineAudit::event($hint->game_id, $event, ['assignment_id'=>$hint->id, 'request_id'=>$job['request']]);
+            });
         }
         return null;
     }
@@ -275,16 +273,8 @@ class LineManuscriptEffects
             'post_author' => (int) $job['analyst']->author_id, 'categories' => [117], 'tags' => [145, 151, 119],
             'post_title' => trim(preg_replace('/\s+/u', ' ', preg_replace('/<\/?[A-Za-z][A-Za-z0-9:-]*(?:\s[^<>]*?)?\s*\/?>/u', '', $formatted['title']))), 'replacements' => ['{{content}}' => $formatted['content']]];
         if ($job['state']->wp_post_id) $payload['target_post_id'] = (int) $job['state']->wp_post_id;
-        else $payload['slug'] = $job['slug'] ?? $this->newSlug();
+        else $payload['slug'] = $job['slug'];
         return $payload;
     }
 
-    private function newSlug(): string
-    {
-        // WPF:924-935,953: today's long picks that already have an article link, plus one.
-        $day=\Carbon\CarbonImmutable::now('Asia/Taipei')->startOfDay();
-        $count=DB::table('ppb_line_manuscript_states as m')->join('ppb_assignments as a','a.id','=','m.assignment_id')->join('ppb_games as g','g.id','=','a.game_id')
-            ->where('a.kind','long')->whereNotNull('m.wp_post_id')->where('g.recommended_at','>=',$day->utc())->where('g.recommended_at','<',$day->addDay()->utc())->count();
-        return $day->format('md').'_L'.str_pad((string)($count+1),2,'0',STR_PAD_LEFT);
-    }
 }

@@ -67,15 +67,14 @@ class VerifiedLegacyParityTest extends TestCase
         Http::swap((new Factory)->preventStrayRequests()->fake(fn($r)=>Http::response($r->method()==='POST'?['post_id'=>123]:['id'=>123,'status'=>'publish','author'=>17,'content'=>[]])));
         app(StandalonePosts::class)->publish($id);Http::assertSent(fn($r)=>$r->method()==='POST'&&$r['slug']==='1211_L130509');
     }
-    public function test_wpf_924_today_long_serials_and_update_omits_slug():void
+    public function test_create_uses_reserved_slug_and_update_omits_slug():void
     {
         $this->businessDatabase();$this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-11 13:05:09','Asia/Taipei'));$this->withSession(['ppb_line_identity'=>$this->lineIdentity()]);
         DB::table('ppb_games')->where('id',1)->update(['recommended_at'=>now('UTC')]);
         $job=['game'=>PpbGame::find(1),'a'=>PpbAssignment::find(1),'analyst'=>\App\Models\PpbAnalyst::find(7),'s'=>(object)['analysis_text'=>'原文'],'state'=>(object)['wp_post_id'=>null]];
         $method=new \ReflectionMethod(LineManuscriptEffects::class,'payload');$effects=app(LineManuscriptEffects::class);
-        self::assertSame('1211_L01',$method->invoke($effects,$job)['slug']);
-        DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>2,'wp_post_id'=>321,'wp_site'=>'https://csdatw.com']);
-        self::assertSame('1211_L02',$method->invoke($effects,$job)['slug']);
+        $job['slug']='reserved-uuid';
+        self::assertSame($job['slug'],$method->invoke($effects,$job)['slug']);
         $job['state']->wp_post_id=123;$payload=$method->invoke($effects,$job);self::assertArrayNotHasKey('slug',$payload);self::assertSame(123,$payload['target_post_id']);Http::assertNothingSent();
     }
     public function test_llf_330_standalone_correction_runs_once_and_reuses_its_immutable_render():void
@@ -95,7 +94,7 @@ class VerifiedLegacyParityTest extends TestCase
     public function test_wpf_900_header_is_exact_legacy_html_and_uses_matchup_split_without_fixture():void
     {
         $this->businessDatabase();DB::table('ppb_games')->where('id',1)->update(['matchup_text'=>'聯盟 真客隊 @ 真主隊','away_team'=>'不同儲存值','home_team'=>'不同儲存值']);
-        $job=['game'=>PpbGame::find(1),'a'=>PpbAssignment::find(1),'analyst'=>\App\Models\PpbAnalyst::find(7),'s'=>(object)['analysis_text'=>'原文'],'state'=>(object)['wp_post_id'=>null]];
+        $job=['slug'=>'reserved-uuid','game'=>PpbGame::find(1),'a'=>PpbAssignment::find(1),'analyst'=>\App\Models\PpbAnalyst::find(7),'s'=>(object)['analysis_text'=>'原文'],'state'=>(object)['wp_post_id'=>null]];
         $payload=(new \ReflectionMethod(LineManuscriptEffects::class,'payload'))->invoke(app(LineManuscriptEffects::class),$job);
         $style="font-size:16px; font-weight:600; color:#800000; line-height:16px; font-family:'Noto Sans TC', sans-serif; margin-bottom:10px;";
         $expected='<div style="'.$style.'">運彩編號8888｜&thinsp;真客隊&thinsp;@&thinsp;真主隊</div>'

@@ -2,7 +2,7 @@
 namespace App\Services\Ppb\Line;
 
 use App\Models\{PpbAssignment, PpbGame, PpbAnalyst};
-use App\Services\Ppb\{ScheduleVersion, VerifiedWpRecorder};
+use App\Services\Ppb\ScheduleVersion;
 use Illuminate\Support\Facades\{DB, Http, Log, Schema};
 
 class LineOperations
@@ -157,6 +157,7 @@ class LineOperations
         $author = (int) PpbAnalyst::findOrFail($hint->current_analyst_id)->author_id;
         abort_unless($author > 0, 422, 'LINE_RECONCILE_AUTHOR');
         LineAudit::event($hint->game_id, 'line.reconcile_requested', ['assignment_id' => $hint->id], $actor);
+        $publication = app(LongPublication::class);
         try {
             $knownId = $before->wp_post_id !== null ? (int) $before->wp_post_id : null;
             if ($knownId !== null && ($knownId <= 0 || $before->wp_site !== 'https://csdatw.com')) throw new \RuntimeException();
@@ -175,12 +176,19 @@ class LineOperations
                 // WordPress may lowercase the submitted slug.
                 if (!is_string($post['slug'] ?? null) || strcasecmp($post['slug'], $slug) !== 0) throw new \RuntimeException();
             }
-            if (!is_int($post['id'] ?? null) || $post['id'] <= 0 || ($post['author'] ?? null) !== $author
-                || ($post['status'] ?? null) !== 'publish') throw new \RuntimeException();
+            if ($knownId && $before->wp_request_id === null && ($post['author'] ?? null) === $author
+                && app(LongNumberSwap::class)->confirmsRollback($hint, $before, $post)) {
+                $result = ['post'=>$post, 'rollback'=>true];
+            } else {
+                $proof = $publication->proof($hint, $before);
+                if ($knownId === null && $proof['slug'] !== $slug) throw new \RuntimeException();
+                $result = $publication->verify($post, $proof, $knownId ?? $post['id'], $author);
+                if ($knownId === null && !$result['url']) throw new \RuntimeException('LINE_WP_MISSING_LINK');
+            }
         } catch (\Throwable $e) {
-            $post = null;
+            $result = null;
         }
-        DB::transaction(function () use ($hint, $version, $actor, $post) {
+        $adopted = DB::transaction(function () use ($hint, $version, $actor, $result, $publication) {
             $scope = $hint->game;
             DB::table('ppb_schedule_scopes')->insertOrIgnore(['month_key' => $scope->month_key, 'game_type' => $scope->game_type]);
             DB::table('ppb_schedule_scopes')->where('month_key', $scope->month_key)->where('game_type', $scope->game_type)->lockForUpdate()->first();
@@ -188,22 +196,25 @@ class LineOperations
             $a = PpbAssignment::whereKey($hint->id)->lockForUpdate()->firstOrFail();
             $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->lockForUpdate()->first();
             ScheduleVersion::assert($version, $this->version($a));
-            if (!$post) {
+            if ($result['rollback'] ?? false) {
+                DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)
+                    ->update(['wp_status'=>'published', 'updated_at'=>now()]);
+                LineAudit::event($game->id, 'line.number_rollback_verified', ['assignment_id'=>$a->id], $actor);
+                return true;
+            }
+            if (!$result || !$publication->finish($game, $a, $state, $result)) {
                 // Commit the hold before returning HTTP 422. Never overwrite a newer claim.
                 if ($state->wp_status === 'pending' && $state->wp_request_id) {
                     DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)
                         ->update(['wp_status' => 'uncertain', 'updated_at' => now()]);
                 }
                 LineAudit::event($game->id, 'line.reconcile_refused', ['assignment_id' => $a->id], $actor);
-                return;
+                return false;
             }
-            app(VerifiedWpRecorder::class)->recordVerifiedPublication($game, 'https://csdatw.com', new WpId('post', $post['id']));
-            if ($state->wp_request_id) DB::table('ppb_publications')->where('game_id', $game->id)->where('wp_site', 'https://csdatw.com')
-                ->where('wp_post_id', 'line-'.$state->wp_request_id)->update(['status' => 'failed', 'updated_at' => now()]);
-            DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->update(['wp_status' => 'published',
-                'wp_site' => 'https://csdatw.com', 'wp_post_id' => $post['id'], 'wp_request_id' => null, 'updated_at' => now()]);
-            LineAudit::event($game->id, 'line.reconcile_adopted', ['assignment_id' => $a->id, 'post_id' => $post['id']], $actor);
+            LineAudit::event($game->id, 'line.reconcile_adopted', ['assignment_id'=>$a->id, 'post_id'=>$result['post']['id']], $actor);
+            return true;
         });
-        abort_if(!$post, 422, '無法確認官網文章，請先核對發布紀錄，勿重複建文。');
+        abort_unless($adopted, 422, '無法確認官網文章，請先核對發布紀錄，勿重複建文。');
+        if (!isset($result['rollback'])) $publication->remember($hint->game, $hint->id, $result);
     }
 }

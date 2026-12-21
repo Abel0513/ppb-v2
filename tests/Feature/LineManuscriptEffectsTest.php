@@ -87,11 +87,11 @@ class LineManuscriptEffectsTest extends TestCase
         $payloads=[];
         Http::swap((new Factory)->preventStrayRequests()->fake(function($r)use(&$payloads){
             if($r->method()==='POST'){$payloads[]=$r->data();return Http::response(['post_id'=>123]);}
-            return Http::response(['id'=>123,'status'=>'publish','author'=>17,'content'=>['raw'=>'<div class="ppb-long-start"></div><div class="ppb-long-end"></div>']]);
+            return Http::response(['id'=>123,'status'=>'publish','author'=>17,'content'=>['raw'=>DB::table('ppb_manuscript_versions')->latest('id')->value('render_html')]]);
         }));
         $effects=app(LineManuscriptEffects::class);$effects->run(1);$effects->run(1);
         self::assertCount(1,$payloads);self::assertArrayNotHasKey('target_post_id',$payloads[0]);
-        self::assertSame('1231_L01',$payloads[0]['slug']);self::assertSame([117],$payloads[0]['categories']);
+        self::assertMatchesRegularExpression('/^20261231-l-[a-f0-9-]{36}$/',$payloads[0]['slug']);self::assertSame([117],$payloads[0]['categories']);
         self::assertStringNotContainsString('<script>',$payloads[0]['replacements']['{{content}}']);
         self::assertStringContainsString('&lt;script&gt;',$payloads[0]['replacements']['{{content}}']);
         self::assertSame('published',DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_status'));
@@ -129,7 +129,7 @@ class LineManuscriptEffectsTest extends TestCase
         Http::swap((new Factory)->preventStrayRequests()->fake(function($r)use(&$posts){
             if(str_contains($r->url(),'api.openai.com'))return Http::response(['choices'=>[['message'=>['content'=>"運彩分析解盤》測試標題\n▍測試段落\n測試調整正文 <img src=x onerror=alert(1)>"]]]]);
             if($r->method()==='POST'){$posts[]=$r->data();return Http::response(['post_id'=>321]);}
-            return Http::response(['id'=>321,'status'=>'publish','author'=>17,'content'=>['raw'=>'<div class="ppb-long-start"></div><div class="ppb-long-end"></div>']]);
+            return Http::response(['id'=>321,'status'=>'publish','author'=>17,'content'=>['raw'=>DB::table('ppb_manuscript_versions')->latest('id')->value('render_html')]]);
         }));
         app(LineManuscriptEffects::class)->run(1);Http::assertSentCount(3);
         self::assertSame('運彩分析解盤》測試標題',$posts[0]['post_title']);
@@ -142,7 +142,7 @@ class LineManuscriptEffectsTest extends TestCase
         $this->businessDatabase();$this->sendManuscript(1,true,['text'=>"運彩分析解盤》A&B <b>C</b>\n正文"])->assertOk();$this->productionEffects();config(['ppb_line.wp_publish_enabled'=>true]);
         $titles=[];Http::swap((new Factory)->preventStrayRequests()->fake(function($r)use(&$titles){
             if($r->method()==='POST'){$titles[]=$r['post_title'];return Http::response(['post_id'=>123]);}
-            return Http::response(['id'=>123,'status'=>'publish','author'=>17,'content'=>['raw'=>'<div class="ppb-long-start"></div><div class="ppb-long-end"></div>']]);
+            return Http::response(['id'=>123,'status'=>'publish','author'=>17,'content'=>['raw'=>DB::table('ppb_manuscript_versions')->latest('id')->value('render_html')]]);
         }));
         app(LineManuscriptEffects::class)->run(1,'long');self::assertSame(['運彩分析解盤》A&B C'],$titles);Http::assertSentCount(2);
     }
@@ -162,7 +162,7 @@ class LineManuscriptEffectsTest extends TestCase
         Http::swap((new Factory)->preventStrayRequests()->fake(function($r){
             if($r->method()==='POST')return Http::response(['post_id'=>123]);
             DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->update(['wp_status'=>'uncertain']);
-            return Http::response(['id'=>123,'status'=>'publish','author'=>17,'content'=>['raw'=>'<div class="ppb-long-start"></div><div class="ppb-long-end"></div>']]);
+            return Http::response(['id'=>123,'status'=>'publish','author'=>17,'content'=>['raw'=>DB::table('ppb_manuscript_versions')->latest('id')->value('render_html')]]);
         }));
         app(LineManuscriptEffects::class)->run(1,'long');
         self::assertSame('uncertain',DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_status'));
@@ -178,7 +178,7 @@ class LineManuscriptEffectsTest extends TestCase
         $this->businessDatabase();$this->sendManuscript(1,true)->assertOk();$this->productionEffects();config(['ppb_line.wp_publish_enabled'=>true]);
         Http::swap((new Factory)->preventStrayRequests()->fake(function($r)use($view,$link){
             if($r->method()==='POST')return Http::response(['post_id'=>123,'view'=>$view]);
-            return Http::response(['id'=>123,'status'=>'publish','author'=>17,'link'=>$link,'content'=>['raw'=>'<div class="ppb-long-start"></div><div class="ppb-long-end"></div>']]);
+            return Http::response(['id'=>123,'status'=>'publish','author'=>17,'link'=>$link,'content'=>['raw'=>DB::table('ppb_manuscript_versions')->latest('id')->value('render_html')]]);
         }));
         self::assertSame($expected,app(LineManuscriptEffects::class)->run(1,'long'));
         self::assertSame('published',DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_status'));Http::assertSentCount(2);

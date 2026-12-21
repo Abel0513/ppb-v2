@@ -55,7 +55,7 @@ class LongNumberSwap
     }
 
     /** Called only with this adapter's just-verified original publication, never a user-supplied post. */
-    public function remember(PpbGame $game, int $assignment, array $verified, string $content, string $title): void
+    public function remember(PpbGame $game, int $assignment, array $verified, string $content, string $title, ?array $verifiedTemplate = null): void
     {
         if (! $this->ready()) {
             return;
@@ -65,7 +65,7 @@ class LongNumberSwap
                 throw new LongNumberException('SWAP_IN_TRANSACTION');
             }
             $post = $this->doc->snapshot($verified);
-            $tree = $this->doc->template($this->wp->template());
+            $tree = $verifiedTemplate ?? $this->doc->template($this->wp->template());
             $this->doc->clean($post);
             DB::transaction(function () use ($game, $assignment, $post, $tree, $content, $title) {
                 $locked = PpbGame::whereKey($game->id)->lockForUpdate()->firstOrFail();
@@ -82,6 +82,19 @@ class LongNumberSwap
         } catch (\Throwable $e) {
             LineAudit::event($game->id, 'line.number_baseline_blocked', ['code' => $e instanceof LongNumberException ? $e->reason : 'SWAP_BASELINE_UNPROVEN']);
         }
+    }
+
+    /** A failed number-only rollback has no new manuscript request. Require the signed original. */
+    public function confirmsRollback(PpbAssignment $assignment, object $state, array $remote): bool
+    {
+        if (!$this->ready() || $state->wp_status !== 'uncertain' || $state->wp_request_id !== null) {
+            return false;
+        }
+        $base = $this->read((int)$state->wp_post_id);
+        $post = $this->doc->snapshot($remote);
+        return $base['game_id'] === $assignment->game_id && $base['assignment_id'] === $assignment->id
+            && $base['number'] === ($assignment->game->lotteryNumber() ?? '8888')
+            && $this->doc->fingerprint($base['post']) === $this->doc->fingerprint($post);
     }
 
     public function canClear(PpbGame $game): bool

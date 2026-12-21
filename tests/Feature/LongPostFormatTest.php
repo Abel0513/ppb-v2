@@ -32,7 +32,7 @@ class LongPostFormatTest extends TestCase
             if(str_contains($request->url(),'elementor_library'))return Http::response(['id'=>20855,'meta'=>['_elementor_data'=>json_encode($tree)]]);
             if($request->method()==='POST'){
                 $this->payloads[]=$request->data();$content=$request['replacements']['{{content}}'];$tree[1]['elements'][1]['settings']['editor']=$content;
-                $post=['id'=>123,'status'=>'publish','author'=>17,'slug'=>'synthetic','link'=>'https://csdatw.com/synthetic/','date'=>'2026-12-01T11:00:00','date_gmt'=>'2026-12-01T03:00:00','title'=>['raw'=>$request['post_title']],
+                $post=['id'=>123,'status'=>'publish','author'=>17,'slug'=>$request['slug'] ?? 'synthetic','link'=>'https://csdatw.com/synthetic/','date'=>'2026-12-01T11:00:00','date_gmt'=>'2026-12-01T03:00:00','title'=>['raw'=>$request['post_title']],
                     'content'=>['raw'=>$raw?$raw($content):'','rendered'=>$content],'meta'=>['_elementor_data'=>json_encode($tree)]];
                 return Http::response(['post_id'=>123]);
             }
@@ -92,7 +92,7 @@ class LongPostFormatTest extends TestCase
         app(\App\Services\Ppb\Line\ManuscriptArchive::class)->republish(1);$this->pending();Cache::flush();app(LineManuscriptEffects::class)->run(1,'long');
         self::assertSame($content,$this->payloads[2]['replacements']['{{content}}']);self::assertSame(123,$this->payloads[2]['target_post_id']);
         self::assertSame($normalized,DB::table('ppb_submissions')->where('assignment_id',1)->value('analysis_text'));
-        Http::assertSentCount(10);
+        Http::assertSentCount(12);
     }
     public static function badContents(): array {return [['duplicate'],['css'],['two_cards']];}
     #[DataProvider('badContents')]
@@ -177,15 +177,18 @@ class LongPostFormatTest extends TestCase
         DB::table('ppb_schedule_events')->where('event','line.publish_verified')->update(['detail_json'=>'{"assignment_id":1,"post_id":123}']);
         self::assertTrue(app(LineOperations::class)->canFillLotteryNumber(PpbGame::find(1)));
         config(['ppb_line.wp_publish_enabled'=>false]);$this->fillNumber()->assertRedirect();
-        self::assertSame('published',$this->state()->wp_status);self::assertSame(123,(int)$this->state()->wp_post_id);Http::assertSentCount(8);
-        app(LineOperations::class)->republishAfterNumberChange(PpbGame::find(1));Http::assertSentCount(8);
-        config(['ppb_line.wp_publish_enabled'=>true,'ppb_line.mode'=>'test']);app(LineOperations::class)->republishAfterNumberChange(PpbGame::find(1));Http::assertSentCount(8);
+        self::assertSame('published',$this->state()->wp_status);self::assertSame(123,(int)$this->state()->wp_post_id);Http::assertSentCount(9);
+        app(LineOperations::class)->republishAfterNumberChange(PpbGame::find(1));Http::assertSentCount(9);
+        config(['ppb_line.wp_publish_enabled'=>true,'ppb_line.mode'=>'test']);app(LineOperations::class)->republishAfterNumberChange(PpbGame::find(1));Http::assertSentCount(9);
     }
     public function test_corrupt_render_snapshot_fails_closed_before_any_wp_post(): void
     {
         $this->businessDatabase();$this->sendManuscript(1,true)->assertOk();$this->production();$this->wp();app(LineManuscriptEffects::class)->run(1,'long');
         DB::table('ppb_schedule_events')->where('event','like','line.render.%')->update(['detail_json'=>'{"part":0,"count":1,"data":"corrupt"}']);
-        $this->pending();app(LineManuscriptEffects::class)->run(1,'long');self::assertSame('uncertain',$this->state()->wp_status);Http::assertSentCount(2);
+        $this->pending();app(LineManuscriptEffects::class)->run(1,'long');
+        self::assertSame('pending',$this->state()->wp_status);
+        self::assertNull($this->state()->wp_request_id);
+        Http::assertSentCount(3);
     }
     public function test_adm_1433_backend_cannot_edit_long_manuscript_content(): void
     {
@@ -203,7 +206,7 @@ class LongPostFormatTest extends TestCase
         DB::table('ppb_submissions')->where('assignment_id',1)->update(['status'=>'submitted']);app(LineManuscriptEffects::class)->run(1,'long');
         DB::table('ppb_submissions')->where('assignment_id',1)->update(['status'=>'approved']);$this->fillNumber()->assertRedirect();
         self::assertCount(2,$this->payloads);self::assertSame(123,$this->payloads[1]['target_post_id']);self::assertSame('published',$this->state()->wp_status);
-        self::assertSame('approved',DB::table('ppb_submissions')->where('assignment_id',1)->value('status'));Http::assertSentCount(8);
+        self::assertSame('approved',DB::table('ppb_submissions')->where('assignment_id',1)->value('status'));Http::assertSentCount(9);
     }
     public function test_title_protection_cannot_make_an_oversized_snapshot(): void
     {
