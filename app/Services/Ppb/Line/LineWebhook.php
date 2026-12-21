@@ -17,7 +17,11 @@ class LineWebhook
         return hash('sha256',json_encode([config('ppb_line.mode'),config('ppb_line.provider_id'),config('ppb_line.channel_id'),config('ppb_line.messaging_channel_id'),config('ppb_line.webhook_destination')],JSON_THROW_ON_ERROR));
     }
     private function key(string $user): string {return 'ppb-line-dm:'.$this->realm().':'.$this->policy->context().':'.$this->policy->userHash($user);}
-    private function reply(string $token,string $text): bool {return $token!=='' && $this->messaging->reply($token,['type'=>'text','text'=>$text]);}
+    private function reply(string $token, string $text): void
+    {
+        abort_unless($token !== '' && $this->messaging->reply($token, ['type'=>'text','text'=>$text]),
+            503, 'LINE 回覆失敗，請稍後重試。');
+    }
     public function event(string $user,array $event,string $eventHash): string
     {
         $token=is_string($event['replyToken']??null)&&strlen($event['replyToken'])<=256?$event['replyToken']:'';
@@ -57,8 +61,7 @@ class LineWebhook
         // Schedule is intentionally AFTER temporary/unbound blocking.
         $schedule=(string)config('ppb_line.webhook_schedule_keyword');
         if(is_string($text) && $schedule!=='' && $text===$schedule){
-            abort_unless($this->reply($token, mb_substr($this->scheduleText((int) $analyst->id), 0, 4900)),
-                503, 'LINE 班表回覆失敗，請稍後重試。');
+            $this->reply($token, mb_substr($this->scheduleText((int) $analyst->id), 0, 4900));
             return 'SCHEDULE';
         }
         if($event['type']==='postback')return $this->select($user,(int)$analyst->id,(string)($event['postback']['data']??''),$token,$eventHash);
@@ -142,16 +145,18 @@ class LineWebhook
     {
         $ttl=$state['expires']-now()->timestamp;if($ttl>0)Cache::put($this->key($user),Crypt::encryptString(json_encode($state,JSON_THROW_ON_ERROR)),$ttl);
     }
-    private function menu(string $token,array $state,int $page): bool
+    private function menu(string $token,array $state,int $page): void
     {
-        if($token==='')return false;$items=[];
+        $items=[];
         // PIP:742-759: up to twelve choices plus cancellation fit on one page.
         $size=count($state['choices'])<=12?12:10;
         foreach(array_slice($state['choices'],$page*$size,$size) as $choice)$items[]=['type'=>'action','action'=>['type'=>'postback','label'=>mb_substr($choice['label'],0,20),'data'=>'dm:'.$state['menu'].':s:'.$choice['token']]];
         foreach([$page-1=>'上一頁',$page+1=>'下一頁'] as $p=>$label)if($p>=0 && $p*$size<count($state['choices']))$items[]=['type'=>'action','action'=>['type'=>'postback','label'=>$label,'data'=>'dm:'.$state['menu'].':p:'.$p]];
         $message=['type'=>'text','text'=>$items?'請選擇要上傳的場次：':'目前沒有安排您的班次，請聯繫排班人員確認。'];
         if($items)$items[]=['type'=>'action','action'=>['type'=>'postback','label'=>'取消上傳','data'=>'cancel_upload']];
-        if($items)$message['quickReply']=['items'=>$items];return $this->messaging->reply($token,$message);
+        if($items)$message['quickReply']=['items'=>$items];
+        abort_unless($token !== '' && $this->messaging->reply($token, $message),
+            503, 'LINE 場次選單回覆失敗，請稍後重試。');
     }
     private function select(string $user,int $id,string $data,string $reply,string $eventHash): string
     {
@@ -211,7 +216,9 @@ class LineWebhook
         $a=PpbAssignment::with('game')->findOrFail($choice['id']);
         $row=DB::table('ppb_submissions')->where('assignment_id',$a->id)->sole();
         $state['choices'][$index]['revision']=$this->portal->version($a,$row,$a->game);$this->save($user,$state);
-        if($state['kind']!=='long')$this->reply($reply,$this->successText($a));
+        // A failed acknowledgement must not interrupt effects or replay a committed submission.
+        $acknowledged = $state['kind'] === 'long' || ($reply !== '' &&
+            $this->messaging->reply($reply, ['type'=>'text', 'text'=>$this->successText($a)]));
         $link=null;
         try{$link=app(LineManuscriptEffects::class)->run($a->id,$state['kind'],true);}catch(\Throwable $e){try{LineAudit::event($a->game_id,'line.effects_unavailable',['assignment_id'=>$a->id]);}catch(\Throwable $ignored){/* No raw error logging. */}}
         app(\App\Services\Ppb\Schedule\UploadLotteryNumber::class)->fill((int)$a->game_id);
@@ -228,6 +235,6 @@ class LineWebhook
             if(config('ppb_line.mode')!=='production' || !config('ppb_line.wp_publish_enabled'))$link=null;
             $this->messaging->push($user,$this->successText($a,$link));
         }
-        return 'SAVED';
+        return $acknowledged ? 'SAVED' : 'SAVED_REPLY_FAILED';
     }
 }

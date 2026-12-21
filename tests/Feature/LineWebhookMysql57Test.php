@@ -25,19 +25,19 @@ class LineWebhookMysql57Test extends TestCase
             Schema::partialMock()->shouldReceive('hasTable')->andReturnUsing(fn($t)=>in_array($t,['ppb_line_pending_contacts','ppb_line_webhook_receipts','ppb_line_bindings','ppb_line_binding_history'],true));
             Schema::shouldReceive('hasColumn')->andReturnUsing(fn($t,$c)=>$t==='ppb_line_bindings'&&$c==='revocation_key');
             config(['app.url'=>'https://v2.csdatw.xyz','app.key'=>'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=','cache.default'=>'array',
-                'ppb_line'=>['enabled'=>true,'webhook_enabled'=>true,'mode'=>'test','provider_id'=>'100','channel_id'=>'101','channel_secret'=>'synthetic',
+                'ppb_line'=>['enabled'=>true,'webhook_enabled'=>true,'messaging_send_enabled'=>true,'mode'=>'test','provider_id'=>'100','channel_id'=>'101','channel_secret'=>'synthetic',
                 'production_provider_id'=>'200','production_channel_id'=>'201','test_analyst_ids'=>[7],'messaging_channel_id'=>'102','production_messaging_channel_id'=>'202',
                 'messaging_api_token'=>'synthetic','messaging_channel_secret'=>'synthetic-message-secret','webhook_destination'=>'U'.str_repeat('c',32)]]);Cache::flush();Http::preventStrayRequests();
             DB::table('ppb_analysts')->insert(['id'=>7,'name'=>'Synthetic','status'=>'active','line_id'=>'FORMAL_UNCHANGED','line_name'=>'Formal']);$formal=DB::table('ppb_analysts')->get()->toJson();
             $event=['type'=>'message','webhookEventId'=>'synthetic-1','replyToken'=>'synthetic','source'=>['type'=>'user','userId'=>'U'.str_repeat('a',32)],'message'=>['type'=>'text','text'=>str_repeat('文',200)]];
             $send=function($event,$valid=true){$body=json_encode(['destination'=>config('ppb_line.webhook_destination'),'events'=>[$event]]);$sig=$valid?base64_encode(hash_hmac('sha256',$body,config('ppb_line.messaging_channel_secret'),true)):'wrong';return $this->call('POST','https://v2.csdatw.xyz/api/line/webhook',[],[],[],['CONTENT_TYPE'=>'application/json','HTTP_ACCEPT'=>'application/json','HTTP_X_LINE_SIGNATURE'=>$sig],$body);};
-            Http::swap((new Factory)->preventStrayRequests()->fake(['https://api.line.me/v2/bot/profile/*'=>Http::response(['userId'=>$event['source']['userId'],'displayName'=>'Synthetic LINE name'])]));
+            Http::swap((new Factory)->preventStrayRequests()->fake(['https://api.line.me/v2/bot/message/reply'=>Http::response([]),'https://api.line.me/v2/bot/profile/*'=>Http::response(['userId'=>$event['source']['userId'],'displayName'=>'Synthetic LINE name'])]));
             $send($event,false)->assertForbidden();self::assertSame(0,DB::table('ppb_line_pending_contacts')->count());
             $send($event)->assertOk();$send($event)->assertOk();self::assertSame(1,DB::table('ppb_line_webhook_receipts')->count());self::assertSame(1,DB::table('ppb_line_pending_contacts')->count());
             DB::table('ppb_line_bindings')->insert(['provider_id'=>'100','channel_id'=>'101','user_hash'=>app(LinePolicy::class)->userHash($event['source']['userId']),'analyst_id'=>7]);
             $contact=DB::table('ppb_line_pending_contacts')->first();self::assertSame($event['source']['userId'],Crypt::decryptString($contact->line_user_id_encrypted));self::assertSame('Synthetic LINE name',Crypt::decryptString($contact->line_display_name_encrypted));
             $event['message']['text']='tiny';$event['webhookEventId']='synthetic-2';$send($event)->assertOk();self::assertSame('TEXT_TOO_SHORT',DB::table('ppb_line_webhook_receipts')->orderByDesc('id')->value('result_code'));
-            self::assertSame($formal,DB::table('ppb_analysts')->get()->toJson());self::assertSame(1,DB::table('ppb_line_pending_contacts')->count());self::assertSame('resolved',DB::table('ppb_line_pending_contacts')->value('status'));Http::assertSentCount(1);Http::assertSent(fn($r)=>$r->method()==='GET');
+            self::assertSame($formal,DB::table('ppb_analysts')->get()->toJson());self::assertSame(1,DB::table('ppb_line_pending_contacts')->count());self::assertSame('resolved',DB::table('ppb_line_pending_contacts')->value('status'));Http::assertSentCount(3);Http::assertSent(fn($r)=>$r->method()==='GET');
             // Admin preparation binds existing analysts only, with real transactional MySQL.
             DB::statement('CREATE TEMPORARY TABLE ppb_auth_audits (id BIGINT AUTO_INCREMENT PRIMARY KEY,account_id BIGINT,event VARCHAR(48),ip VARCHAR(45),user_agent VARCHAR(255),created_at DATETIME) ENGINE=InnoDB');
             config(['ppb_line.enabled'=>false,'ppb_line.webhook_enabled'=>false,'ppb_line.test_analyst_ids'=>[7,8,9],'ppb_line.temporary_names'=>['Placeholder']]);
@@ -54,7 +54,7 @@ class LineWebhookMysql57Test extends TestCase
             DB::statement('DROP TEMPORARY TABLE ppb_auth_audits');
             try{$service->bind(3,9,$service->version($row),'Verified nine',71);self::fail('Audit failure must roll back');}catch(\RuntimeException $e){self::assertSame('LINE_PENDING_WRITE_FAILED',$e->getMessage());self::assertNull($e->getPrevious());}
             self::assertSame('Placeholder',DB::table('ppb_analysts')->where('id',9)->value('name'));self::assertSame('pending',DB::table('ppb_line_pending_contacts')->where('id',3)->value('status'));
-            self::assertFalse(DB::table('ppb_line_bindings')->where('analyst_id',9)->exists());self::assertSame(3,DB::table('ppb_analysts')->count());Http::assertSentCount(1);
+            self::assertFalse(DB::table('ppb_line_bindings')->where('analyst_id',9)->exists());self::assertSame(3,DB::table('ppb_analysts')->count());Http::assertSentCount(3);
 
         }finally{DB::disconnect('dm_mysql');DB::purge('dm_mysql');$server->destroy();self::assertFalse(is_dir($server->directory));}
     }

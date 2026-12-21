@@ -45,6 +45,45 @@ class LineWebhookTest extends TestCase
         self::assertCount(4, $this->messaging->replies);
     }
 
+    public function test_direct_menu_and_next_page_failed_replies_are_retriable(): void
+    {
+        $this->setupWebhook();
+        DB::table('ppb_submissions')->delete();
+        DB::table('ppb_assignments')->delete();
+        foreach (range(10, 24) as $id) {
+            DB::table('ppb_assignments')->insert(['id'=>$id, 'game_id'=>1, 'current_analyst_id'=>7,
+                'original_analyst_id'=>7, 'kind'=>'pick', 'slot_no'=>$id, 'status'=>'active']);
+        }
+        $event = $this->event();
+        foreach (['MENU_READY', 'MENU_PAGE'] as $code) {
+            $this->messaging->replyOk = false;
+            $this->send([$event])->assertStatus(503);
+            $this->assertDatabaseMissing('ppb_line_webhook_receipts', ['result_code'=>$code]);
+            $this->messaging->replyOk = true;
+            $this->send([$event])->assertOk();
+            $this->send([$event])->assertOk();
+            $this->assertDatabaseHas('ppb_line_webhook_receipts', ['result_code'=>$code, 'status'=>'done']);
+            if ($code === 'MENU_READY') {
+                $next = collect(end($this->messaging->replies)['quickReply']['items'])->firstWhere('action.label', '下一頁');
+                $event = $this->event(['type'=>'postback', 'postback'=>['data'=>$next['action']['data']]]);
+            }
+        }
+        self::assertCount(4, $this->messaging->replies);
+    }
+
+    public function test_saved_pick_with_failed_reply_is_tracked_without_replaying_submission(): void
+    {
+        $this->setupWebhook();
+        $this->send([$this->event()])->assertOk();
+        $event = $this->event(['type'=>'postback', 'postback'=>['data'=>$this->option()]]);
+        $this->messaging->replyOk = false;
+        $this->send([$event])->assertOk();
+        $this->assertDatabaseHas('ppb_line_webhook_receipts', ['status'=>'reply_failed', 'result_code'=>'SAVED_REPLY_FAILED']);
+        $this->send([$event])->assertOk();
+        self::assertCount(2, $this->messaging->replies);
+        self::assertSame(1, DB::table('ppb_schedule_events')->where('event', 'line.manuscript_submitted')->count());
+    }
+
     private function event(array $fields=[],string $user='a'): array
     {
         return array_replace_recursive(['type'=>'message','webhookEventId'=>'synthetic-'.++$this->sequence,'replyToken'=>'synthetic-reply',
@@ -259,7 +298,8 @@ class LineWebhookTest extends TestCase
     #[DataProvider('profileCases')]
     public function test_profile_identity_is_verified_and_fetch_failure_keeps_recoverable_id_for_retry(string $case): void
     {
-        $this->setupWebhook();$this->app->instance(LineMessaging::class,new LineMessaging);
+        $this->setupWebhook();
+        $this->partialMock(LineMessaging::class)->shouldReceive('reply')->andReturn(true);
         $user='U'.str_repeat('d',32);$profile=['userId'=>$case==='mismatch'?'U'.str_repeat('e',32):$user,'displayName'=>'Verified LINE name'];
         Http::swap((new Factory)->preventStrayRequests()->fake(['https://api.line.me/v2/bot/profile/'.$user=>Http::response($profile,$case==='failed'?500:200)]));
         $this->send([$this->event([],'d')])->assertOk();self::assertSame('PENDING',$this->code());

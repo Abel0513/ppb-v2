@@ -45,7 +45,21 @@ class LinePortalController extends Controller
         if ($page === 'upload') $picks = array_values(array_filter($picks, fn ($p) => $p['editable'] || $p['locked']));
         if ($page === 'longtext') $picks = array_values(array_filter($picks, fn ($p) => $p['is_long'] && ($p['editable'] || $p['locked'])));
         $videos = $page === 'schedule' ? $this->portal->videos((int) $analyst->id, $month) : [];
-        return response()->view('ppb.line.portal', compact('page', 'month', 'label', 'picks', 'videos','standalone','canChooseAuthor','authors'));
+        $viewer = $this->viewerKey($analyst);
+        return response()->view('ppb.line.portal', compact('viewer', 'page', 'month', 'label', 'picks', 'videos','standalone','canChooseAuthor','authors'));
+    }
+
+    private function viewerKey(PpbAnalyst $analyst): string
+    {
+        return hash_hmac('sha256', 'liff-viewer:'.$analyst->id, config('app.key'));
+    }
+
+    public function sessionToken(Request $request)
+    {
+        return response()->json([
+            'viewer' => $this->viewerKey($request->attributes->get('ppb_line_analyst')),
+            'token' => $request->session()->token(),
+        ])->header('Cache-Control', 'private, no-store');
     }
 
     public function submit(Request $request)

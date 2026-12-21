@@ -44,7 +44,7 @@ class LineWebhookController
                     $taken = (clone $receipt)->where('status', 'processing')
                         ->where('updated_at', '<=', now()->subMinutes(15))->update($values);
                     if (!$taken) {
-                        if ((clone $receipt)->where('status', 'done')->exists()) continue;
+                        if ((clone $receipt)->whereIn('status', ['done', 'reply_failed'])->exists()) continue;
                         abort(503, '事件仍在處理中，請稍後重試。');
                     }
                     Log::warning('重新處理逾時的 LINE 事件', ['event_hash'=>$eventHash]);
@@ -52,7 +52,9 @@ class LineWebhookController
                 $owned = $receipt->where('status','processing')->where('result_code',$claim);
                 try {
                     $code = $webhook->event($user, $event, $eventHash);
-                    abort_unless((clone $owned)->update(['status'=>'done','result_code'=>$code,'updated_at'=>now()]),
+                    $status = $code === 'SAVED_REPLY_FAILED' ? 'reply_failed' : 'done';
+                    if ($status === 'reply_failed') Log::error('稿件已儲存，LINE 回覆失敗', ['event_hash'=>$eventHash]);
+                    abort_unless((clone $owned)->update(['status'=>$status,'result_code'=>$code,'updated_at'=>now()]),
                         503, '事件處理權已變更。');
                 } catch (\Throwable $e) {
                     // A late worker cannot delete a replacement claim or a completed receipt.

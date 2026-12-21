@@ -69,13 +69,14 @@ class LineMessagingRealmTest extends TestCase
         Http::swap((new Factory)->preventStrayRequests());
         Http::fakeSequence()->push([],202)->push([],204)
             ->push('invalid synthetic-reply synthetic-test-token',400)
-            ->push('too many requests',429);
+            ->push('too many requests',429)->push(['errorCode'=>'INVALID_REPLY_TOKEN'],200);
         $client = new LineMessaging;
         $payload = ['type'=>'text','text'=>'私人訊息'];
         self::assertTrue($client->reply('synthetic-reply',$payload));
         self::assertTrue($client->push('synthetic-user','私人訊息'));
         self::assertFalse($client->reply('synthetic-reply',$payload));
         self::assertFalse($client->push('synthetic-user','私人訊息'));
+        self::assertFalse($client->reply('synthetic-reply',$payload));
         \Illuminate\Support\Facades\Log::shouldHaveReceived('error')->with('LINE 發送未獲受理', [
             'action'=>'reply','status'=>400,'body'=>'invalid [已遮罩] [已遮罩]',
         ])->once();

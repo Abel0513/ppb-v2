@@ -17,6 +17,7 @@ class AnalystWorkbenchTest extends TestCase
         $this->prepare();DB::table('ppb_assignments')->insert(['id'=>4,'game_id'=>1,'kind'=>'bonus','slot_no'=>1,'current_analyst_id'=>7,'original_analyst_id'=>7,'status'=>'active']);DB::table('ppb_submissions')->delete();
         $html=$this->get('https://v2.csdatw.xyz/liff/analyst')->assertOk()->getContent();
         self::assertSame(1,substr_count($html,'data-game-id="1"'));self::assertSame(2,substr_count($html,'<form data-workbench-autosave'));
+        self::assertSame(2, substr_count($html, 'data-save-status'));
         self::assertStringContainsString('data-pick-id="3"',$html);self::assertStringContainsString('data-pick-id="4"',$html);
         self::assertStringNotContainsString('data-workbench-autosave id="pick_form_1"',$html);self::assertStringNotContainsString('data-pick-id="2"',$html);self::assertStringContainsString('data-long-upload',$html);
         foreach(['pick:3','bonus:1','long:1'] as $key)self::assertStringContainsString('data-slot="'.$key.'"',$html);Http::assertNothingSent();
