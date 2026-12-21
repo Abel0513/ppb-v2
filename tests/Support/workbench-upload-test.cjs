@@ -31,6 +31,27 @@ vm.createContext(context);vm.runInContext(fs.readFileSync('public/assets/ppb/wor
      context.fetch=async()=>({status:code,ok:false,async json(){throw new SyntaxError('HTML');}});
      await context.submitUpload();assert.ok(alerts.at(-1).includes(code===419?'重新登入':String(code)));assert.equal(el('modal-submit-btn').disabled,false);
  }
+ // A late response must not touch the new instance, even if the same button is reused.
+ const open=id=>{context.openUploadModal({dataset:{pickId:id}});el('modal-long-text').value='場次'+id;};
+ let resolveA,resolveB;
+ context.fetch=()=>new Promise(resolve=>{resolveA=resolve;});
+ const success={ok:true,json:async()=>({code:200,publication_status:'published'})};
+ flushOk=true;
+ open('A');const first=context.submitUpload();
+ open('B');assert.equal(el('modal-submit-btn').disabled,false);
+ context.fetch=()=>new Promise(resolve=>{resolveB=resolve;});
+ const second=context.submitUpload(),before=alerts.length;
+ resolveA(success);await first;
+ assert.equal(el('modal-submit-btn').disabled,true);
+ assert.equal(el('modal-long-text').value,'場次B');
+ assert.equal(alerts.length,before);assert.equal(reloads,2);
+ let flush,started;
+ const waiting=new Promise(resolve=>{started=resolve;});
+ context.window.flushPendingAutosaves=()=>new Promise(resolve=>{flush=resolve;started();});
+ resolveB(success);await waiting;
+ open('C');flush(true);await second;
+ assert.equal(reloads,2);assert.equal(alerts.length,before);
+ assert.equal(el('modal-long-text').value,'場次C');
  for(const r of requests){for(const key of ['line_id','analyst_id','author_id','url'])assert.equal(r.body.values[key],undefined);}
  console.log('Workbench modals: text/file, revision/UUID/CSRF, category/author guards, no client identity PASS');
 })().catch(e=>{console.error(e);process.exitCode=1;});

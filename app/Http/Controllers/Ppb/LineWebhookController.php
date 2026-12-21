@@ -52,8 +52,8 @@ class LineWebhookController
                 $owned = $receipt->where('status','processing')->where('result_code',$claim);
                 try {
                     $code = $webhook->event($user, $event, $eventHash);
-                    $status = $code === 'SAVED_REPLY_FAILED' ? 'reply_failed' : 'done';
-                    if ($status === 'reply_failed') Log::error('稿件已儲存，LINE 回覆失敗', ['event_hash'=>$eventHash]);
+                    $status = in_array($code, ['SAVED_REPLY_FAILED','REJECTED_REPLY_FAILED'], true) ? 'reply_failed' : 'done';
+                    if ($status === 'reply_failed') Log::error('稿件處理後 LINE 回覆失敗', ['event_hash'=>$eventHash, 'result_code'=>$code]);
                     abort_unless((clone $owned)->update(['status'=>$status,'result_code'=>$code,'updated_at'=>now()]),
                         503, '事件處理權已變更。');
                 } catch (\Throwable $e) {

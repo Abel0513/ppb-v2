@@ -20,11 +20,11 @@ class LineWebhookTest extends TestCase
         DB::statement('CREATE TABLE ppb_line_pending_contacts (id INTEGER PRIMARY KEY,realm_hash TEXT,user_hash TEXT,line_user_id_encrypted TEXT NOT NULL,line_display_name_encrypted TEXT,status TEXT,created_at DATETIME,updated_at DATETIME,UNIQUE(realm_hash,user_hash))');
         DB::statement('CREATE TABLE ppb_line_webhook_receipts (id INTEGER PRIMARY KEY,realm_hash TEXT,event_hash TEXT,status TEXT,result_code TEXT,created_at DATETIME,updated_at DATETIME,UNIQUE(realm_hash,event_hash))');
         $this->messaging=new class extends LineMessaging {
-            public bool $replyOk=true;
+            public bool $replyOk=true, $pushOk=true;
             public array $replies=[],$pushes=[];
             public function profile(string $user): ?string {return 'Synthetic LINE contact';}
             public function reply(string $token,array $message): bool {$this->replies[]=$message;return $this->replyOk;}
-            public function push(string $user,string $text): bool {$this->pushes[]=$text;return true;}
+            public function push(string $user,string $text): bool {$this->pushes[]=$text;return $this->pushOk;}
         };
         $this->app->instance(LineMessaging::class,$this->messaging);
     }
@@ -158,18 +158,60 @@ class LineWebhookTest extends TestCase
         $this->travel(600)->seconds();$this->click($option);self::assertSame('MENU_EXPIRED',$this->code());self::assertSame($before,$this->businessSnapshot());
         $this->send([$this->event()])->assertOk();$option=$this->option();DB::table('ppb_line_bindings')->where('analyst_id',7)->delete();$this->click($option);self::assertSame('PENDING',$this->code());self::assertSame($before,$this->businessSnapshot());
     }
-    public function test_duplicate_event_and_ten_second_option_cooldown_but_later_overwrite_is_allowed(): void
+    public function test_duplicate_event_and_consumed_option_cannot_overwrite_a_new_workbench_edit(): void
     {
         $this->setupWebhook();$this->send([$this->event()])->assertOk();$option=$this->option();$e=$this->event(['type'=>'postback','postback'=>['data'=>$option]]);
         $this->send([$e])->assertOk();$before=$this->businessSnapshot();$this->send([$e])->assertOk();self::assertSame($before,$this->businessSnapshot());
-        $this->click($option);self::assertSame('DUPLICATE_OPTION',$this->code());$this->travel(10)->seconds();$this->click($option);self::assertSame('SAVED',$this->code());self::assertSame(2,DB::table('ppb_schedule_events')->where('event','line.manuscript_submitted')->count());
+        $this->click($option);
+        self::assertSame('INVALID_OPTION', $this->code());
+        $this->travel(11)->seconds();
+        DB::table('ppb_submissions')->where('assignment_id',3)->update(['analysis_text'=>'工作台新版']);
+        $this->click($option);
+        self::assertSame('INVALID_OPTION', $this->code());
+        $this->assertDatabaseHas('ppb_submissions',['assignment_id'=>3,'analysis_text'=>'工作台新版']);
+        self::assertSame(1, DB::table('ppb_schedule_events')->where('event','line.manuscript_submitted')->count());
+    }
+
+    public function test_old_and_unscoped_cancel_cannot_clear_current_menu(): void
+    {
+        $this->setupWebhook();
+        $this->send([$this->event()])->assertOk();
+        $old = collect(end($this->messaging->replies)['quickReply']['items'])->last()['action']['data'];
+        $this->send([$this->event()])->assertOk();
+        $new = $this->option();
+        foreach ([$old,'cancel_upload'] as $cancel) {
+            $this->click($cancel);
+            self::assertSame('MENU_EXPIRED', $this->code());
+        }
+        $this->click($new);
+        self::assertSame('SAVED', $this->code());
+    }
+
+    public function test_long_push_failure_is_terminal_for_saved_and_rejected_manuscripts(): void
+    {
+        $this->setupWebhook();
+        $effects = \Mockery::mock(\App\Services\Ppb\Line\LineManuscriptEffects::class);
+        $effects->shouldReceive('run')->once()->andReturn(null);
+        $this->app->instance(\App\Services\Ppb\Line\LineManuscriptEffects::class,$effects);
+        $this->messaging->pushOk = false;
+        foreach (['SAVED_REPLY_FAILED','REJECTED_REPLY_FAILED'] as $code) {
+            $this->send([$this->event(['message'=>['text'=>str_repeat('稿',200)]])])->assertOk();
+            $postback=$this->event(['type'=>'postback','postback'=>['data'=>$this->option()]]);
+            if ($code==='REJECTED_REPLY_FAILED') DB::table('ppb_submissions')->where('assignment_id',1)->update(['analysis_text'=>'新版']);
+            $this->send([$postback])->assertOk();
+            $this->assertDatabaseHas('ppb_line_webhook_receipts',['status'=>'reply_failed','result_code'=>$code]);
+            $this->send([$postback])->assertOk();
+        }
+        self::assertCount(2,$this->messaging->pushes);
+        $this->assertDatabaseCount('ppb_manuscript_versions',1);
+        Http::assertNothingSent();
     }
     public function test_long_cooldown_and_existing_wordpress_id_survive_resubmit_with_separate_push(): void
     {
         $this->setupWebhook();$e=$this->event(['message'=>['text'=>str_repeat('長',200)]]);$this->send([$e])->assertOk();$this->click($this->option());self::assertSame('SAVED',$this->code());self::assertCount(1,$this->messaging->pushes);
         DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->update(['wp_post_id'=>123,'wp_site'=>'https://csdatw.com']);
         $this->travel(11)->seconds();$this->send([$this->event(['message'=>['text'=>str_repeat('新',200)]])])->assertOk();$option=$this->option();$this->click($option);self::assertSame('SAVED',$this->code());
-        $this->travel(109)->seconds();$this->click($option);self::assertSame('SAVED',$this->code());self::assertSame(123,DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_post_id'));self::assertCount(3,$this->messaging->pushes);Http::assertNothingSent();
+        $this->travel(109)->seconds();$this->click($option);self::assertSame('INVALID_OPTION',$this->code());self::assertSame(123,DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_post_id'));self::assertCount(2,$this->messaging->pushes);Http::assertNothingSent();
     }
     public function test_direct_message_offer_windows_kinds_and_send_time_recheck(): void
     {

@@ -30,7 +30,7 @@
 <div class="card"><label class="field-label" for="game-select">選擇場次</label><select id="game-select" name="pick_id" required><option value="">— {{ count($picks)?'請選擇場次':($page==='longtext'?'目前沒有長文場次':'目前沒有可上傳場次') }} —</option>
 @php $counts=[];$indices=[];foreach($picks as $p)if(!$p['is_bonus'])$counts[$p['gid']]=($counts[$p['gid']]??0)+1; @endphp
 @foreach($picks as $pick)@php $suffix='';if(!$pick['is_bonus']&&($counts[$pick['gid']]??0)>1){$indices[$pick['gid']]=($indices[$pick['gid']]??0)+1;$suffix=['','(一)','(二)','(三)'][$indices[$pick['gid']]]??'('.$indices[$pick['gid']].')';} @endphp
-<option value="{{ $pick['pick_id'] }}" @disabled($pick['locked']) @selected(!$pick['locked']&&$page==='longtext'&&(string)request()->query('pick_id')===(string)$pick['pick_id'])>{{ ($pick['locked']?'【上稿已鎖定】':'').$pick['date_label'].' '.$pick['matchup'].($pick['is_bonus']?'【BONUS】':'').($pick['is_substitute']?'【代班】':'').$suffix.'【'.($pick['publication_status']==='published'?'已發布':($pick['publication_status']==='uncertain'?'發布待核對':'待發布')).'】' }}</option>@endforeach</select>
+<option value="{{ $pick['pick_id'] }}" @disabled($pick['locked']) @selected(!$pick['locked']&&(string)request()->query('pick_id')===(string)$pick['pick_id'])>{{ ($pick['locked']?'【上稿已鎖定】':'').$pick['date_label'].' '.$pick['matchup'].($pick['is_bonus']?'【BONUS】':'').($pick['is_substitute']?'【代班】':'').$suffix.'【'.($pick['publication_status']==='published'?'已發布':($pick['publication_status']==='uncertain'?'發布待核對':'待發布')).'】' }}</option>@endforeach</select>
 <p id="play-type-text"></p><div class="divider"></div>
 @endif
 @if($page==='upload')<label class="field-label" for="recommend-pick">推薦投注</label><input type="text" name="recommend_pick" id="recommend-pick" required maxlength="3000" placeholder="例如：推 大分 52.5"><div class="divider"></div>
@@ -49,6 +49,13 @@
 {{-- Old liff_upload.html:91 / liff_longtext.html:101: the notice text only. --}}
 <p class="notice">上傳後將由系統自動發佈，請確認內容無誤</p>
 </form>
+@if($standalone)
+<div id="standalone-result" class="card" role="status" hidden>
+    <p id="publication-message"></p>
+    <a id="article-link" target="_blank" rel="noopener noreferrer" hidden>開啟官網文章</a>
+    <p><a href="{{ route('ppb.line.liff.longtext',['mode'=>'standalone']) }}">撰寫另一篇獨立長文</a></p>
+</div>
+@endif
 <script>
 (() => {
 const picks={{ Illuminate\Support\Js::from($picks) }};
@@ -78,6 +85,7 @@ async function postWithSession(url, options) {
 
 async function sendManuscript() {
     const button = document.getElementById('submit-button');
+    const selected = select?.value;
     const body = new FormData(form);
     form.inert = true;
     button.disabled = true;
@@ -90,9 +98,44 @@ async function sendManuscript() {
                 422:'請確認稿件格式、內容及截稿時間。',423:'已曠職，上稿已鎖定。'})[response.status]
                 || data?.msg || '無法確認送出結果，請先核對稿件。');
         }
-        alert(data.msg || '獨立長文已儲存。');
-        location.reload();
-        return true;
+        if (!select) {
+            const result = document.getElementById('standalone-result');
+            const messages = {
+                published:'官網已發布。', submitted:'官網待發布。', pending:'官網待發布。',
+                processing:'官網發布處理中。', failed:'官網發布失敗，請聯繫管理員。'
+            };
+            document.getElementById('publication-message').textContent = '獨立長文已儲存，' +
+                (messages[data.status] || '官網發布狀態尚未確認，請勿重複上傳，請聯繫管理員核對。');
+            if (data.status === 'published' && typeof data.view === 'string' && /^https:\/\/csdatw\.com\/[^\s]*$/.test(data.view)) {
+                const link = document.getElementById('article-link');
+                link.href = data.view;
+                link.hidden = false;
+            }
+            form.remove();
+            result.hidden = false;
+            return true;
+        }
+        localDrafts.delete(selected);
+        if (!localDrafts.size) {
+            alert(data.msg);
+            location.reload();
+            return true;
+        }
+        // Keep other seats in memory. Only a deliberate submit may claim an open offer.
+        const option = Array.from(select.options).find(item => item.value === selected);
+        option.disabled = true;
+        option.defaultSelected = false;
+        option.textContent = option.textContent.replace(/【(待發布|發布待核對|已發布)】$/, '') + '【已送出】';
+        const request = form.querySelector('input[name="request_id"]');
+        request.value = request.defaultValue = data.next_request_id || crypto.randomUUID();
+        select.value = '';
+        if (modeInput) { modeInput.value = 'text'; mode(); }
+        select.dispatchEvent(new Event('change'));
+        form.inert = false;
+        button.disabled = false;
+        button.textContent = '確認上傳';
+        alert(data.msg + ' 其他場次草稿已保留在本頁，請切換場次繼續編輯。');
+        return false;
     } catch (error) {
         alert((error instanceof TypeError ? '連線異常，請先確認送出結果。' : error.message) + ' 已保留本頁內容。');
         form.inert = false;

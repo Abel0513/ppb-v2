@@ -32,10 +32,10 @@ class LinePortalController extends Controller
             $subject=app(\App\Services\Ppb\Evaluation\EvaluationSubjects::class)->forNative((int)$analyst->id);
             $id=app(\App\Services\Ppb\Evaluation\PublicAnalystIdentity::class)->id($subject);
             if($id===null)return response('找不到分析師',404);
-            return redirect()->route('ppb.public.analyst_stats_liff',['id'=>$id]);
+            return redirect()->route('ppb.public.analyst_stats_liff',['id'=>$id] + ($request->filled('month') ? ['month'=>$this->month($request)] : []));
         }
         $month = $this->month($request);
-        if($page==='longtext')$request->validate(['pick_id'=>['nullable','integer','min:1']]);
+        if(in_array($page,['longtext','upload'],true))$request->validate(['pick_id'=>['nullable','integer','min:1']]);
         $label = $analyst->display_name ?: $analyst->name;
         $standalone=$page==='longtext' && $request->query('mode')==='standalone';
         $canChooseAuthor=$standalone && app(\App\Services\Ppb\Line\StandalonePosts::class)->mayChooseAuthor($analyst->id);
@@ -104,7 +104,7 @@ class LinePortalController extends Controller
         $status = \Illuminate\Support\Facades\DB::table('ppb_line_manuscript_states')->where('assignment_id', $data['pick_id'])->value('wp_status');
         // Legacy liff_upload.html:232 / liff_longtext.html:238 alert 「上傳成功！」; keep the V2 publication state as a suffix unless published.
         $message = '上傳成功！'.($status === 'published' ? '' : '（'.(['uncertain' => '發布待核對', 'processing' => '發布處理中'][$status] ?? '待發布').'）');
-        if ($request->expectsJson()) return response()->json(['code' => 200, 'msg' => $message, 'publication_status' => $status]);
+        if ($request->expectsJson()) return response()->json(['code' => 200, 'msg' => $message, 'publication_status' => $status, 'next_request_id' => (string) \Illuminate\Support\Str::uuid()]);
         return redirect()->route('ppb.line.liff.'.($kind === 'long' ? 'longtext' : 'upload'))->with('line_status', $message);
     }
 
