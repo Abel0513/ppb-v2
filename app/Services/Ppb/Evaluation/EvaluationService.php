@@ -156,8 +156,7 @@ class EvaluationService
         $query = DB::table('ppb_submissions as p')->join('ppb_games as g', 'g.id', '=', 'p.game_id')->join('ppb_assignments as a', 'a.id', '=', 'p.assignment_id')
             ->leftJoin('ppb_evaluation_ratings as r', fn ($q) => $q->on('r.source_id', '=', 'p.id')->where('r.source_type', 'v2')
                 ->where('r.subject_type', $subject['type'])->where('r.subject_id', $subject['id']))
-            ->when($stored = app(PickResults::class)->available(), fn ($q) => $q
-                ->leftJoin('ppb_pick_results as pra', fn ($j) => $j->on('pra.source_id', '=', 'p.assignment_id')->where('pra.source_type', 'assignment')))
+            ->when($stored = app(PickResults::class)->available(), fn ($q) => PickResults::joinOverrides($q, 'p'))
             ->whereColumn('a.game_id', 'p.game_id')->whereColumn('a.kind', 'p.kind')
             ->where('p.submitted_analyst_id', (int) $subject['native_id'])
             ->where(function ($q) {
@@ -168,7 +167,7 @@ class EvaluationService
                         ->whereNotNull('lm.content_sha256'));
                 }
             })->whereIn('p.status', ['submitted', 'approved', 'changes_requested'])->whereNotNull('p.submitted_at')->whereNotNull('g.recommended_at')->where('p.kind', 'pick')
-            ->whereIn(DB::raw($stored ? 'COALESCE(pra.result_state, r.result_state)' : 'r.result_state'), [1, 2])
+            ->whereIn(DB::raw($stored ? 'COALESCE(pra.result_state, prl.result_state, r.result_state)' : 'r.result_state'), [1, 2])
             ->orderByDesc('g.recommended_at')->orderByDesc('p.id');
         $attribution = app(NativeAttribution::class);
         $mappings = $this->data->mappings();
@@ -183,7 +182,7 @@ class EvaluationService
                     ->orWhere(fn ($tie) => $tie->where('g.recommended_at', $cursor['time'])->where('p.id', '<', $cursor['id'])));
             }
             $rows = $page->limit($batchSize)->get(['p.id', 'p.assignment_id', 'p.game_id', 'p.submitted_analyst_id', 'a.original_analyst_id', 'g.recommended_at',
-                DB::raw(($stored ? 'COALESCE(pra.result_state, r.result_state)' : 'r.result_state').' as result_state')]);
+                DB::raw(($stored ? 'COALESCE(pra.result_state, prl.result_state, r.result_state)' : 'r.result_state').' as result_state')]);
             $context = $attribution->context($rows, $mappings);
             foreach ($rows as $row) {
                 if ($attribution->resolve($row, $context)['is_substitution']) {

@@ -326,6 +326,49 @@ class AutoJudgeTest extends TestCase
         self::assertSame(0,app(\App\Services\Ppb\Evaluation\LocalEvaluationData::class)->records()->sole()['is_win']);
     }
 
+    public static function preCutoverDecisions(): array
+    {
+        return ['manual win' => [1, 1], 'manual loss' => [2, 1], 'reset without actor' => [0, null]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('preCutoverDecisions')]
+    public function test_old_manual_decision_after_rewrite_is_read_until_next_slot_toggle(int $state, ?int $actor): void
+    {
+        $this->rewriteImport();
+        DB::table('ppb_accounts')->insert(['id'=>1]);
+        DB::table('ppb_pick_results')->insert(['game_id'=>1,'source_type'=>'legacy','source_id'=>99,
+            'result_state'=>$state,'actor_id'=>$actor]);
+        DB::table('ppb_evaluation_ratings')->insert(['source_type'=>'v2','source_id'=>3,'result_state'=>2]);
+        $game = \App\Models\PpbGame::with('assignments')->findOrFail(1);
+        $assertReaders = function (int $expected) use ($game) {
+            $card = app(\App\Services\Ppb\SchedulePickDisplay::class)->load(collect([$game]))['assigned'][3];
+            self::assertSame(['assignment',3], $card['_result_key']);
+            self::assertSame($expected, $card['is_win']);
+            self::assertSame($expected, app(\App\Services\Ppb\PublicPages\AnalystResults::class)->rows()->sole()->win);
+            self::assertSame($expected, app(\App\Services\Ppb\Evaluation\LocalEvaluationData::class)->records()->sole()['is_win']);
+            $this->check();
+            Http::assertNothingSent();
+        };
+        $assertReaders($state);
+        $this->assertDatabaseCount('ppb_pick_results', 1);
+        $next = ($state + 1) % 3;
+        self::assertSame(['is_win'=>$next,'source_type'=>'assignment','source_id'=>3],
+            app(\App\Services\Ppb\PickResultToggle::class)->forAssignment(1,3));
+        $assertReaders($next);
+        $this->assertDatabaseHas('ppb_pick_results',['source_type'=>'legacy','source_id'=>99,'result_state'=>$state]);
+    }
+
+    public function test_automatic_legacy_result_does_not_block_judging_a_rewrite(): void
+    {
+        $this->rewriteImport();
+        DB::table('ppb_pick_results')->insert(['game_id'=>1,'source_type'=>'legacy','source_id'=>99,
+            'result_state'=>1,'actor_id'=>null]);
+        Http::fakeSequence()->push([$this->row()]);
+        $this->check();
+        Http::assertSentCount(1);
+        $this->assertDatabaseHas('ppb_pick_results',['source_type'=>'assignment','source_id'=>3,'result_state'=>2]);
+    }
+
     public function test_import_manual_reset_survives_rewrite_and_blocks_automatic_settlement(): void
     {
         $this->rewriteImport(true);

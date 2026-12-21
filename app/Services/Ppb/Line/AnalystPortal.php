@@ -208,9 +208,7 @@ class AnalystPortal
             ->leftJoin('ppb_legacy_pick_contents as l', fn ($q) => $q->on('l.source_pick_id', '=', 's.legacy_source_pick_id')
                 ->on('l.game_id', '=', 's.game_id')->on('l.kind', '=', 's.kind'))
             // PickResults precedence (ADM:2113-2140 toggles stored in V2 win).
-            ->when($stored = app(\App\Services\Ppb\PickResults::class)->available(), fn ($q) => $q
-                ->leftJoin('ppb_pick_results as prl', fn ($j) => $j->on('prl.source_id', '=', 's.legacy_source_pick_id')->where('prl.source_type', 'legacy'))
-                ->leftJoin('ppb_pick_results as pra', fn ($j) => $j->on('pra.source_id', '=', 's.assignment_id')->where('pra.source_type', 'assignment')));
+            ->when($stored = app(\App\Services\Ppb\PickResults::class)->available(), fn ($q) => \App\Services\Ppb\PickResults::joinOverrides($q));
         $rows = $query->orderByDesc('g.recommended_at')->orderByDesc('s.id')->limit(2001)
             ->get(['s.id', 's.game_id', 's.submitted_analyst_id', 's.kind', 's.status', 's.submitted_at', 's.legacy_source_pick_id', 'g.recommended_at',
                 'a.original_analyst_id', 'r.result_state', 'l.legacy_is_win', 'l.legacy_is_substitute',
@@ -222,7 +220,7 @@ class AnalystPortal
             $legacy = $row->status === 'legacy_imported' && $row->legacy_source_pick_id !== null;
             if (!$legacy && !$row->submitted_at) continue;
             $nonSub = $legacy ? $row->legacy_is_substitute !== null && (int) $row->legacy_is_substitute === 0 : !$attribution->resolve($row, $context)['is_substitution'];
-            $result = $legacy ? ($row->legacy_override ?? $row->legacy_is_win) : ($row->slot_override ?? $row->result_state);
+            $result = $legacy ? ($row->legacy_override ?? $row->legacy_is_win) : ($row->slot_override ?? $row->legacy_override ?? $row->result_state);
             if (!$nonSub || !in_array((int) $result, [1, 2], true)) continue;
             $value = ['is_win' => (int) $result];
             if ($row->kind === 'pick') $recent[] = $value;

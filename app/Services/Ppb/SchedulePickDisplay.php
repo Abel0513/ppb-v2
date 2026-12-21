@@ -28,7 +28,7 @@ class SchedulePickDisplay
                 $kind = $assignment->kind;
                 $submission = $byAssignment->get($assignment->id, collect())->first(fn ($row) =>
                     $row->game_id == $game->id && $row->kind === $kind && $row->submitted_analyst_id == $analyst);
-                // A revised import keeps its source ID for audit, never for settlement.
+                // Always write to the slot, even when reading a pre-cutover manual decision.
                 if ($kind !== 'long' && $submission && PickResults::native($submission)) {
                     $assigned[$assignment->id] = [
                         'recommend_pick' => $submission->recommend_pick ?? null,
@@ -95,7 +95,10 @@ class SchedulePickDisplay
         if ($states[PickResults::LEGACY] === [] && $states[PickResults::SLOT] === []) return;
         $apply = function (array &$pick) use ($states) {
             [$type, $id] = $pick['_result_key'] ?? [null, null];
-            if ($type !== null && isset($states[$type][$id])) $pick['is_win'] = $states[$type][$id];
+            if ($type !== null && isset($states[$type][$id])) {
+                $pick['is_win'] = $states[$type][$id];
+                $pick['_stored_result'] = true;
+            }
         };
         foreach ($assigned as &$pick) $apply($pick);
         unset($pick);

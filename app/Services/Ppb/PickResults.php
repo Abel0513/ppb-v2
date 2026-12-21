@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Ppb;
 
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -13,7 +14,7 @@ use Illuminate\Support\Facades\Schema;
  *
  * Precedence, used by every reader:
  *  - imported slot (old pick id S): ppb_pick_results[legacy:S] ?? imported is_win (content JSON / legacy_is_win)
- *  - native slot (assignment A, submission X): ppb_pick_results[assignment:A] ?? ppb_evaluation_ratings[v2:X].result_state ?? 0
+ *  - native slot (assignment A, submission X): ppb_pick_results[assignment:A] ?? manual legacy override on rewritten imports ?? ppb_evaluation_ratings[v2:X].result_state ?? 0
  * Values: 0 未結算, 1 勝, 2 敗.
  */
 final class PickResults
@@ -24,6 +25,18 @@ final class PickResults
     public static function native(object $row): bool
     {
         return in_array($row->status, ManuscriptStatus::NATIVE, true);
+    }
+
+    /** Imported picks keep all legacy results. Rewrites keep only manual decisions, including zero. */
+    public static function joinOverrides(Builder $query, string $alias = 's'): Builder
+    {
+        return $query->leftJoin('ppb_pick_results as pra', fn ($join) => $join
+            ->on('pra.source_id', '=', "$alias.assignment_id")->where('pra.source_type', self::SLOT))
+            ->leftJoin('ppb_pick_results as prl', fn ($join) => $join
+                ->on('prl.source_id', '=', "$alias.legacy_source_pick_id")->on('prl.game_id', '=', "$alias.game_id")
+                ->where('prl.source_type', self::LEGACY)
+                ->where(fn ($q) => $q->where("$alias.status", 'legacy_imported')
+                    ->orWhereNotNull('prl.actor_id')->orWhere('prl.result_state', 0)));
     }
 
     /** Under the game lock, carry an explicit manual decision (including reset) across takeover. */
@@ -63,6 +76,18 @@ final class PickResults
             foreach (DB::table('ppb_pick_results')->where('source_type', $type)->whereIntegerInRaw('source_id', $chunk)
                 ->get(['source_id', 'result_state']) as $row) {
                 $out[(int) $row->source_id] = (int) $row->result_state;
+            }
+            // Pre-#275 edits were toggled under the legacy key after takeover.
+            // Keep the slot as the write key and never materialize results during a read.
+            if ($type !== self::SLOT) continue;
+            $missing = array_filter($chunk, fn ($id) => !isset($out[$id]));
+            if (!$missing) continue;
+            $rewrites = self::joinOverrides(DB::table('ppb_submissions as s'))
+                ->whereIntegerInRaw('s.assignment_id', $missing)->whereIn('s.status', ManuscriptStatus::NATIVE)
+                ->whereIn('s.kind', ['pick', 'bonus'])->whereNotNull('prl.source_id')
+                ->get(['s.assignment_id', DB::raw('COALESCE(pra.result_state, prl.result_state) as effective_state')]);
+            foreach ($rewrites as $row) {
+                $out[(int) $row->assignment_id] = (int) $row->effective_state;
             }
         }
         return $out;
