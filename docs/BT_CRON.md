@@ -6,7 +6,11 @@
 
 ## 1. LINE 發布逾時檢查
 
-每 5 分鐘（`*/5 * * * *`）。僅處理超過 15 分鐘的 processing，每表每次最多 500 筆，不呼叫 WP。指派稿件沿用 uncertain 與原核對機制。Expert 與獨立長文記錄告警並撤銷舊請求識別，僅有正確站台及正整數 WP ID 時分別改為 pending、submitted，後續可更新原文。其餘改為 uncertain 並解除 Expert 送稿鎖，請人工比對 WP 文章與本地紀錄，未核對前不可清空紀錄重建。
+每 5 分鐘（`*/5 * * * *`）。僅處理超過 15 分鐘的 processing，每表每次最多 500 筆，不呼叫 WP。賽事長文只在有本次請求的 preparing 或 prepared 紀錄時才解除占位並退回 pending。已獲發送權的 sending 或缺乏階段證據的舊紀錄一律保留 uncertain。請先在後台對帳再交新版。
+
+Expert 與獨立長文僅在已確認站台和既有 WP ID 時退回 pending、submitted 以便更新原文。其餘轉 uncertain。獨立長文會保留請求識別，候選 ID 僅用於回讀核對。
+
+獨立長文若為 uncertain，管理員可手動執行 `php artisan ppb:reconcile-standalone 123`，將 123 換成本地獨立長文編號。此指令只向官網發出 GET，優先查候選文章 ID，缺少 ID 時以保留的 slug 查詢。核對作者、版本及內容指紋後才記為已發布。非零退出時請人工核對，尤其是缺少發布證據的舊紀錄，勿清空狀態重建。此指令不加入排程。
 
 ```sh
 su -s /bin/sh ppb-v2 -c 'cd /www/wwwroot/ppbaos.com && /www/server/php/84/bin/php artisan ppb:line-expire-processing'

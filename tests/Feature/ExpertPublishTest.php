@@ -202,7 +202,13 @@ class ExpertPublishTest extends TestCase
         else DB::table('ppb_submissions')->where('id',3)->update(match($case){'game'=>['game_id'=>999],'kind'=>['kind'=>'long'],'analyst'=>['submitted_analyst_id'=>8]});
         try{app(ExpertPublisher::class)->payload(PpbGame::find(1));self::fail('Inconsistent Expert source accepted');}
         catch(\RuntimeException $error){self::assertSame('LINE_EXPERT_SUBMISSION_CONFLICT',$error->getMessage());}
-        app(ExpertPublisher::class)->publish(PpbGame::find(1));self::assertSame('uncertain',DB::table('ppb_game_expert_publications')->value('status'));Http::assertNothingSent();
+        $publisher = app(ExpertPublisher::class);
+        self::assertSame('pending', $publisher->publish(PpbGame::find(1)));
+        self::assertSame('pending', DB::table('ppb_game_expert_publications')->value('status'));
+        Http::assertNothingSent();
+        if ($case === 'duplicate') DB::table('ppb_submissions')->where('id',4)->delete();
+        else DB::table('ppb_submissions')->where('id',3)->update(['game_id'=>1,'kind'=>'pick','submitted_analyst_id'=>7]);
+        self::assertSame('created', $publisher->publish(PpbGame::find(1)));
     }
 
     public function test_wpf_745_empty_gpt_object_is_failure_with_d15_and_d17_fields():void

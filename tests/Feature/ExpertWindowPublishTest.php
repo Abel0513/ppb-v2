@@ -181,7 +181,7 @@ class ExpertWindowPublishTest extends TestCase
         $this->artisan('ppb:line-expire-processing')->expectsOutput('expired=0')->assertSuccessful();
         foreach (['ppb_game_expert_publications'=>'pending','ppb_standalone_posts'=>'submitted'] as $table=>$retry) {
             self::assertSame([$retry,'uncertain','processing'],DB::table($table)->orderBy('id')->pluck('status')->all());
-            self::assertSame(1, DB::table($table)->whereNotNull('wp_request_id')->count());
+            self::assertSame($table === 'ppb_standalone_posts' ? 2 : 1, DB::table($table)->whereNotNull('wp_request_id')->count());
         }
         Http::assertNothingSent();
         $this->artisan('ppb:expert-window-publish')->assertFailed();

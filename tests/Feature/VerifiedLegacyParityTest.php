@@ -59,13 +59,17 @@ class VerifiedLegacyParityTest extends TestCase
         self::assertStringContainsString('文章分類',$html);$before=DB::table('ppb_standalone_posts')->count();
         $this->postJson('https://v2.csdatw.xyz/liff/longtext/standalone',['category'=>'','request_id'=>(string)\Illuminate\Support\Str::uuid(),'text'=>'原稿'])->assertUnprocessable()->assertJsonPath('errors.category.0','請選擇文章分類');self::assertSame($before,DB::table('ppb_standalone_posts')->count());
     }
-    public function test_llf_348_standalone_slug_is_taipei_date_and_time():void
+    public function test_standalone_slug_uses_taipei_date_and_reserved_request_identity():void
     {
-        $this->businessDatabase();$this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-11 13:05:09','Asia/Taipei'));$this->withSession(['ppb_line_identity'=>$this->lineIdentity()]);
+        $this->businessDatabase();$this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-11 01:05:09','Asia/Taipei'));$this->withSession(['ppb_line_identity'=>$this->lineIdentity()]);
         $id=$this->postJson('https://v2.csdatw.xyz/liff/longtext/standalone',['category'=>117,'mode'=>'text','request_id'=>(string)\Illuminate\Support\Str::uuid(),'text'=>'原稿'])->assertOk()->json('id');
         $this->production();config(['ppb_line.wp_publish_enabled'=>true,'ppb_line.wp_site'=>'https://csdatw.com','ppb_line.wp_user'=>'synthetic','ppb_line.wp_app_password'=>'synthetic']);
         Http::swap((new Factory)->preventStrayRequests()->fake(fn($r)=>Http::response($r->method()==='POST'?['post_id'=>123]:['id'=>123,'status'=>'publish','author'=>17,'content'=>[]])));
-        app(StandalonePosts::class)->publish($id);Http::assertSent(fn($r)=>$r->method()==='POST'&&$r['slug']==='1211_L130509');
+        app(StandalonePosts::class)->publish($id);
+        $post = DB::table('ppb_standalone_posts')->where('id', $id)->sole();
+        self::assertSame('uncertain', $post->status);
+        self::assertTrue(\Illuminate\Support\Str::isUuid($post->wp_request_id));
+        Http::assertSent(fn ($r) => $r->method() === 'POST' && $r['slug'] === '20261211-s-'.$post->wp_request_id);
     }
     public function test_create_uses_reserved_slug_and_update_omits_slug():void
     {
