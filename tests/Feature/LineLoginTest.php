@@ -219,6 +219,31 @@ class LineLoginTest extends TestCase
         self::assertNull(session('ppb_line_identity'));
     }
 
+    public static function destinations(): array
+    {
+        return [
+            ['longtext','pick_id=42&month=2026-12&next=https://external.invalid','?pick_id=42&month=2026-12'],
+            ['longtext','mode=standalone&redirect=https://external.invalid','?mode=standalone'],
+            ['upload','pick_id=3&mode=standalone','?pick_id=3'],
+            ['schedule','month=2027-01&url=https://external.invalid','?month=2027-01'],
+            ['longtext','pick_id=-4&month=2026-13&mode=external',''],
+            ['longtext','pick_id[]=4&month[]=2026-01&mode[]=standalone',''],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('destinations')]
+    public function test_liff_login_preserves_only_valid_local_parameters(string $page,string $input,string $suffix): void
+    {
+        $this->bindings();
+        $this->fake();
+        config(['ppb_line.liff_ids.'.$page=>'synthetic']);
+        $endpoint=self::HOST.'/liff/'.$page;
+        $start=$this->get($endpoint.'?'.$input)->assertOk()->assertViewHas('liffEndpoint',$endpoint.$suffix);
+        $this->postJson(self::HOST.'/auth/line/liff',['challenge'=>$start->viewData('challenge'),
+            'access_token'=>'synthetic-access','redirect'=>'https://external.invalid','pick_id'=>99])
+            ->assertRedirect($endpoint.$suffix);
+    }
+
     public function test_liff_challenges_verify_independently_in_reverse_order_and_only_once(): void
     {
         $this->bindings();

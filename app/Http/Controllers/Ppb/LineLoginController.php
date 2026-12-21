@@ -71,10 +71,20 @@ class LineLoginController extends Controller
         }
         $pending = $this->pendingChallenges($request);
         $challenge = bin2hex(random_bytes(32));
-        $pending[$challenge] = ['page' => $page, 'context' => $this->policy->context(), 'issued' => time()];
+        // Preserve validated local operation parameters through both SDK login and verification.
+        $query = [];
+        $pick = $request->query('pick_id');
+        if (in_array($page, ['longtext','upload'], true) && is_string($pick)
+            && preg_match('/^[1-9][0-9]*$/D', $pick) && filter_var($pick, FILTER_VALIDATE_INT)) {
+            $query['pick_id'] = $pick;
+        }
+        if ($page === 'longtext' && $request->query('mode') === 'standalone') $query['mode'] = 'standalone';
+        $month = $request->query('month');
+        if (is_string($month) && preg_match('/^2[0-9]{3}-(0[1-9]|1[0-2])$/D', $month)) $query['month'] = $month;
+        $pending[$challenge] = ['page' => $page, 'query'=>$query, 'context' => $this->policy->context(), 'issued' => time()];
         $request->session()->put('ppb_line_liff', array_slice($pending, -10, null, true));
         return response()->view('ppb.line.liff', ['challenge' => $challenge, 'liffId' => $liffId,
-            'liffEndpoint' => route('ppb.line.liff.'.$page)]);
+            'liffEndpoint' => route('ppb.line.liff.'.$page, $query)]);
     }
 
     public function liffVerify(Request $request)
@@ -95,7 +105,7 @@ class LineLoginController extends Controller
         if (!$this->tokens->boundedToken($request->input('access_token')) || ($request->input('id_token') !== null && !$this->tokens->boundedToken($request->input('id_token')))) return $this->denied('LINE_TOKEN_INVALID');
         try {
             // Profile scope needs no ID token; optional ID token must agree with verified profile.
-            return $this->login($request, $this->tokens->identity($request->input('access_token'), $request->input('id_token')), $flow['page'] ?? 'analyst');
+            return $this->login($request, $this->tokens->identity($request->input('access_token'), $request->input('id_token')), $flow['page'] ?? 'analyst', $flow['query'] ?? []);
         } catch (LineAuthException $e) {
             return $this->denied($e->getMessage());
         } catch (\Throwable $e) {
@@ -103,7 +113,7 @@ class LineLoginController extends Controller
         }
     }
 
-    private function login(Request $request, string $subject, string $page = 'analyst')
+    private function login(Request $request, string $subject, string $page = 'analyst', array $query = [])
     {
         $analyst = $this->bindings->resolve($subject);
         if (!$analyst) return $this->denied('LINE_BINDING_DENIED');
@@ -119,7 +129,7 @@ class LineLoginController extends Controller
             'analyst_id' => (int) $analyst->id, 'user_hash' => $this->policy->userHash($subject),
             'context' => $this->policy->context(), 'expires' => time() + 3600,
         ]);
-        return redirect()->route($page === 'analyst' ? 'ppb.line.home' : 'ppb.line.liff.'.$page);
+        return redirect()->route($page === 'analyst' ? 'ppb.line.home' : 'ppb.line.liff.'.$page, $query);
     }
 
     public function home(Request $request)

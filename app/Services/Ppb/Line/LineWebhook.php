@@ -153,16 +153,20 @@ class LineWebhook
         foreach(array_slice($state['choices'],$page*$size,$size) as $choice)$items[]=['type'=>'action','action'=>['type'=>'postback','label'=>mb_substr($choice['label'],0,20),'data'=>'dm:'.$state['menu'].':s:'.$choice['token']]];
         foreach([$page-1=>'上一頁',$page+1=>'下一頁'] as $p=>$label)if($p>=0 && $p*$size<count($state['choices']))$items[]=['type'=>'action','action'=>['type'=>'postback','label'=>$label,'data'=>'dm:'.$state['menu'].':p:'.$p]];
         $message=['type'=>'text','text'=>$items?'請選擇要上傳的場次：':'目前沒有安排您的班次，請聯繫排班人員確認。'];
-        if($items)$items[]=['type'=>'action','action'=>['type'=>'postback','label'=>'取消上傳','data'=>'cancel_upload']];
+        if($items)$items[]=['type'=>'action','action'=>['type'=>'postback','label'=>'取消上傳','data'=>'dm:'.$state['menu'].':cancel_upload']];
         if($items)$message['quickReply']=['items'=>$items];
         abort_unless($token !== '' && $this->messaging->reply($token, $message),
             503, 'LINE 場次選單回覆失敗，請稍後重試。');
     }
     private function select(string $user,int $id,string $data,string $reply,string $eventHash): string
     {
-        if($data==='cancel_upload'){Cache::forget($this->key($user));$this->reply($reply,'已取消上傳。');return 'CANCELLED';}
         try{$raw=Cache::get($this->key($user));$state=is_string($raw)?json_decode(Crypt::decryptString($raw),true,32,JSON_THROW_ON_ERROR):null;}catch(\Throwable $e){$state=null;}
-        if(!$state || $state['expires']<=now()->timestamp || $state['analyst']!==$id || !preg_match('/^dm:([A-Za-z0-9]{32}):(s|p):([A-Za-z0-9]{1,32})$/D',$data,$m)||!hash_equals($state['menu'],$m[1])){$this->reply($reply,'已取消上傳。');return 'MENU_EXPIRED';}
+        if(!$state || $state['expires']<=now()->timestamp || $state['analyst']!==$id || !preg_match('/^dm:([A-Za-z0-9]{32}):(?:(s|p):([A-Za-z0-9]{1,32})|cancel_upload)$/D',$data,$m)||!hash_equals($state['menu'],$m[1])){$this->reply($reply,'已取消上傳。');return 'MENU_EXPIRED';}
+        if (!isset($m[2])) {
+            Cache::forget($this->key($user));
+            $this->reply($reply,'已取消上傳。');
+            return 'CANCELLED';
+        }
         if($m[2]==='p'){
             $size=count($state['choices'])<=12?12:10;
             if(!ctype_digit($m[3])||strlen($m[3])>6||(int)$m[3]*$size>=count($state['choices']))return 'INVALID_OPTION';
@@ -174,7 +178,11 @@ class LineWebhook
             $this->menu($reply,$display,$page);return 'MENU_PAGE';
         }
         $index=null;foreach($state['choices'] as $i=>$choice)if(hash_equals($choice['token'],$m[3])){$index=$i;break;}
-        if($index===null)return 'INVALID_OPTION';$choice=$state['choices'][$index];
+        if ($index === null) {
+            $this->reply($reply, '此選項已失效，請重新傳送稿件並選擇場次。');
+            return 'INVALID_OPTION';
+        }
+        $choice=$state['choices'][$index];
         $current = PpbAssignment::with('game')->find($choice['id']);
         if ($current && ((int)$current->current_analyst_id===$id || $this->portal->open($current))
             && app(\App\Services\Ppb\GameStartTime::class)->hasStarted($current->game)) {
@@ -211,29 +219,26 @@ class LineWebhook
                 && !($e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface && $e->getStatusCode()<500))throw $e;
             $error = $e instanceof \Illuminate\Validation\ValidationException && isset($e->errors()['kickoff'])
                 ? \App\Services\Ppb\GameStartTime::CLOSED_MESSAGE : '目前沒有安排您的班次，請聯繫排班人員確認。';
-            if($state['kind']==='long')$this->messaging->push($user,$error);else $this->reply($reply,$error);return 'SUBMISSION_REJECTED';
+            if ($state['kind'] === 'long') {
+                if (!$this->messaging->push($user, $error)) return 'REJECTED_REPLY_FAILED';
+            } else {
+                $this->reply($reply, $error);
+            }
+            return 'SUBMISSION_REJECTED';
         }
         $a=PpbAssignment::with('game')->findOrFail($choice['id']);
-        $row=DB::table('ppb_submissions')->where('assignment_id',$a->id)->sole();
-        $state['choices'][$index]['revision']=$this->portal->version($a,$row,$a->game);$this->save($user,$state);
+        // Consume only this seat before any slow external effects. Never refresh an old draft's revision.
+        array_splice($state['choices'], $index, 1);
+        $this->save($user, $state);
         // A failed acknowledgement must not interrupt effects or replay a committed submission.
         $acknowledged = $state['kind'] === 'long' || ($reply !== '' &&
             $this->messaging->reply($reply, ['type'=>'text', 'text'=>$this->successText($a)]));
         $link=null;
         try{$link=app(LineManuscriptEffects::class)->run($a->id,$state['kind'],true);}catch(\Throwable $e){try{LineAudit::event($a->game_id,'line.effects_unavailable',['assignment_id'=>$a->id]);}catch(\Throwable $ignored){/* No raw error logging. */}}
         app(\App\Services\Ppb\Schedule\UploadLotteryNumber::class)->fill((int)$a->game_id);
-        // Filling a number changes game revision; WP can also change long recommend_pick.
-        // Refresh only this still-current menu, for both short and long uploads.
-        try{
-            $cached=Cache::get($this->key($user));$latest=is_string($cached)?json_decode(Crypt::decryptString($cached),true):null;
-            if(($latest['menu']??null)===$state['menu']){
-                $fresh=$a->fresh('game');$row=DB::table('ppb_submissions')->where('assignment_id',$a->id)->sole();
-                $state['choices'][$index]['revision']=$this->portal->version($fresh,$row,$fresh->game);$this->save($user,$state);
-            }
-        }catch(\Throwable $ignored){/* Menu refresh is best effort, without logging private data. */}
         if($state['kind']==='long'){
             if(config('ppb_line.mode')!=='production' || !config('ppb_line.wp_publish_enabled'))$link=null;
-            $this->messaging->push($user,$this->successText($a,$link));
+            $acknowledged = $this->messaging->push($user,$this->successText($a,$link));
         }
         return $acknowledged ? 'SAVED' : 'SAVED_REPLY_FAILED';
     }
