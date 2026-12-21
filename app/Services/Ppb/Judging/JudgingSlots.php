@@ -76,7 +76,7 @@ final class JudgingSlots
             $linked = $rows->where('assignment_id', $a->id);
             $row = $linked->first();
             $reason = null;
-            if (! empty($card['is_win']) || DB::table('ppb_pick_results')->where($key)->exists()) {
+            if (! empty($card['is_win']) || !empty($card['_stored_result'])) {
                 $reason = 'existing result or manual reset';
             } elseif ($linked->count() > 1 || ($row && ($row->kind !== $a->kind || $row->submitted_analyst_id != $a->current_analyst_id ||
                 ! \App\Services\Ppb\ManuscriptStatus::formal($row->status)
