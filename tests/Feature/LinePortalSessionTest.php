@@ -57,7 +57,7 @@ class LinePortalSessionTest extends TestCase
     public function test_stats_redirect_uses_verified_session_unified_id_and_ignores_query_impersonation():void {
         $this->lineDatabase();$this->withSession(['ppb_line_identity'=>$this->lineIdentity()]);
         $subjects=\Mockery::mock(\App\Services\Ppb\Evaluation\EvaluationSubjects::class);$subjects->shouldReceive('forNative')->with(7)->andReturn(['type'=>'legacy','id'=>4]);$this->app->instance(\App\Services\Ppb\Evaluation\EvaluationSubjects::class,$subjects);
-        $this->get('https://v2.csdatw.xyz/liff/stats?id=999&month=2026-01')->assertRedirect('https://v2.csdatw.xyz/eveonline_AdminSchedule_analyststatsLiff.html?id=4');
+        $this->get('https://v2.csdatw.xyz/liff/stats?id=999&month=2026-01')->assertRedirect('https://v2.csdatw.xyz/eveonline_AdminSchedule_analyststatsLiff.html?id=4&month=2026-01');
     }
     public function test_native_verified_liff_session_uses_allocated_public_id():void {
         $this->lineDatabase();$this->withSession(['ppb_line_identity'=>$this->lineIdentity()]);

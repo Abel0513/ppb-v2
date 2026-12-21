@@ -73,7 +73,6 @@ class UploadKickoffTest extends TestCase
         $this->call('POST','https://v2.csdatw.xyz/api/line/webhook',[],[],[],['CONTENT_TYPE'=>'application/json','HTTP_ACCEPT'=>'application/json','HTTP_X_LINE_SIGNATURE'=>base64_encode(hash_hmac('sha256',$body,'synthetic',true))],$body)->assertOk();
     }
     private function choice(): string {return end($this->messages->replies)['quickReply']['items'][0]['action']['data'];}
-    private function choiceFromFirstMenu(): string {return $this->messages->replies[0]['quickReply']['items'][0]['action']['data'];}
     public static function dmOffers(): array {return [[false,false,false],[true,false,false],[false,true,false],[false,false,true],[true,false,true],[false,true,true]];}
     #[DataProvider('dmOffers')]
     public function test_line_old_quick_reply_is_rejected_after_kickoff_without_manuscript_or_wp_writes(bool $long,bool $sub,bool $fixture): void
@@ -98,7 +97,9 @@ class UploadKickoffTest extends TestCase
         $this->sendBot($long);$this->sendBot($long,$this->choice());
         self::assertSame('SAVED',DB::table('ppb_line_webhook_receipts')->orderByDesc('id')->value('result_code'));
         self::assertSame(7,(int)DB::table('ppb_submissions')->where('assignment_id',$long?1:3)->value('submitted_analyst_id'));Http::assertNothingSent();
-        $before=$this->snapshot();$this->travel(60)->seconds();$this->sendBot($long,$this->choiceFromFirstMenu());
+        // Already submitted options are consumed. Open a fresh menu before kickoff.
+        $this->sendBot($long);$choice=$this->choice();
+        $before=$this->snapshot();$this->travel(60)->seconds();$this->sendBot($long,$choice);
         self::assertSame(GameStartTime::CLOSED_MESSAGE,end($this->messages->replies)['text']);
         self::assertSame($before,$this->snapshot()); // Kickoff rejection takes precedence over a long's existing 120-second cooldown.
 
