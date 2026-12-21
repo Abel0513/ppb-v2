@@ -85,14 +85,15 @@ class LongPostReviewTest extends TestCase
         ];
     }
     #[DataProvider('wpRepresentations')]
-    public function test_elementor_publication_is_unknown_without_markers_but_rejects_positive_mismatch_evidence($raw,$rendered,bool $valid): void
+    public function test_structurally_valid_markup_alone_cannot_prove_publication($raw,$rendered,bool $valid): void
     {
         $this->businessDatabase();$this->sendManuscript(1,true)->assertOk();
         config(['ppb_line.mode'=>'production','ppb_line.provider_id'=>'200','ppb_line.channel_id'=>'201','ppb_line.production_analyst_ids'=>[7],
             'ppb_line.wp_publish_enabled'=>true,'ppb_line.wp_site'=>'https://csdatw.com','ppb_line.wp_user'=>'synthetic','ppb_line.wp_app_password'=>'synthetic']);
         Http::swap((new Factory)->preventStrayRequests()->fake(fn($r)=>$r->method()==='POST'?Http::response(['post_id'=>123]):Http::response(['id'=>123,'status'=>'publish','author'=>17,'content'=>['raw'=>$raw,'rendered'=>$rendered]])));
         app(LineManuscriptEffects::class)->run(1,'long');app(LineManuscriptEffects::class)->run(1,'long');
-        self::assertSame($valid?'published':'uncertain',DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_status'));
-        self::assertSame($valid?0:1,DB::table('ppb_schedule_events')->where('event','line.publish_content_mismatch')->count());Http::assertSentCount(2);
+        self::assertSame($valid,app(LongTextFormatter::class)->validPublishedContent($raw,$rendered));
+        self::assertSame('uncertain',DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_status'));
+        self::assertSame(1,DB::table('ppb_schedule_events')->where('event','line.publish_content_mismatch')->count());Http::assertSentCount(2);
     }
 }

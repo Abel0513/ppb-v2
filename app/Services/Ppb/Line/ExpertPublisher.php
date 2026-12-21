@@ -172,6 +172,12 @@ class ExpertPublisher
 
     private function buildPayload(PpbGame $game, array $all): array
     {
+        // Keep seat order and vacancy checks intact. Only generated substitutes may override an empty slot.
+        foreach ($all as $slot) {
+            if (!isset($slot->generatedLabel) && !in_array($slot->submission_status, ['submitted', 'approved', 'changes_requested', 'legacy_imported'], true)) {
+                $slot->recommend_pick = $slot->analysis_text = null;
+            }
+        }
         if (array_filter($all, fn ($slot) => isset($slot->generatedLabel))) {
             $profile = PpbAnalyst::find(18);
             $subName = trim((string) $profile?->name) ?: '潔西';
@@ -225,7 +231,7 @@ class ExpertPublisher
         $fields['合盤推薦']=$recs['majority']??'特殊玩法';$bonus=current(array_filter($all,fn($p)=>$p->kind==='bonus'))?:null;
         $b=$bonus&&!isset($bonus->generatedLabel)?PpbAnalyst::find($bonus->current_analyst_id):null;
         $fields+=['分析師Bonus'=>isset($bonus->generatedLabel)?$subName:($b?->name??''),'分析師bonus照片'=>isset($bonus->generatedLabel)?$subPhoto:(string)($b?->wp_photo??''),'分析師bonus狀態'=>isset($bonus->generatedLabel)?'正常':'連勝中','Bonus推薦投注'=>(string)($bonus?->recommend_pick??''),'Bonus推薦短文'=>(string)($bonus?->analysis_text??'')];
-        $long=current(array_filter($all,fn($p)=>$p->kind==='long'))?:null;$fields['有長文']=$long?1:0;
+        $long=$game->has_long_article ? (current(array_filter($all,fn($p)=>$p->kind==='long')) ?: null) : null;$fields['有長文']=$long?1:0;
         if($long)$fields['長文連結']=(string)$long->recommend_pick;
         return ['post'=>['title'=>now('Asia/Taipei')->format('Ymd').'_'.$number,'status'=>'publish','content'=>''],'fields'=>$fields];
     }

@@ -13,7 +13,7 @@ use Tests\TestCase;
 
 class LineOperationsTest extends TestCase
 {
-    use LineBusinessFixture;
+    use LineBusinessFixture, \Tests\Support\ManuscriptRevision;
     private const BASE='https://v2.csdatw.xyz/admin/assignments/';
     private function staff(bool $allowed=true): void
     {
@@ -109,7 +109,8 @@ class LineOperationsTest extends TestCase
             if ($request->method() === 'POST') {
                 $event = json_decode(DB::table('ppb_schedule_events')->where('event', 'line.publish_started')
                     ->sole()->detail_json, true, flags: JSON_THROW_ON_ERROR);
-                $remote = ['id'=>123, 'author'=>$request['post_author'], 'slug'=>strtolower($request['slug']), 'status'=>'publish'];
+                $remote = ['id'=>123, 'author'=>$request['post_author'], 'slug'=>strtolower($request['slug']), 'status'=>'publish',
+                    'link'=>'https://csdatw.com/long/123', 'content'=>['raw'=>$request['replacements']['{{content}}']]];
                 throw new \Illuminate\Http\Client\ConnectionException('模擬建文後連線中斷');
             }
             return Http::response([$remote]);
@@ -119,7 +120,7 @@ class LineOperationsTest extends TestCase
         $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', 1)->sole();
         self::assertSame('uncertain', $state->wp_status);
         self::assertNull($state->wp_post_id);
-        self::assertSame('1231_L01', $event['slug']);
+        self::assertSame('20261231-l-'.$state->wp_request_id, $event['slug']);
         self::assertSame($state->wp_request_id, $event['wp_request_id']);
         self::assertSame(1, $event['assignment_id']);
 
@@ -129,7 +130,12 @@ class LineOperationsTest extends TestCase
             'wp_post_id'=>123, 'wp_request_id'=>null]);
         $this->assertDatabaseHas('ppb_publications', ['wp_post_id'=>'line-'.$state->wp_request_id, 'status'=>'failed']);
         $effects->run(1, 'long');
-        self::assertSame([['POST','1231_L01'], ['GET','1231_L01']], $requests);
+        self::assertSame([['POST',$event['slug']], ['GET',$event['slug']]], $requests);
+        $this->assertDatabaseHas('ppb_submissions', ['assignment_id'=>1,'recommend_pick'=>$remote['link']]);
+        $this->assertDatabaseHas('ppb_manuscript_versions', ['published_wp_id'=>123, 'published_html'=>$remote['content']['raw']]);
+        $detail = json_decode(DB::table('ppb_schedule_events')->where('event','line.publish_verified')->sole()->detail_json,true);
+        self::assertTrue($detail['placeholder_number']);
+        self::assertTrue(app(LineOperations::class)->canFillLotteryNumber(PpbGame::findOrFail(1)));
     }
 
     public function test_unknown_create_survives_resubmission_delete_and_inconclusive_reconciliation(): void
@@ -157,14 +163,13 @@ class LineOperationsTest extends TestCase
         }
     }
 
-    public function test_reconcile_adopts_only_verified_own_published_slug_and_latches_number(): void
+    public function test_old_slug_author_and_publish_status_without_proof_cannot_latch_number(): void
     {
         $this->businessDatabase();$this->attempt();$this->production();$this->staff();
         Http::swap((new Factory)->preventStrayRequests()->fake(['*'=>Http::response([['id'=>123,'author'=>17,'slug'=>'v2-line-1','status'=>'publish']])]));
-        $this->postJson(self::BASE.'1/line-reconcile',['revision_token'=>$this->revision()])->assertRedirect();
-        $s=DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->first();self::assertSame('published',$s->wp_status);self::assertSame(123,$s->wp_post_id);
-        self::assertNotNull(DB::table('ppb_games')->value('wp_locked_at'));self::assertSame(1,DB::table('ppb_publications')->where('wp_post_id','123')->where('status','published')->count());
-        self::assertSame(1,DB::table('ppb_schedule_events')->where('event','line.reconcile_adopted')->count());Http::assertSentCount(1);
+        $this->postJson(self::BASE.'1/line-reconcile',['revision_token'=>$this->revision()])->assertUnprocessable();
+        $this->assertDatabaseHas('ppb_line_manuscript_states',['assignment_id'=>1,'wp_status'=>'uncertain','wp_post_id'=>null]);
+        self::assertNull(DB::table('ppb_games')->value('wp_locked_at'));
     }
     public function test_reconcile_permission_test_realm_wrong_author_draft_and_transport_failure_do_not_reset(): void
     {
@@ -194,15 +199,29 @@ class LineOperationsTest extends TestCase
         app(ScheduleManager::class)->update(PpbGame::find(1),['month_key'=>'2026-12','game_type'=>1],[]);
         self::assertSame(0,DB::table('ppb_assignments')->count());self::assertSame(0,DB::table('ppb_line_manuscript_states')->count());
     }
-    public function test_reconcile_known_id_uses_id_even_after_slug_change(): void
+    public function test_known_id_requires_exact_current_render_even_after_slug_change(): void
     {
-        $this->businessDatabase();$this->attempt();$this->production();$this->staff();
-        DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->update(['wp_post_id'=>123]);
-        Http::swap((new Factory)->preventStrayRequests()->fake(['https://csdatw.com/wp-json/wp/v2/posts/123*'=>Http::response(['id'=>123,'author'=>17,'slug'=>'renamed-by-editor','status'=>'publish'])]));
+        $this->businessDatabase();
+        $this->sendManuscript(1,true)->assertOk();
+        $this->production();
+        $this->staff();
+        DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->update(['wp_post_id'=>123,'wp_site'=>'https://csdatw.com']);
+        $remote = ['id'=>123,'author'=>17,'slug'=>'renamed-by-editor','status'=>'publish','content'=>['raw'=>'舊版']];
+        Http::swap((new Factory)->preventStrayRequests()->fake(function ($r) use (&$remote, &$expected) {
+            if ($r->method()==='POST') {
+                $expected=$r['replacements']['{{content}}'];
+                return Http::response(['post_id'=>123]);
+            }
+            return Http::response($remote);
+        }));
+        app(LineManuscriptEffects::class)->run(1,'long');
+        $this->assertDatabaseHas('ppb_line_manuscript_states',['assignment_id'=>1,'wp_status'=>'uncertain']);
+        $this->postJson(self::BASE.'1/line-reconcile',['revision_token'=>$this->revision()])->assertUnprocessable();
+        $remote['content']['raw']=$expected;
         $this->postJson(self::BASE.'1/line-reconcile',['revision_token'=>$this->revision()])->assertRedirect();
-        self::assertSame(123,DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_post_id'));
-        self::assertSame('published',DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_status'));
-        Http::assertSentCount(1);Http::assertSent(fn($r)=>$r->method()==='GET'&&str_contains($r->url(),'/posts/123')&&!isset($r['slug']));
+        $this->assertDatabaseHas('ppb_line_manuscript_states',['assignment_id'=>1,'wp_post_id'=>123,'wp_status'=>'published']);
+        Http::assertSentCount(4);
+        Http::assertSent(fn($r)=>$r->method()==='GET'&&str_contains($r->url(),'/posts/123')&&!isset($r['slug']));
     }
     public static function missingKnownPost(): array {return [[200,[]],[404,['code'=>'rest_post_invalid_id']],[200,['id'=>124,'author'=>17,'status'=>'publish']],[200,['id'=>123,'author'=>18,'status'=>'publish']]];}
     #[\PHPUnit\Framework\Attributes\DataProvider('missingKnownPost')]
@@ -263,4 +282,71 @@ class LineOperationsTest extends TestCase
         $this->postJson(self::BASE.'3/line-offer',['open'=>1,'revision_token'=>$this->revision(3)])->assertUnprocessable();Http::assertNothingSent();
     }
 
+    public function test_local_failure_releases_placeholder_and_retry_reserves_a_new_slug(): void
+    {
+        $this->businessDatabase();
+        $this->sendManuscript(1,true)->assertOk();
+        $this->production();
+        $this->staff();
+        $versions = DB::table('ppb_manuscript_versions');
+        $version = $versions->sole();
+        $versions->delete();
+        Http::swap((new Factory)->preventStrayRequests()->fake(function ($r) use (&$remote) {
+            if ($r->method()==='POST') {
+                $remote = ['id'=>555,'author'=>17,'slug'=>$r['slug'],'status'=>'publish','link'=>'https://csdatw.com/555','content'=>['raw'=>'不同稿件']];
+                return Http::response([], 504);
+            }
+            return Http::response([$remote]);
+        }));
+        $effects=app(LineManuscriptEffects::class);
+        $effects->run(1,'long');
+        Http::assertNothingSent();
+        $this->assertDatabaseMissing('ppb_publications',['status'=>'uploading']);
+        $this->assertDatabaseHas('ppb_line_manuscript_states',['assignment_id'=>1,'wp_request_id'=>null,'wp_status'=>'pending']);
+        $versions->insert((array)$version);
+        $effects->run(1,'long');
+        $slugs=DB::table('ppb_schedule_events')->where('event','line.publish_started')->pluck('detail_json')
+            ->map(fn($json)=>json_decode($json,true)['slug']);
+        self::assertCount(2,$slugs->unique());
+        $this->postJson(self::BASE.'1/line-reconcile',['revision_token'=>$this->revision()])->assertUnprocessable();
+        $this->assertDatabaseHas('ppb_line_manuscript_states',['assignment_id'=>1,'wp_status'=>'uncertain','wp_post_id'=>null]);
+        $this->assertDatabaseMissing('ppb_publications',['wp_post_id'=>'555']);
+    }
+
+    public function test_backend_draft_neither_triggers_expert_nor_leaks_into_window_payload(): void
+    {
+        $this->businessDatabase();
+        $this->staff();
+        $service=\App\Services\Ppb\Line\ExpertPublisher::class;
+        $mock=Mockery::mock($service);
+        $mock->shouldNotReceive('republishExisting');
+        $this->app->instance($service,$mock);
+        $this->postJson('https://v2.csdatw.xyz/admin/manuscripts/assignments/3/save',[
+            'mode'=>'save','revision_token'=>$this->manuscriptToken(3),
+            'analysis_text'=>'未送審內文','recommend_pick'=>'未送審推薦',
+        ])->assertRedirect();
+        $this->assertDatabaseHas('ppb_submissions',['assignment_id'=>3,'status'=>'draft']);
+        $this->app->forgetInstance($service);
+        $publisher=app($service);
+        $game=PpbGame::findOrFail(1);
+        DB::table('ppb_submissions')->where('assignment_id',1)->update(['status'=>'submitted','recommend_pick'=>'https://csdatw.com/123']);
+        $game->has_long_article=true;
+        $fields=$publisher->payload($game)['fields'];
+        self::assertStringNotContainsString('未送審',json_encode($fields,JSON_UNESCAPED_UNICODE));
+        self::assertSame(1,$fields['有長文']);
+        self::assertSame('https://csdatw.com/123',$fields['長文連結']);
+        $game->has_long_article=false;
+        $fields=$publisher->payload($game)['fields'];
+        self::assertSame(0,$fields['有長文']);
+        self::assertArrayNotHasKey('長文連結',$fields);
+        $mock=Mockery::mock($service);
+        $mock->shouldReceive('republishExisting')->once();
+        $this->app->instance($service,$mock);
+        $this->postJson('https://v2.csdatw.xyz/admin/manuscripts/assignments/3/save',[
+            'mode'=>'submit','revision_token'=>$this->manuscriptToken(3),
+            'analysis_text'=>'正式內文','recommend_pick'=>'正式推薦',
+        ])->assertRedirect();
+        self::assertSame('正式內文',$publisher->payload($game)['fields']['分析師1推薦短文']);
+        Http::assertNothingSent();
+    }
 }

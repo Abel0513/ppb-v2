@@ -203,7 +203,7 @@ class ManuscriptController extends Controller
             );
         }, 3); } catch (\Illuminate\Database\QueryException $e) { app(\App\Services\Ppb\Line\ManuscriptArchive::class)->unavailable(); }
         // ADM:1482-1485: existing Expert only; external effects run after the save transaction.
-        app(\App\Services\Ppb\Line\ExpertPublisher::class)->republishExisting(PpbGame::findOrFail($assignment->game_id));
+        if ($data['mode'] === 'submit') app(\App\Services\Ppb\Line\ExpertPublisher::class)->republishExisting(PpbGame::findOrFail($assignment->game_id));
         return redirect()->route('ppb.manuscripts.index')
             ->with('status', $data['mode'] === 'submit' ? '稿件已正式送審。' : '草稿已儲存。');
     }

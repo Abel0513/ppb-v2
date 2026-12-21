@@ -302,7 +302,9 @@ class LongNumberSwapTest extends TestCase
         }
     }
 
-    public function test_verified_normal_publication_captures_baseline_only_when_enabled(): void
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    public function test_verified_normal_and_reconciled_publications_capture_baseline_when_enabled(bool $lost): void
     {
         // Exercise the real publish integration, not a manually adopted preexisting WP post.
         $this->businessDatabase();
@@ -312,15 +314,19 @@ class LongNumberSwapTest extends TestCase
             'ppb_line.wp_publish_enabled' => true, 'ppb_line.wp_site' => 'https://csdatw.com', 'ppb_line.wp_user' => 'synthetic', 'ppb_line.wp_app_password' => bin2hex(random_bytes(16))]);
         $wp = new FakeLongNumberWp;
         $this->app->instance(LongNumberWp::class, $wp);
-        Http::fake(function ($r) use ($wp) {
+        Http::fake(function ($r) use ($wp, $lost) {
             self::assertSame(0, DB::transactionLevel());
             if ($r->method() === 'POST' && str_ends_with($r->url(), '/clone-from-template')) {
+                $wp->p['slug'] = $r['slug'];
                 $wp->p['title']['raw'] = $r['post_title'];
                 $tree = json_decode($wp->p['meta']['_elementor_data'], true);
                 $tree[1]['elements'][1]['settings']['editor'] = '<article>'.$r['replacements']['{{content}}'].'</article>';
                 $wp->setTree($tree);
 
-                return Http::response(['post_id' => 301]);
+                return $lost ? Http::response([], 504) : Http::response(['post_id' => 301]);
+            }
+            if ($lost && $r->method() === 'GET' && $r['slug'] === $wp->p['slug']) {
+                return Http::response([$wp->p]);
             }
             if ($r->method() === 'GET' && str_contains($r->url(), '/posts/301')) {
                 return Http::response($wp->p);
@@ -328,6 +334,11 @@ class LongNumberSwapTest extends TestCase
             self::fail('Unexpected external call');
         });
         app(LineManuscriptEffects::class)->run(1, 'long');
+        if ($lost) {
+            $a = PpbAssignment::findOrFail(1);
+            $ops = app(LineOperations::class);
+            $ops->reconcile($a, $ops->version($a), 71);
+        }
         self::assertSame('published', DB::table('ppb_line_manuscript_states')->where('assignment_id', 1)->value('wp_status'));
         Storage::disk('local')->assertExists('long-number-baselines/301.json');
         Http::assertSentCount(2);

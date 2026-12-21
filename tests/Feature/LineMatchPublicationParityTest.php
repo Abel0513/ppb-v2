@@ -26,6 +26,7 @@ class LineMatchPublicationParityTest extends TestCase
     private function payload(string $text): array
     {
         return (new \ReflectionMethod(LineManuscriptEffects::class,'payload'))->invoke(app(LineManuscriptEffects::class),[
+            'slug'=>'reserved-uuid',
             'game'=>PpbGame::findOrFail(1),'analyst'=>PpbAnalyst::findOrFail(7),'a'=>PpbAssignment::findOrFail(1),
             'render_text'=>(new \ReflectionMethod(LineManuscriptEffects::class,'renderInput'))->invoke(app(LineManuscriptEffects::class),$text),
             's'=>(object)['analysis_text'=>$text],'state'=>(object)['wp_post_id'=>null],
