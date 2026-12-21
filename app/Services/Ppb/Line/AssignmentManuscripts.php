@@ -8,18 +8,46 @@ use Illuminate\Support\Facades\{DB,Schema};
 /** Local-only values shared by the workbench and ADM:1521-1546 prefill. */
 final class AssignmentManuscripts
 {
-    public function row(PpbAssignment $a,bool $lock=false):?object
+    public function row(PpbAssignment $a, bool $lock = false): ?object
     {
-        $query=DB::table('ppb_submissions')->where('assignment_id',$a->id)->orderBy('id');
-        $rows=($lock?$query->lockForUpdate():$query)->get();abort_if($rows->count()>1,409,'LINE_SUBMISSION_CONFLICT');
-        if($rows->isNotEmpty())return $rows->first();
-        // Retained imports may precede assignment_id linking; use only a unique, same-game/kind/author row.
-        $query=DB::table('ppb_submissions')->whereNull('assignment_id')->where('game_id',$a->game_id)->where('kind',$a->kind)
-            ->where('submitted_analyst_id',$a->current_analyst_id)->where('status','legacy_imported');
-        $rows=($lock?$query->lockForUpdate():$query)->get();
-        abort_if($rows->count()>1||($rows->isNotEmpty()&&PpbAssignment::where('game_id',$a->game_id)->where('kind',$a->kind)->where('current_analyst_id',$a->current_analyst_id)->count()!==1),409,'LINE_SUBMISSION_CONFLICT');
-        return $rows->first();
+        $rows = $this->batch(collect([$a]), $lock)->get($a->id);
+        abort_if($rows && $rows->count() > 1, 409, 'LINE_SUBMISSION_CONFLICT');
+        return $rows?->first();
     }
+
+    /** Linked rows take precedence. Never assign one historical manuscript to multiple seats. */
+    public function batch($assignments, bool $lock = false): \Illuminate\Support\Collection
+    {
+        $games = $assignments->pluck('game_id')->unique();
+        $authors = $assignments->pluck('current_analyst_id')->unique();
+        $legacy = fn ($q) => $q->whereNull('assignment_id')->where('status', 'legacy_imported')
+            ->whereIn('game_id', $games)->whereIn('submitted_analyst_id', $authors)
+            ->whereIn('kind', $assignments->pluck('kind')->unique());
+        $rows = DB::table('ppb_submissions')->whereIn('assignment_id', $assignments->pluck('id'))
+            ->when(!$lock, fn ($q) => $q->orWhere($legacy))
+            ->orderBy('id')->when($lock, fn ($q) => $q->lockForUpdate())->get();
+        $linked = $rows->whereNotNull('assignment_id')->groupBy('assignment_id');
+        $missing = $assignments->reject(fn ($a) => $linked->has($a->id));
+        if ($missing->isEmpty()) return $linked;
+
+        // Keep the locking read scoped to the linked seat unless fallback is necessary.
+        $unlinked = $lock ? $legacy(DB::table('ppb_submissions'))->lockForUpdate()->get() : $rows->whereNull('assignment_id');
+        $key = fn ($row, $author) => $row->game_id.':'.$row->kind.':'.$author;
+        $imports = $unlinked->groupBy(fn ($row) => $key($row, $row->submitted_analyst_id));
+        if ($imports->isEmpty()) return $linked;
+
+        $seatKey = fn ($a) => $key($a, $a->current_analyst_id);
+        $counts = PpbAssignment::whereIn('game_id', $games)->whereIn('current_analyst_id', $authors)
+            ->get(['game_id','kind','current_analyst_id'])->countBy($seatKey);
+        foreach ($missing as $a) {
+            $rows = $imports->get($seatKey($a));
+            if (!$rows) continue;
+            abort_if($rows->count() !== 1 || $counts->get($seatKey($a)) !== 1, 409, 'LINE_SUBMISSION_CONFLICT');
+            $linked->put($a->id, $rows);
+        }
+        return $linked;
+    }
+
     public function forGame(int $game):array
     {
         $out=[];$map=null;

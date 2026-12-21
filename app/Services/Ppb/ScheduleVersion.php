@@ -3,6 +3,8 @@ namespace App\Services\Ppb;
 
 use App\Models\PpbAssignment;
 use App\Models\PpbGame;
+use Illuminate\Support\Facades\DB;
+use App\Support\Ppb\RequestMemo;
 
 /** Optimistic state tokens, not authentication or a substitute for row locks. */
 final class ScheduleVersion
@@ -11,16 +13,31 @@ final class ScheduleVersion
     {
         return array_map(static fn($field)=>$model->getRawOriginal($field) === null ? null : (string)$model->getRawOriginal($field),$fields);
     }
-    public static function assignment(PpbAssignment $assignment): string
+    private static function offers(array $ids, bool $lock): array
     {
-        return hash('sha256',json_encode(['assignment-v1',self::values($assignment,[
+        if (!$ids || !RequestMemo::hasTable('ppb_line_manuscript_states')) return [];
+        return DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $ids)
+            ->orderBy('assignment_id')->when($lock, fn ($q) => $q->lockForUpdate())
+            ->pluck('open_substitute', 'assignment_id')->all();
+    }
+
+    public static function assignment(PpbAssignment $assignment, ?bool $open = null, bool $lock = false): string
+    {
+        return hash('sha256',json_encode(['assignment-v2',
+            $open ?? (bool)(self::offers([$assignment->id], $lock)[$assignment->id] ?? false), self::values($assignment,[
             'id','game_id','original_analyst_id','current_analyst_id','kind','slot_no','status','notes','updated_at',
         ])],JSON_THROW_ON_ERROR));
     }
     public static function game(PpbGame $game,?iterable $assignments=null, bool $lock=false): string
     {
         $assignments ??= $game->relationLoaded('assignments') ? $game->assignments : $game->assignments()->orderBy('id')->get();
-        $children=[];foreach($assignments as $assignment)$children[(int)$assignment->id]=self::assignment($assignment);ksort($children);
+        $assignments = collect($assignments);
+        $offers = self::offers($assignments->pluck('id')->all(), $lock);
+        $children = [];
+        foreach ($assignments as $assignment) {
+            $children[(int)$assignment->id] = self::assignment($assignment, (bool)($offers[$assignment->id] ?? false));
+        }
+        ksort($children);
         $rows = $lock
             ? $game->submissions()->orderBy('id')->lockForUpdate()->get()
             : ($game->relationLoaded('submissions') ? $game->submissions : $game->submissions()->get());

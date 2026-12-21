@@ -108,7 +108,7 @@ final class SubmissionDeadline
     }
 
     /** List-only snapshot. Writes still recheck locked() against current rows. */
-    public function listLocks($assignments, int $id, $linked, $unlinked, $legacy, $states, $waivers): array
+    public function listLocks($assignments, int $id, $linked, $legacy, $states, $waivers): array
     {
         $mine = $assignments->where('current_analyst_id', $id)->where('original_analyst_id', $id);
         $games = $mine->pluck('game_id')->unique();
@@ -128,16 +128,9 @@ final class SubmissionDeadline
                 ->where('subject_type', $subject['type'])->where('subject_id', $subject['id'])
                 ->whereNull('attendance_status')->whereNotNull('waived_submission_id')->pluck('game_id'))->flip();
         $substituted = DB::table('ppb_substitutions')->whereIn('assignment_id', $closed->modelKeys())->pluck('assignment_id')->flip();
-        $counts = $unlinked->isEmpty() ? collect() : PpbAssignment::whereIn('game_id', $games)
-            ->where('current_analyst_id', $id)->get(['game_id', 'kind'])->countBy(fn ($a) => $a->game_id.':'.$a->kind);
         foreach ($closed as $a) {
             if (isset($waived[$a->game_id]) || isset($substituted[$a->id]) || ($states[$a->id]->open_substitute ?? false)) continue;
-            $key = $a->game_id.':'.$a->kind;
             $rows = $linked->get($a->id);
-            if (!$rows && $unlinked->has($key)) {
-                $rows = $unlinked->get($key);
-                abort_if($counts->get($key) !== 1, 409, 'LINE_SUBMISSION_CONFLICT');
-            }
             abort_if($rows && $rows->count() > 1, 409, 'LINE_SUBMISSION_CONFLICT');
             $row = $rows?->first();
             $old = $legacy->get($row?->legacy_source_pick_id);

@@ -31,8 +31,10 @@ class OwnerScheduleRemovalTest extends TestCase
     public function test_d19_reassignment_keeps_same_manuscript_and_text_with_or_without_expert(bool $expert):void
     {
         $this->prepare();if($expert)DB::table('ppb_game_expert_publications')->insert(['game_id'=>1,'wp_site'=>'https://csdatw.com','wp_expert_id'=>321,'status'=>'published']);
+        DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>3,'open_substitute'=>true]);
         $before=DB::table('ppb_submissions')->where('id',3)->sole();
         app(ScheduleManager::class)->update(PpbGame::find(1),['month_key'=>'2026-12','game_type'=>1],['short'=>[3=>8],'long'=>7],ScheduleVersion::game(PpbGame::find(1)));
+        self::assertFalse((bool) DB::table('ppb_line_manuscript_states')->where('assignment_id',3)->value('open_substitute'));
         $after=DB::table('ppb_submissions')->where('id',3)->sole();self::assertSame($before->id,$after->id);self::assertSame($before->analysis_text,$after->analysis_text);self::assertSame($before->recommend_pick,$after->recommend_pick);self::assertSame(8,$after->submitted_analyst_id);
         self::assertSame(0,DB::table('ppb_evaluation_attendance')->count());Http::assertNothingSent();
     }
@@ -207,14 +209,39 @@ class OwnerScheduleRemovalTest extends TestCase
         Http::assertSent(fn($r)=>str_ends_with($r->url(),'/acf/v3/expert/321'));Http::assertSentCount(2);
         self::assertSame(0,DB::table('ppb_evaluation_attendance')->count());
     }
-    public function test_verified_d19_full_form_preserves_raw_text_substitute_marker_and_scores_on_reassignment():void
+    public function test_verified_d19_full_form_closes_offer_but_preserves_raw_text_and_scores_on_reassignment():void
     {
         $this->prepare();$this->published();$this->staff();        DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>3,'open_substitute'=>true,'score_typos'=>17,'score_tone'=>6,'content_sha256'=>str_repeat('a',64)]);
         $state=DB::table('ppb_line_manuscript_states')->where('assignment_id',3)->sole();
         $rec=' 推薦 <&> ';$body=" \r\n第一段\n\n第二段 ";DB::table('ppb_submissions')->where('id',3)->update(['recommend_pick'=>$rec,'analysis_text'=>$body]);
         $this->putJson('https://v2.csdatw.xyz/admin/games/1',['revision_token'=>ScheduleVersion::game(PpbGame::find(1)),'play_type'=>1,'play_value'=>'2.5','market_type'=>1,'short'=>[3=>8],'recommend_pick3'=>$rec,'short_analysis3'=>$body])->assertRedirect();
         $after=DB::table('ppb_submissions')->where('id',3)->sole();self::assertSame(8,$after->submitted_analyst_id);self::assertSame($rec,$after->recommend_pick);self::assertSame($body,$after->analysis_text);
+        $state->open_substitute = 0;
+        $state->updated_at = now()->toDateTimeString();
         self::assertSame((array)$state,(array)DB::table('ppb_line_manuscript_states')->where('assignment_id',3)->sole());Http::assertNothingSent();
+    }
+
+    public function test_published_swap_uses_two_phases_and_keeps_each_manuscript_on_its_seat(): void
+    {
+        $this->prepare();
+        $this->published();
+        $this->staff();
+        DB::statement('CREATE UNIQUE INDEX ppb_assign_unique_origin ON ppb_assignments(game_id, original_analyst_id, kind)');
+        DB::table('ppb_assignments')->insert(['id'=>4,'game_id'=>1,'kind'=>'pick','slot_no'=>4,
+            'current_analyst_id'=>8,'original_analyst_id'=>8,'status'=>'active']);
+        DB::table('ppb_submissions')->insert(['id'=>4,'assignment_id'=>4,'game_id'=>1,'kind'=>'pick',
+            'submitted_analyst_id'=>8,'status'=>'submitted','analysis_text'=>'第四席']);
+        $update = fn ($short) => $this->putJson('https://v2.csdatw.xyz/admin/games/1', [
+            'revision_token'=>ScheduleVersion::game(PpbGame::findOrFail(1)), 'play_type'=>1, 'play_value'=>'2.5', 'market_type'=>1, 'short'=>$short,
+        ]);
+        $update([3=>8,4=>7])->assertRedirect();
+        $update([3=>7])->assertUnprocessable();
+        foreach ([3=>8,4=>7] as $seat=>$id) {
+            $this->assertDatabaseHas('ppb_assignments',['id'=>$seat,'kind'=>'pick','current_analyst_id'=>$id,'original_analyst_id'=>$id]);
+            $this->assertDatabaseHas('ppb_submissions',['assignment_id'=>$seat,'submitted_analyst_id'=>$id,
+                'analysis_text'=>$seat===3?'PRIVATE_7':'第四席']);
+        }
+        Http::assertNothingSent();
     }
 
     private function finalDecisionRelations():void

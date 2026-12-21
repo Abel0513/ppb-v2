@@ -349,4 +349,35 @@ class LineOperationsTest extends TestCase
         self::assertSame('正式內文',$publisher->payload($game)['fields']['分析師1推薦短文']);
         Http::assertNothingSent();
     }
+
+    public function test_admin_substitution_closes_offer_and_invalidates_previous_menu_and_form(): void
+    {
+        $this->businessDatabase();
+        $this->staff();
+        DB::statement('CREATE TABLE IF NOT EXISTS ppb_auth_audits(account_id INT, event TEXT, ip TEXT, user_agent TEXT, created_at DATETIME)');
+        DB::table('ppb_submissions')->where('assignment_id',3)->delete();
+        $seat = PpbAssignment::findOrFail(3);
+        $gameToken = ScheduleVersion::game($seat->game);
+        $adminToken = ScheduleVersion::assignment($seat);
+        $closed = $this->token(3);
+        DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>3,'open_substitute'=>1]);
+        $open = $this->token(3);
+        self::assertNotSame($closed, $open);
+        self::assertNotSame($gameToken, ScheduleVersion::game($seat->game));
+        $request = fn ($token) => $this->postJson(self::BASE.'3/substitute', [
+            'to_analyst_id'=>8,'reason'=>'後台指定代班','revision_token'=>$token,
+        ]);
+        $request($adminToken)->assertConflict();
+        $request(ScheduleVersion::assignment($seat))->assertRedirect();
+        $this->assertDatabaseHas('ppb_line_manuscript_states',['assignment_id'=>3,'open_substitute'=>0]);
+        $portal = app(\App\Services\Ppb\Line\AnalystPortal::class);
+        self::assertSame([], $portal->picks(7,'2026-12','upload'));
+        self::assertSame([], $portal->messagePicks(7,'short'));
+        $this->sendManuscript(3,false,['revision_token'=>$open])->assertClientError();
+        $this->sendMessageManuscript(3,false,['revision_token'=>$open])->assertClientError();
+        $this->assertDatabaseHas('ppb_assignments',['id'=>3,'current_analyst_id'=>8]);
+        $this->assertDatabaseCount('ppb_substitutions',1);
+        $this->assertDatabaseCount('ppb_evaluation_attendance',0);
+        Http::assertNothingSent();
+    }
 }

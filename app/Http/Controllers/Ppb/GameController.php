@@ -648,7 +648,7 @@ class GameController extends Controller
                 ->with('status','賽事 '.$game->display_code.' 已插入，已定位至班表。');
         }
         return redirect()->route('ppb.games.show',$game)->with('status','賽事 '.$game->display_code.' 已建立。');
-        });
+        }, 3);
     }
     private function submittedMatchupText(Request $request,PpbGame $game):string
     {
@@ -770,7 +770,7 @@ class GameController extends Controller
                     $normalSlots['_clear']=$slots['_clear'];
                     $normalSlots['_content']=$slots['_content'];
                     $manager->update($game,$data,$normalSlots,$version,wpMetadataOnly:true);
-                });
+                }, 3);
             }else $manager->update($game, $this->playFields($fields) + array_intersect_key($fields, ['lottery_no' => true])+['has_long_article'=>$visibility], $slots, $version, wpMetadataOnly: true);
         } else {
             DB::transaction(function()use($request,$game,$manager,$version,$content){
@@ -778,7 +778,7 @@ class GameController extends Controller
                 [$data,$slots]=$this->validateInputs($request,$game);
                 $slots['_content']=$content;
                 $manager->update($game,$data,$slots,$version);
-            });
+            }, 3);
         }
         $game->refresh();
         if ($oldLotteryNumber === null && $game->lotteryNumber() !== null) {

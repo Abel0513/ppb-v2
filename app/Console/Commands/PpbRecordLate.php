@@ -64,14 +64,16 @@ class PpbRecordLate extends Command
         $games = PpbGame::where('status', 'scheduled')->whereBetween('recommended_at', $window)->orderBy('id');
         $targets = $jobs = [];
         $failed = false;
-        foreach ($games->pluck('id') as $gameId) {
+        foreach ($games->get() as $hint) {
+            $gameId = $hint->id;
             if (Cache::has($key.'done:'.$gameId)) {
                 continue;
             }
             try {
-                [$heading, $missing] = DB::transaction(function () use ($gameId, $window, $stage, $deadline) {
-                    $game = PpbGame::whereKey($gameId)->where('status', 'scheduled')->whereBetween('recommended_at', $window)->lockForUpdate()->first();
-                    if (! $game || app(GameStartTime::class)->hasStarted($game, true)) {
+                [$heading, $missing] = DB::transaction(function () use ($hint, $gameId, $window, $stage, $deadline) {
+                    $clock = app(GameStartTime::class);
+                    $game = $clock->lockGame($hint);
+                    if ($game->status !== 'scheduled' || !$game->recommended_at?->betweenIncluded(...$window) || $clock->hasStarted($game)) {
                         return [null, []];
                     }
                     $missing = [];
@@ -90,7 +92,7 @@ class PpbRecordLate extends Command
                     $matchup = trim((string) $game->matchup_text) ?: '未知賽事';
 
                     return [$game->display_code.' '.$matchup, $missing];
-                });
+                }, 3);
                 foreach ($missing as $assignment => [$id, $kind]) {
                     $targets[$gameId]['heading'] = $heading;
                     $targets[$gameId]['analysts'][$id] = true;
