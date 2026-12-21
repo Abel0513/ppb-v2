@@ -126,6 +126,26 @@ class ExpertPublishTest extends TestCase
         self::assertSame('',$fields['分析師5']);self::assertSame('連勝中',$fields['分析師bonus狀態']);
         self::assertArrayNotHasKey('author',app(ExpertPublisher::class)->payload(PpbGame::find(1))['post']);
     }
+    public function test_republishing_existing_expert_keeps_recommendation_and_text_when_changes_requested(): void
+    {
+        $this->businessDatabase();
+        $this->production();
+        $this->fake();
+        DB::table('ppb_game_expert_publications')->insert([
+            'game_id'=>1, 'wp_site'=>'https://csdatw.com', 'wp_expert_id'=>321, 'status'=>'published',
+        ]);
+        DB::table('ppb_submissions')->where('assignment_id', 3)->update([
+            'status'=>'changes_requested', 'recommend_pick'=>'推大分', 'analysis_text'=>'原送審短文',
+        ]);
+
+        app(ExpertPublisher::class)->republishExisting(PpbGame::findOrFail(1));
+
+        Http::assertSent(fn($r) => str_ends_with($r->url(), '/acf/v3/expert/321')
+            && $r['fields']['分析師1推薦短文'] === '原送審短文');
+        Http::assertSent(fn($r) => str_contains($r->url(), 'api.openai.com')
+            && str_contains($r['messages'][1]['content'], '推大分'));
+    }
+
     public function test_existing_expert_backend_short_edit_stores_text_and_performs_one_put_and_acf():void
     {
         $this->businessDatabase();$this->production();$this->fake();

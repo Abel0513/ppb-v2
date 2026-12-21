@@ -174,7 +174,7 @@ class ExpertPublisher
     {
         // Keep seat order and vacancy checks intact. Only generated substitutes may override an empty slot.
         foreach ($all as $slot) {
-            if (!isset($slot->generatedLabel) && !in_array($slot->submission_status, ['submitted', 'approved', 'legacy_imported'], true)) {
+            if (!isset($slot->generatedLabel) && !in_array($slot->submission_status, ['submitted', 'approved', 'changes_requested', 'legacy_imported'], true)) {
                 $slot->recommend_pick = $slot->analysis_text = null;
             }
         }
