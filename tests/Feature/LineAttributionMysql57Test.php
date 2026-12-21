@@ -17,7 +17,7 @@ class LineAttributionMysql57Test extends TestCase
             $pdo=$server->pdo();config(['database.connections.parity_mysql'=>['driver'=>'mysql','database'=>'mysql','username'=>'root','password'=>'','unix_socket'=>$server->socket(),'charset'=>'utf8mb4','collation'=>'utf8mb4_unicode_ci','prefix'=>'','strict'=>true]]);
             DB::purge('parity_mysql');DB::setDefaultConnection('parity_mysql');DB::connection()->setPdo($pdo);
             foreach([
-                'ppb_games (id BIGINT PRIMARY KEY,recommended_at DATETIME,game_type INT DEFAULT 1,game_number INT DEFAULT 1,market_type INT DEFAULT 1)',
+                'ppb_games (id BIGINT PRIMARY KEY,status VARCHAR(16) DEFAULT \'scheduled\',recommended_at DATETIME,game_type INT DEFAULT 1,game_number INT DEFAULT 1,market_type INT DEFAULT 1)',
                 'ppb_assignments (id BIGINT PRIMARY KEY,game_id BIGINT,kind VARCHAR(16),original_analyst_id BIGINT,current_analyst_id BIGINT)',
                 'ppb_submissions (id BIGINT PRIMARY KEY,assignment_id BIGINT,game_id BIGINT,submitted_analyst_id BIGINT,kind VARCHAR(16),status VARCHAR(24),submitted_at DATETIME,legacy_source_pick_id BIGINT NULL,recommend_pick TEXT,analysis_text TEXT,content_body TEXT)',
                 'ppb_evaluations (id BIGINT PRIMARY KEY,month CHAR(7),subject_type VARCHAR(12),subject_id BIGINT)',

@@ -54,6 +54,7 @@ final class FormManuscripts
                 && (int) $state->source_analyst_id !== (int) $a->current_analyst_id;
             if (!$values && !$reassigned) continue;
             if ($imported) {
+                app(PickResults::class)->inheritManual($game->id, $a->id, $row->legacy_source_pick_id);
                 $values += $archive + ['status' => 'submitted', 'submitted_at' => $row->submitted_at ?? now()];
             }
             $values['updated_at'] = now();

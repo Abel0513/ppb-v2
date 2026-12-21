@@ -11,6 +11,7 @@ use App\Services\Ppb\Judging\JudgingSlots;
 use App\Services\Ppb\Judging\RecommendationParser;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Cache;
 
 final class PpbAutoJudge extends Command
 {
@@ -20,10 +21,28 @@ final class PpbAutoJudge extends Command
 
     public function handle(JudgingSlots $slots, JbotScoresClient $scores, RecommendationParser $parser, FinalScoreJudge $judge): int
     {
+        $lock = Cache::lock('ppb:auto-judge:running', 7200);
+        if (!$lock->get()) {
+            $this->info('自動判勝仍在執行，略過本次排程。');
+            return self::SUCCESS;
+        }
+        try {
+            return $this->settle($slots, $scores, $parser, $judge);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private function settle(JudgingSlots $slots, JbotScoresClient $scores, RecommendationParser $parser, FinalScoreJudge $judge): int
+    {
         $gpt = new GptPickInterpreter(max(0, min(300, (int) config('ppb_schedule.auto_judge_max_gpt_calls'))));
         $lookups = $errors = $settled = $total = 0;
         foreach ($slots->eligible() as $gid) {
-            foreach ($slots->snapshot($gid) as $assignment => $slot) {
+            $snapshot = $slots->snapshot($gid);
+            if (!$snapshot) {
+                Log::info('ppb.auto_judge', ['gid' => $gid, 'reason' => '賽事已異動或無可判席位，略過']);
+            }
+            foreach ($snapshot as $assignment => $slot) {
                 $total++;
                 $state = null;
                 $reason = $slot['reason'];

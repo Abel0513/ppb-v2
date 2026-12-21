@@ -16,7 +16,7 @@ class LineLegacyWordingTest extends TestCase
     private $messages;private int $sequence=0;
     private function setupBot(): void
     {
-        $this->businessDatabase();Cache::flush();$this->travelTo(CarbonImmutable::parse('2026-12-10 04:00:00','UTC'));
+        $this->businessDatabase();Cache::flush();$this->travelTo(CarbonImmutable::parse('2026-12-10 03:20:00','UTC'));
         DB::table('ppb_games')->where('id',1)->update(['recommended_at'=>'2026-12-10 04:30:00','matchup_text'=>'MLB 測試上傳A @ 測試上傳B']);
         config(['ppb_line.webhook_enabled'=>true,'ppb_line.messaging_channel_id'=>'102','ppb_line.production_messaging_channel_id'=>'202',
             'ppb_line.messaging_channel_secret'=>'synthetic','ppb_line.webhook_destination'=>'U'.str_repeat('c',32)]);

@@ -61,4 +61,25 @@ class JbotSuggestionTest extends TestCase
         $this->setupJbot();Http::fake(function(){throw new \Illuminate\Http\Client\ConnectionException('private upstream diagnostic');});$r=$this->suggest();self::assertSame('error',$r['status']);self::assertStringNotContainsString('private upstream diagnostic',json_encode($r));self::assertSame('error',$this->suggest()['status']);
     }
 
+
+    public function test_cold_early_game_waits_for_previous_day_without_resetting_shared_quota(): void
+    {
+        $this->setupJbot();
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-10 01:30','Asia/Taipei'));
+        DB::table('ppb_sport_fixtures')->update(['starts_at'=>now('UTC')]);
+        $times = [];
+        Http::fake(function ($request) use (&$times) {
+            $times[$request['date']] = now()->timestamp;
+            return Http::response(count($times) === 1 ? [] : [$this->match(['time'=>'2026-12-10 01:30:00'])]);
+        });
+        \Illuminate\Support\Sleep::fake(true,true);
+        try {
+            self::assertSame('ok',$this->suggest()['status']);
+            self::assertSame(['2026-12-10','2026-12-09'], array_keys($times));
+            self::assertSame(\App\Services\Ppb\JbotPlan::interval(),max($times)-min($times));
+            self::assertSame(2,Cache::get('ppb:jbot:daily:2026-12-10'));
+        } finally {
+            \Illuminate\Support\Sleep::fake(false);
+        }
+    }
 }

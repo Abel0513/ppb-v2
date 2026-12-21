@@ -337,6 +337,7 @@ class SubstituteTest extends TestCase
         DB::statement('CREATE TABLE ppb_sport_fixtures (id INTEGER PRIMARY KEY,starts_at DATETIME,sport TEXT,league TEXT,away_team TEXT,home_team TEXT)');
         DB::table('ppb_sport_fixtures')->insert(['id' => 1, 'starts_at' => '2027-01-02 01:00:00', 'sport' => '籃球', 'league' => '美國職籃', 'away_team' => '洛杉磯湖人', 'home_team' => '明尼蘇達灰狼']);
         DB::table('ppb_games')->update(['fixture_id' => 1, 'play_value' => '-2.5', 'matchup_text' => '洛杉磯湖人 @ 明尼蘇達灰狼', 'notes' => '{"lottery_no":"123"}']);
+        DB::table('ppb_submissions')->where('kind', 'long')->update(['status'=>'submitted', 'submitted_at'=>now()]);
         DB::table('ppb_submissions')->where('id', 3)->delete();
     }
 
@@ -930,5 +931,36 @@ class SubstituteTest extends TestCase
             array_push($ids, ...array_map('intval', $matches[1]));
         }
         self::assertSame(range(1, 100), $ids);
+    }
+
+    public function test_unsupported_and_unbound_games_still_notify_absence_once_without_generating(): void
+    {
+        $this->batch(11);
+        $this->travel(30)->minutes();
+        DB::table('ppb_sport_fixtures')->update(['league'=>'美國職棒','sport'=>'棒球']);
+        DB::table('ppb_submissions')->insert(['assignment_id'=>3,'game_id'=>1,'kind'=>'pick',
+            'submitted_analyst_id'=>7,'status'=>'draft','recommend_pick'=>'未送審']);
+        $game = (array) DB::table('ppb_games')->first();
+        DB::table('ppb_games')->insert(['id'=>2,'fixture_id'=>null,'game_number'=>2]+$game);
+        DB::table('ppb_assignments')->insert(['id'=>4,'game_id'=>2,'kind'=>'bonus','status'=>'active',
+            'current_analyst_id'=>7,'original_analyst_id'=>7]);
+        foreach ([1,2] as $_) $this->artisan('ppb:record-late')->assertSuccessful();
+        Http::assertSentCount(1);
+        foreach ([1,2] as $id) {
+            self::assertStringContainsString("G$id ", $this->messages()[0]);
+            $this->assertDatabaseHas('ppb_evaluation_attendance',['game_id'=>$id,'attendance_status'=>2]);
+        }
+        self::assertStringContainsString('已記曠職', $this->messages()[0]);
+    }
+
+    public function test_unsubmitted_text_is_still_vacant_for_automatic_substitution(): void
+    {
+        $this->batch(11);
+        DB::table('ppb_submissions')->insert(['assignment_id'=>3,'game_id'=>1,'kind'=>'pick',
+            'submitted_analyst_id'=>7,'status'=>'draft','recommend_pick'=>'未送審','analysis_text'=>'尚未完成']);
+        $this->travel(30)->minutes();
+        $this->artisan('ppb:record-late')->expectsOutputToContain('ready=1 failed=0')->assertSuccessful();
+        Http::assertSent(fn ($r) => str_contains($r->url(),'/acf/v3/expert/') && $r['fields']['分析師1']==='潔西');
+        $this->assertDatabaseHas('ppb_submissions',['assignment_id'=>3,'status'=>'draft','analysis_text'=>'尚未完成']);
     }
 }

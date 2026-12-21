@@ -33,7 +33,7 @@ class OwnerLateRecordTest extends TestCase
     public function test_d22_both_trimmed_fields_must_be_empty_for_all_kinds(?string $rec,?string $body,bool $write):void
     {
         $this->prepare();DB::table('ppb_assignments')->where('id',3)->update(['kind'=>'bonus']);DB::table('ppb_submissions')->where('id',3)->update(['kind'=>'bonus']);
-        DB::table('ppb_submissions')->update(['recommend_pick'=>$rec,'analysis_text'=>$body]);
+        DB::table('ppb_submissions')->update(['status'=>'submitted','recommend_pick'=>$rec,'analysis_text'=>$body]);
         $this->artisan('ppb:record-late')->assertSuccessful();self::assertSame($write?2:0,DB::table('ppb_evaluation_attendance')->count());
         self::assertSame($write?3:0,DB::table('ppb_schedule_events')->where('event','late.recorded')->count());Http::assertNothingSent();
     }
@@ -77,5 +77,17 @@ class OwnerLateRecordTest extends TestCase
         DB::table('ppb_submissions')->where('id',3)->update(['status'=>'legacy_imported','legacy_source_pick_id'=>30]);
         $this->artisan('ppb:record-late')->assertSuccessful();self::assertSame(1,DB::table('ppb_schedule_events')->where('event','late.recorded')->count());
         self::assertSame(1,json_decode(DB::table('ppb_schedule_events')->where('event','late.recorded')->value('detail_json'),true)['assignment_id']);Http::assertNothingSent();
+    }
+
+    public function test_unchecked_long_does_not_accrue_attendance_or_discard_text(): void
+    {
+        $this->prepare('11:30:00');
+        DB::statement('ALTER TABLE ppb_games ADD COLUMN has_long_article INTEGER DEFAULT 0');
+        DB::table('ppb_submissions')->where('kind','long')->update(['analysis_text'=>'草稿']);
+        DB::table('ppb_assignments')->where('kind','pick')->update(['status'=>'cancelled']);
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        $this->assertDatabaseCount('ppb_evaluation_attendance',0);
+        $this->assertDatabaseHas('ppb_submissions',['kind'=>'long','analysis_text'=>'草稿']);
+        Http::assertNothingSent();
     }
 }

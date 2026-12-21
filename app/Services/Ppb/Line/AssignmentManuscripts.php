@@ -48,6 +48,25 @@ final class AssignmentManuscripts
         return $linked;
     }
 
+    /** Caller holds the game and assignment locks. Resolve before changing authors or kinds. */
+    public function bindImports($assignments): void
+    {
+        if ($assignments->isEmpty()) return;
+        $cases = $ids = [];
+        foreach ($this->batch($assignments, true) as $seat => $rows) {
+            // Only the verified singleton fallback is eligible. Existing links stay intact.
+            if ($rows->first()->assignment_id !== null) continue;
+            $row = $rows->sole();
+            $ids[] = (int) $row->id;
+            $cases[] = sprintf('WHEN %d THEN %d', $row->id, $seat);
+        }
+        if ($ids) {
+            $bound = DB::table('ppb_submissions')->whereIn('id', $ids)->whereNull('assignment_id')
+                ->update(['assignment_id' => DB::raw('CASE id '.implode(' ', $cases).' END')]);
+            abort_unless($bound === count($ids), 409, 'LINE_SUBMISSION_CONFLICT');
+        }
+    }
+
     public function forGame(int $game):array
     {
         $out=[];$map=null;

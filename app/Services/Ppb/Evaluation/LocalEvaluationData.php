@@ -74,9 +74,8 @@ class LocalEvaluationData
                 if ($lineMetadata) $q->orWhereExists(fn ($q) => $q->selectRaw('1')->from('ppb_line_manuscript_states as lm')
                     ->whereColumn('lm.assignment_id', 'p.assignment_id')->whereColumn('lm.legacy_source_pick_id', 'p.legacy_source_pick_id')->whereNotNull('lm.content_sha256'));
             })
-            ->whereIn('p.status', ['submitted', 'approved', 'changes_requested'])
-            ->whereNotNull('p.submitted_at')->whereNotNull('p.submitted_analyst_id')
-            ->when($attendanceOnly, fn ($q) => $q->whereColumn('a.original_analyst_id', '!=', 'p.submitted_analyst_id')))
+            ->whereIn('p.status', \App\Services\Ppb\ManuscriptStatus::NATIVE)
+            ->whereNotNull('p.submitted_at')->whereNotNull('p.submitted_analyst_id'))
             ->orderBy('p.id')->get(['p.id', 'p.game_id', 'p.kind', 'p.assignment_id', 'p.submitted_analyst_id',
                 'p.status', 'p.submitted_at', ...($attendanceOnly ? [] : ['p.recommend_pick', 'p.analysis_text', 'p.content_body']),
                 'a.original_analyst_id', 'g.recommended_at', 'g.game_type', 'g.game_number', 'g.market_type']);
@@ -105,11 +104,13 @@ class LocalEvaluationData
             ->groupBy(fn ($row) => $row->game_id.':'.$row->kind.':'.($reverse[$row->current_analyst_id] ?? ''));
         $ai = $lineMetadata && !$attendanceOnly ? DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $native->pluck('assignment_id')->all())->whereNotNull('content_sha256')->get()->keyBy('assignment_id') : collect();
         $waivers=AttendanceWaivers::rows();$clearedSlots=AttendanceWaivers::clearedAssignments();
+        $responsible = NativeAttribution::responsible($native);
         // PickResults precedence (ADM:2113-2140 toggles stored in V2) applies to every records() reader.
-        return app(\App\Services\Ppb\PickResults::class)->applyToRecords($native->map(function ($row) use ($key, $attendanceOnly, $ai) {
-            $substitute = $row->original_analyst_id != $row->submitted_analyst_id;
+        return app(\App\Services\Ppb\PickResults::class)->applyToRecords($native->map(function ($row) use ($key, $attendanceOnly, $ai, $responsible) {
+            $owner = $responsible[$row->assignment_id] ?? $row->original_analyst_id;
+            $substitute = $owner != $row->submitted_analyst_id;
             $record = $this->record($row, 'v2', $row->id, $key($row->submitted_analyst_id),
-                $substitute ? $key($row->original_analyst_id) : null, $substitute, 0,
+                $substitute ? $key($owner) : null, $substitute, 0,
                 $attendanceOnly ? null : hash('sha256', json_encode($row, JSON_THROW_ON_ERROR)));
             $scores = $ai->get($row->assignment_id);
             if ($scores && hash_equals($scores->content_sha256, hash('sha256', (string) $row->analysis_text))) {

@@ -163,9 +163,13 @@ class ScheduleManager
             $children=$locked->assignments()->orderBy('id')->lockForUpdate()->get();
             ScheduleVersion::assert($expectedVersion,ScheduleVersion::game($locked,$children, lock: true));
             if ($locked->status==='cancelled') $this->reject('已取消的賽事只能查看歷史。');
-            if(!empty($slots['_content']))foreach($children->where('status','active')->whereIn('kind',['pick','bonus']) as $a){
+            $written = $children->where('status','active')->whereIn('kind',['pick','bonus']);
+            $existing = empty($slots['_content']) ? collect() : app(\App\Services\Ppb\Line\AssignmentManuscripts::class)->batch($written, true);
+            if(!empty($slots['_content']))foreach($written as $a){
                 $key=$a->kind==='bonus'?'b':(string)$a->slot_no;if(!isset($slots['_content'][$key]))continue;
-                $s=app(\App\Services\Ppb\Line\AssignmentManuscripts::class)->row($a,true);
+                $rows = $existing->get($a->id);
+                abort_if($rows && $rows->count() > 1, 409, 'LINE_SUBMISSION_CONFLICT');
+                $s = $rows?->first();
                 if ($s && $s->assignment_id === null) {
                     [$changes] = app(FormManuscripts::class)->changes($a, $s, $slots['_content'][$key]);
                     $next = $a->kind === 'bonus' ? ($slots['bonus'] ?? null) : ($slots['short'][$key] ?? null);
@@ -185,8 +189,10 @@ class ScheduleManager
             foreach ($children->where('status', 'active') as $child) {
                 $key = $child->kind.':'.$child->slot_no;
                 $next = $child->kind === 'pick' ? ($slots['short'][$child->slot_no] ?? null) : ($slots[$child->kind] ?? null);
-                if (($child->kind === 'long' && !($data['has_long_article'] ?? $locked->has_long_article))
-                    || ($wpMetadataOnly && !$next && !in_array($key, $slots['_clear'] ?? [], true))) {
+                if ($child->kind === 'long' && !($data['has_long_article'] ?? $locked->has_long_article)) {
+                    continue;
+                }
+                if ($wpMetadataOnly && !$next && !in_array($key, $slots['_clear'] ?? [], true)) {
                     $writers[] = $child->current_analyst_id;
                 }
             }
@@ -370,6 +376,7 @@ class ScheduleManager
     private function moveSeats(array $reassign, callable $fill): void
     {
         try {
+            app(\App\Services\Ppb\Line\AssignmentManuscripts::class)->bindImports(collect($reassign)->pluck(0));
             foreach ($reassign as [$assignment]) PpbAssignment::whereKey($assignment->id)->update(['kind'=>'~'.$assignment->id]);
             foreach ($reassign as [$assignment,$analyst]) {
                 $this->preserveImportedAuthor($assignment);

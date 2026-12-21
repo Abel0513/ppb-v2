@@ -21,6 +21,28 @@ final class PickResults
     public const LEGACY = 'legacy';
     public const SLOT = 'assignment';
 
+    public static function native(object $row): bool
+    {
+        return in_array($row->status, ManuscriptStatus::NATIVE, true);
+    }
+
+    /** Under the game lock, carry an explicit manual decision (including reset) across takeover. */
+    public function inheritManual(int $game, int $seat, int $source): void
+    {
+        if (!$this->available()) return;
+        $results = DB::table('ppb_pick_results');
+        $old = (clone $results)->where('game_id', $game)->where('source_type', self::LEGACY)
+            ->where('source_id', $source)
+            ->where(fn ($q) => $q->whereNotNull('actor_id')->orWhere('result_state', 0))
+            ->lockForUpdate()->first();
+        if (!$old) return;
+        $key = ['source_type' => self::SLOT, 'source_id' => $seat];
+        if (!(clone $results)->where($key)->lockForUpdate()->exists()) {
+            $results->insert($key + ['game_id' => $game, 'result_state' => $old->result_state,
+                'actor_id' => $old->actor_id, 'created_at' => now(), 'updated_at' => now()]);
+        }
+    }
+
     public function available(): bool
     {
         // Asked several times per analyst row while rendering list pages; the answer does not

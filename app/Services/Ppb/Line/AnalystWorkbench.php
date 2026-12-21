@@ -18,6 +18,9 @@ class AnalystWorkbench
     {
         $mine = PpbAssignment::where('current_analyst_id', $analyst)->where('status', 'active')
             ->whereIn('kind', ['pick', 'bonus', 'long']);
+        if (\Illuminate\Support\Facades\Schema::hasColumn('ppb_games', 'has_long_article')) {
+            $mine->where(fn ($q) => $q->where('kind', '!=', 'long')->orWhere('ppb_games.has_long_article', true));
+        }
         $base = PpbGame::whereIn('id', $mine->select('game_id'))->whereIn('status', ['scheduled', 'completed']);
         $total = (clone $base)->count();
         $pages = max(1, (int) ceil($total / 10));
@@ -48,7 +51,8 @@ class AnalystWorkbench
         }
         $ids = $games->keys()->all();
         $all = PpbAssignment::whereIn('game_id', $ids)->where('current_analyst_id', $analyst)->get();
-        $assignments = $all->where('status', 'active')->whereIn('kind', ['pick', 'bonus', 'long']);
+        $assignments = $all->reject(fn ($a) => $a->kind === 'long' && !($games[$a->game_id]->has_long_article ?? true))
+            ->where('status', 'active')->whereIn('kind', ['pick', 'bonus', 'long']);
         $keys = $assignments->modelKeys();
         $linked = app(AssignmentManuscripts::class)->batch($assignments);
         $rows = $linked->collapse();
@@ -107,7 +111,7 @@ class AnalystWorkbench
                 }
             }
             $locked = $original === $analyst && (isset($absent[$game->id][$a->id])
-                || (! $source && ! isset($substitutions[$a->id]) && trim($recommend) === '' && trim($analysis) === ''
+                || (! $source && ! isset($substitutions[$a->id]) && ($row?->status === 'draft' || (trim($recommend) === '' && trim($analysis) === ''))
                     && ! isset($waived[$game->id]) && ! isset($attendance[$game->id]) && SubmissionDeadline::batchClosed($game)));
             $long = $a->kind === 'long';
             $editable = $writer && ! $locked && ! isset($busy[$game->id]) && ! isset($publishing[$a->id])

@@ -11,6 +11,17 @@ final class Drafts
 {
     public function __construct(private GameStartTime $clock) {}
 
+    public function supports(PpbGame $game): bool
+    {
+        $fixture = $this->clock->fixture($game);
+        return $fixture && in_array($this->sport($fixture), ['NBA', 'BSK', 'FTB'], true);
+    }
+
+    private function sport(object $f): ?string
+    {
+        return config('ppb_schedule.jbot_sport_map.leagues', [])[$f->league] ?? config('ppb_schedule.jbot_sport_map.sports', [])[$f->sport] ?? null;
+    }
+
     public function context(PpbGame $game): ?array
     {
         $f = $this->clock->fixture($game);
@@ -18,7 +29,7 @@ final class Drafts
         if (! $f || ! $start || $game->status !== 'scheduled') {
             return null;
         }
-        $sport = config('ppb_schedule.jbot_sport_map.leagues', [])[$f->league] ?? config('ppb_schedule.jbot_sport_map.sports', [])[$f->sport] ?? null;
+        $sport = $this->sport($f);
         $away = trim($f->away_team);
         $home = trim($f->home_team);
         if (! in_array($sport, ['NBA', 'BSK', 'FTB'], true) || ! $away || ! $home || $away === $home) {
@@ -53,9 +64,11 @@ final class Drafts
 
     public function vacant(object $p): bool
     {
-        return in_array($p->kind, ['pick', 'bonus'], true) && $p->current_analyst_id &&
-        in_array($p->submission_status, [null, 'draft', 'legacy_imported', 'submitted'], true) &&
-        trim((string) $p->recommend_pick) === '' && trim((string) $p->analysis_text) === '';
+        if (!in_array($p->kind, ['pick', 'bonus'], true) || !$p->current_analyst_id) return false;
+        if ($p->submission_status === 'draft') return true;
+
+        return in_array($p->submission_status, [null, 'legacy_imported', 'submitted'], true)
+            && trim((string) $p->recommend_pick) === '' && trim((string) $p->analysis_text) === '';
     }
 
     public function key(PpbGame $game, array $g, object $p): string

@@ -89,7 +89,7 @@ final class ScheduledAnalystTasksTest extends TestCase
     private function pick(int $id, string $time, int $result, string $kind = 'pick', bool $legacy = false): void
     {
         $at = CarbonImmutable::parse($time, 'Asia/Taipei');
-        DB::table('ppb_games')->insert(['id' => $id, 'recommended_at' => $legacy ? $at->addMonth()->utc() : $at->utc()]);
+        DB::table('ppb_games')->insert(['id' => $id, 'status'=>'scheduled', 'recommended_at' => $legacy ? $at->addMonth()->utc() : $at->utc()]);
         DB::table('ppb_assignments')->insert(['id' => $id, 'game_id' => $id, 'kind' => $kind, 'current_analyst_id' => 7]);
         DB::table('ppb_submissions')->insert(['id' => $id, 'game_id' => $id, 'assignment_id' => $id,
             'kind' => $kind, 'submitted_analyst_id' => 7, 'status' => $legacy ? 'legacy_imported' : 'submitted',
@@ -196,6 +196,11 @@ final class ScheduledAnalystTasksTest extends TestCase
         foreach (range(10, 18) as $id) {
             $this->pick($id, "2026-02-$id 10:00:00", $id === 18 ? 0 : 1);
         }
+        $this->pick(20, '2026-02-20 10:00:00', 1);
+        $this->pick(21, '2026-02-21 10:00:00', 1);
+        DB::table('ppb_submissions')->where('id', 20)->update(['status'=>'draft']);
+        DB::table('ppb_games')->where('id', 21)->update(['status'=>'cancelled']);
+        DB::table('ppb_submissions')->where('id', 12)->update(['status'=>'changes_requested','submitted_at'=>now()]);
         $this->pick(19, '2026-02-01 10:00:00', 0, 'bonus');
         $this->artisan(self::SYNC, ['--dry-run' => true, '--month' => '2026-02'])
             ->expectsOutput('month=2026-02 entries=2')->expectsOutputToContain('"monthly_record":"8-0"')->assertSuccessful();

@@ -32,12 +32,14 @@ final class SubmissionDeadline
 
     public function missing(PpbAssignment $a): bool
     {
+        if ($a->kind === 'long' && !($a->game->has_long_article ?? true)) return false;
         if (! $a->current_analyst_id || (int) $a->current_analyst_id !== (int) $a->original_analyst_id
             || app(AnalystPortal::class)->open($a)
             || DB::table('ppb_substitutions')->where('assignment_id', $a->id)->exists()) {
             return false;
         }
         $row = app(AssignmentManuscripts::class)->row($a);
+        if ($row && !\App\Services\Ppb\ManuscriptStatus::formal($row->status)) return $row->status === 'draft';
         if ($row?->legacy_source_pick_id) {
             $legacy = DB::table('ppb_legacy_pick_contents')->where('source_pick_id', $row->legacy_source_pick_id)
                 ->where('game_id', $a->game_id)->where('kind', $a->kind)->first();
@@ -137,7 +139,7 @@ final class SubmissionDeadline
             if ($old && ($old->game_id != $a->game_id || $old->kind !== $a->kind)) $old = null;
             if ($old?->legacy_is_substitute) continue;
             $imported = $row?->legacy_source_pick_id && $row->status === 'legacy_imported';
-            if (trim((string) ($imported ? $old?->recommend_pick : $row?->recommend_pick)) === ''
+            if ($row?->status === 'draft' || trim((string) ($imported ? $old?->recommend_pick : $row?->recommend_pick)) === ''
                 && trim((string) ($imported ? $old?->short_analysis : $row?->analysis_text)) === '') {
                 $locked[$a->game_id][$a->id] = true;
             }
