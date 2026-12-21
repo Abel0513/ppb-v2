@@ -355,6 +355,8 @@ class AnalystPortal
     public function lockPublication(PpbAssignment $a, PpbGame $game): ?object
     {
         $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->lockForUpdate()->first();
+        abort_if($a->kind === 'long' && $state && ($state->wp_status === 'uncertain' || $state->wp_request_id),
+            409, '官網長文發布尚未確認，請先聯繫管理員完成對帳。');
         abort_if($state && in_array($state->wp_status, ['processing', 'scheduled'], true), 409, 'LINE_PUBLICATION_IN_PROGRESS');
         abort_if(Schema::hasTable('ppb_expert_publications') && DB::table('ppb_expert_publications')->where('assignment_id',$a->id)->whereIn('status',['processing','scheduled'])->lockForUpdate()->exists(),409,'LINE_PUBLICATION_IN_PROGRESS');
         // Preserve in-flight overwrite protection with the owner-approved game-level identity.

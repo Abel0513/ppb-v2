@@ -87,10 +87,12 @@ class ExpertPublisher
         if (is_string($job)) return $job;
         $claim = fn () => DB::table('ppb_game_expert_publications')->where('game_id', $gameId)
             ->where('wp_request_id', $job['request']);
+        $sent = false;
         try{
             // No external request in a DB transaction. Unknown creates are never resent; known identities use PUT.
             $payload=$job['prepared'] === null ? $this->payload($job['game']) : $this->buildPayload($job['game'], $job['prepared']);
             $client=Http::withBasicAuth(config('ppb_line.wp_user'),config('ppb_line.wp_app_password'))->withoutRedirecting()->timeout(30);
+            $client->beforeSending(function () use (&$sent) { $sent = true; });
             $base='https://csdatw.com/wp-json/wp/v2/expert';$id=$job['row']?->wp_expert_id;
             if($id!==null){$res=$client->put($base.'/'.$id,$payload['post']);if(!$res->successful())throw new \RuntimeException();}
             else{
@@ -109,14 +111,16 @@ class ExpertPublisher
             return $job['row']?->wp_expert_id ? 'updated' : 'created';
         }catch(\Throwable $e){
             // Decide from the persisted identity, not an uncommitted/ambiguous POST response.
-            $retry=DB::transaction(function()use($gameId,$job){
+            $retry=DB::transaction(function()use($gameId,$job,$sent){
                 $row=DB::table('ppb_game_expert_publications')->where('game_id',$gameId)->where('wp_request_id',$job['request'])->lockForUpdate()->first();
                 if (!$row || $row->status !== 'processing') return null;
-                $known=$row->wp_expert_id!==null;
+                $known=!$sent || $row->wp_expert_id!==null;
                 DB::table('ppb_game_expert_publications')->where('id',$row->id)->update(['status'=>$known?'pending':'uncertain','updated_at'=>now()]);
                 return $known;
             });
-            if($retry!==null)LineAudit::event($gameId,$retry?'line.expert_retry_pending':'line.expert_uncertain',[]);
+            if($retry!==null)LineAudit::event($gameId,$retry?'line.expert_retry_pending':'line.expert_uncertain', $sent ? [] : [
+                'reason'=>$e->getMessage() === 'LINE_EXPERT_SUBMISSION_CONFLICT' ? 'LINE_EXPERT_SUBMISSION_CONFLICT' : 'LINE_EXPERT_PREPARE_FAILED',
+            ]);
             return $retry ? 'pending' : 'uncertain';
         }
     }

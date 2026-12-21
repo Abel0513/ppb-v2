@@ -90,9 +90,32 @@ class LineOperationsTest extends TestCase
         DB::table('ppb_line_manuscript_states')->update(['wp_status'=>'processing','updated_at'=>now()->subHour()]);config(['ppb_line.enabled'=>false]);
         $this->artisan('ppb:line-expire-processing')->expectsOutput('expired=1')->assertExitCode(0);Http::assertNothingSent();
     }
-    public function test_uncertain_resubmit_becomes_pending_but_cannot_blindly_repost_before_lookup(): void
+    public static function phases(): array
     {
-        $this->businessDatabase();$this->attempt();$this->sendManuscript(1,true,['text'=>'重新送出'])->assertOk()->assertJsonPath('publication_status','pending');
+        return [['preparing',true], ['prepared',true], ['sending',false], [null,false]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('phases')]
+    public function test_only_provably_unsent_claims_expire_to_pending(?string $phase, bool $retry): void
+    {
+        $this->businessDatabase();
+        $this->attempt('processing');
+        $request = DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_request_id');
+        $publication = app(\App\Services\Ppb\Line\LongPublication::class);
+        if ($phase !== null) $publication->phase(1, 1, $request, $phase);
+        $this->artisan('ppb:line-expire-processing')->expectsOutput('expired=1')->assertSuccessful();
+        $this->assertDatabaseHas('ppb_line_manuscript_states', [
+            'assignment_id'=>1, 'wp_status'=>$retry ? 'pending' : 'uncertain', 'wp_request_id'=>$retry ? null : $request,
+        ]);
+        $this->assertDatabaseCount('ppb_publications', $retry ? 0 : 1);
+        Http::assertNothingSent();
+        $this->expectExceptionMessage('LINE_WP_STALE');
+        DB::transaction(fn () => $publication->lockClaim(['a'=>PpbAssignment::findOrFail(1),'request'=>$request], 'prepared'));
+    }
+
+    public function test_uncertain_resubmit_is_blocked_before_lookup(): void
+    {
+        $this->businessDatabase();$this->attempt();$this->sendManuscript(1,true,['text'=>'重新送出'])->assertConflict();
         $this->production();Http::swap((new Factory)->preventStrayRequests()->fake(['*'=>Http::response(['post_id'=>123])]));
         app(LineManuscriptEffects::class)->run(1,'long');Http::assertNothingSent();
     }
@@ -124,6 +147,12 @@ class LineOperationsTest extends TestCase
         self::assertSame($state->wp_request_id, $event['wp_request_id']);
         self::assertSame(1, $event['assignment_id']);
 
+        self::assertSame(['preparing','prepared','sending'], DB::table('ppb_schedule_events')
+            ->where('event','line.publish_phase')->orderBy('id')->pluck('detail_json')->map(fn ($json) => json_decode($json,true)['phase'])->all());
+        $original = DB::table('ppb_manuscript_versions')->sole();
+        $this->sendMessageManuscript(1,true,['text'=>'新版長文'])->assertConflict();
+        self::assertSame($original->id, DB::table('ppb_manuscript_versions')->sole()->id);
+        $this->assertDatabaseHas('ppb_line_manuscript_states',['assignment_id'=>1,'wp_status'=>'uncertain','wp_request_id'=>$state->wp_request_id]);
         $this->travel(1)->day();
         $this->postJson(self::BASE.'1/line-reconcile', ['revision_token'=>$this->revision()])->assertRedirect();
         $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id'=>1, 'wp_status'=>'published',
@@ -131,6 +160,7 @@ class LineOperationsTest extends TestCase
         $this->assertDatabaseHas('ppb_publications', ['wp_post_id'=>'line-'.$state->wp_request_id, 'status'=>'failed']);
         $effects->run(1, 'long');
         self::assertSame([['POST',$event['slug']], ['GET',$event['slug']]], $requests);
+        self::assertSame('verified', app(\App\Services\Ppb\Line\LongPublication::class)->lastPhase(PpbAssignment::findOrFail(1), $state->wp_request_id));
         $this->assertDatabaseHas('ppb_submissions', ['assignment_id'=>1,'recommend_pick'=>$remote['link']]);
         $this->assertDatabaseHas('ppb_manuscript_versions', ['published_wp_id'=>123, 'published_html'=>$remote['content']['raw']]);
         $detail = json_decode(DB::table('ppb_schedule_events')->where('event','line.publish_verified')->sole()->detail_json,true);
@@ -142,14 +172,14 @@ class LineOperationsTest extends TestCase
     {
         $this->businessDatabase();
         $this->attempt();
-        $this->sendManuscript(1, true, ['text'=>'重新送出'])->assertOk()->assertJsonPath('publication_status', 'pending');
+        $this->sendManuscript(1, true, ['text'=>'重新送出'])->assertConflict();
         $this->production();
         $this->staff();
         $this->deleteJson('https://v2.csdatw.xyz/admin/games/1', [
             'revision_token'=>ScheduleVersion::game(PpbGame::findOrFail(1)),
         ])->assertUnprocessable()->assertJsonValidationErrors('schedule');
         Http::assertNothingSent();
-        $this->assertDatabaseHas('ppb_submissions', ['assignment_id'=>1, 'analysis_text'=>'重新送出']);
+        $this->assertDatabaseMissing('ppb_submissions', ['assignment_id'=>1, 'analysis_text'=>'重新送出']);
         $this->assertDatabaseHas('ppb_games', ['id'=>1]);
         foreach ([200, 503] as $status) {
             Http::swap((new Factory)->preventStrayRequests()->fake(['*'=>Http::response([], $status)]));

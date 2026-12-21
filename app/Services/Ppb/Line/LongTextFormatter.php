@@ -172,8 +172,11 @@ final class LongTextFormatter
 
     public function validPublishedContent($raw, $rendered = null): bool
     {
+        $found = false;
         foreach ([$raw, $rendered] as $html) {
             if (!is_string($html) || trim($html) === '') continue;
+            if (preg_match('/\{\{\s*content\s*\}\}/iu', html_entity_decode($html, ENT_QUOTES | ENT_HTML5))) return false;
+            $found = true;
             // LLF:719-743: repeated legacy signature/header means duplicate injected content.
             if(substr_count($html,'<p style="margin-bottom:23px;">')>1)return false;
             if(preg_match_all('/運彩編號[0-9]+[｜|]/u',$html)>1)return false;
@@ -189,6 +192,6 @@ final class LongTextFormatter
             } catch (\Throwable $e) {
             } finally { libxml_clear_errors(); libxml_use_internal_errors($old); }
         }
-        return true;
+        return $found;
     }
 }

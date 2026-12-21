@@ -43,7 +43,7 @@ class LineOperations
         }
         if (!Schema::hasTable('ppb_line_manuscript_states')) return;
         foreach ($game->assignments()->where('kind', 'long')->where('status', 'active')->get() as $assignment) {
-            $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $assignment->id)->where('wp_status', 'pending')
+            $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $assignment->id)->where('wp_status', 'pending')->whereNull('wp_request_id')
                 ->where('wp_site', 'https://csdatw.com')->whereNotNull('wp_post_id')->first();
             if ($state && DB::table('ppb_publications')->where('game_id', $game->id)->where('wp_site', $state->wp_site)
                 ->where('wp_post_id', (string) $state->wp_post_id)->where('status', 'published')->whereNotNull('verified_at')->exists()) {
@@ -107,7 +107,16 @@ class LineOperations
                 $a = PpbAssignment::whereKey($hint->id)->lockForUpdate()->firstOrFail();
                 $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->lockForUpdate()->first();
                 if (!$state || $state->wp_status !== 'processing' || $state->updated_at >= now()->subMinutes(15)->toDateTimeString()) return 0;
-                DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->update(['wp_status' => 'uncertain', 'updated_at' => now()]);
+                $phase = app(LongPublication::class)->lastPhase($a, $state->wp_request_id);
+                $unsent = in_array($phase, ['preparing', 'prepared'], true);
+                if ($unsent) {
+                    DB::table('ppb_publications')->where('game_id', $a->game_id)->where('wp_site', $state->wp_site)
+                        ->where('wp_post_id', 'line-'.$state->wp_request_id)->where('status', 'uploading')->delete();
+                }
+                DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->update([
+                    'wp_status'=>$unsent ? 'pending' : 'uncertain',
+                    'wp_request_id'=>$unsent ? null : $state->wp_request_id, 'updated_at'=>now(),
+                ]);
                 LineAudit::event($a->game_id, 'line.processing_expired', ['assignment_id' => $a->id]);
                 return 1;
             });
@@ -127,7 +136,9 @@ class LineOperations
             // A concurrent completion or ID write invalidates this observation. Fence late callbacks too.
             $changed = (clone $stale)->where('id', $row->id)->where('wp_request_id', $row->wp_request_id)
                 ->where($identity, $row->$identity)->where('wp_site', $row->wp_site)
-                ->update(['status' => $status, 'wp_request_id' => null, 'updated_at' => now()]);
+                ->update(['status' => $status,
+                    'wp_request_id' => $table === 'ppb_standalone_posts' && !$known ? $row->wp_request_id : null,
+                    'updated_at' => now()]);
             if ($changed) {
                 Log::warning('WP processing expired', ['table' => $table, 'id' => $row->id, 'status' => $status]);
                 $count++;

@@ -39,6 +39,12 @@ class ManuscriptArchive
             return DB::transaction(function()use($type,$subject,$analyst,$kind,$source,$raw,$request,$file){
                 if($type==='assignment'){
                     $hint=PpbAssignment::findOrFail($subject);PpbGame::whereKey($hint->game_id)->lockForUpdate()->firstOrFail();PpbAssignment::whereKey($subject)->lockForUpdate()->firstOrFail();
+                    if ($kind === 'long' && $source === 'republish') {
+                        $state = DB::table('ppb_line_manuscript_states')->where('assignment_id',$subject)->lockForUpdate()->first();
+                        if ($state && ($state->wp_request_id || in_array($state->wp_status,['processing','uncertain'],true))) {
+                            throw new HttpException(409, '官網長文尚待確認，請先完成對帳。');
+                        }
+                    }
                 }else DB::table('ppb_standalone_posts')->where('id',$subject)->lockForUpdate()->sole();
                 $query=DB::table('ppb_manuscript_versions')->where('subject_type',$type)->where('subject_id',$subject);
                 if($request!==null && ($old=(clone $query)->where('request_id',$request)->first())){
@@ -56,7 +62,8 @@ class ManuscriptArchive
                     'analyst_id'=>$analyst,'kind'=>$kind,'source'=>$source,'request_id'=>$request,'raw_text'=>$raw,'raw_sha256'=>hash('sha256',$raw),'created_at'=>now()]);
                 return DB::table('ppb_manuscript_versions')->where('id',$id)->sole();
             });
-        }catch(\Throwable $e){$this->unavailable();}
+        }catch(HttpException $e){throw $e;}
+        catch(\Throwable $e){$this->unavailable();}
     }
     public function latest(string $type,int $id): ?object
     {
@@ -75,6 +82,7 @@ class ManuscriptArchive
     public function attachPublished(int $version,string $html,WpId $wp): void
     {
         if($wp->kind!=='post')throw new \InvalidArgumentException('POST_ID_REQUIRED');
+        if (!app(LongTextFormatter::class)->validPublishedContent($html)) $this->unavailable();
         $row=DB::table('ppb_manuscript_versions')->where('id',$version)->sole();
         $this->attach($version,['published_html'=>$html,'published_wp_id'=>$wp->id,'published_at'=>$row->published_at??now()->toDateTimeString()]);
     }

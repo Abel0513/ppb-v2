@@ -155,6 +155,7 @@ class LineManuscriptEffects
                 'wp_status' => 'processing', 'wp_site' => $site, 'wp_request_id' => $request, 'updated_at' => now()]);
             DB::table('ppb_publications')->insert(['game_id' => $game->id, 'wp_site' => $site,
                 'wp_post_id' => 'line-'.$request, 'status' => 'uploading', 'created_at' => now(), 'updated_at' => now()]);
+            app(LongPublication::class)->phase($game->id, $a->id, $request, 'preparing');
             $slug = $state->wp_post_id ? null : now('Asia/Taipei')->format('Ymd').'-l-'.$request;
             LineAudit::event($game->id, 'line.publish_started', [
                 'assignment_id' => $a->id, 'wp_request_id' => $request, 'slug' => $slug,
@@ -167,13 +168,21 @@ class LineManuscriptEffects
         try {
             $job['render_text']=app(LineRenderSnapshot::class)->prepare($job,fn()=>$this->renderInput($job['s']->analysis_text));
             $payload = $this->payload($job);
-            $archive=app(ManuscriptArchive::class);$version=$archive->latest('assignment',$job['a']->id);
-            if(!$version)$archive->unavailable();
-            if($job['render_text']!==$job['s']->analysis_text)$archive->attachAdjusted($version->id,$job['render_text']);
-            $archive->attachRender($version->id,$payload['replacements']['{{content}}']);
-            $proof = $publication->prepare($job, $version, $payload);
+            $proof = DB::transaction(function () use ($job, $payload, $publication) {
+                $publication->lockClaim($job, 'preparing');
+                $archive = app(ManuscriptArchive::class);
+                $version = $archive->latest('assignment', $job['a']->id);
+                if (!$version) $archive->unavailable();
+                if ($job['render_text'] !== $job['s']->analysis_text) $archive->attachAdjusted($version->id, $job['render_text']);
+                $archive->attachRender($version->id, $payload['replacements']['{{content}}']);
+                return $publication->prepare($job, $version, $payload);
+            });
             $client = Http::withBasicAuth($user, $password)->withoutRedirecting()->timeout(30);
-            $client->beforeSending(function () use (&$sent) {
+            $client->beforeSending(function () use (&$sent, $job, $publication) {
+                DB::transaction(function () use ($job, $publication) {
+                    $publication->lockClaim($job, 'prepared');
+                    $publication->phase($job['game']->id, $job['a']->id, $job['request'], 'sending');
+                });
                 $sent = true;
             });
             $res = $client->post($site.'/wp-json/yl/v1/clone-from-template', $payload);
@@ -206,7 +215,7 @@ class LineManuscriptEffects
             DB::transaction(function () use ($hint, $job, $sent, $site, $e) {
                 $query = DB::table('ppb_line_manuscript_states')->where('assignment_id', $hint->id)
                     ->where('wp_request_id', $job['request']);
-                if (!$query->lockForUpdate()->first()) return;
+                if (!$query->where('wp_status', 'processing')->lockForUpdate()->first()) return;
                 if (!$sent) {
                     DB::table('ppb_publications')->where('game_id', $hint->game_id)->where('wp_site', $site)
                         ->where('wp_post_id', 'line-'.$job['request'])->where('status', 'uploading')->delete();

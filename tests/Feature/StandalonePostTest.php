@@ -32,11 +32,79 @@ class StandalonePostTest extends TestCase
     public function test_published_payload_and_update_target_are_verified_and_archived():void
     {
         $this->businessDatabase();$id=$this->submitPost()->assertOk()->json('id');$this->production();$payloads=[];
-        Http::swap((new Factory)->preventStrayRequests()->fake(function($r)use(&$payloads){if($r->method()==='POST'){$payloads[]=$r->data();return Http::response(['post_id'=>123]);}return Http::response(['id'=>123,'status'=>'publish','author'=>17,'content'=>['raw'=>'','rendered'=>'<p>Verified</p>'],'link'=>'https://csdatw.com/123']);}));
-        $s=app(StandalonePosts::class);$s->publish($id);$s->publish($id);self::assertCount(1,$payloads);$p=$payloads[0];self::assertSame(27624,$p['template_id']);self::assertSame([376],$p['categories']);self::assertSame([145,151,119],$p['tags']);self::assertSame(17,$p['post_author']);self::assertSame('1231_L230000',$p['slug']);self::assertStringNotContainsString('賽事時間',$p['replacements']['{{content}}']);self::assertSame('published',DB::table('ppb_standalone_posts')->sole()->status);
+        Http::swap((new Factory)->preventStrayRequests()->fake(function($r)use(&$payloads){if($r->method()==='POST'){$payloads[]=$r->data();return Http::response(['post_id'=>123]);}return Http::response(['id'=>123,'status'=>'publish','author'=>17,'content'=>['raw'=>'','rendered'=>$payloads[0]['replacements']['{{content}}']],'link'=>'https://csdatw.com/123']);}));
+        $s=app(StandalonePosts::class);$s->publish($id);$s->publish($id);self::assertCount(1,$payloads);$p=$payloads[0];self::assertSame(27624,$p['template_id']);self::assertSame([376],$p['categories']);self::assertSame([145,151,119],$p['tags']);self::assertSame(17,$p['post_author']);self::assertMatchesRegularExpression('/^20261231-s-[a-f0-9-]{36}$/',$p['slug']);self::assertStringNotContainsString('賽事時間',$p['replacements']['{{content}}']);self::assertSame('published',DB::table('ppb_standalone_posts')->sole()->status);
         $v=app(ManuscriptArchive::class)->latest('standalone',$id);self::assertSame(123,$v->published_wp_id);
         DB::table('ppb_standalone_posts')->where('id',$id)->update(['status'=>'submitted']);$s->publish($id);self::assertSame(123,$payloads[1]['target_post_id']);self::assertArrayNotHasKey('slug',$payloads[1]);Http::assertSentCount(4);
     }
+    public static function invalidReadbacks(): array
+    {
+        return [['gateway'], ['missing'], ['blank'], ['old'], ['template'], ['lost']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('invalidReadbacks')]
+    public function test_unverified_create_reconciles_by_candidate_or_slug_without_another_post(string $case): void
+    {
+        $this->businessDatabase();
+        $id = $this->submitPost()->assertOk()->json('id');
+        $this->production();
+        $remote = null;
+        $requests = [];
+        $fixed = false;
+        Http::swap((new Factory)->preventStrayRequests()->fake(function ($r) use (&$remote,&$requests,&$fixed,$case) {
+            $requests[] = $r->method();
+            if ($r->method() === 'POST') {
+                $remote = ['id'=>321,'author'=>17,'status'=>'publish','slug'=>$r['slug'],'link'=>'https://csdatw.com/321',
+                    'content'=>['raw'=>$r['replacements']['{{content}}']]];
+                if ($case === 'lost') throw new \Illuminate\Http\Client\ConnectionException('中斷');
+                return Http::response(['post_id'=>321]);
+            }
+            if ($case === 'lost') {
+                if ($r['slug'] !== $remote['slug']) return Http::response([],400);
+                return Http::response($fixed ? [$remote] : [$remote,$remote]);
+            }
+            if (!str_contains($r->url(), '/posts/321?')) return Http::response([],400);
+            if ($fixed) {
+                if ($case === 'gateway') {
+                    $html = $remote['content']['raw'];
+                    $remote['content'] = ['raw'=>'','rendered'=>'<div>'.$html.'</div>'];
+                    $remote['meta'] = ['_elementor_data'=>json_encode([['settings'=>['editor'=>$html]]])];
+                }
+                return Http::response($remote);
+            }
+            if ($case === 'gateway') return Http::response([],502);
+            return Http::response(array_replace($remote,['content'=>match ($case) {
+                'missing'=>[], 'blank'=>['raw'=>' ','rendered'=>''], 'old'=>['raw'=>'<p>舊版</p>'],
+                'template'=>['raw'=>'{{content}}','rendered'=>$remote['content']['raw']],
+            }]));
+        }));
+        $service = app(StandalonePosts::class);
+        $service->publish($id);
+        $service->publish($id);
+        $this->artisan('ppb:reconcile-standalone', ['id'=>$id])->assertFailed();
+        $this->assertDatabaseHas('ppb_standalone_posts',['id'=>$id,'status'=>'uncertain','wp_post_id'=>null]);
+        self::assertNull(app(ManuscriptArchive::class)->latest('standalone',$id)->published_wp_id);
+        $fixed = true;
+        $this->artisan('ppb:reconcile-standalone', ['id'=>$id])->assertSuccessful();
+        $this->assertDatabaseHas('ppb_standalone_posts',['id'=>$id,'status'=>'published','wp_post_id'=>321,'wp_url'=>$remote['link']]);
+        self::assertSame(321, app(ManuscriptArchive::class)->latest('standalone',$id)->published_wp_id);
+        self::assertSame(1, count(array_keys($requests,'POST')));
+    }
+
+    public function test_same_second_submissions_reserve_distinct_slugs_before_post(): void
+    {
+        $this->businessDatabase();
+        $ids = [$this->submitPost()->json('id'), $this->submitPost()->json('id')];
+        $this->production();
+        $slugs = [];
+        Http::swap((new Factory)->preventStrayRequests()->fake(function ($r) use (&$slugs) {
+            $slugs[] = $r['slug'];
+            return Http::response([],502);
+        }));
+        foreach ($ids as $id) app(StandalonePosts::class)->publish($id);
+        self::assertCount(2,array_unique($slugs));
+    }
+
     public function test_wrong_wp_author_is_uncertain_and_never_retried():void
     {
         $this->businessDatabase();$id=$this->submitPost()->assertOk()->json('id');$this->production();Http::swap((new Factory)->preventStrayRequests()->fake(fn($r)=>Http::response($r->method()==='POST'?['post_id'=>123]:['id'=>123,'status'=>'publish','author'=>999])));
@@ -96,7 +164,7 @@ class StandalonePostTest extends TestCase
     public function test_response_returns_only_the_saved_verified_article_link_without_another_wp_call(string $link,string $expected):void
     {
         $this->businessDatabase();$request=(string)Str::uuid();$id=$this->submitPost(['request_id'=>$request])->assertOk()->assertJsonPath('view','')->json('id');
-        $this->production();Http::swap((new Factory)->preventStrayRequests()->fake(fn($r)=>Http::response($r->method()==='POST'?['post_id'=>123]:['id'=>123,'status'=>'publish','author'=>17,'content'=>['raw'=>'','rendered'=>'<p>Verified</p>'],'link'=>$link])));
+        $this->production();Http::swap((new Factory)->preventStrayRequests()->fake(fn($r)=>Http::response($r->method()==='POST'?['post_id'=>123]:['id'=>123,'status'=>'publish','author'=>17,'content'=>['raw'=>'','rendered'=>app(ManuscriptArchive::class)->latest('standalone',$id)->render_html],'link'=>$link])));
         app(StandalonePosts::class)->publish($id);
         config(['ppb_line.mode'=>'test','ppb_line.provider_id'=>'100','ppb_line.channel_id'=>'101']);$this->withSession(['ppb_line_identity'=>$this->lineIdentity()]);
         $this->submitPost(['request_id'=>$request])->assertOk()->assertJsonPath('id',$id)->assertJsonPath('status','published')->assertJsonPath('view',$expected);

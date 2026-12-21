@@ -73,7 +73,9 @@ class LongPostReviewTest extends TestCase
         return [
             'raw empty rendered marked'=>['',$one,true],
             'raw missing rendered marked'=>[null,$one,true],
-            'both unavailable'=>[null,null,true],
+            'both unavailable'=>[null,null,false],
+            'blank'=>[' ', '',false],
+            'unreplaced template'=>['{{content}}',$one,false],
             'elementor without markers'=>['','<div class="elementor">Article</div>',true],
             'raw without markers'=>['<p>Elementor storage</p>',null,true],
             'rendered duplicate'=>['',$one.$one,false],

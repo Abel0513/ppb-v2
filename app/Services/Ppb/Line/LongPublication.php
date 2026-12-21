@@ -8,6 +8,34 @@ use Illuminate\Support\Facades\DB;
 
 final class LongPublication
 {
+    // Only this protocol can prove an expired worker never obtained permission to send.
+    public function phase(int $game, int $assignment, string $request, string $phase): void
+    {
+        LineAudit::event($game, 'line.publish_phase', [
+            'assignment_id'=>$assignment, 'wp_request_id'=>$request, 'phase'=>$phase,
+        ]);
+    }
+
+    public function lastPhase(PpbAssignment $a, ?string $request): ?string
+    {
+        if (!$request) return null;
+        $json = DB::table('ppb_schedule_events')->where('game_id', $a->game_id)
+            ->where('event', 'line.publish_phase')->orderByDesc('id')->value('detail_json');
+        $data = json_decode((string)$json, true);
+        return ($data['wp_request_id'] ?? null) === $request && ($data['assignment_id'] ?? null) === $a->id
+            ? ($data['phase'] ?? null) : null;
+    }
+
+    public function lockClaim(array $job, string $expected): void
+    {
+        $a = $job['a'];
+        $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->lockForUpdate()->first();
+        if (!$state || $state->wp_status !== 'processing' || $state->wp_request_id !== $job['request']
+            || $this->lastPhase($a, $job['request']) !== $expected) {
+            throw new \RuntimeException('LINE_WP_STALE');
+        }
+    }
+
     public function prepare(array $job, object $version, array $payload): array
     {
         $proof = [
@@ -23,6 +51,7 @@ final class LongPublication
             'placeholder_number' => $job['game']->lotteryNumber() === null,
         ];
         LineAudit::event($job['game']->id, 'line.publish_prepared', $proof);
+        $this->phase($job['game']->id, $job['a']->id, $job['request'], 'prepared');
         return $proof;
     }
 
@@ -57,8 +86,21 @@ final class LongPublication
             throw new \RuntimeException('LINE_WP_CONTENT_MISMATCH');
         }
         $template = null;
-        $html = $raw ?: $rendered;
-        if (isset($post['meta']['_elementor_data'])) {
+        $html = trim((string)$raw) !== '' ? $raw : $rendered;
+        if (isset($proof['post_id']) && isset($post['meta']['_elementor_data'])) {
+            // Standalone categories use different templates. Check the exact editor in the rendered page.
+            $tree = json_decode($post['meta']['_elementor_data'], true, 128, JSON_THROW_ON_ERROR);
+            $matches = [];
+            array_walk_recursive($tree, function ($value, $key) use (&$matches, $proof) {
+                if ($key === 'editor' && is_string($value) && hash_equals($proof['render_sha256'], hash('sha256', $value))) {
+                    $matches[] = $value;
+                }
+            });
+            if (count($matches) !== 1 || !is_string($rendered) || substr_count($rendered, $matches[0]) !== 1) {
+                throw new \RuntimeException('LINE_WP_CONTENT_MISMATCH');
+            }
+            $html = $matches[0];
+        } elseif (isset($post['meta']['_elementor_data'])) {
             $doc = app(LongNumberDocument::class);
             $snapshot = $doc->snapshot($post);
             $template = $doc->template(app(LongNumberWp::class)->template());
@@ -100,7 +142,7 @@ final class LongPublication
 
         $wp = new WpId('post', $result['post']['id']);
         $content = $result['post']['content'];
-        $archive->attachPublished($version->id, ($content['raw'] ?? '') ?: ($content['rendered'] ?? $result['html']), $wp);
+        $archive->attachPublished($version->id, trim((string)($content['raw'] ?? '')) !== '' ? $content['raw'] : ($content['rendered'] ?? $result['html']), $wp);
         app(VerifiedWpRecorder::class)->recordVerifiedPublication($game, $state->wp_site, $wp);
         if ($result['url'] !== null) {
             DB::table('ppb_submissions')->where('id', $submission->id)->update(['recommend_pick'=>$result['url'], 'updated_at'=>now()]);
@@ -110,6 +152,7 @@ final class LongPublication
         DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->update([
             'wp_status'=>'published', 'wp_post_id'=>$wp->id, 'wp_request_id'=>null, 'updated_at'=>now(),
         ]);
+        $this->phase($game->id, $a->id, $state->wp_request_id, 'verified');
         LineAudit::event($game->id, 'line.publish_verified', [
             'assignment_id'=>$a->id, 'post_id'=>$wp->id, 'placeholder_number'=>$proof['placeholder_number'],
         ]);
