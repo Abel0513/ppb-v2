@@ -110,4 +110,29 @@ class WorkbenchAutosaveTest extends TestCase
         self::assertSame($before,$this->businessSnapshot());
         Http::assertNothingSent();
     }
+
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    public function test_unlinked_import_uses_same_revision_and_row_for_all_entry_points(bool $autosave): void
+    {
+        $this->businessDatabase();
+        DB::table('ppb_games')->update(['starts_at'=>now('UTC')->addHours(2)]);
+        DB::table('ppb_legacy_pick_contents')->insert(['source_pick_id'=>30,'game_id'=>1,'kind'=>'pick',
+            'legacy_analyst_id'=>40,'legacy_is_substitute'=>0,'short_analysis'=>'歷史正文','recommend_pick'=>'歷史推薦']);
+        DB::table('ppb_submissions')->where('id',3)->update(['assignment_id'=>null,'status'=>'legacy_imported','legacy_source_pick_id'=>30]);
+        $portal = app(\App\Services\Ppb\Line\AnalystPortal::class);
+        $pick = $portal->picks(7,'2026-12','upload')[0];
+        $card = app(\App\Services\Ppb\Line\AnalystWorkbench::class)->page(7,1)['cards']->first();
+        $token = $pick['revision_token'];
+        self::assertSame('歷史正文',$pick['short_analysis']);
+        self::assertSame('歷史推薦',$pick['recommend_pick']);
+        self::assertSame($token,$card['slots']['pick:3']['revision_token']);
+        self::assertSame($token,$portal->messagePicks(7,'short')[0]['revision']);
+        ($autosave ? $this->save(['revision_token'=>$token]) : $this->sendManuscript(3,false,['revision_token'=>$token]))->assertOk();
+        $this->assertDatabaseHas('ppb_submissions',['id'=>3,'assignment_id'=>3,'status'=>'submitted']);
+        $this->assertDatabaseCount('ppb_submissions',3);
+        $this->assertDatabaseHas('ppb_line_manuscript_states',['assignment_id'=>3,'legacy_source_pick_id'=>30]);
+        $this->save(['revision_token'=>$token])->assertConflict();
+        Http::assertNothingSent();
+    }
 }

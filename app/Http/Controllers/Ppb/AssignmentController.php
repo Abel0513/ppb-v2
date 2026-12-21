@@ -58,7 +58,7 @@ class AssignmentController extends Controller
                 'status'=>'active', 'notes'=>$data['notes'] ?? null,
             ]);
             $this->audit($request,'shift.created#'.$assignment->id);
-        });
+        }, 3);
         return redirect()->route('ppb.games.show',$game)->with('status','排班已建立。');
     }
 
@@ -71,7 +71,7 @@ class AssignmentController extends Controller
         ]);
         DB::transaction(function () use ($request,$assignment,$data) {
             [$game,$locked]=$this->lockedAssignment($assignment);
-            ScheduleVersion::assert($data['revision_token'],ScheduleVersion::assignment($locked));
+            ScheduleVersion::assert($data['revision_token'],ScheduleVersion::assignment($locked, lock: true));
             $this->assertUnpublished($game);
             abort_unless($locked->status === 'active',422,'只有進行中的排班可以代班。');
             abort_unless($game->status==='scheduled',422,'賽事已結束或取消。');
@@ -90,9 +90,10 @@ class AssignmentController extends Controller
                 'performed_by_account_id'=>Auth::guard('ppb')->id(),
                 'changed_at'=>now(),
             ]);
+            \App\Services\Ppb\Line\LineOperations::closeOffer($locked->id);
             $locked->update(['current_analyst_id'=>$data['to_analyst_id']]);
             $this->audit($request,'shift.substituted#'.$locked->id);
-        });
+        }, 3);
         return redirect()->route('ppb.games.show',$assignment->game_id)->with('status','已記錄代班，原負責人資料保留。');
     }
 
@@ -102,7 +103,7 @@ class AssignmentController extends Controller
             'revision_token'=>['required','regex:/^[a-f0-9]{64}$/D']]);
         DB::transaction(function () use ($assignment,$request,$data) {
             [$game,$locked]=$this->lockedAssignment($assignment);
-            ScheduleVersion::assert($data['revision_token'],ScheduleVersion::assignment($locked));
+            ScheduleVersion::assert($data['revision_token'],ScheduleVersion::assignment($locked, lock: true));
             $this->assertUnpublished($game);
             abort_if($data['status']==='active' && $game->status==='cancelled',422,'已取消的賽事不可恢復排班。');
             if($data['status']==='active'){
@@ -116,7 +117,7 @@ class AssignmentController extends Controller
             }
             $locked->update(['status'=>$data['status']]);
             $this->audit($request,'shift.status#'.$locked->id);
-        });
+        }, 3);
         return redirect()->route('ppb.games.show',$assignment->game_id)->with('status','排班狀態已更新。');
     }
 

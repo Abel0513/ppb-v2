@@ -62,6 +62,15 @@ class LineOperations
         return hash('sha256', json_encode([ScheduleVersion::assignment($a), DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->first()], JSON_THROW_ON_ERROR));
     }
 
+    /** Called with the game and assignment locked. Keep scores and publication history intact. */
+    public static function closeOffer(int $assignmentId): void
+    {
+        if (Schema::hasTable('ppb_line_manuscript_states')) {
+            DB::table('ppb_line_manuscript_states')->where('assignment_id', $assignmentId)
+                ->where('open_substitute', true)->update(['open_substitute'=>false, 'updated_at'=>now()]);
+        }
+    }
+
     public function offer(PpbAssignment $hint, bool $open, string $version, int $actor): void
     {
         DB::transaction(function () use ($hint, $open, $version, $actor) {

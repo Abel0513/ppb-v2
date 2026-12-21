@@ -263,4 +263,20 @@ class AutoJudgeTest extends TestCase
         $this->check();
         $this->assertDatabaseHas('ppb_pick_results', ['source_id'=>3,'result_state'=>1]);
     }
+
+    public function test_judging_locks_fixture_before_game_and_rejects_a_changed_binding(): void
+    {
+        $slots = app(\App\Services\Ppb\Judging\JudgingSlots::class);
+        $snapshot = $slots->snapshot(1)[3];
+        DB::table('ppb_games')->update(['fixture_id'=>2]);
+        self::assertFalse($slots->store(1,3,$snapshot,1));
+        DB::table('ppb_games')->update(['fixture_id'=>1]);
+        $reads = [];
+        DB::listen(function ($query) use (&$reads) {
+            if (DB::transactionLevel() && preg_match('/select \* from "(ppb_sport_fixtures|ppb_games)"/', $query->sql, $m)) $reads[] = $m[1];
+        });
+        self::assertTrue($slots->store(1,3,$snapshot,1));
+        self::assertSame(['ppb_sport_fixtures','ppb_games'],array_slice($reads,0,2));
+        Http::assertNothingSent();
+    }
 }

@@ -192,4 +192,21 @@ class UploadKickoffTest extends TestCase
         $this->assertDatabaseHas('ppb_assignments', ['id'=>3, 'current_analyst_id'=>7]);
         Http::assertNothingSent();
     }
+
+    public function test_autosave_locks_fixture_before_game_and_retries_local_deadlock(): void
+    {
+        $this->setupGame(true);
+        $reads = [];
+        DB::listen(function ($query) use (&$reads) {
+            if (!DB::transactionLevel() || !preg_match('/select \* from "(ppb_sport_fixtures|ppb_games)"/', $query->sql, $m)) return;
+            $reads[] = $m[1];
+            if (count($reads) === 2) throw new \PDOException('Deadlock found when trying to get lock');
+        });
+        $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave', [
+            'pick_id'=>3,'revision_token'=>$this->token(3),'recommend_pick'=>'推薦','short_analysis'=>'短文',
+        ])->assertOk();
+        self::assertSame(['ppb_sport_fixtures','ppb_games','ppb_sport_fixtures','ppb_games'],array_slice($reads,0,4));
+        $this->assertDatabaseHas('ppb_submissions',['assignment_id'=>3,'analysis_text'=>'短文']);
+        Http::assertNothingSent();
+    }
 }

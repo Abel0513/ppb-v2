@@ -226,25 +226,29 @@ class ScheduleManager
                 }
                 $locked->update($metadata);
                 // ADM:1365-1426: submitted short/BONUS attribution is editable; long content is not.
+                $reassign = [];
+                $short = [];
+                $retained = $children->keyBy('id');
                 foreach($children as $child){
                     // D19 / ADM:1391-1395,1422-1425,1462-1468: explicit empty slots remove manuscripts.
                     if(($child->kind!=='long'||$locked->has_long_article)&&in_array($child->kind.':'.$child->slot_no,$slots['_clear']??[],true)||($child->kind==='long'&&$locked->has_long_article&&in_array('long:1',$slots['_clear']??[],true))){
-                        $this->removeEditedSlot($child);continue;
+                        $this->removeEditedSlot($child);$retained->forget($child->id);continue;
                     }
                     if($child->kind==='long'&&!$locked->has_long_article)continue;
                     $next=$child->kind==='pick'?($slots['short'][$child->slot_no]??null):($child->kind==='bonus'?($slots['bonus']??null):($child->kind==='long'?($slots['long']??null):null));
-                    if($next && (int)$next!==(int)$child->current_analyst_id){
-                        $this->preserveImportedAuthor($child);
-                        $identity=['current_analyst_id'=>(int)$next];
-                        // ADM:1365-1426 changes an ordinary pick's analyst, not its substitution marker.
-                        if((int)$child->original_analyst_id===(int)$child->current_analyst_id)$identity['original_analyst_id']=(int)$next;
-                        $child->update($identity);
-                        DB::table('ppb_submissions')->where('assignment_id',$child->id)->update(['submitted_analyst_id'=>(int)$next,'updated_at'=>now()]);
-                    }
+                    if ($child->kind === 'pick') $short[$child->slot_no] = (int)($next ?: $child->current_analyst_id);
+                    if ($next && (int)$next !== (int)$child->current_analyst_id) $reassign[] = [$child, (int)$next];
                 }
-                $missing=$slots;
-                foreach($children as $child){if($child->kind==='pick')unset($missing['short'][$child->slot_no]);elseif($child->kind==='bonus')$missing['bonus']=0;elseif($child->kind==='long')$missing['long']=0;}
-                $this->fillPublishedSlots($locked, $children, $missing);
+                $missing = $slots;
+                foreach ($children as $child) {
+                    if ($child->kind === 'pick') unset($missing['short'][$child->slot_no]);
+                    else unset($missing[$child->kind]);
+                }
+                // Number-only edits must tolerate pre-existing multi-seat takeovers.
+                if (array_filter($missing['short'] ?? []) || array_filter($reassign, fn ($move) => $move[0]->kind === 'pick')) {
+                    $this->assertDistinctShorts($short + ($missing['short'] ?? []));
+                }
+                $this->moveSeats($reassign, fn () => $this->fillPublishedSlots($locked, $retained, $missing));
                 app(FormManuscripts::class)->apply($locked,$slots['_content']??[]);
                 $this->event($locked->id, 'game.updated', ['number' => $locked->display_code, 'wp_metadata_only' => true]);
                 return $locked;
@@ -313,11 +317,7 @@ class ScheduleManager
 
     /** D19 / ADM:1366-1469: reassign in place; empty slots remove their manuscripts. */
     private function syncSlots(PpbGame $game,array $slots): void {
-        $shortIds=[];
-        foreach (range(1,5) as $n) if (!empty($slots['short'][$n])) $shortIds[]=(int)$slots['short'][$n];
-        if (count($shortIds)!==count(array_unique($shortIds))) {
-            $this->reject('短文五個名額不得重複指派同一位分析師。');
-        }
+        $this->assertDistinctShorts($slots['short'] ?? []);
         $wanted=[];
         foreach (range(1,5) as $n) {
             if (!empty($slots['short'][$n])) $wanted['pick:'.$n]=['kind'=>'pick','slot_no'=>$n,'analyst'=>(int)$slots['short'][$n]];
@@ -347,16 +347,7 @@ class ScheduleManager
         // slots is legal there. Clear vacated slots first, then move reassigned rows through a
         // per-row temporary kind so ppb_assign_unique_origin never sees a transient duplicate.
         foreach ($remove as $assignment) $this->removeEditedSlot($assignment);
-        try {
-            foreach ($reassign as [$assignment]) PpbAssignment::whereKey($assignment->id)->update(['kind'=>'~'.$assignment->id]);
-            foreach ($reassign as [$assignment,$analyst]) {
-                $this->preserveImportedAuthor($assignment);
-                $identity=['current_analyst_id'=>$analyst];
-                if((int)$assignment->original_analyst_id===(int)$assignment->current_analyst_id)$identity['original_analyst_id']=$analyst;
-                $assignment->update($identity);
-                DB::table('ppb_submissions')->where('assignment_id',$assignment->id)->update(['submitted_analyst_id'=>$analyst,'updated_at'=>now()]);
-            }
-            foreach ($reassign as [$assignment]) PpbAssignment::whereKey($assignment->id)->update(['kind'=>$assignment->kind]);
+        $this->moveSeats($reassign, function () use ($wanted, $keep, $game) {
             foreach ($wanted as $key=>$row) {
                 if (isset($keep[$key])) continue;
                 PpbAssignment::create([
@@ -365,6 +356,31 @@ class ScheduleManager
                     'slot_no'=>$row['slot_no'],'status'=>'active',
                 ]);
             }
+        });
+    }
+
+    private function assertDistinctShorts(array $short): void
+    {
+        $ids = array_filter(array_map('intval', $short));
+        if (count($ids) !== count(array_unique($ids))) {
+            $this->reject('短文五個名額不得重複指派同一位分析師。');
+        }
+    }
+
+    private function moveSeats(array $reassign, callable $fill): void
+    {
+        try {
+            foreach ($reassign as [$assignment]) PpbAssignment::whereKey($assignment->id)->update(['kind'=>'~'.$assignment->id]);
+            foreach ($reassign as [$assignment,$analyst]) {
+                $this->preserveImportedAuthor($assignment);
+                \App\Services\Ppb\Line\LineOperations::closeOffer($assignment->id);
+                $identity=['current_analyst_id'=>$analyst];
+                if((int)$assignment->original_analyst_id===(int)$assignment->current_analyst_id)$identity['original_analyst_id']=$analyst;
+                $assignment->update($identity);
+                DB::table('ppb_submissions')->where('assignment_id',$assignment->id)->update(['submitted_analyst_id'=>$analyst,'updated_at'=>now()]);
+            }
+            foreach ($reassign as [$assignment]) PpbAssignment::whereKey($assignment->id)->update(['kind'=>$assignment->kind]);
+            $fill();
         } catch (\Illuminate\Database\UniqueConstraintViolationException) {
             // A completed takeover keeps the absent analyst as original_analyst_id on that slot.
             $this->reject('這位分析師在本場已有同類型的班（含被代班的原班），不能再排一次。');

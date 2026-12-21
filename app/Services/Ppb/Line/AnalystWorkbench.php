@@ -50,13 +50,9 @@ class AnalystWorkbench
         $all = PpbAssignment::whereIn('game_id', $ids)->where('current_analyst_id', $analyst)->get();
         $assignments = $all->where('status', 'active')->whereIn('kind', ['pick', 'bonus', 'long']);
         $keys = $assignments->modelKeys();
-        $rows = DB::table('ppb_submissions')->whereIn('assignment_id', $keys)
-            ->orWhere(fn ($q) => $q->whereNull('assignment_id')->whereIn('game_id', $ids)
-                ->where('submitted_analyst_id', $analyst)->where('status', 'legacy_imported'))->get();
-        $linked = $rows->whereNotNull('assignment_id')->groupBy('assignment_id');
+        $linked = app(AssignmentManuscripts::class)->batch($assignments);
+        $rows = $linked->collapse();
         $byKind = fn ($row) => $row->game_id.':'.$row->kind;
-        $unlinked = $rows->whereNull('assignment_id')->groupBy($byKind);
-        $counts = $all->countBy($byKind);
         $legacy = DB::table('ppb_legacy_pick_contents')->whereIn('source_pick_id', $rows->pluck('legacy_source_pick_id')->filter())->get()->keyBy('source_pick_id');
         $states = DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $keys)->get()->keyBy('assignment_id');
         $busy = DB::table('ppb_game_expert_publications')->whereIn('game_id', $ids)->whereIn('status', ['processing', 'scheduled'])->pluck('game_id')->flip();
@@ -88,10 +84,9 @@ class AnalystWorkbench
         $out = [];
         foreach ($assignments as $a) {
             $game = $games[$a->game_id];
-            $matches = $linked[$a->id] ?? $unlinked[$byKind($a)] ?? collect();
+            $matches = $linked[$a->id] ?? collect();
             $row = $matches->first();
-            abort_if($matches->count() > 1 || ($row && (! $row->assignment_id && $counts[$byKind($a)] !== 1
-                || (int) $row->submitted_analyst_id !== $analyst || $byKind($row) !== $byKind($a))), 409, '稿件指派資料不一致。');
+            abort_if($matches->count() > 1 || ($row && ((int) $row->submitted_analyst_id !== $analyst || $byKind($row) !== $byKind($a))), 409, '稿件指派資料不一致。');
             $old = $legacy[$row?->legacy_source_pick_id] ?? null;
             if ($old && $byKind($old) !== $byKind($a)) {
                 $old = null;
@@ -101,7 +96,8 @@ class AnalystWorkbench
             $analysis = (string) ($imported ? $old->short_analysis : $row?->analysis_text);
             $state = $states[$a->id] ?? null;
             $original = (int) $a->original_analyst_id;
-            $source = (int) ($old?->legacy_is_substitute ?: $state?->open_substitute);
+            $open = $state ? (bool)$state->open_substitute : (int)$old?->legacy_is_substitute === 1;
+            $source = (int)$old?->legacy_is_substitute > 1 ? (int)$old->legacy_is_substitute : (int)$open;
             $label = null;
             if (! isset($cleared[$a->id]) && ! isset($clearedRows[$row?->id])) {
                 if ($original !== $analyst) {
@@ -122,7 +118,7 @@ class AnalystWorkbench
             abort_if(isset($out[$game->id][$key]), 409, '稿件指派重複。');
             $out[$game->id][$key] = compact('recommend', 'analysis', 'locked', 'editable') + [
                 'assignment_id' => $a->id, 'analyst_id' => $analyst, 'substitute_label' => $label,
-                'revision_token' => $portal->version($a, $row, $game),
+                'revision_token' => $portal->version($a, $row, $game, $open),
             ];
         }
 

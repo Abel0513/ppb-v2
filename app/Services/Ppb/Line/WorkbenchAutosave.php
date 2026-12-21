@@ -17,12 +17,13 @@ final class WorkbenchAutosave
     {
         $hint = PpbAssignment::findOrFail($data['pick_id']);
         abort_unless($hint->status === 'active' && (int) $hint->current_analyst_id === $analyst && in_array($hint->kind, ['pick', 'bonus'], true), 404);
+        $hint->loadMissing('game');
         try {
             [$assignment, $saved, $changed] = DB::transaction(function () use ($hint, $analyst, $data) {
-                $game = PpbGame::whereKey($hint->game_id)->lockForUpdate()->firstOrFail();
+                $game = app(GameStartTime::class)->lockGame($hint->game);
                 $a = PpbAssignment::whereKey($hint->id)->lockForUpdate()->firstOrFail();
                 // ULF:739-741 identity; D7 owner decision additionally applies the shared kickoff gate.
-                app(GameStartTime::class)->assertUploadOpen($game, lock: true);
+                app(GameStartTime::class)->assertUploadOpen($game);
                 abort_unless($a->status === 'active' && (int) $a->current_analyst_id === $analyst && in_array($a->kind, ['pick', 'bonus'], true), 404);
                 abort_unless((int) $a->game_id === (int) $game->id, 409);
                 AssignmentEligibility::lock([$analyst]);
@@ -51,7 +52,7 @@ final class WorkbenchAutosave
 
                 return [$a, DB::table('ppb_submissions')->where('assignment_id', $a->id)->sole(),
                     $values['analysis_text'] !== '' && $values['analysis_text'] !== (string) $row?->analysis_text];
-            });
+            }, 3);
         } catch (QueryException $e) {
             abort(503, 'LINE_AUTOSAVE_UNAVAILABLE');
         }

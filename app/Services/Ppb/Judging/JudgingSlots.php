@@ -27,13 +27,22 @@ final class JudgingSlots
 
     public function snapshot(int $id, bool $lock = false): array
     {
-        $game = PpbGame::whereKey($id)->when($lock, fn ($q) => $q->lockForUpdate())->first();
-        if (! $game || $game->status === 'cancelled') {
+        $game = PpbGame::find($id);
+        if (! $game) {
+            return [];
+        }
+        return $this->readSnapshot($lock ? app(GameStartTime::class)->lockGame($game) : $game, $lock);
+    }
+
+    private function readSnapshot(PpbGame $game, bool $lock): array
+    {
+        $id = $game->id;
+        if ($game->status === 'cancelled') {
             return [];
         }
         $now = CarbonImmutable::now('UTC');
         $clock = app(GameStartTime::class);
-        $fixture = $clock->fixture($game, $lock);
+        $fixture = $clock->fixture($game);
         $start = $fixture ? $clock->actual($game, $fixture) : null;
         if (! $start || ! $start->betweenIncluded($now->subHours(24), $now->subHours(4))) {
             return [];
@@ -93,8 +102,11 @@ final class JudgingSlots
     public function store(int $gid, int $assignment, array $snapshot, int $state): bool
     {
         // Same game lock as PickResultToggle. Network calls finish before entering here.
-        $saved = DB::transaction(function () use ($gid, $assignment, $snapshot, $state) {
-            $current = $this->snapshot($gid, true)[$assignment] ?? null;
+        $hint = PpbGame::find($gid);
+        if (!$hint || (int)$hint->fixture_id !== (int)($snapshot['context']['fixture'] ?? null)) return false;
+        $saved = DB::transaction(function () use ($gid, $assignment, $snapshot, $state, $hint) {
+            $game = app(GameStartTime::class)->lockGame($hint);
+            $current = $this->readSnapshot($game, true)[$assignment] ?? null;
             if ($current !== $snapshot || $current['reason'] !== null || ! in_array($state, [1, 2], true)) {
                 return false;
             }
@@ -102,7 +114,7 @@ final class JudgingSlots
             return DB::table('ppb_pick_results')->insert($current['key'] + [
                 'game_id' => $gid, 'result_state' => $state, 'created_at' => now(), 'updated_at' => now(),
             ]);
-        });
+        }, 3);
         if ($saved) {
             LegacyUnsettledCount::forgetToday();
         }

@@ -11,8 +11,19 @@ final class GameStartTime
 {
     public const CLOSED_MESSAGE = '此場比賽已開賽，無法上傳。';
 
+    /** Match official sync and admin edits: fixture first, then game. Never lock a replacement fixture out of order. */
+    public function lockGame(PpbGame $hint): PpbGame
+    {
+        $fixture = $this->fixture($hint, true);
+        $game = PpbGame::whereKey($hint->id)->lockForUpdate()->firstOrFail();
+        abort_if((int)$game->fixture_id !== (int)$hint->fixture_id, 409, '賽事綁定已變更，請重新整理後再試。');
+
+        return $game->setRelation('lockedFixture', $fixture);
+    }
+
     public function fixture(PpbGame $game, bool $lock = false): ?object
     {
+        if (!$lock && $game->relationLoaded('lockedFixture')) return $game->getRelation('lockedFixture');
         if (!$game->fixture_id || !Schema::hasTable('ppb_sport_fixtures')) return null;
         $query = DB::table('ppb_sport_fixtures')->where('id', $game->fixture_id);
         return ($lock ? $query->lockForUpdate() : $query)->first();

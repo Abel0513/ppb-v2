@@ -10,17 +10,12 @@ use Illuminate\Support\Facades\{DB,Schema};
 
 class AnalystPortal
 {
-    public function version(PpbAssignment $assignment, ?object $row, PpbGame $game): string
+    public function version(PpbAssignment $assignment, ?object $row, PpbGame $game, ?bool $open = null): string
     {
         return hash('sha256', json_encode([
-            'line-manuscript-v1', $assignment->getAttributes(), $row,
+            'line-manuscript-v2', $open ?? $this->open($assignment), $assignment->getAttributes(), $row,
             $game->getAttributes(),
         ], JSON_THROW_ON_ERROR));
-    }
-
-    private function rows(int $assignment)
-    {
-        return DB::table('ppb_submissions')->where('assignment_id', $assignment)->orderBy('id')->limit(2)->get();
     }
 
     private function owns(?object $row, PpbAssignment $assignment, int $id): bool
@@ -35,9 +30,10 @@ class AnalystPortal
         $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->first();
         if ($state) return (bool) $state->open_substitute;
         // PIP:781 / LLF:130: legacy sentinel 1 means open; attendance 1 means late.
-        return DB::table('ppb_submissions as s')->join('ppb_legacy_pick_contents as l', 'l.source_pick_id', '=', 's.legacy_source_pick_id')
-            ->where('s.assignment_id', $a->id)->whereColumn('s.game_id', 'l.game_id')->whereColumn('s.kind', 'l.kind')
-            ->where('l.legacy_is_substitute', 1)->exists();
+        $row = app(AssignmentManuscripts::class)->row($a);
+        return $row?->legacy_source_pick_id && DB::table('ppb_legacy_pick_contents')
+            ->where('source_pick_id', $row->legacy_source_pick_id)->where('game_id', $a->game_id)
+            ->where('kind', $a->kind)->where('legacy_is_substitute', 1)->exists();
     }
 
     public function accessible(PpbAssignment $a, int $id, string $kind): bool
@@ -85,12 +81,8 @@ class AnalystPortal
         $keys = $assignments->modelKeys();
         $ids = $assignments->pluck('game_id')->unique();
         $states = DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $keys)->get()->keyBy('assignment_id');
-        $submissions = DB::table('ppb_submissions')->whereIn('assignment_id', $keys)
-            ->orWhere(fn ($q) => $q->whereNull('assignment_id')->whereIn('game_id', $ids)
-                ->where('submitted_analyst_id', $id)->where('status', 'legacy_imported'))->orderBy('id')->get();
-        $linked = $submissions->whereNotNull('assignment_id')->groupBy('assignment_id');
-        // Unlinked imports affect the cutoff, never the submitted revision token or offer ownership.
-        $unlinked = $submissions->whereNull('assignment_id')->groupBy(fn ($row) => $row->game_id.':'.$row->kind);
+        $linked = app(AssignmentManuscripts::class)->batch($assignments);
+        $submissions = $linked->collapse();
         $legacy = DB::table('ppb_legacy_pick_contents')->whereIn('source_pick_id', $submissions->pluck('legacy_source_pick_id')->filter())
             ->get()->keyBy('source_pick_id');
         $drafts = Schema::hasTable('ppb_manuscript_drafts')
@@ -102,7 +94,7 @@ class AnalystPortal
         $waivers = AttendanceWaivers::rows($ids->all());
         $clearedRows = $waivers->pluck('submission_id')->flip();
         $clearedAssignments = AttendanceWaivers::clearedAssignments($ids->all());
-        $locks = app(SubmissionDeadline::class)->listLocks($assignments, $id, $linked, $unlinked, $legacy, $states, $waivers);
+        $locks = app(SubmissionDeadline::class)->listLocks($assignments, $id, $linked, $legacy, $states, $waivers);
         $out = [];
         foreach ($assignments as $a) {
             $game = $a->game;
@@ -119,7 +111,7 @@ class AnalystPortal
             if ($page === 'upload' && (int) $a->current_analyst_id !== $id && !$open) continue;
             $own = $rows->count() <= 1 && $this->owns($row, $a, (int) $a->current_analyst_id);
             $archive = $own && $row?->status === 'legacy_imported' && $a->kind !== 'long' ? $source : null;
-            $revision = $this->version($a, $row, $game);
+            $revision = $this->version($a, $row, $game, $open);
             $draft = $drafts->get($a->id);
             $locked = isset($locks[$game->id][$a->id]);
             $out[] = ['pick_id' => $a->id, 'gid' => $game->id, 'kind' => $a->kind, 'slot_no' => $a->slot_no,
@@ -148,9 +140,9 @@ class AnalystPortal
     public function content(int $id, int $assignmentId): string
     {
         $a = PpbAssignment::whereKey($assignmentId)->where('current_analyst_id', $id)->where('status', 'active')->where('kind', 'long')->firstOrFail();
-        $rows = $this->rows($a->id);
-        abort_unless($rows->count() <= 1 && $this->owns($rows->first(), $a, $id), 409);
-        return (string) ($rows->first()?->analysis_text ?? ''); // Only local text; never fetch a URL.
+        $row = app(AssignmentManuscripts::class)->row($a);
+        abort_unless($this->owns($row, $a, $id), 409);
+        return (string) ($row?->analysis_text ?? ''); // Only local text; never fetch a URL.
     }
 
     public function videos(int $id, string $month): array
@@ -243,11 +235,12 @@ class AnalystPortal
         $rows = PpbAssignment::with('game')->where('status', 'active')->whereIn('kind', $kind === 'long' ? ['long'] : ['pick','bonus'])
             ->whereHas('game', fn ($q) => $q->where('status', 'scheduled')->where('recommended_at', '>=', SubmissionDeadline::lowerBound(CarbonImmutable::now('UTC'))))
             ->orderBy('game_id')->orderBy('kind')->orderBy('slot_no')->get();
+        $bySeat = app(AssignmentManuscripts::class)->batch($rows);
         $counts=[];$indices=[];
         foreach ($rows as $row) if($row->kind==='pick' && (int)$row->current_analyst_id===$id && !$this->open($row)) $counts[$row->game_id]=($counts[$row->game_id]??0)+1;
         foreach ($rows as $a) {
             if (!$this->messageOffer($a, $id, $kind)) continue;
-            $submissions = $this->rows($a->id);
+            $submissions = $bySeat->get($a->id, collect());
             if ($submissions->count() > 1 || !$this->owns($submissions->first(), $a, (int) $a->current_analyst_id)) continue;
             // PIP:681-684,708-734,806-808: legacy labels, with suffix inside the 20-character budget.
             $parts=explode('@',(string)$a->game->matchup_text);
@@ -274,11 +267,11 @@ class AnalystPortal
         abort_unless(!$directMessage || $this->messageAccessible($hint, $id, $kind), 404);
         $hash = hash('sha256', json_encode([$id, $assignmentId, $kind, $text, $recommend, $revision], JSON_THROW_ON_ERROR));
         try { DB::transaction(function () use ($hint, $id, $assignmentId, $kind, $text, $recommend, $revision, $requestId, $hash, $directMessage, $rawText, $rawFile) {
-            $game = PpbGame::whereKey($hint->game_id)->lockForUpdate()->firstOrFail();
+            $game = app(GameStartTime::class)->lockGame($hint->game);
             $a = PpbAssignment::whereKey($assignmentId)->lockForUpdate()->firstOrFail();
             AssignmentEligibility::lock([$id], outgoing: [$a->current_analyst_id]);
             $a->setRelation('game', $game);
-            app(GameStartTime::class)->assertUploadOpen($game, lock: true);
+            app(GameStartTime::class)->assertUploadOpen($game);
             abort_unless(($directMessage ? $this->messageAccessible($a, $id, $kind) : $this->accessible($a, $id, $kind)) && $a->game_id === $game->id, 404);
             $state = $this->lockPublication($a, $game);
             $jsonRequest = "JSON_EXTRACT(CASE WHEN JSON_VALID(detail_json) THEN detail_json ELSE '{}' END, '$.request_id')";
@@ -292,15 +285,16 @@ class AnalystPortal
             }
             app(SubmissionDeadline::class)->assertOpen($a, $game, $id);
             // Current locking read uses the same game->assignment->submission order as W2.
-            $rows = DB::table('ppb_submissions')->where('assignment_id', $a->id)->orderBy('id')->lockForUpdate()->limit(2)->get();
-            abort_unless($rows->count() <= 1 && $this->owns($rows->first(), $a, (int) $a->current_analyst_id), 409, 'LINE_SUBMISSION_CONFLICT');
-            $row = $rows->first();
-            abort_unless(hash_equals($this->version($a, $row, $game), $revision), 409, 'LINE_REVISION_STALE');
-            app(GameStartTime::class)->assertUploadOpen($game, lock: true);
+            $row = app(AssignmentManuscripts::class)->row($a, true);
+            abort_unless($this->owns($row, $a, (int)$a->current_analyst_id), 409, 'LINE_SUBMISSION_CONFLICT');
+            $open = $state ? (bool)$state->open_substitute : $this->open($a);
+            abort_unless((int)$a->current_analyst_id === $id || ($kind !== 'long' && $open), 409, 'LINE_REVISION_STALE');
+            abort_unless(hash_equals($this->version($a, $row, $game, $open), $revision), 409, 'LINE_REVISION_STALE');
+            app(GameStartTime::class)->assertUploadOpen($game);
             abort_unless($directMessage ? $this->messageAccessible($a, $id, $kind) : $this->editable($a, $game, $row, $kind), 422, 'LINE_SUBMISSION_CLOSED');
             $absence = null;
             // PIP:443-459 / LLF:130-161 are short/BONUS paths; long is always an own assignment.
-            if ($kind !== 'long' && $this->open($a)) {
+            if ($kind !== 'long' && $open) {
                 $from = (int) $a->current_analyst_id;
                 if ($from !== $id) {
                     DB::table('ppb_substitutions')->insert(['assignment_id' => $a->id, 'from_analyst_id' => $from,
@@ -320,7 +314,7 @@ class AnalystPortal
             }
             $values = ['submitted_analyst_id' => $id, 'recommend_pick' => $kind === 'long' ? ($state?->wp_post_id ? $row?->recommend_pick : null) : $recommend, 'analysis_text' => $text,
                 'status' => 'submitted', 'submitted_at' => now(), 'updated_at' => now(), 'last_edited_by_account_id' => null];
-            if ($row) { DB::table('ppb_submissions')->where('id', $row->id)->update($values); $submissionId = $row->id; }
+            if ($row) { DB::table('ppb_submissions')->where('id', $row->id)->update($values + ['assignment_id'=>$a->id]); $submissionId = $row->id; }
             else $submissionId = DB::table('ppb_submissions')->insertGetId($values + ['game_id' => $game->id,
                 'assignment_id' => $a->id, 'submitted_analyst_id' => $id, 'kind' => $a->kind, 'content_body' => null,
                 'legacy_source_pick_id' => null, 'created_at' => now()]);
