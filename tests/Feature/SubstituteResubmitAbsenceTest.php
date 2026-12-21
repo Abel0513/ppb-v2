@@ -161,4 +161,19 @@ class SubstituteResubmitAbsenceTest extends TestCase
         Http::assertNothingSent();
     }
 
+
+    public function test_administrative_move_then_line_takeover_charges_only_the_last_owner(): void
+    {
+        $this->prepare();
+        DB::table('ppb_analysts')->insert(['id'=>9,'name'=>'原排班','user_type'=>0,'status'=>'active']);
+        DB::table('ppb_assignments')->where('id',3)->update(['original_analyst_id'=>9]);
+        DB::table('ppb_substitutions')->insert(['assignment_id'=>3,'from_analyst_id'=>9,'to_analyst_id'=>8,'performed_by_account_id'=>42]);
+        self::assertSame('SAVED', $this->dmUpload('a')[0]);
+        self::assertSame([['v2',8,1,2]], $this->attendance());
+        foreach ([9=>0,8=>-100,7=>0] as $id=>$amount) {
+            $evaluation = $this->evaluation($id);
+            self::assertSame($amount, $evaluation['absent_salary']);
+            self::assertSame((int) ($id === 8), $evaluation['absences']);
+        }
+    }
 }

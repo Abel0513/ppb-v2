@@ -15,7 +15,7 @@ class SchedulePickDisplay
         $ids = $games->pluck('id');
         $archives = DB::table('ppb_legacy_pick_contents')->whereIn('game_id', $ids)->get()->groupBy('game_id');
         $submissions = DB::table('ppb_submissions')->whereIn('game_id', $ids)
-            ->where('status', 'legacy_imported')->orderByDesc('id')->get();
+            ->whereIn('status', ManuscriptStatus::FORMAL)->orderByDesc('id')->get();
         $byAssignment = $submissions->groupBy('assignment_id');
         $legacyByNative = array_flip(app(Evaluation\EvaluationSubjects::class)->mappings());
         $events = DB::table('ppb_schedule_events')->whereIn('game_id', $ids)
@@ -28,6 +28,16 @@ class SchedulePickDisplay
                 $kind = $assignment->kind;
                 $submission = $byAssignment->get($assignment->id, collect())->first(fn ($row) =>
                     $row->game_id == $game->id && $row->kind === $kind && $row->submitted_analyst_id == $analyst);
+                // A revised import keeps its source ID for audit, never for settlement.
+                if ($kind !== 'long' && $submission && PickResults::native($submission)) {
+                    $assigned[$assignment->id] = [
+                        'recommend_pick' => $submission->recommend_pick ?? null,
+                        'short_analysis' => $submission->analysis_text ?? null,
+                        'is_win' => null,
+                        '_result_key' => [PickResults::SLOT, (int) $assignment->id],
+                    ];
+                    continue;
+                }
                 $candidates = $picks->where('kind', $kind);
                 $byAnalyst = $candidates->where('legacy_analyst_id', $legacyByNative[$analyst] ?? -1);
                 $archive = $submission?->legacy_source_pick_id
@@ -52,7 +62,7 @@ class SchedulePickDisplay
                     + ($sourceId ? ['_result_key' => [PickResults::LEGACY, (int) $sourceId]] : []),
             ];
         }
-        foreach ($submissions->whereNull('assignment_id') as $submission) {
+        foreach ($submissions->where('status', 'legacy_imported')->whereNull('assignment_id') as $submission) {
             $body = json_decode((string) $submission->content_body, true);
             $slot = $body['legacy_slot_no'] ?? null;
             $label = $body['legacy_analyst_label'] ?? null;

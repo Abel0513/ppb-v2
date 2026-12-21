@@ -112,15 +112,15 @@ class IntegratedWorkflowTest extends TestCase
             $this->postJson(self::HOST.'/admin/assignments/'.$aid.'/substitute',['to_analyst_id'=>12,'reason'=>'Blocked','revision_token'=>$currentAssignment])->assertUnprocessable();
             $this->postJson(self::HOST.'/admin/manuscripts/assignments/'.$aid.'/save',['mode'=>'submit','revision_token'=>$w2,'recommend_pick'=>'Blocked','analysis_text'=>'Blocked'])->assertUnprocessable();
             DB::table('ppb_publications')->delete();
-            // A substitute submits a separate match: preserve true author and absence lineage.
+            // Administrative reassignment does not create an absence for the original author.
             $a=PpbAssignment::findOrFail(1);
             $this->postJson(self::HOST.'/admin/assignments/1/substitute',['to_analyst_id'=>10,'reason'=>'Pre-submission substitute','revision_token'=>ScheduleVersion::assignment($a)])->assertRedirect();
             $this->postJson(self::HOST.'/admin/assignments/1/status', ['status'=>'completed', 'revision_token'=>ScheduleVersion::assignment($a)])->assertConflict();
             $this->submit(1,1)->assertRedirect();$subId=(int)DB::table('ppb_submissions')->where('game_id',1)->value('id');
             $sub=$this->report(10);self::assertSame($subId,$sub['current']['selected']['records'][0]['_source_id']);
-            $origin=$this->report(9);self::assertCount(1,$origin['inputs']['attendance']);self::assertSame(1,$origin['inputs']['attendance'][0]['gid']);
+            $origin=$this->report(9);self::assertCount(0,$origin['inputs']['attendance']);
             $this->evaluate(10,$sub,'rate',array_replace($scores,['source_id'=>$subId]))->assertRedirect();
-            self::assertSame(0,$this->report(10)['current']['salary']['short'],'Unwaived substitute retains existing legacy pay semantics.');
+            self::assertSame(100,$this->report(10)['current']['salary']['short'],'Administrative reassignment pays the assigned author.');
             $this->evaluate(9,$origin,'rate',array_replace($scores,['source_id'=>$subId]))->assertUnprocessable();
             // Source failures must leave evaluation, ratings and audit as one unit.
             $fresh=$this->report(10);$beforeRows=DB::table('ppb_evaluations')->get()->toJson();$beforeEvents=DB::table('ppb_evaluation_events')->count();$fail=true;

@@ -141,7 +141,9 @@ class AnalystController extends Controller
             return !$start || $start->isFuture();
         };
         if ($checkPicks && (clone $games)->whereHas('assignments', fn ($q) => $q
-            ->where('current_analyst_id', $analyst->id)->where('status', 'active'))
+            ->where('current_analyst_id', $analyst->id)->where('status', 'active')
+            ->when(Schema::hasColumn('ppb_games', 'has_long_article'), fn ($q) => $q
+                ->where(fn ($q) => $q->where('kind', '!=', 'long')->orWhere('ppb_games.has_long_article', true))))
             ->get()->contains($future)) {
             abort(422, $inactive ? '這位分析師仍有尚未開賽的有效排班，請先重新指派後再停用。'
                 : '這位分析師仍有尚未開賽的稿件指派，請先改派或保留分析師身分。');

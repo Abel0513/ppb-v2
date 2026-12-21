@@ -161,7 +161,7 @@ final class PpbSubstitute extends Command
             $names = PpbAnalyst::whereIn('id', array_column($rows, 'current_analyst_id'))->get(['name', 'display_name', 'line_name', 'line_id'])->flatMap(fn ($profile) => array_values($profile->getAttributes()))->filter()->all();
             $src = [];
             foreach ($rows as $p) {
-                if ($p->kind !== 'pick' || $p->current_analyst_id == $slot->current_analyst_id || ! in_array($p->submission_status, ['submitted', 'approved', 'legacy_imported'], true) || ! trim((string) $p->recommend_pick)) {
+                if ($p->kind !== 'pick' || $p->current_analyst_id == $slot->current_analyst_id || !\App\Services\Ppb\ManuscriptStatus::formal($p->submission_status) || ! trim((string) $p->recommend_pick)) {
                     continue;
                 }
                 $text = trim(strip_tags(html_entity_decode((string) $p->analysis_text)));

@@ -62,14 +62,16 @@ class EvaluationInputs
         ];
         if ($status === null) {
             // Original attendanceRecordDelete resets only ONE linked pick.
-            $values['waived_submission_id'] = DB::table('ppb_submissions as p')
+            $rows = DB::table('ppb_submissions as p')
                 ->join('ppb_assignments as a', 'a.id', '=', 'p.assignment_id')
                 ->where('p.game_id', $gameId)->whereColumn('p.game_id', 'a.game_id')
-                ->where('a.original_analyst_id', (int) $subject['native_id'])
-                ->whereColumn('p.submitted_analyst_id', '!=', 'a.original_analyst_id')
                 ->whereIn('p.status', ['submitted', 'approved', 'changes_requested'])
                 ->whereNotNull('p.submitted_at')->whereNull('p.legacy_source_pick_id')
-                ->orderBy('p.id')->value('p.id');
+                ->orderBy('p.id')->get(['p.id','p.assignment_id','p.submitted_analyst_id','a.original_analyst_id']);
+            $owners = NativeAttribution::responsible($rows);
+            $values['waived_submission_id'] = $rows->first(fn ($row) =>
+                ($owners[$row->assignment_id] ?? $row->original_analyst_id) == $subject['native_id']
+                && $row->submitted_analyst_id != $subject['native_id'])?->id;
         }
         if ($old) {
             $query->update($values);

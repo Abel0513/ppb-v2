@@ -45,7 +45,7 @@ class AnalystPortal
     {
         if ($a->status !== 'active') return false;
         // LLF:225-235: long uploads remain current-analyst only.
-        if($kind==='long')return $a->kind==='long' && (int)$a->current_analyst_id===$id;
+        if($kind==='long')return ($a->game->has_long_article ?? true) && $a->kind==='long' && (int)$a->current_analyst_id===$id;
         // LLF:53 (getAnalystData, not getScheduleList): own picks/BONUS, including
         // completed substitutions, plus every open pick/BONUS (including one's own).
         return in_array($a->kind,['pick','bonus'],true)
@@ -57,9 +57,29 @@ class AnalystPortal
         $now = CarbonImmutable::now('UTC');
         $start = app(GameStartTime::class)->actual($game, $fixture);
         // Without either start, preserve the manual submission window but never autosave blindly.
-        return ($start ? $now->lt($start) : !$autosave) && $assignment->status === 'active' && $game->status === 'scheduled' && $game->recommended_at
+        return ($assignment->kind !== 'long' || ($game->has_long_article ?? true)) && ($start ? $now->lt($start) : !$autosave) && $assignment->status === 'active' && $game->status === 'scheduled' && $game->recommended_at
             && $game->recommended_at->gte(SubmissionDeadline::lowerBound($now))
             && ($uploadKind !== 'short' || $game->recommended_at->lte($now->addDay())); // LLF:53; long keeps only its lower bound.
+    }
+
+    /** Resolve the archived open sentinel before running strict manuscript matching. */
+    private function visibleSeats($assignments, $states, int $id)
+    {
+        $unknown = $assignments->reject(fn ($a) => (int) $a->current_analyst_id === $id || $states->has($a->id));
+        $legacy = $unknown->isEmpty() ? collect() : DB::table('ppb_submissions as s')
+            ->join('ppb_legacy_pick_contents as l', function ($join) {
+                $join->on('l.source_pick_id', 's.legacy_source_pick_id')->on('l.game_id', 's.game_id')->on('l.kind', 's.kind');
+            })->whereIn('s.game_id', $unknown->pluck('game_id'))->where('l.legacy_is_substitute', 1)
+            ->get(['s.assignment_id', 's.game_id', 's.kind', 's.submitted_analyst_id', 's.status']);
+        return $assignments->filter(function ($a) use ($states, $id, $legacy) {
+            if ($a->kind === 'long' && !($a->game->has_long_article ?? true)) return false;
+            if ((int) $a->current_analyst_id === $id) return true;
+            if ($a->kind === 'long') return false;
+            if ($states->has($a->id)) return (bool) $states[$a->id]->open_substitute;
+            return $legacy->contains(fn ($s) => $s->assignment_id == $a->id ||
+                ($s->assignment_id === null && $s->status === 'legacy_imported' && $s->game_id == $a->game_id
+                    && $s->kind === $a->kind && $s->submitted_analyst_id == $a->current_analyst_id));
+        });
     }
 
     public function picks(int $id, string $month, string $page = 'schedule'): array
@@ -78,9 +98,11 @@ class AnalystPortal
                 ->when($page === 'upload', fn ($u) => $u->where('status','scheduled')->where('recommended_at','<=',$now->addDay()))))
             ->orderBy('game_id')->orderBy('kind')->orderBy('slot_no')->get();
         if ($assignments->isEmpty()) return [];
+        $states = DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $assignments->modelKeys())->get()->keyBy('assignment_id');
+        $assignments = $this->visibleSeats($assignments, $states, $id);
+        if ($assignments->isEmpty()) return [];
         $keys = $assignments->modelKeys();
         $ids = $assignments->pluck('game_id')->unique();
-        $states = DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $keys)->get()->keyBy('assignment_id');
         $linked = app(AssignmentManuscripts::class)->batch($assignments);
         $submissions = $linked->collapse();
         $legacy = DB::table('ppb_legacy_pick_contents')->whereIn('source_pick_id', $submissions->pluck('legacy_source_pick_id')->filter())
@@ -179,7 +201,8 @@ class AnalystPortal
         $query = DB::table('ppb_submissions as s')->join('ppb_games as g', 'g.id', '=', 's.game_id')
             ->join('ppb_assignments as a', 'a.id', '=', 's.assignment_id')
             ->whereColumn('a.game_id', 's.game_id')->whereColumn('a.kind', 's.kind')
-            ->where('s.submitted_analyst_id', $id)->whereIn('s.status', ['submitted', 'approved', 'changes_requested', 'legacy_imported'])
+            ->where('g.status', '!=', 'cancelled')
+            ->where('s.submitted_analyst_id', $id)->whereIn('s.status', \App\Services\Ppb\ManuscriptStatus::FORMAL)
             ->whereIn('s.kind', ['pick', 'bonus'])
             ->leftJoin('ppb_evaluation_ratings as r', fn ($q) => $q->on('r.source_id', '=', 's.id')->where('r.source_type', 'v2'))
             ->leftJoin('ppb_legacy_pick_contents as l', fn ($q) => $q->on('l.source_pick_id', '=', 's.legacy_source_pick_id')
@@ -224,7 +247,7 @@ class AnalystPortal
         $lower = SubmissionDeadline::lowerBound($now);
         if ($time->lt($lower) || $time->equalTo($now->subHour()) && $lower->equalTo($now->subHour())) return false;
         if (app(SubmissionDeadline::class)->locked($a, $a->game, $id)) return false;
-        if ($kind === 'long') return (int) $a->current_analyst_id === $id;
+        if ($kind === 'long') return ($a->game->has_long_article ?? true) && (int) $a->current_analyst_id === $id;
         return $this->open($a) || ((int)$a->current_analyst_id === $id && $time->lte($now->addDay()));
     }
 
@@ -235,6 +258,8 @@ class AnalystPortal
         $rows = PpbAssignment::with('game')->where('status', 'active')->whereIn('kind', $kind === 'long' ? ['long'] : ['pick','bonus'])
             ->whereHas('game', fn ($q) => $q->where('status', 'scheduled')->where('recommended_at', '>=', SubmissionDeadline::lowerBound(CarbonImmutable::now('UTC'))))
             ->orderBy('game_id')->orderBy('kind')->orderBy('slot_no')->get();
+        $states = DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $rows->modelKeys())->get()->keyBy('assignment_id');
+        $rows = $this->visibleSeats($rows, $states, $id);
         $bySeat = app(AssignmentManuscripts::class)->batch($rows);
         $counts=[];$indices=[];
         foreach ($rows as $row) if($row->kind==='pick' && (int)$row->current_analyst_id===$id && !$this->open($row)) $counts[$row->game_id]=($counts[$row->game_id]??0)+1;
@@ -346,6 +371,9 @@ class AnalystPortal
         if (!$admin) $metadata += ['open_substitute' => false, 'wp_status' => 'pending'];
         if ($state?->content_sha256 !== $hash) {
             $metadata += ['score_typos' => null, 'score_tone' => null];
+        }
+        if ($row?->status === 'legacy_imported' && $row->legacy_source_pick_id && $a->kind !== 'long') {
+            app(\App\Services\Ppb\PickResults::class)->inheritManual($a->game_id, $a->id, $row->legacy_source_pick_id);
         }
         if ($row && $row->status === 'legacy_imported' && $row->legacy_source_pick_id !== null && (!$state || !$state->legacy_source_pick_id)) {
             $metadata += ['legacy_source_pick_id' => $row->legacy_source_pick_id, 'source_analyst_id' => $row->submitted_analyst_id];

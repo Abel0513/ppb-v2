@@ -135,4 +135,27 @@ class WorkbenchAutosaveTest extends TestCase
         $this->save(['revision_token'=>$token])->assertConflict();
         Http::assertNothingSent();
     }
+
+    public function test_inaccessible_ambiguous_import_is_ignored_but_visible_conflict_is_blocked(): void
+    {
+        $this->businessDatabase();
+        DB::table('ppb_assignments')->insert(['id'=>4,'game_id'=>1,'current_analyst_id'=>8,
+            'original_analyst_id'=>8,'kind'=>'pick','slot_no'=>4,'status'=>'active']);
+        foreach ([41,42] as $source) {
+            DB::table('ppb_submissions')->insert(['game_id'=>1,'submitted_analyst_id'=>8,'kind'=>'pick',
+                'status'=>'legacy_imported','legacy_source_pick_id'=>$source]);
+        }
+        $portal = app(\App\Services\Ppb\Line\AnalystPortal::class);
+        self::assertSame([3], array_column($portal->picks(7,'2026-12','upload'),'pick_id'));
+        foreach ([fn () => $portal->picks(8,'2026-12','upload'),
+            fn () => app(\App\Services\Ppb\Line\ExpertPublisher::class)->picks(\App\Models\PpbGame::find(1))] as $action) {
+            try {
+                $action();
+                self::fail('應阻擋多筆候選稿');
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+                self::assertSame(409,$e->getStatusCode());
+            }
+        }
+        self::assertSame(2,DB::table('ppb_submissions')->whereNull('assignment_id')->count());
+    }
 }

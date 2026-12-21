@@ -79,7 +79,8 @@ final class JudgingSlots
             if (! empty($card['is_win']) || DB::table('ppb_pick_results')->where($key)->exists()) {
                 $reason = 'existing result or manual reset';
             } elseif ($linked->count() > 1 || ($row && ($row->kind !== $a->kind || $row->submitted_analyst_id != $a->current_analyst_id ||
-                ! in_array($row->status, ['submitted', 'approved', 'legacy_imported'], true)))) {
+                ! \App\Services\Ppb\ManuscriptStatus::formal($row->status)
+                || ($row->status === 'changes_requested' && !$row->submitted_at)))) {
                 $reason = 'no unique submitted pick';
             }
             $text = trim((string) ($card['recommend_pick'] ?? ''));
@@ -104,17 +105,25 @@ final class JudgingSlots
         // Same game lock as PickResultToggle. Network calls finish before entering here.
         $hint = PpbGame::find($gid);
         if (!$hint || (int)$hint->fixture_id !== (int)($snapshot['context']['fixture'] ?? null)) return false;
-        $saved = DB::transaction(function () use ($gid, $assignment, $snapshot, $state, $hint) {
-            $game = app(GameStartTime::class)->lockGame($hint);
-            $current = $this->readSnapshot($game, true)[$assignment] ?? null;
-            if ($current !== $snapshot || $current['reason'] !== null || ! in_array($state, [1, 2], true)) {
-                return false;
-            }
+        try {
+            $saved = DB::transaction(function () use ($gid, $assignment, $snapshot, $state, $hint) {
+                $game = app(GameStartTime::class)->lockGame($hint);
+                $current = $this->readSnapshot($game, true)[$assignment] ?? null;
+                if ($current !== $snapshot || $current['reason'] !== null || ! in_array($state, [1, 2], true)) {
+                    return false;
+                }
 
-            return DB::table('ppb_pick_results')->insert($current['key'] + [
-                'game_id' => $gid, 'result_state' => $state, 'created_at' => now(), 'updated_at' => now(),
-            ]);
-        }, 3);
+                return DB::table('ppb_pick_results')->insert($current['key'] + [
+                    'game_id' => $gid, 'result_state' => $state, 'created_at' => now(), 'updated_at' => now(),
+                ]);
+            }, 3);
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
+            if ($e->getModel() !== PpbGame::class) throw $e;
+            return false;
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+            if ($e->getStatusCode() !== 409) throw $e;
+            return false;
+        }
         if ($saved) {
             LegacyUnsettledCount::forgetToday();
         }

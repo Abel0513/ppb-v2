@@ -23,17 +23,26 @@ class JbotSuggester
             $response=$this->query($sport,$date);if($response['status']!=='data'&&$response['status']!=='empty')return $this->result($response['status']);
             $matched=$this->match($response['rows'],$f,$start,$sport,$current,$requireTime);
             if(in_array($matched['status'],['empty','no_match'],true)&&$start->hour<6){
-                $response=$this->query($sport,$start->subDay()->format('Y-m-d'));if(!in_array($response['status'],['data','empty'],true))return $this->result($response['status']);
+                $response=$this->query($sport,$start->subDay()->format('Y-m-d'), true);if(!in_array($response['status'],['data','empty'],true))return $this->result($response['status']);
                 return $this->match($response['rows'],$f,$start,$sport,$current,$requireTime);
             }
             return $matched;
         }catch(\Throwable $e){return $this->result('error');}
     }
-    private function query(string $sport,string $date):array
+    private function query(string $sport,string $date, bool $waitForInterval = false):array
     {
         $key='ppb:jbot:v1:'.$sport.':'.$date;
         if(Cache::has('ppb:jbot:backoff'))return ['status'=>'rate_limited'];
         $cached=Cache::get($key);if(is_array($cached))return $cached;
+        // Never sleep under a cache lock. Recheck shared quota and interval on reservation.
+        if ($waitForInterval) {
+            $wait = (float) Cache::get('ppb:jbot:last-call', 0) + JbotPlan::interval()
+                - CarbonImmutable::now()->getTimestampMs() / 1000;
+            if ($wait > 0 && $wait <= JbotPlan::interval()) {
+                \Illuminate\Support\Sleep::usleep((int) ceil($wait * 1000000));
+            }
+            if (Cache::has('ppb:jbot:backoff')) return ['status'=>'rate_limited'];
+        }
         $lock=Cache::lock($key.':lock',20);if(!$lock->get())return Cache::get($key.':stale')??['status'=>'busy'];
         try{
             $cached=Cache::get($key);if(is_array($cached))return $cached;

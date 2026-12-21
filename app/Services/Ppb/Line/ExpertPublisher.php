@@ -69,6 +69,8 @@ class ExpertPublisher
             if ($window && $game->status !== 'scheduled') return 'skipped';
             $action = $this->windowAction($row);
             if (!in_array($action, ['create', 'update'], true)) return $action;
+            $seats = $game->assignments()->where('status','active')->orderBy('id')->lockForUpdate()->get();
+            app(AssignmentManuscripts::class)->bindImports($seats);
             // Recheck before claiming publication, then use these exact rows even if cache expires.
             $prepared = null;
             if ($requiredDrafts) {
@@ -120,18 +122,34 @@ class ExpertPublisher
     }
     public function picks(PpbGame $game): array
     {
-        $seen=[];
-        return DB::table('ppb_assignments as a')->leftJoin('ppb_submissions as s','s.assignment_id','=','a.id')
-            ->leftJoin('ppb_legacy_pick_contents as l',fn($join)=>$join->on('l.source_pick_id','=','s.legacy_source_pick_id')->on('l.game_id','=','a.game_id')->on('l.kind','=','a.kind'))
-            ->where('a.game_id',$game->id)->where('a.status','active')->orderBy('a.id')
-            ->get(['s.id as submission_id','s.game_id as submission_game_id','s.kind as submission_kind','s.submitted_analyst_id','a.id','a.kind','a.current_analyst_id','a.original_analyst_id','s.recommend_pick','s.analysis_text','l.legacy_is_substitute','l.recommend_pick as imported_recommend','l.short_analysis as imported_analysis','s.status as submission_status'])->map(function($p)use(&$seen,$game){
-                // Preserve the former per-assignment publisher's identity checks; never guess among duplicates.
-                if(isset($seen[$p->id]) || ($p->submission_id!==null && ((int)$p->submission_game_id!==(int)$game->id || $p->submission_kind!==$p->kind || (int)$p->submitted_analyst_id!==(int)$p->current_analyst_id)))
-                    throw new \RuntimeException('LINE_EXPERT_SUBMISSION_CONFLICT');
-                $seen[$p->id]=true;
-                if($p->submission_status==='legacy_imported'){$p->recommend_pick=$p->imported_recommend;$p->analysis_text=$p->imported_analysis;}
-                return $p;
-            })->all();
+        // Preview and substitute preparation are read-only. Only a real claim binds history.
+        $seats = $game->assignments()->where('status', 'active')->orderBy('id')->get();
+        $grouped = app(AssignmentManuscripts::class)->batch($seats);
+        $archives = DB::table('ppb_legacy_pick_contents')->where('game_id', $game->id)
+            ->whereIn('source_pick_id', $grouped->collapse()->pluck('legacy_source_pick_id')->filter())
+            ->get()->keyBy('source_pick_id');
+        $picks = [];
+        foreach ($seats as $seat) {
+            $rows = $grouped->get($seat->id);
+            $s = $rows?->first();
+            if ($s && ($rows->count() !== 1 || $s->game_id != $game->id || $s->kind !== $seat->kind
+                || $s->submitted_analyst_id != $seat->current_analyst_id)) {
+                throw new \RuntimeException('LINE_EXPERT_SUBMISSION_CONFLICT');
+            }
+            $archive = $archives->get($s?->legacy_source_pick_id);
+            if ($archive?->kind !== $seat->kind) $archive = null;
+            $imported = $s?->status === 'legacy_imported';
+            $picks[] = (object) [
+                'id' => $seat->id, 'kind' => $seat->kind,
+                'current_analyst_id' => $seat->current_analyst_id,
+                'original_analyst_id' => $seat->original_analyst_id,
+                'submission_id' => $s?->id, 'submission_status' => $s?->status,
+                'legacy_is_substitute' => $archive?->legacy_is_substitute,
+                'recommend_pick' => $imported ? $archive?->recommend_pick : $s?->recommend_pick,
+                'analysis_text' => $imported ? $archive?->short_analysis : $s?->analysis_text,
+            ];
+        }
+        return $picks;
     }
     private function recommends(PpbGame $game,array $normal): array
     {
@@ -174,7 +192,7 @@ class ExpertPublisher
     {
         // Keep seat order and vacancy checks intact. Only generated substitutes may override an empty slot.
         foreach ($all as $slot) {
-            if (!isset($slot->generatedLabel) && !in_array($slot->submission_status, ['submitted', 'approved', 'changes_requested', 'legacy_imported'], true)) {
+            if (!isset($slot->generatedLabel) && !\App\Services\Ppb\ManuscriptStatus::formal($slot->submission_status)) {
                 $slot->recommend_pick = $slot->analysis_text = null;
             }
         }

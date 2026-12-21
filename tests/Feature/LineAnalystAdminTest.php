@@ -388,4 +388,19 @@ class LineAnalystAdminTest extends TestCase
             ->assertRedirect('https://v2.csdatw.xyz/eveonline_AdminSchedule_analyststatsLiff.html?id='.$id);
         Http::assertNothingSent();
     }
+
+    public function test_retained_long_history_is_not_a_future_duty_when_unchecked(): void
+    {
+        $this->database();
+        $this->staff();
+        if (!Schema::hasColumn('ppb_games','has_long_article')) {
+            DB::statement('ALTER TABLE ppb_games ADD COLUMN has_long_article INTEGER DEFAULT 1');
+        }
+        DB::table('ppb_games')->update(['status'=>'scheduled','starts_at'=>now()->addDay(),'has_long_article'=>1]);
+        DB::table('ppb_assignments')->where('kind','!=','long')->update(['status'=>'cancelled']);
+        $data = ['name'=>'Synthetic 7','status'=>'inactive','user_type'=>0];
+        $this->putJson(self::INDEX.'/7',$data)->assertUnprocessable();
+        DB::table('ppb_games')->update(['has_long_article'=>0]);
+        $this->putJson(self::INDEX.'/7',$data)->assertRedirect(self::INDEX);
+    }
 }

@@ -88,6 +88,7 @@ class LineParityCorrectionsTest extends TestCase
         $portal = app(AnalystPortal::class);
         $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-31 11:31:00', 'Asia/Taipei'));
         DB::table('ppb_games')->update(['recommended_at'=>now('UTC')->subMinutes(31)]);
+        DB::table('ppb_submissions')->where('id',3)->update(['status'=>'submitted','submitted_at'=>now()]);
         $measure = function () use ($portal) {
             DB::flushQueryLog();
             DB::enableQueryLog();

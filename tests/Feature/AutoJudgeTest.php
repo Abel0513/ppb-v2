@@ -279,4 +279,95 @@ class AutoJudgeTest extends TestCase
         self::assertSame(['ppb_sport_fixtures','ppb_games'],array_slice($reads,0,2));
         Http::assertNothingSent();
     }
+
+    private function rewriteImport(bool $manual = false): void
+    {
+        DB::statement('ALTER TABLE ppb_legacy_pick_contents ADD COLUMN legacy_recommended_time DATETIME');
+        DB::statement('CREATE TABLE ppb_legacy_analyst_links (legacy_analyst_id INTEGER, analyst_id INTEGER)');
+        DB::table('ppb_legacy_analyst_links')->insert(['legacy_analyst_id'=>72,'analyst_id'=>7]);
+        DB::table('ppb_legacy_pick_contents')->insert(['source_pick_id'=>99,'game_id'=>1,'kind'=>'pick',
+            'legacy_analyst_id'=>72,'legacy_is_substitute'=>0,'recommend_pick'=>'推 不讓分 利物浦','legacy_is_win'=>1]);
+        DB::table('ppb_submissions')->where('id',3)->update(['status'=>'legacy_imported','legacy_source_pick_id'=>99]);
+        if ($manual) {
+            DB::table('ppb_accounts')->insert(['id'=>1]);
+            DB::table('ppb_pick_results')->insert(['game_id'=>1,'source_type'=>'legacy','source_id'=>99,'result_state'=>0,'actor_id'=>1]);
+        }
+        $this->travel(-5)->hours();
+        DB::table('ppb_games')->update(['recommended_at'=>now('UTC')->addMinutes(30)]);
+        app(\App\Services\Ppb\Line\WorkbenchAutosave::class)->save(7, [
+            'pick_id'=>3, 'revision_token'=>$this->token(3), 'recommend_pick'=>'推 不讓分 里茲聯', 'short_analysis'=>'改推客隊',
+        ]);
+        $this->travel(5)->hours();
+    }
+
+    public function test_rewritten_import_uses_one_slot_for_card_judging_public_record_and_pay(): void
+    {
+        $this->rewriteImport();
+        $game = \App\Models\PpbGame::with('assignments')->findOrFail(1);
+        $card = app(\App\Services\Ppb\SchedulePickDisplay::class)->load(collect([$game]))['assigned'][3];
+        self::assertSame(['assignment',3], $card['_result_key']);
+        self::assertSame('推 不讓分 里茲聯', $card['recommend_pick']);
+        Http::fakeSequence()->push([$this->row()]);
+        $this->check();
+        $this->assertDatabaseHas('ppb_pick_results',['source_type'=>'assignment','source_id'=>3,'result_state'=>2]);
+        $this->assertDatabaseCount('ppb_pick_results',1);
+        $public = app(\App\Services\Ppb\PublicPages\AnalystResults::class)->rows()->sole();
+        self::assertSame(2, $public->win);
+        $rows = app(\App\Services\Ppb\Evaluation\LocalEvaluationData::class)->records()->all();
+        self::assertCount(1, $rows);
+        self::assertSame('v2', $rows[0]['_source_type']);
+        self::assertSame(2, $rows[0]['is_win']);
+        $schedule = ['v2:1'=>['market_type'=>1]];
+        $selected = app(\App\Services\Ppb\Evaluation\LegacyMonthSelector::class)->select($rows,'legacy:72',$public->month,$schedule);
+        $report = app(\App\Services\Ppb\Evaluation\EvaluationReport::class);
+        self::assertSame(50, $report->calculate($selected,$report->defaults($public->month),$schedule,[],0,2)['salary']['short']);
+        $manual = app(\App\Services\Ppb\PickResultToggle::class)->forAssignment(1,3);
+        self::assertSame(['is_win'=>0,'source_type'=>'assignment','source_id'=>3], $manual);
+        self::assertSame(0,app(\App\Services\Ppb\Evaluation\LocalEvaluationData::class)->records()->sole()['is_win']);
+    }
+
+    public function test_import_manual_reset_survives_rewrite_and_blocks_automatic_settlement(): void
+    {
+        $this->rewriteImport(true);
+        $this->check();
+        Http::assertNothingSent();
+        $this->assertDatabaseHas('ppb_pick_results',['source_type'=>'assignment','source_id'=>3,'result_state'=>0,'actor_id'=>1]);
+    }
+
+    public function test_overlapping_command_skips_and_only_formally_returned_rows_are_judged(): void
+    {
+        DB::table('ppb_submissions')->where('id',3)->update(['status'=>'changes_requested']);
+        $this->check();
+        DB::table('ppb_submissions')->where('id',3)->update(['submitted_at'=>now()]);
+        $lock = Cache::lock('ppb:auto-judge:running',7200);
+        self::assertTrue($lock->get());
+        $this->artisan('ppb:auto-judge')->expectsOutputToContain('略過本次排程')->assertSuccessful();
+        Http::assertNothingSent();
+        self::assertTrue($lock->release());
+        Http::fakeSequence()->push([$this->row()]);
+        $this->check();
+        $this->assertDatabaseHas('ppb_pick_results',['source_id'=>3,'result_state'=>1]);
+        self::assertTrue(Cache::lock('ppb:auto-judge:running',1)->get());
+    }
+
+    public function test_version_conflict_during_locked_recheck_does_not_abort_next_game(): void
+    {
+        $second = (array) DB::table('ppb_games')->first();
+        $second['id'] = 2;
+        DB::table('ppb_games')->insert($second);
+        $this->add(4,'大1.5');
+        foreach (['ppb_submissions','ppb_assignments'] as $table) DB::table($table)->where('id',4)->update(['game_id'=>2]);
+        $fired = false;
+        DB::listen(function ($query) use (&$fired) {
+            if (!$fired && DB::transactionLevel() && str_contains($query->sql, 'ppb_sport_fixtures')) {
+                $fired = true;
+                abort(409);
+            }
+        });
+        Http::fakeSequence()->push([$this->row()]);
+        $this->check();
+        self::assertTrue($fired);
+        $this->assertDatabaseCount('ppb_pick_results',1);
+        $this->assertDatabaseHas('ppb_pick_results',['source_id'=>4,'result_state'=>1]);
+    }
 }

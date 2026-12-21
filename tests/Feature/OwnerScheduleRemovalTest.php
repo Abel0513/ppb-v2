@@ -415,4 +415,47 @@ class OwnerScheduleRemovalTest extends TestCase
         self::assertEquals($scores, DB::table('ppb_line_manuscript_states')->orderBy('assignment_id')->get());
         Http::assertNothingSent();
     }
+
+    private function unlinkedPick(): void
+    {
+        $this->prepare();
+        DB::table('ppb_submissions')->where('id',3)->update(['assignment_id'=>null,'status'=>'legacy_imported','legacy_source_pick_id'=>30]);
+        DB::table('ppb_legacy_pick_contents')->insert(['source_pick_id'=>30,'game_id'=>1,'kind'=>'pick',
+            'recommend_pick'=>'歷史推薦','short_analysis'=>'歷史稿']);
+    }
+
+    public function test_expert_binds_unique_legacy_manuscript_before_reading_content(): void
+    {
+        $this->unlinkedPick();
+        $rows = app(\App\Services\Ppb\Line\ExpertPublisher::class)->picks(PpbGame::find(1));
+        self::assertSame('歷史推薦',collect($rows)->firstWhere('id',3)->recommend_pick);
+        $this->assertDatabaseHas('ppb_submissions',['id'=>3,'assignment_id'=>null]);
+        $this->expert();
+        app(\App\Services\Ppb\Line\ExpertPublisher::class)->publish(PpbGame::find(1));
+        $this->assertDatabaseHas('ppb_submissions',['id'=>3,'assignment_id'=>3]);
+    }
+
+    public function test_reassignment_binds_before_author_changes_and_preserves_original_source(): void
+    {
+        $this->unlinkedPick();
+        app(ScheduleManager::class)->update(PpbGame::find(1),['month_key'=>'2026-12','game_type'=>1],['short'=>[3=>8],'long'=>7]);
+        $this->assertDatabaseHas('ppb_submissions',['id'=>3,'assignment_id'=>3,'submitted_analyst_id'=>8]);
+        $this->assertDatabaseHas('ppb_line_manuscript_states',['assignment_id'=>3,'source_analyst_id'=>7,'legacy_source_pick_id'=>30]);
+    }
+
+    public function test_disabling_long_article_removes_duty_and_preserves_manuscript(): void
+    {
+        $this->prepare();
+        $before = DB::table('ppb_submissions')->where('kind','long')->get();
+        app(ScheduleManager::class)->update(PpbGame::find(1),['month_key'=>'2026-12','game_type'=>1,'has_long_article'=>false],['short'=>[3=>7]]);
+        $portal = app(\App\Services\Ppb\Line\AnalystPortal::class);
+        self::assertSame([], $portal->picks(8,'2026-12','longtext'));
+        self::assertSame([], $portal->messagePicks(8,'long'));
+        self::assertSame(0,app(\App\Services\Ppb\Line\AnalystWorkbench::class)->page(8,1)['total']);
+        $seat = \App\Models\PpbAssignment::findOrFail(2);
+        self::assertFalse($portal->accessible($seat,8,'long'));
+        self::assertFalse(app(\App\Services\Ppb\Line\SubmissionDeadline::class)->missing($seat));
+        self::assertEquals($before, DB::table('ppb_submissions')->where('kind','long')->get());
+        Http::assertNothingSent();
+    }
 }
