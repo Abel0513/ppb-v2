@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="https://maxcdn.bootstrapcdn.com/font-awesome/4.7.0/css/font-awesome.min.css">
 <link rel="stylesheet" href="{{ asset('assets/ppb/workbench-legacy.css') }}?v=20261222a">
 </head>
-<body data-assigned-upload-url="{{ route('ppb.line.longtext') }}" data-standalone-upload="{{ route('ppb.line.longtext.standalone') }}">
+<body data-assigned-upload-url="{{ route('ppb.workbench.longtext') }}" data-standalone-upload="{{ route('ppb.line.longtext.standalone') }}">
 {{-- dashboard.tpl:723-770; POST logout retains V2 CSRF/session boundary. --}}
 <nav class="top-navbar">
     <div class="logo-section"><img src="{{ asset('Public/ui/images/LOGO3.png') }}" alt="Logo"><div class="logo-text"><div class="logo-title-zh">中華民國運動彩券發展協會</div><div class="logo-title-en">CHINESE SPORTS LOTTERY DEVELOPMENT ASSOCIATION</div></div></div>
@@ -36,7 +36,7 @@
         <td data-label="分析短文">@if(preg_match('~^https?://~i',$slot['recommend']))<a class="analysis-link" href="{{ $slot['recommend'] }}" target="_blank" rel="noopener noreferrer">{{ $slot['recommend'] }}</a>@else—@endif</td>
     @elseif($slot['editable'])
         <td data-label="推薦投注"><input class="input-field" type="text" name="recommend_pick" form="{{ $formId }}" data-pick="{{ $slot['assignment_id'] }}" data-card="{{ $game->id }}" data-field="recommend_pick" value="{{ $slot['recommend'] }}">@if($suffix)<span class="substitute-note">{{ $suffix }}</span>@endif</td>
-        <td data-label="分析短文"><form data-workbench-autosave id="{{ $formId }}" data-revision="{{ $slot['revision_token'] }}" data-card="{{ $game->id }}" data-pick-id="{{ $slot['assignment_id'] }}" action="{{ route('ppb.line.upload.autosave') }}" method="post">@csrf<input class="input-field" type="text" name="short_analysis" data-pick="{{ $slot['assignment_id'] }}" data-card="{{ $game->id }}" data-field="short_analysis" value="{{ $slot['analysis'] }}"><span class="save-status" data-save-status aria-live="polite"></span></form></td>
+        <td data-label="分析短文"><form data-workbench-autosave id="{{ $formId }}" data-revision="{{ $slot['revision_token'] }}" data-card="{{ $game->id }}" data-pick-id="{{ $slot['assignment_id'] }}" action="{{ route('ppb.workbench.autosave') }}" method="post">@csrf<input class="input-field" type="text" name="short_analysis" data-pick="{{ $slot['assignment_id'] }}" data-card="{{ $game->id }}" data-field="short_analysis" value="{{ $slot['analysis'] }}"><span class="save-status" data-save-status aria-live="polite"></span></form></td>
     @else
         <td data-label="推薦投注"><input class="input-readonly" type="text" readonly value="{{ $slot['recommend'].$suffix }}"></td><td data-label="分析短文"><input class="input-readonly" type="text" readonly value="{{ $slot['analysis'] }}"></td>
     @endif

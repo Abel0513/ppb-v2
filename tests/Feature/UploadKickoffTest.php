@@ -162,7 +162,7 @@ class UploadKickoffTest extends TestCase
     }
 
 
-    public function test_workbench_and_liff_autosave_use_bound_fixture_until_kickoff(): void
+    public function test_bound_fixture_kickoff_closes_liff_but_not_workbench(): void
     {
         $this->setupGame(true);
         $url = 'https://v2.csdatw.xyz/liff/upload';
@@ -174,7 +174,7 @@ class UploadKickoffTest extends TestCase
         ]);
         $save()->assertOk();
         $this->travel(60)->seconds();
-        $this->get('https://v2.csdatw.xyz/analyst')->assertOk()->assertDontSee('data-pick-id="3"', false);
+        $this->get('https://v2.csdatw.xyz/analyst')->assertOk()->assertSee('data-pick-id="3"', false);
         $this->get($url)->assertOk()->assertDontSee('A @ H');
         $save()->assertUnprocessable()->assertJsonValidationErrors('kickoff');
         Http::assertNothingSent();

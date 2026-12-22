@@ -10,25 +10,43 @@ use App\Services\Ppb\Evaluation\AttendanceWaivers;
 use App\Services\Ppb\Evaluation\EvaluationSubjects;
 use App\Services\Ppb\LegacyDisplayLabels;
 use App\Services\Ppb\PublicPages\ThinkPageWindow;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
 class AnalystWorkbench
 {
-    public function page(int $analyst, int $page): array
+    private function assignedGames(int $analyst): Builder
     {
         $mine = PpbAssignment::where('current_analyst_id', $analyst)->where('status', 'active')
             ->whereIn('kind', ['pick', 'bonus', 'long']);
         if (\Illuminate\Support\Facades\Schema::hasColumn('ppb_games', 'has_long_article')) {
             $mine->where(fn ($q) => $q->where('kind', '!=', 'long')->orWhere('ppb_games.has_long_article', true));
         }
-        $base = PpbGame::whereIn('id', $mine->select('game_id'))->whereIn('status', ['scheduled', 'completed']);
+        return PpbGame::whereIn('id', $mine->select('game_id'))->whereIn('status', ['scheduled', 'completed']);
+    }
+
+    private function firstPage(Builder $base): Builder
+    {
+        return (clone $base)->where('recommended_at', '>=', now('Asia/Taipei')->startOfDay()->utc())
+            ->orderBy('recommended_at')->orderBy('game_type')->orderBy('game_number')->orderBy('id')->limit(10);
+    }
+
+    /** Recompute membership under the save transaction. Never trust a page number from the browser. */
+    public function assertWritable(int $analyst, PpbGame $game): void
+    {
+        $ids = $this->firstPage($this->assignedGames($analyst))->pluck('id');
+        abort_unless($game->status === 'scheduled' && $ids->contains($game->id), 422, 'LINE_SUBMISSION_CLOSED');
+    }
+
+    public function page(int $analyst, int $page): array
+    {
+        $base = $this->assignedGames($analyst);
         $total = (clone $base)->count();
         $pages = max(1, (int) ceil($total / 10));
         $page = min($pages, max(1, $page));
 
         // Keep today's nearest games first, filling any unused places from the same history slice.
-        $first = (clone $base)->where('recommended_at', '>=', now('Asia/Taipei')->startOfDay()->utc())
-            ->orderBy('recommended_at')->orderBy('game_type')->orderBy('game_number')->orderBy('id')->limit(10)->get();
+        $first = $this->firstPage($base)->get();
         $games = $page === 1 ? $first : collect();
         if ($games->count() < 10) {
             $rest = $base->whereNotIn('id', $first->modelKeys())
@@ -36,14 +54,14 @@ class AnalystWorkbench
                 ->offset(max(0, ($page - 1) * 10 - $first->count()))->limit(10 - $games->count())->get();
             $games = $games->concat($rest->reverse())->values();
         }
-        $slots = $this->slots($games->keyBy('id'), $analyst);
+        $slots = $this->slots($games->keyBy('id'), $analyst, $page === 1 ? $first->modelKeys() : []);
         $cards = $games->map(fn ($game) => ['game' => $game, 'slots' => $slots[$game->id] ?? []]);
         $pagination = app(ThinkPageWindow::class)->build($pages, $page, $total > 0);
 
         return compact('cards', 'page', 'pages', 'analyst', 'total', 'pagination');
     }
 
-    private function slots($games, int $analyst): array
+    private function slots($games, int $analyst, array $editableGames): array
     {
         $writer = AssignmentEligibility::canWrite($analyst);
         if ($games->isEmpty()) {
@@ -80,10 +98,6 @@ class AnalystWorkbench
             }
         }
 
-        $fixtureIds = $games->whereNull('starts_at')->pluck('fixture_id')->filter()->unique();
-        $fixtures = $fixtureIds->isNotEmpty() && \App\Support\Ppb\RequestMemo::hasTable('ppb_sport_fixtures')
-            ? DB::table('ppb_sport_fixtures')->whereIn('id', $fixtureIds)->get(['id', 'starts_at'])->keyBy('id')
-            : collect();
         $portal = app(AnalystPortal::class);
         $out = [];
         foreach ($assignments as $a) {
@@ -113,11 +127,9 @@ class AnalystWorkbench
             $locked = $original === $analyst && (isset($absent[$game->id][$a->id])
                 || (! $source && ! isset($substitutions[$a->id]) && ($row?->status === 'draft' || (trim($recommend) === '' && trim($analysis) === ''))
                     && ! isset($waived[$game->id]) && ! isset($attendance[$game->id]) && SubmissionDeadline::batchClosed($game)));
-            $long = $a->kind === 'long';
             $editable = $writer && ! $locked && ! isset($busy[$game->id]) && ! isset($publishing[$a->id])
                 && ! in_array($state?->wp_status, ['processing', 'scheduled'], true) && $row?->status !== 'scheduled'
-                && $portal->editable($a, $game, $row, $long ? 'long' : 'short',
-                    $fixtures->get($game->fixture_id) ?? (object) ['starts_at' => null], autosave: !$long);
+                && $game->status === 'scheduled' && in_array($game->id, $editableGames, true);
             $key = $a->kind.':'.($a->slot_no ?: 1);
             abort_if(isset($out[$game->id][$key]), 409, '稿件指派重複。');
             $out[$game->id][$key] = compact('recommend', 'analysis', 'locked', 'editable') + [

@@ -280,21 +280,22 @@ class AnalystPortal
         return $out;
     }
 
-    public function submit(int $id, int $assignmentId, string $kind, string $text, string $recommend, string $revision, string $requestId, bool $directMessage = false, ?string $rawText = null, ?array $rawFile = null): void
+    public function submit(int $id, int $assignmentId, string $kind, string $text, string $recommend, string $revision, string $requestId, bool $directMessage = false, ?string $rawText = null, ?array $rawFile = null, bool $workbench = false): void
     {
+        abort_if($workbench && ($kind !== 'long' || $directMessage), 422);
         $rawText ??= $text;
         if ($kind === 'long') $text = app(LongTextReader::class)->text($text);
         $hint = PpbAssignment::whereKey($assignmentId)->firstOrFail();
         abort_unless($directMessage ? $this->messageAccessible($hint, $id, $kind) : $this->accessible($hint, $id, $kind), 404);
-        app(GameStartTime::class)->assertUploadOpen($hint->game);
+        if (!$workbench) app(GameStartTime::class)->assertUploadOpen($hint->game);
         abort_unless(!$directMessage || $this->messageAccessible($hint, $id, $kind), 404);
         $hash = hash('sha256', json_encode([$id, $assignmentId, $kind, $text, $recommend, $revision], JSON_THROW_ON_ERROR));
-        try { DB::transaction(function () use ($hint, $id, $assignmentId, $kind, $text, $recommend, $revision, $requestId, $hash, $directMessage, $rawText, $rawFile) {
+        try { DB::transaction(function () use ($hint, $id, $assignmentId, $kind, $text, $recommend, $revision, $requestId, $hash, $directMessage, $rawText, $rawFile, $workbench) {
             $game = app(GameStartTime::class)->lockGame($hint->game);
             $a = PpbAssignment::whereKey($assignmentId)->lockForUpdate()->firstOrFail();
             AssignmentEligibility::lock([$id], outgoing: [$a->current_analyst_id]);
             $a->setRelation('game', $game);
-            app(GameStartTime::class)->assertUploadOpen($game);
+            if (!$workbench) app(GameStartTime::class)->assertUploadOpen($game);
             abort_unless(($directMessage ? $this->messageAccessible($a, $id, $kind) : $this->accessible($a, $id, $kind)) && $a->game_id === $game->id, 404);
             $state = $this->lockPublication($a, $game);
             $jsonRequest = "JSON_EXTRACT(CASE WHEN JSON_VALID(detail_json) THEN detail_json ELSE '{}' END, '$.request_id')";
@@ -313,8 +314,13 @@ class AnalystPortal
             $open = $state ? (bool)$state->open_substitute : $this->open($a);
             abort_unless((int)$a->current_analyst_id === $id || ($kind !== 'long' && $open), 409, 'LINE_REVISION_STALE');
             abort_unless(hash_equals($this->version($a, $row, $game, $open), $revision), 409, 'LINE_REVISION_STALE');
-            app(GameStartTime::class)->assertUploadOpen($game);
-            abort_unless($directMessage ? $this->messageAccessible($a, $id, $kind) : $this->editable($a, $game, $row, $kind), 422, 'LINE_SUBMISSION_CLOSED');
+            if ($workbench) {
+                abort_if($row?->status === 'scheduled', 409, 'LINE_PUBLICATION_IN_PROGRESS');
+                app(AnalystWorkbench::class)->assertWritable($id, $game);
+            } else {
+                app(GameStartTime::class)->assertUploadOpen($game);
+                abort_unless($directMessage ? $this->messageAccessible($a, $id, $kind) : $this->editable($a, $game, $row, $kind), 422, 'LINE_SUBMISSION_CLOSED');
+            }
             $absence = null;
             // PIP:443-459 / LLF:130-161 are short/BONUS paths; long is always an own assignment.
             if ($kind !== 'long' && $open) {

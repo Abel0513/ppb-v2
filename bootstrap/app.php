@@ -16,7 +16,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->prepend(\App\Http\Middleware\LegacyIndexPhpEntry::class);
         $middleware->prepend(\App\Http\Middleware\RequestMemoMiddleware::class);
         $rawFields=[];foreach(['1','2','3','4','5','b'] as $slot){$rawFields[]='recommend_pick'.$slot;$rawFields[]='short_analysis'.$slot;}
-        $middleware->trimStrings(except: [...$rawFields,fn (Request $request) => $request->is('liff/longtext', 'liff/longtext/standalone', 'liff/upload', 'liff/upload/draft', 'liff/upload/autosave', 'admin/manuscripts/assignments/*/save')]);
+        $middleware->trimStrings(except: [...$rawFields,fn (Request $request) => $request->is('analyst/longtext', 'analyst/autosave', 'liff/longtext', 'liff/longtext/standalone', 'liff/upload', 'liff/upload/draft', 'liff/upload/autosave', 'admin/manuscripts/assignments/*/save')]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->dontFlash(['line_id','line_name','id_token','access_token','refresh_token','code','state','challenge','code_verifier','client_secret']);
