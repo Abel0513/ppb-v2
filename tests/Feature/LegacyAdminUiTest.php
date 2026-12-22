@@ -2318,4 +2318,32 @@ class LegacyAdminUiTest extends TestCase
         self::assertCount(1, $queries->filter(fn ($sql) => str_contains($sql,'foreign_key_list') && str_contains($sql,'ppb_test_score_refs')));
         self::assertCount(1, $queries->filter(fn ($sql) => str_contains($sql,'from "ppb_test_score_refs"')));
     }
+
+    public function test_shift_offer_controls_require_management_line_and_an_available_seat(): void
+    {
+        $this->actor(['schedules.view','schedules.manage']);
+        config(['ppb_line.enabled'=>true]);
+        (require database_path('migrations/2026_12_06_000021_create_ppb_line_manuscript_states.php'))->up();
+        Schema::create('ppb_substitutions',fn($t)=>$t->integer('assignment_id'));
+        $this->seedArchive();
+        DB::table('ppb_submissions')->delete();
+        DB::table('ppb_legacy_pick_contents')->delete();
+        DB::table('ppb_assignments')->insert(['id'=>22,'game_id'=>15,'kind'=>'bonus','slot_no'=>1,
+            'original_analyst_id'=>11,'current_analyst_id'=>11]);
+        DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>22,'open_substitute'=>1]);
+        $url=self::HOST.'/admin/games?match_no=G15';
+        $page=$this->get($url)->assertOk()->assertSee('title="點擊開放代班">推薦＋短文',false)
+            ->assertSee('title="點擊取消開放代班">BONUS',false)->assertSee('ppb-shift-label-bonus ppb-shift-label-substitute',false);
+        self::assertSame(2,substr_count($page->getContent(),'data-offer-url="'));
+        $this->actor(['schedules.view']);
+        $this->get($url)->assertOk()->assertDontSee('data-offer-url="',false)->assertSee('ppb-shift-label-bonus ppb-shift-label-substitute',false);
+        $this->actor(['schedules.view','schedules.manage']);
+        config(['ppb_line.enabled'=>false]);
+        $this->get($url)->assertOk()->assertDontSee('data-offer-url="',false);
+        config(['ppb_line.enabled'=>true]);
+        DB::table('ppb_submissions')->insert(['game_id'=>15,'kind'=>'pick','status'=>'legacy_imported','submitted_analyst_id'=>11]);
+        $this->get($url)->assertOk()->assertDontSee('title="點擊開放代班"',false)->assertSee('title="點擊取消開放代班"',false);
+        DB::table('ppb_games')->update(['wp_locked_at'=>now()]);
+        $this->get($url)->assertOk()->assertDontSee('data-offer-url="',false);
+    }
 }

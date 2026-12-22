@@ -269,7 +269,7 @@ class AnalystPortal
             $parts=explode('@',(string)$a->game->matchup_text);
             $matchup=preg_replace('/.*\s/','',trim($parts[0])).'@'.trim($parts[count($parts)-1]);
             $suffix='';
-            if($this->open($a)) $label=$a->game_id.'代: '.(PpbAnalyst::find($a->current_analyst_id)?->name??'').' '.($a->kind==='bonus'?'BONUS':'短文');
+            if($this->open($a)) $label='【代班】'.$a->game_id.' '.(PpbAnalyst::find($a->current_analyst_id)?->name??'').' '.($a->kind==='bonus'?'BONUS':'短文');
             else {
                 $label=($a->kind==='long'?'分析文':($a->kind==='bonus'?'BONUS':'推薦+短文')).': '.$matchup;
                 if($a->kind==='pick' && ($counts[$a->game_id]??0)>1){$indices[$a->game_id]=($indices[$a->game_id]??0)+1;$suffix=[1=>'(一)',2=>'(二)',3=>'(三)'][$indices[$a->game_id]]??'';}

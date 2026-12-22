@@ -40,16 +40,20 @@ class LineOperationsTest extends TestCase
         $this->postJson(self::BASE.'3/line-offer',$payload)->assertForbidden();
         $this->staff();config(['ppb_line.enabled'=>false]);$this->postJson(self::BASE.'3/line-offer',$payload)->assertNotFound();config(['ppb_line.enabled'=>true]);
         $this->postJson(self::BASE.'3/line-offer',['open'=>1,'revision_token'=>str_repeat('0',64)])->assertConflict();
-        $this->postJson(self::BASE.'3/line-offer',$payload)->assertRedirect();self::assertTrue((bool)DB::table('ppb_line_manuscript_states')->where('assignment_id',3)->value('open_substitute'));
+        $opened=$this->postJson(self::BASE.'3/line-offer',$payload)->assertOk()
+            ->assertJson(['ok'=>true,'open_substitute'=>true,'revision_token'=>$this->revision(3),'message'=>'已開放代班。']);
+        self::assertNotSame($payload['revision_token'],$opened->json('revision_token'));
+        self::assertTrue((bool)DB::table('ppb_line_manuscript_states')->where('assignment_id',3)->value('open_substitute'));
         $this->postJson(self::BASE.'3/line-offer',$payload)->assertConflict();
-        $this->postJson(self::BASE.'3/line-offer',['open'=>0,'revision_token'=>$this->revision(3)])->assertRedirect();
+        $this->postJson(self::BASE.'3/line-offer',['open'=>0,'revision_token'=>$opened->json('revision_token')])->assertOk()
+            ->assertJson(['ok'=>true,'open_substitute'=>false,'revision_token'=>$this->revision(3),'message'=>'已取消開放。']);
         self::assertFalse((bool)DB::table('ppb_line_manuscript_states')->where('assignment_id',3)->value('open_substitute'));
         self::assertSame(['line.offer_opened','line.offer_closed'],DB::table('ppb_schedule_events')->where('event','like','line.offer_%')->pluck('event')->all());
         DB::table('ppb_submissions')->insert(['assignment_id'=>3,'game_id'=>1,'submitted_analyst_id'=>7,'kind'=>'pick','status'=>'submitted']);
-        $this->postJson(self::BASE.'3/line-offer',['open'=>1,'revision_token'=>$this->revision(3)])->assertRedirect();
-        $this->postJson(self::BASE.'3/line-offer',['open'=>0,'revision_token'=>$this->revision(3)])->assertRedirect();
+        $this->postJson(self::BASE.'3/line-offer',['open'=>1,'revision_token'=>$this->revision(3)])->assertOk();
+        $this->postJson(self::BASE.'3/line-offer',['open'=>0,'revision_token'=>$this->revision(3)])->assertOk();
         DB::table('ppb_submissions')->delete();DB::table('ppb_substitutions')->insert(['assignment_id'=>3,'from_analyst_id'=>8,'to_analyst_id'=>7]);
-        $this->postJson(self::BASE.'3/line-offer',['open'=>1,'revision_token'=>$this->revision(3)])->assertRedirect();
+        $this->postJson(self::BASE.'3/line-offer',['open'=>1,'revision_token'=>$this->revision(3)])->assertOk();
         DB::table('ppb_submissions')->insert(['assignment_id'=>3,'game_id'=>1,'submitted_analyst_id'=>7,'kind'=>'pick','status'=>'submitted']);
         $this->postJson(self::BASE.'3/line-offer',['open'=>0,'revision_token'=>$this->revision(3)])->assertUnprocessable();Http::assertNothingSent();
     }
@@ -280,11 +284,11 @@ class LineOperationsTest extends TestCase
         $this->businessDatabase();DB::table('ppb_submissions')->delete();$this->staff();
         DB::table('ppb_games')->where('id',1)->update(['recommended_at'=>now('UTC')->subMinutes(30)]);
         $a=PpbAssignment::find(3)->getAttributes();
-        $this->postJson(self::BASE.'3/line-offer',['open'=>1,'revision_token'=>$this->revision(3)])->assertRedirect();
+        $this->postJson(self::BASE.'3/line-offer',['open'=>1,'revision_token'=>$this->revision(3)])->assertOk();
         self::assertSame($a,PpbAssignment::find(3)->getAttributes());self::assertSame(0,DB::table('ppb_evaluation_attendance')->count());self::assertSame(0,DB::table('ppb_substitutions')->count());
         // #28: an own submission alone no longer blocks toggling.
         DB::table('ppb_submissions')->insert(['game_id'=>1,'assignment_id'=>3,'submitted_analyst_id'=>7,'kind'=>'pick','status'=>'submitted']);
-        $this->postJson(self::BASE.'3/line-offer',['open'=>0,'revision_token'=>$this->revision(3)])->assertRedirect();
+        $this->postJson(self::BASE.'3/line-offer',['open'=>0,'revision_token'=>$this->revision(3)])->assertOk();
         self::assertSame(0,DB::table('ppb_evaluation_attendance')->count());
     }
     public function test_28_own_manuscript_wp_lock_and_changed_owner_without_substitute_upload_can_toggle():void
@@ -295,7 +299,7 @@ class LineOperationsTest extends TestCase
         DB::table('ppb_assignments')->where('id',3)->update(['original_analyst_id'=>8]);
         DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>3,'wp_status'=>'published','content_sha256'=>str_repeat('a',64),'open_substitute'=>false]);
         $before=DB::table('ppb_submissions')->get()->toJson();
-        foreach([1,0] as $open)$this->postJson(self::BASE.'3/line-offer',['open'=>$open,'revision_token'=>$this->revision(3)])->assertRedirect();
+        foreach([1,0] as $open)$this->post(self::BASE.'3/line-offer',['open'=>$open,'revision_token'=>$this->revision(3)])->assertRedirect()->assertSessionHas('status');
         self::assertSame($before,DB::table('ppb_submissions')->get()->toJson());self::assertSame(0,DB::table('ppb_evaluation_attendance')->count());Http::assertNothingSent();
     }
 
@@ -304,7 +308,7 @@ class LineOperationsTest extends TestCase
         $this->businessDatabase();$this->staff();
         DB::table('ppb_submissions')->where('assignment_id',3)->delete();
         DB::table('ppb_assignments')->where('id',3)->update(['current_analyst_id'=>8,'original_analyst_id'=>8]);
-        $this->postJson(self::BASE.'3/line-offer',['open'=>1,'revision_token'=>$this->revision(3)])->assertRedirect();
+        $this->postJson(self::BASE.'3/line-offer',['open'=>1,'revision_token'=>$this->revision(3)])->assertOk();
         $this->sendMessageManuscript(3)->assertOk();
         self::assertSame(7,PpbAssignment::find(3)->current_analyst_id);
         self::assertSame(7,DB::table('ppb_submissions')->where('assignment_id',3)->value('submitted_analyst_id'));
@@ -408,6 +412,33 @@ class LineOperationsTest extends TestCase
         $this->assertDatabaseHas('ppb_assignments',['id'=>3,'current_analyst_id'=>8]);
         $this->assertDatabaseCount('ppb_substitutions',1);
         $this->assertDatabaseCount('ppb_evaluation_attendance',0);
+        Http::assertNothingSent();
+    }
+
+    public function test_empty_shift_opens_then_liff_takeover_appears_on_the_admin_card(): void
+    {
+        $this->businessDatabase();
+        DB::statement('CREATE TABLE ppb_legacy_wp_articles (game_id INTEGER, source_pick_id INTEGER, wp_link TEXT)');
+        DB::table('ppb_assignments')->where('kind','long')->delete();
+        DB::table('ppb_submissions')->delete();
+        DB::table('ppb_assignments')->where('id',3)->update(['original_analyst_id'=>8,'current_analyst_id'=>8]);
+        DB::table('ppb_games')->update(['recommended_at'=>now('UTC')->addHours(24),'starts_at'=>now('UTC')->addHours(24)]);
+        $this->staff();
+        $url='https://v2.csdatw.xyz/admin/games?match_no=G1';
+        $page=$this->get($url)->assertOk()->assertSee('title="點擊開放代班">推薦＋短文',false);
+        $revision=$page->viewData('offers')[3]['revision'];
+        $this->postJson(self::BASE.'3/line-offer',['open'=>1,'revision_token'=>$revision])->assertOk();
+        $this->get($url)->assertOk()->assertSee('點擊取消開放代班')->assertSee('尚未推薦')->assertDontSee('( 代');
+        $choices=app(\App\Services\Ppb\Line\AnalystPortal::class)->messagePicks(7,'short');
+        self::assertStringStartsWith('【代班】',$choices[0]['label']);
+        $this->get('https://v2.csdatw.xyz/liff/upload')->assertOk()->assertSee('【代班】');
+        $this->sendManuscript(3)->assertOk();
+        $this->assertDatabaseHas('ppb_assignments',['id'=>3,'original_analyst_id'=>8,'current_analyst_id'=>7]);
+        $this->assertDatabaseHas('ppb_substitutions',['assignment_id'=>3,'from_analyst_id'=>8,'to_analyst_id'=>7]);
+        $this->assertDatabaseHas('ppb_evaluation_attendance',['game_id'=>1,'subject_id'=>8,'attendance_status'=>2]);
+        $this->assertDatabaseHas('ppb_line_manuscript_states',['assignment_id'=>3,'open_substitute'=>0]);
+        $this->get($url)->assertOk()->assertSee('推大分( 代Synthetic 8 )')
+            ->assertSee('ppb-shift-label ppb-shift-label-substitute', false)->assertDontSee('data-offer-url="',false);
         Http::assertNothingSent();
     }
 }
