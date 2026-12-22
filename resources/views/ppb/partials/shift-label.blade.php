@@ -3,9 +3,7 @@
     $classes = 'ppb-shift-label'.($label === 'BONUS' ? ' ppb-shift-label-bonus' : '')
         .(!empty($offer['locked']) ? ' ppb-shift-label-substitute' : '');
     $canOffer = $canManage && !empty($offer['revision']) && $game->status === 'scheduled' && !$locked
-        && !$game->submissions->contains(fn ($row) => $row->assignment_id == $seat->id
-            || ($row->assignment_id === null && $row->status === 'legacy_imported'
-                && $row->kind === $seat->kind && $row->submitted_analyst_id == $seat->current_analyst_id));
+        && !isset($submissionBlocks[$seat->id]);
 @endphp
 @if($canOffer)
 <button type="button" class="{{ $classes }}" data-offer-url="{{ route('ppb.assignments.line-offer', $seat) }}"

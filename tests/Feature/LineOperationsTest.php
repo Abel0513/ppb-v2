@@ -441,4 +441,61 @@ class LineOperationsTest extends TestCase
             ->assertSee('ppb-shift-label ppb-shift-label-substitute', false)->assertDontSee('data-offer-url="',false);
         Http::assertNothingSent();
     }
+
+    public static function shiftSubmissionCases(): array
+    {
+        return [
+            'linked empty short' => ['pick', true, 'legacy_imported', '', '', true],
+            'linked empty bonus' => ['bonus', true, 'legacy_imported', null, '  ', true],
+            'unlinked empty short' => ['pick', false, 'legacy_imported', '', '', true],
+            'unlinked archived text' => ['bonus', false, 'legacy_imported', '', '舊分析', false],
+            'linked archived text' => ['pick', true, 'legacy_imported', '', '舊分析', false],
+            'linked local text' => ['bonus', true, 'legacy_imported', '新版分析', '', false],
+            'recommendation only' => ['pick', true, 'legacy_imported', '', '', false, ['recommend_pick'=>'主勝']],
+            'embedded content' => ['bonus', true, 'legacy_imported', '', '', false, ['content_body'=>'{"_ppb_legacy_pick_v1":true,"short_analysis":"舊稿"}']],
+            'submitted with checksum' => ['pick', true, 'submitted', '已投稿', '', false],
+            'submitted even if blank' => ['bonus', true, 'submitted', '', '', false],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('shiftSubmissionCases')]
+    public function test_shift_and_detail_allow_only_empty_imports(
+        string $kind, bool $linked, string $status, ?string $analysis, string $archived, bool $canOffer, array $changes = []
+    ): void {
+        $this->businessDatabase();
+        $this->staff();
+        DB::statement('CREATE TABLE ppb_legacy_wp_articles (game_id INTEGER, source_pick_id INTEGER, wp_link TEXT)');
+        DB::table('ppb_assignments')->where('kind','long')->delete();
+        DB::table('ppb_submissions')->where('kind','long')->delete();
+        DB::table('ppb_assignments')->where('id',3)->update(['kind'=>$kind, 'slot_no'=>1]);
+        $imported = $status === 'legacy_imported';
+        if ($imported) {
+            DB::table('ppb_legacy_pick_contents')->insert(['source_pick_id'=>103,'game_id'=>1,'kind'=>$kind,
+                'legacy_analyst_id'=>7,'short_analysis'=>$archived,'recommend_pick'=>'','legacy_is_substitute'=>0]);
+        } elseif ($analysis !== '') {
+            DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>3,'content_sha256'=>hash('sha256',$analysis)]);
+        }
+        DB::table('ppb_submissions')->where('id',3)->update($changes + [
+            'assignment_id'=>$linked ? 3 : null, 'status'=>$status, 'kind'=>$kind, 'recommend_pick'=>'',
+            'analysis_text'=>$analysis, 'legacy_source_pick_id'=>$imported ? 103 : null,
+            'content_body'=>$imported ? '{"_ppb_legacy_pick_v1":true}' : null,
+        ]);
+        $before = DB::table('ppb_submissions')->sole();
+        $url = 'https://v2.csdatw.xyz/admin/games';
+        $index = $this->get($url.'?match_no=G1')->assertOk();
+        $detail = $this->get($url.'/1')->assertOk();
+        $offerUrl = self::BASE.'3/line-offer';
+        if ($canOffer) {
+            $index->assertSee('data-offer-url="'.$offerUrl.'"',false)->assertSee('點擊開放代班');
+            $detail->assertSee('action="'.$offerUrl.'"',false)->assertSee('開放代班');
+            $this->postJson($offerUrl,['open'=>true,'revision_token'=>$index->viewData('offers')[3]['revision']])
+                ->assertOk()->assertJsonPath('open_substitute',true);
+            $this->get($url.'/1')->assertOk()->assertSee('取消開放');
+        } else {
+            $index->assertDontSee($offerUrl,false);
+            $detail->assertDontSee($offerUrl,false);
+        }
+        self::assertEquals($before, DB::table('ppb_submissions')->sole());
+        Http::assertNothingSent();
+    }
 }

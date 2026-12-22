@@ -2341,7 +2341,7 @@ class LegacyAdminUiTest extends TestCase
         config(['ppb_line.enabled'=>false]);
         $this->get($url)->assertOk()->assertDontSee('data-offer-url="',false);
         config(['ppb_line.enabled'=>true]);
-        DB::table('ppb_submissions')->insert(['game_id'=>15,'kind'=>'pick','status'=>'legacy_imported','submitted_analyst_id'=>11]);
+        DB::table('ppb_submissions')->insert(['game_id'=>15,'kind'=>'pick','status'=>'legacy_imported','submitted_analyst_id'=>11,'analysis_text'=>'既有分析']);
         $this->get($url)->assertOk()->assertDontSee('title="點擊開放代班"',false)->assertSee('title="點擊取消開放代班"',false);
         DB::table('ppb_games')->update(['wp_locked_at'=>now()]);
         $this->get($url)->assertOk()->assertDontSee('data-offer-url="',false);
