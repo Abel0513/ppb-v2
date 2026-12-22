@@ -9,6 +9,8 @@
 @php
     $weekdays = ['日','一','二','三','四','五','六'];
     $canManage = !$readOnly && auth('ppb')->user()->hasPpbPermission('schedules.manage');
+    $submissionBlocks = $canManage && config('ppb_line.enabled')
+        ? \App\Services\Ppb\Line\ShiftOffers::blockedBySubmissions($games->getCollection()) : [];
     $plays = [1=>'讓分',2=>'不讓分',3=>'大小分',4=>'特殊玩法',5=>'手動玩法'];
     $legacyColors = config('ppb_legacy_colors', []);
     $archivedPickByGameSlot = $pickDisplay['archived'] ?? [];

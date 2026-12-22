@@ -21,15 +21,19 @@
 </div>
 <div class="card" style="margin-bottom:18px"><h2 class="card-title">分析師指派</h2><p class="small-note">5 位短文不得重複。BONUS 與長文可兼任；已有投稿、代班歷程時不能直接覆寫既有任務。</p>
 <div class="table-scroll"><table class="data-table"><thead><tr><th>角色</th><th>原負責人</th><th>現任負責人</th><th>狀態</th><th>代班紀錄</th></tr></thead><tbody>
+@php
+    $canManageLine = config('ppb_line.enabled') && auth('ppb')->user()->hasPpbPermission('schedules.manage') && \Illuminate\Support\Facades\Schema::hasTable('ppb_line_manuscript_states');
+    $submissionBlocks = $canManageLine ? \App\Services\Ppb\Line\ShiftOffers::blockedBySubmissions(collect([$game])) : [];
+@endphp
 @forelse($sortedAssignments->filter(fn($a)=>$a->kind!=='long'||$game->has_long_article) as $a)
 <tr data-assignment-id="{{ $a->id }}" data-assignment-revision="{{ \App\Services\Ppb\ScheduleVersion::assignment($a) }}"><td><strong>{{ $a->kind==='pick'?'短文 '.$a->slot_no:($a->kind==='bonus'?'BONUS':($a->kind==='long'?'長文':'影片')) }}</strong></td>
 <td>{{ $a->originalAnalyst?->display_name ?: $a->originalAnalyst?->name }}</td>
 <td>{{ $a->currentAnalyst?->display_name ?: $a->currentAnalyst?->name }}</td>
 <td>{{ $a->status === 'active' ? '生效中' : $a->status }}</td><td>{{ $a->substitutions->count() }} 次</td></tr>
-@if(config('ppb_line.enabled') && auth('ppb')->user()->hasPpbPermission('schedules.manage') && \Illuminate\Support\Facades\Schema::hasTable('ppb_line_manuscript_states'))
+@if($canManageLine)
 @php $lineState=\Illuminate\Support\Facades\DB::table('ppb_line_manuscript_states')->where('assignment_id',$a->id)->first(); $lineVersion=app(\App\Services\Ppb\Line\LineOperations::class)->version($a); @endphp
 <tr><td colspan="5">
-@if($a->status==='active' && $game->status==='scheduled' && !$wpLocked && !$game->hasUnresolvedWp() && $a->original_analyst_id===$a->current_analyst_id && $a->substitutions->isEmpty() && !$game->submissions->contains('assignment_id',$a->id) && (!$lineState || ($lineState->wp_status==='pending' && $lineState->content_sha256===null)))
+@if($a->status==='active' && $game->status==='scheduled' && !$wpLocked && !$game->hasUnresolvedWp() && $a->original_analyst_id===$a->current_analyst_id && $a->substitutions->isEmpty() && !isset($submissionBlocks[$a->id]) && (!$lineState || ($lineState->wp_status==='pending' && $lineState->content_sha256===null)))
 <form method="post" action="{{ route('ppb.assignments.line-offer',$a) }}">@csrf
 <input type="hidden" name="revision_token" value="{{ $lineVersion }}"><input type="hidden" name="open" value="{{ $lineState?->open_substitute?0:1 }}">
 <button class="action" type="submit">{{ $lineState?->open_substitute?'取消開放':'開放代班' }}</button></form>
