@@ -90,7 +90,7 @@ class WorkbenchAutosaveTest extends TestCase
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('locks')]
-    public function test_autosave_cannot_overwrite_locked_or_historical_rows(string $lock): void
+    public function test_liff_autosave_ignores_publication_status_and_recommendation_window(string $lock): void
     {
         $this->businessDatabase();
         DB::table('ppb_games')->update(['starts_at'=>now('UTC')->addHours(2)]);
@@ -101,9 +101,9 @@ class WorkbenchAutosaveTest extends TestCase
             'gameExpert'=>DB::table('ppb_game_expert_publications')->insert(['game_id'=>1,'wp_site'=>'synthetic','status'=>'processing']),
             'expired'=>DB::table('ppb_games')->update(['recommended_at'=>now('UTC')->subDays(2)]),
         };
-        $before=$this->businessSnapshot();
-        $this->save()->assertStatus($lock==='expired'?422:409)->assertJsonStructure(['message']);
-        self::assertSame($before,$this->businessSnapshot());
+        $this->save()->assertOk()->assertJsonPath('saved',true);
+        $this->assertDatabaseHas('ppb_submissions',['assignment_id'=>3,'recommend_pick'=>'推薦']);
+        if ($lock==='wp') $this->assertDatabaseHas('ppb_line_manuscript_states',['assignment_id'=>3,'wp_status'=>'processing']);
         Http::assertNothingSent();
     }
 

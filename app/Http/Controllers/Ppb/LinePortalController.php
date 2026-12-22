@@ -42,8 +42,8 @@ class LinePortalController extends Controller
         // ULF:219-224: eligible author types; retain V2 active/WP-author guards and id order.
         $authors=$canChooseAuthor?app(\App\Services\Ppb\Line\StandalonePosts::class)->authors():collect();
         $picks = !$standalone && in_array($page, ['schedule', 'upload', 'longtext'], true) ? $this->portal->picks((int) $analyst->id, $month, $page) : [];
-        if ($page === 'upload') $picks = array_values(array_filter($picks, fn ($p) => $p['editable'] || $p['locked']));
-        if ($page === 'longtext') $picks = array_values(array_filter($picks, fn ($p) => $p['is_long'] && ($p['editable'] || $p['locked'])));
+        if ($page === 'upload') $picks = array_values(array_filter($picks, fn ($p) => $p['editable']));
+        if ($page === 'longtext') $picks = array_values(array_filter($picks, fn ($p) => $p['is_long'] && $p['editable']));
         $videos = $page === 'schedule' ? $this->portal->videos((int) $analyst->id, $month) : [];
         $viewer = $this->viewerKey($analyst);
         return response()->view('ppb.line.portal', compact('viewer', 'page', 'month', 'label', 'picks', 'videos','standalone','canChooseAuthor','authors'));

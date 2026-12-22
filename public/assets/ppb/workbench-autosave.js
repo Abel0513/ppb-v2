@@ -21,10 +21,6 @@
                 });
                 const result = await response.json().catch(() => ({})) || {};
                 if ([401,403,419].includes(response.status)) throw new Error('登入已失效或權限不足，請重新登入。');
-                if (response.status === 423) {
-                    rec.disabled = text.disabled = true;
-                    throw new Error('已曠職，上稿已鎖定。');
-                }
                 if (!response.ok || !result.saved || !result.revision_token) throw new Error(result.message || '儲存失敗，請保留內容後再試。');
                 form.dataset.revision = result.revision_token;
                 if (version === generation) {

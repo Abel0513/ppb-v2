@@ -18,18 +18,38 @@ class LineLegacyRulesTest extends TestCase
             'long lower inclusive'=>[true,-3600,true], 'long no upper bound'=>[true,86400*60,true]];
     }
     #[DataProvider('windows')]
-    public function test_lists_and_post_revalidate_exact_server_window(bool $long,int $seconds,bool $allowed): void
+    public function test_only_lists_apply_the_recommendation_window(bool $long,int $seconds,bool $allowed): void
     {
         $this->businessDatabase();$id=$long?1:3;
         DB::table('ppb_games')->where('id',1)->update(['recommended_at'=>now('UTC')->addSeconds($seconds)]);
         $p=app(AnalystPortal::class)->picks(7,'2000-01',$long?'longtext':'upload');
         self::assertSame($allowed,collect($p)->contains('pick_id',$id));
-        $before=$this->businessSnapshot();$res=$this->sendManuscript($id,$long);
-        if($allowed){$res->assertOk();self::assertSame('pending',DB::table('ppb_line_manuscript_states')->where('assignment_id',$id)->value('wp_status'));}
-        else {$res->assertUnprocessable();self::assertSame($before,$this->businessSnapshot());}
+        $this->sendManuscript($id,$long)->assertOk();
+        self::assertSame('pending',DB::table('ppb_line_manuscript_states')->where('assignment_id',$id)->value('wp_status'));
         Http::assertNothingSent();
     }
-    public function test_submit_rechecks_time_after_loading_form_and_allows_resubmission(): void
+    #[\PHPUnit\Framework\Attributes\TestWith([11])]
+    #[\PHPUnit\Framework\Attributes\TestWith([16])]
+    public function test_lists_use_one_hour_even_around_attendance_batches(int $hour): void
+    {
+        $this->businessDatabase();
+        $portal = app(AnalystPortal::class);
+        $batch = \Carbon\CarbonImmutable::parse("2026-12-31 $hour:00", 'Asia/Taipei');
+        foreach ([-30, 0, 30] as $offset) {
+            $this->travelTo($batch->addMinutes($offset));
+            foreach ([3601, 3600, 3599] as $age) {
+                DB::table('ppb_games')->where('id', 1)->update(['recommended_at'=>now('UTC')->subSeconds($age)]);
+                foreach (['upload'=>3, 'longtext'=>1] as $page=>$id) {
+                    $list = $portal->picks(7, '2026-12', $page);
+                    self::assertSame($age <= 3600, collect($list)->contains('pick_id', $id));
+                    $menu = $portal->messagePicks(7, $page === 'upload' ? 'short' : 'long');
+                    self::assertSame($age < 3600, collect($menu)->contains('id', $id));
+                }
+            }
+        }
+    }
+
+    public function test_resubmission_after_window_still_checks_revision(): void
     {
         $this->businessDatabase();$revision=$this->token(3);
         $this->sendManuscript(3)->assertOk();
@@ -39,10 +59,10 @@ class LineLegacyRulesTest extends TestCase
         self::assertSame('覆寫已核准但不動編號',DB::table('ppb_submissions')->where('id',3)->value('analysis_text'));
         self::assertNotNull(DB::table('ppb_games')->value('wp_locked_at'));
         $this->sendManuscript(3,false,['revision_token'=>$revision])->assertConflict();
-        $revision=$this->token(3);$before=$this->businessSnapshot();
+        $revision=$this->token(3);
         $this->travel(2)->hours();$this->travel(1)->seconds();
-        $this->sendManuscript(3,false,['revision_token'=>$revision])->assertUnprocessable();
-        self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
+        $this->sendManuscript(3,false,['revision_token'=>$revision,'short_analysis'=>'跨窗修改'])->assertOk();
+        $this->assertDatabaseHas('ppb_submissions',['assignment_id'=>3,'analysis_text'=>'跨窗修改']);Http::assertNothingSent();
     }
     public function test_open_substitute_claim_is_atomic_closes_offer_and_records_original_absence(): void
     {

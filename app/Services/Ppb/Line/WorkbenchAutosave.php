@@ -26,18 +26,14 @@ final class WorkbenchAutosave
                 abort_unless((int) $a->game_id === (int) $game->id, 409);
                 AssignmentEligibility::lock([$analyst]);
                 $portal = app(AnalystPortal::class);
-                $state = $portal->lockPublication($a, $game);
-                app(SubmissionDeadline::class)->assertOpen($a, $game, $analyst);
+                $state = $portal->lockManuscriptState($a);
                 $row = app(AssignmentManuscripts::class)->row($a, true);
                 if ($row) {
                     abort_unless((int) $row->game_id === (int) $game->id && $row->kind === $a->kind && (int) $row->submitted_analyst_id === $analyst, 409, 'LINE_SUBMISSION_CONFLICT');
                 }
-                abort_if($row?->status === 'scheduled', 409, 'LINE_PUBLICATION_IN_PROGRESS');
                 abort_unless(hash_equals($portal->version($a, $row, $game), $data['revision_token'] ?? ''), 409, 'LINE_REVISION_STALE');
                 if ($workbench) {
                     app(AnalystWorkbench::class)->assertWritable($analyst, $game);
-                } else {
-                    abort_unless($portal->editable($a, $game, 'short'), 422);
                 }
                 if ($row && $row->assignment_id === null) {
                     DB::table('ppb_submissions')->where('id', $row->id)->whereNull('assignment_id')->update(['assignment_id' => $a->id]);

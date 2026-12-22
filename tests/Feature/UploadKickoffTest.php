@@ -135,6 +135,29 @@ class UploadKickoffTest extends TestCase
         Http::assertNothingSent();
     }
 
+    #[DataProvider('dmBefore')]
+    public function test_line_choice_survives_window_end_absence_and_publication(bool $long, bool $sub): void
+    {
+        $this->setupGame();
+        $id = $long ? 1 : 3;
+        DB::table('ppb_games')->update(['recommended_at'=>now('UTC')->subMinutes(59)]);
+        if ($sub) $this->substitute($id);
+        DB::table('ppb_schedule_events')->insert(['game_id'=>1, 'event'=>'absence.recorded',
+            'detail_json'=>json_encode(['assignment_id'=>$id, 'analyst_id'=>7])]);
+        DB::table('ppb_line_manuscript_states')->updateOrInsert(['assignment_id'=>$id], ['wp_status'=>'scheduled']);
+        $this->setupBot();
+        $this->mock(LineManuscriptEffects::class)->shouldReceive('run')->once()->andReturn(null);
+        $this->sendBot($long);
+        $choice = $this->choice();
+        $this->travel(61)->seconds();
+        self::assertSame([], app(AnalystPortal::class)->messagePicks(7, $long ? 'long' : 'short'));
+        $this->sendBot($long, $choice);
+        self::assertSame('SAVED', DB::table('ppb_line_webhook_receipts')->orderByDesc('id')->value('result_code'));
+        $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id'=>$id, 'wp_status'=>'scheduled']);
+        $this->assertDatabaseHas('ppb_submissions', ['assignment_id'=>$id, 'submitted_analyst_id'=>7, 'status'=>'submitted']);
+        Http::assertNothingSent();
+    }
+
     public static function dmBefore(): array {return [[false,false],[true,false],[false,true]];}
     #[DataProvider('dmBefore')]
     public function test_line_upload_before_kickoff_still_saves_including_open_short_substitute(bool $long,bool $sub): void

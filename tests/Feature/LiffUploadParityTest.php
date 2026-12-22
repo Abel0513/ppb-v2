@@ -79,11 +79,11 @@ class LiffUploadParityTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_b_own_pick_beyond_24_hours_is_not_listed_and_cannot_be_submitted(): void
+    public function test_b_own_pick_beyond_24_hours_is_not_listed_but_can_be_submitted(): void
     {
         $this->prepare();DB::table('ppb_games')->where('id',1)->update(['recommended_at'=>now('UTC')->addHours(25)]);
-        self::assertNotContains(3,array_column($this->listed(),'pick_id'));$before=$this->businessSnapshot();
-        $this->sendManuscript(3)->assertStatus(422);self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
+        self::assertNotContains(3,array_column($this->listed(),'pick_id'));
+        $this->sendManuscript(3)->assertOk();Http::assertNothingSent();
     }
 
     public function test_c_completed_substitution_remains_listed_and_can_be_overwritten(): void
@@ -135,7 +135,7 @@ class LiffUploadParityTest extends TestCase
     {
         $this->prepare();DB::table('ppb_games')->where('id',1)->update(['recommended_at'=>now('UTC')->addSeconds($seconds)]);
         self::assertSame($allowed,in_array(3,array_column($this->listed(),'pick_id'),true));
-        $r=$this->sendManuscript(3);$allowed?$r->assertOk():$r->assertStatus(422);Http::assertNothingSent();
+        $this->sendManuscript(3)->assertOk();Http::assertNothingSent();
     }
 
     public function test_e_long_upload_keeps_no_upper_bound_and_remains_own_only(): void
@@ -152,7 +152,7 @@ class LiffUploadParityTest extends TestCase
         self::assertNotContains(3,array_column($p->messagePicks(7,'short'),'id'));
         $this->offer();self::assertContains(3,array_column($p->messagePicks(7,'short'),'id'));
         self::assertNotContains(3,array_column($this->listed(),'pick_id'));
-        self::assertTrue($p->messageAccessible(PpbAssignment::find(3),7,'short'));
+        self::assertTrue($p->accessible(PpbAssignment::find(3),7,'short'));
         self::assertContains(1,array_column($p->messagePicks(7,'long'),'id'));
         DB::table('ppb_games')->where('id',1)->update(['recommended_at'=>now('UTC')->subHour()]);
         self::assertNotContains(3,array_column($p->messagePicks(7,'short'),'id')); // DM lower bound remains strict.

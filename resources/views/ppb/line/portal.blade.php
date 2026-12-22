@@ -30,7 +30,7 @@
 <div class="card"><label class="field-label" for="game-select">選擇場次</label><select id="game-select" name="pick_id" required><option value="">— {{ count($picks)?'請選擇場次':($page==='longtext'?'目前沒有長文場次':'目前沒有可上傳場次') }} —</option>
 @php $counts=[];$indices=[];foreach($picks as $p)if(!$p['is_bonus'])$counts[$p['gid']]=($counts[$p['gid']]??0)+1; @endphp
 @foreach($picks as $pick)@php $suffix='';if(!$pick['is_bonus']&&($counts[$pick['gid']]??0)>1){$indices[$pick['gid']]=($indices[$pick['gid']]??0)+1;$suffix=['','(一)','(二)','(三)'][$indices[$pick['gid']]]??'('.$indices[$pick['gid']].')';} @endphp
-<option value="{{ $pick['pick_id'] }}" @disabled($pick['locked']) @selected(!$pick['locked']&&(string)request()->query('pick_id')===(string)$pick['pick_id'])>{{ ($pick['locked']?'【上稿已鎖定】':'').$pick['date_label'].' '.$pick['matchup'].($pick['is_bonus']?'【BONUS】':'').($pick['is_substitute']?'【代班】':'').$suffix.'【'.($pick['publication_status']==='published'?'已發布':($pick['publication_status']==='uncertain'?'發布待核對':'待發布')).'】' }}</option>@endforeach</select>
+<option value="{{ $pick['pick_id'] }}" @selected((string)request()->query('pick_id')===(string)$pick['pick_id'])>{{ $pick['date_label'].' '.$pick['matchup'].($pick['is_bonus']?'【BONUS】':'').($pick['is_substitute']?'【代班】':'').$suffix.'【'.($pick['publication_status']==='published'?'已發布':($pick['publication_status']==='uncertain'?'發布待核對':'待發布')).'】' }}</option>@endforeach</select>
 <p id="play-type-text"></p><div class="divider"></div>
 @endif
 @if($page==='upload')<label class="field-label" for="recommend-pick">推薦投注</label><input type="text" name="recommend_pick" id="recommend-pick" required maxlength="3000" placeholder="例如：推 大分 52.5"><div class="divider"></div>
@@ -95,7 +95,7 @@ async function sendManuscript() {
         const data = await response.json().catch(() => null);
         if (!response.ok || !(data?.code === 200 || data?.id)) {
             throw new Error(({403:'請確認登入身分與上傳權限。',409:'稿件版本已變更，請先備份內容再重新整理。',
-                422:'請確認稿件格式、內容及截稿時間。',423:'已曠職，上稿已鎖定。'})[response.status]
+                422:'請確認稿件格式與內容。'})[response.status]
                 || data?.msg || '無法確認送出結果，請先核對稿件。');
         }
         if (!select) {
@@ -161,13 +161,6 @@ autosaveTimers.set(selected,setTimeout(()=>{show('儲存中...');const previous=
 const job=previous.catch(()=>{}).then(async()=>{try{const response=await postWithSession({{ Illuminate\Support\Js::from(route('ppb.line.upload.autosave')) }},{headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,revision_token:picks.find(p=>String(p.pick_id)===selected)?.revision_token})});
 const result=await response.json().catch(() => ({})) || {};
 if ([401,403,419].includes(response.status)) throw new Error('登入已失效或權限不足，請重新登入。');
-if(response.status===423){
-    const option=Array.from(select.options).find(item=>item.value===selected);
-    if(option&&!option.disabled){option.disabled=true;option.textContent='【上稿已鎖定】'+option.textContent;}
-    if(select.value===selected){show('已曠職，上稿已鎖定。');select.value='';}
-    document.getElementById('submit-button').disabled=!Array.from(select.options).some(item=>item.value&&!item.disabled);
-    return false;
-}
 if(!response.ok || !result.saved || !result.revision_token)throw new Error(result.message||'儲存失敗');
 const pick=picks.find(p=>String(p.pick_id)===selected);if(pick){pick.recommend_pick=payload.recommend_pick.trim();pick.short_analysis=payload.short_analysis.trim();pick.draft=null;pick.revision_token=result.revision_token;}
 if(select.value===selected)document.getElementById('revision-token').value=result.revision_token;if(localDrafts.get(selected)===payload){localDrafts.delete(selected);show('✓ 已儲存');}return true;

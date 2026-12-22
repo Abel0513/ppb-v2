@@ -29,9 +29,7 @@
     @if($slot&&$slot['analyst_id']===$analyst)
     @php $formId='pick_form_'.$slot['assignment_id'];$suffix=$slot['substitute_label']?($bonus?'('.$slot['substitute_label'].'代)':'( 代'.$slot['substitute_label'].' )'):''; @endphp
     <tr data-slot="{{ $key }}" data-assignment-id="{{ $slot['assignment_id'] }}"><td data-label="類型"><span class="type-badge {{ $long?'analysis':($bonus?'bonus':'') }}">{{ $long?'分析文':($bonus?'BONUS':'推薦＋短文') }}</span></td>
-    @if($slot['locked']??false)
-        <td colspan="2">已曠職，上稿已鎖定。</td>
-    @elseif($long)
+    @if($long)
         <td data-label="推薦投注">@if($slot['editable'])<button class="upload-btn" data-long-upload data-pick-id="{{ $slot['assignment_id'] }}" data-revision="{{ $slot['revision_token'] }}" data-matchup="{{ $game->matchup_text }}"><i class="fa fa-upload"></i> 上傳分析文</button>@else—@endif</td>
         <td data-label="分析短文">@if(preg_match('~^https?://~i',$slot['recommend']))<a class="analysis-link" href="{{ $slot['recommend'] }}" target="_blank" rel="noopener noreferrer">{{ $slot['recommend'] }}</a>@else—@endif</td>
     @elseif($slot['editable'])

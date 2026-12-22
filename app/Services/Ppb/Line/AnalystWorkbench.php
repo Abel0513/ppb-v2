@@ -77,27 +77,12 @@ class AnalystWorkbench
         $byKind = fn ($row) => $row->game_id.':'.$row->kind;
         $legacy = DB::table('ppb_legacy_pick_contents')->whereIn('source_pick_id', $rows->pluck('legacy_source_pick_id')->filter())->get()->keyBy('source_pick_id');
         $states = DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $keys)->get()->keyBy('assignment_id');
-        $busy = DB::table('ppb_game_expert_publications')->whereIn('game_id', $ids)->whereIn('status', ['processing', 'scheduled'])->pluck('game_id')->flip();
-        $publishing = DB::table('ppb_expert_publications')->whereIn('assignment_id', $keys)->whereIn('status', ['processing', 'scheduled'])->pluck('assignment_id')->flip();
-        $substitutions = DB::table('ppb_substitutions')->whereIn('assignment_id', $keys)->pluck('assignment_id')->flip();
         $subjects = app(EvaluationSubjects::class);
         $map = $subjects->mappings();
         $names = PpbAnalyst::whereIn('id', $assignments->pluck('original_analyst_id')->merge(array_values($map)))->pluck('name', 'id');
         $cleared = AttendanceWaivers::clearedAssignments($ids);
         $waivers = AttendanceWaivers::rows($ids);
         $clearedRows = $waivers->pluck('submission_id')->filter()->flip();
-        $subject = $subjects->forNative($analyst);
-        $waived = $waivers->where('subject_type', $subject['type'])->where('subject_id', $subject['id'])->pluck('game_id')->flip();
-        $attendance = DB::table('ppb_evaluation_attendance')->whereIn('game_id', $ids)->where('subject_type', $subject['type'])
-            ->where('subject_id', $subject['id'])->whereNull('attendance_status')->whereNotNull('waived_submission_id')->pluck('game_id')->flip();
-        $absent = [];
-        foreach (DB::table('ppb_schedule_events')->whereIn('game_id', $ids)->where('event', 'absence.recorded')->get() as $event) {
-            $data = json_decode($event->detail_json, true);
-            if (($data['analyst_id'] ?? null) === $analyst && isset($data['assignment_id'])) {
-                $absent[$event->game_id][$data['assignment_id']] = true;
-            }
-        }
-
         $portal = app(AnalystPortal::class);
         $out = [];
         foreach ($assignments as $a) {
@@ -124,15 +109,10 @@ class AnalystWorkbench
                     $label = $names[$map[$source] ?? 0] ?? LegacyDisplayLabels::unmappedAnalyst($source);
                 }
             }
-            $locked = $original === $analyst && (isset($absent[$game->id][$a->id])
-                || (! $source && ! isset($substitutions[$a->id]) && ($row?->status === 'draft' || (trim($recommend) === '' && trim($analysis) === ''))
-                    && ! isset($waived[$game->id]) && ! isset($attendance[$game->id]) && SubmissionDeadline::batchClosed($game)));
-            $editable = $writer && ! $locked && ! isset($busy[$game->id]) && ! isset($publishing[$a->id])
-                && ! in_array($state?->wp_status, ['processing', 'scheduled'], true) && $row?->status !== 'scheduled'
-                && in_array($game->id, $editableGames, true);
+            $editable = $writer && in_array($game->id, $editableGames, true);
             $key = $a->kind.':'.($a->slot_no ?: 1);
             abort_if(isset($out[$game->id][$key]), 409, '稿件指派重複。');
-            $out[$game->id][$key] = compact('recommend', 'analysis', 'locked', 'editable') + [
+            $out[$game->id][$key] = compact('recommend', 'analysis', 'editable') + [
                 'assignment_id' => $a->id, 'analyst_id' => $analyst, 'substitute_label' => $label,
                 'revision_token' => $portal->version($a, $row, $game, $open),
             ];

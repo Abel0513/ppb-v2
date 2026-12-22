@@ -17,7 +17,6 @@ final class ManuscriptDrafts
             $a=PpbAssignment::whereKey($hint->id)->lockForUpdate()->firstOrFail();$a->setRelation('game',$game);
             AssignmentEligibility::lock([$analyst]);
             abort_unless($portal->accessible($a,$analyst,'short'),404);
-            app(SubmissionDeadline::class)->assertOpen($a, $game, $analyst);
             $query=DB::table('ppb_manuscript_drafts')->where('assignment_id',$a->id)->where('analyst_id',$analyst);$old=$query->lockForUpdate()->first();
             if($old && (int)$old->draft_seq>=(int)$data['draft_seq'])return false;
             $values=['recommend_pick'=>$data['recommend_pick']??null,'body'=>$data['short_analysis']??null,'base_revision'=>$data['revision_token'],'draft_seq'=>$data['draft_seq'],'updated_at'=>now()];

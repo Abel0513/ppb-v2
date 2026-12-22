@@ -65,9 +65,9 @@ class WorkbenchWindowTest extends TestCase
         self::assertSame($shortAllowed, $pick['can_autosave'] ?? false);
         self::assertSame($shortAllowed, $pick !== null);
         self::assertSame($long, collect($articles)->contains('pick_id', 1));
-        $this->sendManuscript(3, false, ['workbench'=>true])->assertStatus($shortAllowed ? 200 : 422);
-        $this->postJson(self::HOST.'/liff/upload/autosave', $this->short()+['workbench'=>true])->assertStatus($shortAllowed ? 200 : 422);
-        $this->postJson(self::HOST.'/liff/longtext', $this->article()+['workbench'=>true])->assertStatus($long ? 200 : 422);
+        $this->sendManuscript(3, false, ['workbench'=>true])->assertOk();
+        $this->postJson(self::HOST.'/liff/upload/autosave', $this->short()+['workbench'=>true])->assertOk();
+        $this->postJson(self::HOST.'/liff/longtext', $this->article()+['workbench'=>true])->assertOk();
         $short = $this->short();
         $short['short_analysis'] = '留意主場防守與板凳輪換。';
         $this->postJson(self::HOST.'/analyst/autosave', $short)->assertOk()->assertJsonPath('saved', true);
@@ -121,19 +121,26 @@ class WorkbenchWindowTest extends TestCase
         $this->assertDatabaseCount('ppb_submissions', 0);
     }
 
-    public function test_workbench_keeps_ownership_absence_publication_and_writer_checks(): void
+    public function test_workbench_checks_writer_and_owner_but_allows_absence_and_publication(): void
     {
         $this->prepareWorkbench();
         $this->postJson(self::HOST.'/analyst/longtext', $this->article(2))->assertNotFound();
         DB::table('ppb_schedule_events')->insert(['game_id'=>1, 'event'=>'absence.recorded',
             'detail_json'=>json_encode(['analyst_id'=>7, 'assignment_id'=>3])]);
-        $this->postJson(self::HOST.'/analyst/autosave', $this->short())->assertStatus(423);
-        DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>1, 'wp_status'=>'processing']);
-        $this->postJson(self::HOST.'/analyst/longtext', $this->article())->assertConflict();
-        $this->get(self::HOST.'/analyst')->assertOk()->assertSee('已曠職')->assertDontSee('data-long-upload data-pick-id',false);
+        DB::table('ppb_line_manuscript_states')->insert([
+            ['assignment_id'=>1, 'wp_status'=>'processing', 'wp_request_id'=>'active-job'],
+            ['assignment_id'=>3, 'wp_status'=>'scheduled', 'wp_request_id'=>null],
+        ]);
+        $this->get(self::HOST.'/analyst')->assertOk()->assertDontSee('已曠職')->assertSee('id="pick_form_3"',false)
+            ->assertSee('data-long-upload data-pick-id="1"',false);
+        $this->postJson(self::HOST.'/analyst/autosave', $this->short())->assertOk();
+        $this->postJson(self::HOST.'/analyst/longtext', $this->article())->assertOk();
+        $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id'=>1,'wp_status'=>'processing','wp_request_id'=>'active-job']);
+        $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id'=>3,'wp_status'=>'scheduled']);
+        $this->assertDatabaseHas('ppb_schedule_events', ['event'=>'absence.recorded']);
         DB::table('ppb_analysts')->where('id', 7)->update(['user_type'=>2]);
         $this->postJson(self::HOST.'/analyst/autosave', $this->short())->assertUnprocessable();
-        $this->assertDatabaseCount('ppb_submissions', 0);
+        $this->assertDatabaseCount('ppb_submissions', 2);
         Http::assertNothingSent();
     }
 }

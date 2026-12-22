@@ -213,7 +213,7 @@ class LineWebhookTest extends TestCase
         $this->travel(11)->seconds();$this->send([$this->event(['message'=>['text'=>str_repeat('新',200)]])])->assertOk();$option=$this->option();$this->click($option);self::assertSame('SAVED',$this->code());
         $this->travel(109)->seconds();$this->click($option);self::assertSame('INVALID_OPTION',$this->code());self::assertSame(123,DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_post_id'));self::assertCount(2,$this->messaging->pushes);Http::assertNothingSent();
     }
-    public function test_direct_message_offer_windows_kinds_and_send_time_recheck(): void
+    public function test_direct_message_offer_windows_apply_to_menu_only(): void
     {
         $this->setupWebhook();DB::table('ppb_submissions')->delete();DB::table('ppb_assignments')->delete();$now=now('UTC');
         foreach([[10,7,'pick',-3600,false],[11,7,'pick',-3599,false],[12,7,'bonus',86400,false],[13,7,'pick',86401,false],[14,8,'pick',86401,true],[15,8,'long',10,true],[16,7,'long',86401,false],[17,7,'pick',1,true]] as [$id,$owner,$kind,$seconds,$open]){
@@ -222,7 +222,10 @@ class LineWebhookTest extends TestCase
             if($open)DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>$id,'open_substitute'=>true]);
         }
         $portal=app(AnalystPortal::class);self::assertSame([11,12,14,17],array_column($portal->messagePicks(7,'short'),'id'));self::assertSame([16],array_column($portal->messagePicks(7,'long'),'id'));
-        $this->send([$this->event()])->assertOk();$option=$this->option();$this->travel(1)->seconds();$this->click($option);self::assertSame('SUBMISSION_REJECTED',$this->code());self::assertSame(0,DB::table('ppb_submissions')->count());
+        $this->send([$this->event()])->assertOk();$option=$this->option();$this->travel(1)->seconds();
+        self::assertNotContains(11,array_column($portal->messagePicks(7,'short'),'id'));
+        $this->click($option);self::assertSame('SAVED',$this->code());
+        $this->assertDatabaseHas('ppb_submissions',['assignment_id'=>11,'submitted_analyst_id'=>7]);
         $this->send([$this->event()])->assertOk();$items=end($this->messaging->replies)['quickReply']['items'];$this->click($items[2]['action']['data']);self::assertSame('SAVED',$this->code());
         self::assertSame(7,(int)DB::table('ppb_assignments')->where('id',14)->value('current_analyst_id'));self::assertSame(2,(int)DB::table('ppb_evaluation_attendance')->where('game_id',14)->value('attendance_status'));
     }

@@ -37,7 +37,7 @@ class AnalystWorkbenchTest extends TestCase
         $this->get('https://v2.csdatw.xyz/liff/analyst?page=2')->assertOk()->assertDontSee('id="pick_form_11"',false)
             ->assertDontSee('data-long-upload data-pick-id="15"',false)->assertDontSee('data-revision="'.$this->token(11).'"',false)
             ->assertDontSee('id="pick_form_12"',false)->assertSee('data-assignment-id="12"',false);
-        $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',['revision_token'=>$this->token(12),'pick_id'=>12,'recommend_pick'=>'過去班','short_analysis'=>'過期'])->assertUnprocessable();
+        $this->postJson('https://v2.csdatw.xyz/analyst/autosave',['revision_token'=>$this->token(12),'pick_id'=>12,'recommend_pick'=>'過去班','short_analysis'=>'過期'])->assertUnprocessable();
         $this->postJson('https://v2.csdatw.xyz/analyst/autosave',['revision_token'=>$this->token(11),'pick_id'=>11,'recommend_pick'=>'主勝','short_analysis'=>'第二頁'])->assertUnprocessable();
         $this->postJson('https://v2.csdatw.xyz/analyst/longtext',['revision_token'=>$this->token(15),'pick_id'=>15,'text'=>'第二頁','request_id'=>(string)\Illuminate\Support\Str::uuid()])->assertUnprocessable();
         $this->assertDatabaseCount('ppb_submissions',0);
