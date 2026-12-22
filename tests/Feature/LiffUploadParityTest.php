@@ -159,15 +159,16 @@ class LiffUploadParityTest extends TestCase
         self::assertContains(3,array_column($this->listed(),'pick_id'));Http::assertNothingSent();
     }
 
-    public function test_started_open_short_can_be_claimed_but_inactive_cancelled_and_long_stay_out(): void
+    public function test_started_open_short_can_be_claimed_but_inactive_assignments_and_long_stay_out(): void
     {
         $this->prepare();$this->offer();DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>2,'open_substitute'=>1]);
         self::assertNotContains(2,array_column($this->listed(),'pick_id'));
         DB::table('ppb_games')->where('id',1)->update(['starts_at'=>now('UTC')->subHour()]);self::assertContains(3,array_column($this->listed(),'pick_id'));
         $this->sendManuscript(3)->assertOk();
         $this->assertDatabaseHas('ppb_substitutions',['assignment_id'=>3,'to_analyst_id'=>7]);
-        DB::table('ppb_games')->where('id',1)->update(['starts_at'=>null,'status'=>'cancelled']);self::assertSame([],$this->listed());
-        DB::table('ppb_games')->where('id',1)->update(['status'=>'scheduled']);DB::table('ppb_assignments')->where('id',3)->update(['status'=>'cancelled']);self::assertSame([],$this->listed());Http::assertNothingSent();
+        DB::table('ppb_games')->where('id',1)->update(['starts_at'=>null,'status'=>'cancelled']);
+        self::assertContains(3,array_column($this->listed(),'pick_id'));
+        DB::table('ppb_assignments')->where('id',3)->update(['status'=>'cancelled']);self::assertSame([],$this->listed());Http::assertNothingSent();
     }
 
     public function test_upload_and_long_notices_match_legacy_text(): void

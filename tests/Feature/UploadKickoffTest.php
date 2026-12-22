@@ -89,6 +89,52 @@ class UploadKickoffTest extends TestCase
         self::assertArrayHasKey('quickReply',end($this->messages->replies));
         Http::assertNothingSent();
     }
+    public static function nonScheduledGames(): array
+    {
+        return [['completed'], ['cancelled']];
+    }
+
+    #[DataProvider('nonScheduledGames')]
+    public function test_liff_lists_and_saves_active_seats_regardless_of_game_status(string $status): void
+    {
+        $this->setupGame();
+        DB::table('ppb_games')->where('id', 1)->update(['status'=>$status, 'starts_at'=>now('UTC')->subHour()]);
+        $host = 'https://v2.csdatw.xyz/liff/';
+        foreach (['upload'=>3, 'longtext'=>1] as $page=>$id) {
+            $picks = $this->get($host.$page)->assertOk()->viewData('picks');
+            $seat = collect($picks)->sole('pick_id', $id);
+            self::assertTrue($seat['editable']);
+            if ($id === 3) self::assertTrue($seat['can_autosave']);
+        }
+        $this->sendManuscript(3)->assertOk();
+        $this->postJson($host.'upload/autosave', [
+            'pick_id'=>3, 'revision_token'=>$this->token(3), 'recommend_pick'=>'主勝', 'short_analysis'=>'短文修改',
+        ])->assertOk()->assertJsonPath('saved', true);
+        $this->sendManuscript(1, true, ['text'=>'長文修改'])->assertOk();
+        $this->assertDatabaseHas('ppb_submissions', ['assignment_id'=>3, 'analysis_text'=>'短文修改']);
+        $this->assertDatabaseHas('ppb_submissions', ['assignment_id'=>1, 'analysis_text'=>'長文修改']);
+        $this->assertDatabaseHas('ppb_games', ['id'=>1, 'status'=>$status]);
+        Http::assertNothingSent();
+    }
+
+    #[DataProvider('dmBefore')]
+    public function test_line_menu_and_submission_allow_completed_games(bool $long, bool $sub): void
+    {
+        $this->setupGame();
+        DB::table('ppb_games')->where('id', 1)->update(['status'=>'completed', 'starts_at'=>now('UTC')->subHour()]);
+        if ($sub) $this->substitute(3);
+        $this->setupBot();
+        $this->mock(LineManuscriptEffects::class)->shouldReceive('run')->once()->andReturn(null);
+        $this->sendBot($long);
+        self::assertArrayHasKey('quickReply', end($this->messages->replies));
+        $this->sendBot($long, $this->choice());
+        self::assertSame('SAVED', DB::table('ppb_line_webhook_receipts')->orderByDesc('id')->value('result_code'));
+        $this->assertDatabaseHas('ppb_submissions', ['assignment_id'=>$long ? 1 : 3, 'submitted_analyst_id'=>7, 'status'=>'submitted']);
+        if ($sub) $this->assertDatabaseHas('ppb_substitutions', ['assignment_id'=>3, 'to_analyst_id'=>7]);
+        $this->assertDatabaseHas('ppb_games', ['id'=>1, 'status'=>'completed']);
+        Http::assertNothingSent();
+    }
+
     public static function dmBefore(): array {return [[false,false],[true,false],[false,true]];}
     #[DataProvider('dmBefore')]
     public function test_line_upload_before_kickoff_still_saves_including_open_short_substitute(bool $long,bool $sub): void

@@ -86,7 +86,7 @@ class WorkbenchAutosaveTest extends TestCase
 
     public static function locks(): array
     {
-        return [['scheduled'],['wp'],['expert'],['gameExpert'],['expired'],['cancelled']];
+        return [['scheduled'],['wp'],['expert'],['gameExpert'],['expired']];
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('locks')]
@@ -100,10 +100,9 @@ class WorkbenchAutosaveTest extends TestCase
             'expert'=>DB::table('ppb_expert_publications')->insert(['assignment_id'=>3,'wp_site'=>'synthetic','status'=>'processing','payload_sha256'=>str_repeat('a',64)]),
             'gameExpert'=>DB::table('ppb_game_expert_publications')->insert(['game_id'=>1,'wp_site'=>'synthetic','status'=>'processing']),
             'expired'=>DB::table('ppb_games')->update(['recommended_at'=>now('UTC')->subDays(2)]),
-            'cancelled'=>DB::table('ppb_games')->update(['status'=>'cancelled']),
         };
         $before=$this->businessSnapshot();
-        $this->save()->assertStatus(in_array($lock,['expired','cancelled'])?422:409)->assertJsonStructure(['message']);
+        $this->save()->assertStatus($lock==='expired'?422:409)->assertJsonStructure(['message']);
         self::assertSame($before,$this->businessSnapshot());
         Http::assertNothingSent();
     }

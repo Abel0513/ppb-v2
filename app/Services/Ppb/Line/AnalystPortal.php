@@ -55,7 +55,7 @@ class AnalystPortal
     public function editable(PpbAssignment $assignment, PpbGame $game, string $uploadKind): bool
     {
         $now = CarbonImmutable::now('UTC');
-        return ($assignment->kind !== 'long' || ($game->has_long_article ?? true)) && $assignment->status === 'active' && $game->status === 'scheduled' && $game->recommended_at
+        return ($assignment->kind !== 'long' || ($game->has_long_article ?? true)) && $assignment->status === 'active' && $game->recommended_at
             && $game->recommended_at->gte(SubmissionDeadline::lowerBound($now))
             && ($uploadKind !== 'short' || $game->recommended_at->lte($now->addDay())); // LLF:53; long keeps only its lower bound.
     }
@@ -93,7 +93,7 @@ class AnalystPortal
             ->when($page === 'schedule', fn ($q) => $q->join('ppb_games as sched_game', 'sched_game.id', '=', 'ppb_assignments.game_id')
                 ->where('sched_game.recommended_at', '>', $now->subHour())->orderBy('sched_game.recommended_at'))
             ->when($page !== 'schedule', fn ($q) => $q->whereHas('game', fn ($g) => $g->where('recommended_at', '>=', SubmissionDeadline::lowerBound($now))
-                ->when($page === 'upload', fn ($u) => $u->where('status','scheduled')->where('recommended_at','<=',$now->addDay()))))
+                ->when($page === 'upload', fn ($u) => $u->where('recommended_at','<=',$now->addDay()))))
             ->orderBy('game_id')->orderBy('kind')->orderBy('slot_no')->get();
         if ($assignments->isEmpty()) return [];
         $states = DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $assignments->modelKeys())->get()->keyBy('assignment_id');
@@ -232,7 +232,7 @@ class AnalystPortal
     private function messageOffer(PpbAssignment $a, int $id, string $kind): bool
     {
         // PIP:619-631,699-706,776-812: message offers also include own open short rows.
-        if ($a->status !== 'active' || !($kind==='long'?$a->kind==='long':in_array($a->kind,['pick','bonus'],true)) || $a->game->status !== 'scheduled' || !$a->game->recommended_at) return false;
+        if ($a->status !== 'active' || !($kind==='long'?$a->kind==='long':in_array($a->kind,['pick','bonus'],true)) || !$a->game->recommended_at) return false;
         $now = CarbonImmutable::now('UTC'); $time = $a->game->recommended_at;
         $lower = SubmissionDeadline::lowerBound($now);
         if ($time->lt($lower) || $time->equalTo($now->subHour()) && $lower->equalTo($now->subHour())) return false;
@@ -246,7 +246,7 @@ class AnalystPortal
         if (!AssignmentEligibility::canWrite($id)) return [];
         $out = [];
         $rows = PpbAssignment::with('game')->where('status', 'active')->whereIn('kind', $kind === 'long' ? ['long'] : ['pick','bonus'])
-            ->whereHas('game', fn ($q) => $q->where('status', 'scheduled')->where('recommended_at', '>=', SubmissionDeadline::lowerBound(CarbonImmutable::now('UTC'))))
+            ->whereHas('game', fn ($q) => $q->where('recommended_at', '>=', SubmissionDeadline::lowerBound(CarbonImmutable::now('UTC'))))
             ->orderBy('game_id')->orderBy('kind')->orderBy('slot_no')->get();
         $states = DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $rows->modelKeys())->get()->keyBy('assignment_id');
         $rows = $this->visibleSeats($rows, $states, $id);
