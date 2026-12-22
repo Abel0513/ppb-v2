@@ -122,7 +122,7 @@ class ScheduleDateDialogFollowupTest extends TestCase
         self::assertSame(0,DB::table('ppb_games')->count());
     }
 
-    public function test_modal_preserves_open_and_completed_seats_even_if_omitted_or_forged(): void
+    public function test_modal_preserves_open_and_completed_seats_when_omitted_or_blank(): void
     {
         $this->scheduleDatabase();
         $this->staff();
@@ -142,12 +142,29 @@ class ScheduleDateDialogFollowupTest extends TestCase
             self::assertSame(1,$xpath->query("//input[@type='hidden' and @name='$field' and @value='$id']")->length);
         }
         self::assertSame(0,$xpath->query("//select[@name='short[1]' and @disabled]")->length);
-        $payload=$this->manual(['revision_token'=>ScheduleVersion::game($game),'match_date'=>'2026-12-16','bonus_id'=>11]);
+        $payload=$this->manual(['revision_token'=>ScheduleVersion::game($game),'match_date'=>'2026-12-16','bonus_id'=>'']);
         unset($payload['short'][2]);
         $this->putJson($url,$payload)->assertRedirect();
         self::assertSame('2026-12-16',$game->fresh()->recommended_at->tz('Asia/Taipei')->toDateString());
         self::assertSame(12,$seat->fresh()->current_analyst_id);
         self::assertSame(16,$game->assignments()->where('kind','bonus')->value('current_analyst_id'));
         $this->assertDatabaseHas('ppb_line_manuscript_states',['assignment_id'=>$seat->id,'open_substitute'=>1]);
+    }
+
+    public function test_explicit_bonus_reassignment_closes_the_open_offer(): void
+    {
+        $this->scheduleDatabase();
+        DB::statement("ALTER TABLE ppb_submissions ADD COLUMN updated_at DATETIME");
+        $this->staff();
+        (require database_path('migrations/2026_12_06_000021_create_ppb_line_manuscript_states.php'))->up();
+        $this->postJson(self::HOST.'/admin/games',$this->manual())->assertRedirect();
+        $game=PpbGame::firstOrFail();
+        $bonus=$game->assignments()->where('kind','bonus')->firstOrFail();
+        DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>$bonus->id,'open_substitute'=>true]);
+        DB::table('ppb_analysts')->insert(['id'=>17,'name'=>'Replacement','status'=>'active','user_type'=>0]);
+        $payload=$this->manual(['revision_token'=>ScheduleVersion::game($game),'bonus_id'=>17]);
+        $this->putJson(self::HOST.'/admin/games/'.$game->id,$payload)->assertRedirect();
+        self::assertSame(17,$bonus->fresh()->current_analyst_id);
+        $this->assertDatabaseMissing('ppb_line_manuscript_states',['assignment_id'=>$bonus->id,'open_substitute'=>1]);
     }
 }

@@ -691,10 +691,10 @@ class GameController extends Controller
     private function saveUpdate(Request $request,PpbGame $game,ScheduleManager $manager): RedirectResponse {
         $version=$request->validate(['revision_token'=>['required','regex:/^[a-f0-9]{64}$/D']])['revision_token'];
         if($game->status==='cancelled')throw ValidationException::withMessages(['schedule'=>'已取消的賽事只能查看歷史。']);
-        // Disabled controls can be omitted or forged. The save still checks the game revision under lock.
+        // Restore missing disabled fields, but let D19 process explicit reassignments and close offers.
         foreach (app(ShiftOffers::class)->lockedSlots($game->assignments) as $slot => $analyst) {
-            if ($slot === 'bonus') $request->merge(['bonus_id' => $analyst]);
-            else $request->merge(['short' => [$slot => $analyst] + (array) $request->input('short')]);
+            $field = $slot === 'bonus' ? 'bonus_id' : "short.$slot";
+            if (!$request->filled($field)) $request->merge([$field => $analyst]);
         }
         // D19 / shift_edit_modal.tpl:8,539; ADM:1377-1378: full form carries raw text back.
         $textRules=[];foreach(['1','2','3','4','5','b'] as $slot){$textRules['recommend_pick'.$slot]=['sometimes','nullable','string','max:3000'];$textRules['short_analysis'.$slot]=['sometimes','nullable','string','max:60000'];}
