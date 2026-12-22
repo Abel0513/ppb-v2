@@ -22,7 +22,6 @@ final class WorkbenchAutosave
             [$assignment, $saved, $changed] = DB::transaction(function () use ($hint, $analyst, $data, $workbench) {
                 $game = app(GameStartTime::class)->lockGame($hint->game);
                 $a = PpbAssignment::whereKey($hint->id)->lockForUpdate()->firstOrFail();
-                if (!$workbench) app(GameStartTime::class)->assertUploadOpen($game);
                 abort_unless($a->status === 'active' && (int) $a->current_analyst_id === $analyst && in_array($a->kind, ['pick', 'bonus'], true), 404);
                 abort_unless((int) $a->game_id === (int) $game->id, 409);
                 AssignmentEligibility::lock([$analyst]);
@@ -38,7 +37,7 @@ final class WorkbenchAutosave
                 if ($workbench) {
                     app(AnalystWorkbench::class)->assertWritable($analyst, $game);
                 } else {
-                    abort_unless($portal->editable($a, $game, $row, 'short', autosave: true), 422);
+                    abort_unless($portal->editable($a, $game, 'short'), 422);
                 }
                 if ($row && $row->assignment_id === null) {
                     DB::table('ppb_submissions')->where('id', $row->id)->whereNull('assignment_id')->update(['assignment_id' => $a->id]);

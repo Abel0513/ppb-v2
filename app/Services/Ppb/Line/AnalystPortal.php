@@ -52,12 +52,10 @@ class AnalystPortal
             && ((int)$a->current_analyst_id===$id || $this->open($a));
     }
 
-    public function editable(PpbAssignment $assignment, PpbGame $game, ?object $row, ?string $uploadKind = null, ?object $fixture = null, bool $autosave = false): bool
+    public function editable(PpbAssignment $assignment, PpbGame $game, string $uploadKind): bool
     {
         $now = CarbonImmutable::now('UTC');
-        $start = app(GameStartTime::class)->actual($game, $fixture);
-        // Without either start, preserve the manual submission window but never autosave blindly.
-        return ($assignment->kind !== 'long' || ($game->has_long_article ?? true)) && ($start ? $now->lt($start) : !$autosave) && $assignment->status === 'active' && $game->status === 'scheduled' && $game->recommended_at
+        return ($assignment->kind !== 'long' || ($game->has_long_article ?? true)) && $assignment->status === 'active' && $game->status === 'scheduled' && $game->recommended_at
             && $game->recommended_at->gte(SubmissionDeadline::lowerBound($now))
             && ($uploadKind !== 'short' || $game->recommended_at->lte($now->addDay())); // LLF:53; long keeps only its lower bound.
     }
@@ -110,9 +108,6 @@ class AnalystPortal
         $drafts = Schema::hasTable('ppb_manuscript_drafts')
             ? DB::table('ppb_manuscript_drafts')->whereIn('assignment_id', $keys)->where('analyst_id', $id)->get()->keyBy('assignment_id')
             : collect();
-        $fixtureIds = $assignments->pluck('game.fixture_id')->filter()->unique();
-        $fixtures = $fixtureIds->isNotEmpty() && Schema::hasTable('ppb_sport_fixtures')
-            ? DB::table('ppb_sport_fixtures')->whereIn('id', $fixtureIds)->get(['id', 'starts_at'])->keyBy('id') : collect();
         $waivers = AttendanceWaivers::rows($ids->all());
         $clearedRows = $waivers->pluck('submission_id')->flip();
         $clearedAssignments = AttendanceWaivers::clearedAssignments($ids->all());
@@ -120,9 +115,6 @@ class AnalystPortal
         $out = [];
         foreach ($assignments as $a) {
             $game = $a->game;
-            $fixture = $fixtures->get($game->fixture_id) ?? (object) ['starts_at'=>null];
-            $start = app(GameStartTime::class)->actual($game, $fixture);
-            if ($page !== 'schedule' && $start && $now->gte($start)) continue;
             $state = $states->get($a->id);
             $rows = $linked->get($a->id, collect());
             $row = $rows->count() === 1 ? $rows->first() : null;
@@ -151,8 +143,8 @@ class AnalystPortal
                 'play_type' => [1 => '讓分', 2 => '不讓分', 3 => '大小分', 4 => '特殊玩法', 5 => '手動填寫'][$game->play_type] ?? '',
                 'play_value' => $game->play_value,
                 'publication_status' => $state?->wp_status ?? 'pending',
-                'can_autosave' => $page === 'upload' && $start !== null && (int) $a->current_analyst_id === $id,
-                'locked' => $locked, 'editable' => ! $locked && $own && $this->editable($a, $game, $row, $page === 'upload' ? 'short' : 'long', $fixture),
+                'can_autosave' => $page === 'upload' && (int) $a->current_analyst_id === $id,
+                'locked' => $locked, 'editable' => ! $locked && $own && $this->editable($a, $game, $page === 'upload' ? 'short' : 'long'),
                 'revision_token' => $revision, 'draft' => $draft ? ['recommend_pick'=>$draft->recommend_pick,'short_analysis'=>$draft->body,'seq'=>(int)$draft->draft_seq,'stale'=>$draft->base_revision!==$revision] : null];
         }
         usort($out, fn ($a, $b) => [$a['recommended_time'], $a['gid'], $a['kind'], $a['slot_no']] <=> [$b['recommended_time'], $b['gid'], $b['kind'], $b['slot_no']]);
@@ -240,7 +232,7 @@ class AnalystPortal
     private function messageOffer(PpbAssignment $a, int $id, string $kind): bool
     {
         // PIP:619-631,699-706,776-812: message offers also include own open short rows.
-        if ($a->status !== 'active' || !($kind==='long'?$a->kind==='long':in_array($a->kind,['pick','bonus'],true)) || app(GameStartTime::class)->hasStarted($a->game) || $a->game->status !== 'scheduled' || !$a->game->recommended_at) return false;
+        if ($a->status !== 'active' || !($kind==='long'?$a->kind==='long':in_array($a->kind,['pick','bonus'],true)) || $a->game->status !== 'scheduled' || !$a->game->recommended_at) return false;
         $now = CarbonImmutable::now('UTC'); $time = $a->game->recommended_at;
         $lower = SubmissionDeadline::lowerBound($now);
         if ($time->lt($lower) || $time->equalTo($now->subHour()) && $lower->equalTo($now->subHour())) return false;
@@ -287,15 +279,12 @@ class AnalystPortal
         if ($kind === 'long') $text = app(LongTextReader::class)->text($text);
         $hint = PpbAssignment::whereKey($assignmentId)->firstOrFail();
         abort_unless($directMessage ? $this->messageAccessible($hint, $id, $kind) : $this->accessible($hint, $id, $kind), 404);
-        if (!$workbench) app(GameStartTime::class)->assertUploadOpen($hint->game);
-        abort_unless(!$directMessage || $this->messageAccessible($hint, $id, $kind), 404);
         $hash = hash('sha256', json_encode([$id, $assignmentId, $kind, $text, $recommend, $revision], JSON_THROW_ON_ERROR));
         try { DB::transaction(function () use ($hint, $id, $assignmentId, $kind, $text, $recommend, $revision, $requestId, $hash, $directMessage, $rawText, $rawFile, $workbench) {
             $game = app(GameStartTime::class)->lockGame($hint->game);
             $a = PpbAssignment::whereKey($assignmentId)->lockForUpdate()->firstOrFail();
             AssignmentEligibility::lock([$id], outgoing: [$a->current_analyst_id]);
             $a->setRelation('game', $game);
-            if (!$workbench) app(GameStartTime::class)->assertUploadOpen($game);
             abort_unless(($directMessage ? $this->messageAccessible($a, $id, $kind) : $this->accessible($a, $id, $kind)) && $a->game_id === $game->id, 404);
             $state = $this->lockPublication($a, $game);
             $jsonRequest = "JSON_EXTRACT(CASE WHEN JSON_VALID(detail_json) THEN detail_json ELSE '{}' END, '$.request_id')";
@@ -318,8 +307,7 @@ class AnalystPortal
                 abort_if($row?->status === 'scheduled', 409, 'LINE_PUBLICATION_IN_PROGRESS');
                 app(AnalystWorkbench::class)->assertWritable($id, $game);
             } else {
-                app(GameStartTime::class)->assertUploadOpen($game);
-                abort_unless($directMessage ? $this->messageAccessible($a, $id, $kind) : $this->editable($a, $game, $row, $kind), 422, 'LINE_SUBMISSION_CLOSED');
+                abort_unless($directMessage ? $this->messageAccessible($a, $id, $kind) : $this->editable($a, $game, $kind), 422, 'LINE_SUBMISSION_CLOSED');
             }
             $absence = null;
             // PIP:443-459 / LLF:130-161 are short/BONUS paths; long is always an own assignment.

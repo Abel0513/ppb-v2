@@ -22,7 +22,7 @@ class AnalystWorkbench
         if (\Illuminate\Support\Facades\Schema::hasColumn('ppb_games', 'has_long_article')) {
             $mine->where(fn ($q) => $q->where('kind', '!=', 'long')->orWhere('ppb_games.has_long_article', true));
         }
-        return PpbGame::whereIn('id', $mine->select('game_id'))->whereIn('status', ['scheduled', 'completed']);
+        return PpbGame::whereIn('id', $mine->select('game_id'));
     }
 
     private function firstPage(Builder $base): Builder
@@ -35,7 +35,7 @@ class AnalystWorkbench
     public function assertWritable(int $analyst, PpbGame $game): void
     {
         $ids = $this->firstPage($this->assignedGames($analyst))->pluck('id');
-        abort_unless($game->status === 'scheduled' && $ids->contains($game->id), 422, 'LINE_SUBMISSION_CLOSED');
+        abort_unless($ids->contains($game->id), 422, 'LINE_SUBMISSION_CLOSED');
     }
 
     public function page(int $analyst, int $page): array
@@ -129,7 +129,7 @@ class AnalystWorkbench
                     && ! isset($waived[$game->id]) && ! isset($attendance[$game->id]) && SubmissionDeadline::batchClosed($game)));
             $editable = $writer && ! $locked && ! isset($busy[$game->id]) && ! isset($publishing[$a->id])
                 && ! in_array($state?->wp_status, ['processing', 'scheduled'], true) && $row?->status !== 'scheduled'
-                && $game->status === 'scheduled' && in_array($game->id, $editableGames, true);
+                && in_array($game->id, $editableGames, true);
             $key = $a->kind.':'.($a->slot_no ?: 1);
             abort_if(isset($out[$game->id][$key]), 409, '稿件指派重複。');
             $out[$game->id][$key] = compact('recommend', 'analysis', 'locked', 'editable') + [

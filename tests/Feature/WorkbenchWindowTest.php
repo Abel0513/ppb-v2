@@ -33,9 +33,9 @@ class WorkbenchWindowTest extends TestCase
         // UTC storage. The test clock is 15:00 in Taipei.
         return [
             'two hours past recommendation'=>['2026-12-22 05:00:00', '2026-12-22 09:00:00', false, false],
-            'G65 unknown kickoff'=>['2026-12-22 08:00:00', null, false, true],
+            'G65 unknown kickoff'=>['2026-12-22 08:00:00', null, true, true],
             'over 24 hours away'=>['2026-12-23 08:00:00', '2026-12-23 10:00:00', false, true],
-            'already started'=>['2026-12-22 07:00:00', '2026-12-22 06:59:00', false, false],
+            'already started'=>['2026-12-22 07:00:00', '2026-12-22 06:59:00', true, true],
             'Taipei midnight'=>['2026-12-21 16:00:00', null, false, false],
             'normal window'=>['2026-12-22 08:00:00', '2026-12-22 10:00:00', true, true],
         ];
@@ -53,7 +53,7 @@ class WorkbenchWindowTest extends TestCase
     }
 
     #[DataProvider('windows')]
-    public function test_workbench_saves_independently_of_liff_windows(string $recommended, ?string $start, bool $autosave, bool $long): void
+    public function test_workbench_saves_independently_of_liff_windows(string $recommended, ?string $start, bool $shortAllowed, bool $long): void
     {
         $this->prepareWorkbench();
         DB::table('ppb_games')->update(['recommended_at'=>$recommended, 'starts_at'=>$start]);
@@ -62,12 +62,11 @@ class WorkbenchWindowTest extends TestCase
         $upload = $this->get(self::HOST.'/liff/upload')->assertOk()->viewData('picks');
         $articles = $this->get(self::HOST.'/liff/longtext')->assertOk()->viewData('picks');
         $pick = collect($upload)->firstWhere('pick_id', 3);
-        self::assertSame($autosave, $pick['can_autosave'] ?? false);
-        $manual = $autosave || ($start === null && $long);
-        self::assertSame($manual, $pick !== null);
+        self::assertSame($shortAllowed, $pick['can_autosave'] ?? false);
+        self::assertSame($shortAllowed, $pick !== null);
         self::assertSame($long, collect($articles)->contains('pick_id', 1));
-        $this->sendManuscript(3, false, ['workbench'=>true])->assertStatus($manual ? 200 : 422);
-        $this->postJson(self::HOST.'/liff/upload/autosave', $this->short()+['workbench'=>true])->assertStatus($autosave ? 200 : 422);
+        $this->sendManuscript(3, false, ['workbench'=>true])->assertStatus($shortAllowed ? 200 : 422);
+        $this->postJson(self::HOST.'/liff/upload/autosave', $this->short()+['workbench'=>true])->assertStatus($shortAllowed ? 200 : 422);
         $this->postJson(self::HOST.'/liff/longtext', $this->article()+['workbench'=>true])->assertStatus($long ? 200 : 422);
         $short = $this->short();
         $short['short_analysis'] = '留意主場防守與板凳輪換。';
@@ -78,6 +77,24 @@ class WorkbenchWindowTest extends TestCase
         $this->postJson(self::HOST.'/analyst/longtext', $article)->assertOk()->assertJsonPath('code', 200);
         $this->assertDatabaseHas('ppb_submissions', ['assignment_id'=>3, 'status'=>'submitted', 'analysis_text'=>$short['short_analysis']]);
         $this->assertDatabaseHas('ppb_submissions', ['assignment_id'=>1, 'status'=>'submitted', 'analysis_text'=>$article['text']]);
+        Http::assertNothingSent();
+    }
+
+    public function test_completed_game_with_a_win_accepts_both_writes_and_preserves_the_result(): void
+    {
+        $this->prepareWorkbench();
+        DB::statement('CREATE TABLE IF NOT EXISTS ppb_accounts (id INTEGER PRIMARY KEY)');
+        (require database_path('migrations/2026_12_16_000031_create_ppb_pick_results.php'))->up();
+        $win = ['game_id'=>1, 'source_type'=>'assignment', 'source_id'=>3, 'result_state'=>1];
+        DB::table('ppb_pick_results')->insert($win);
+        DB::table('ppb_games')->where('id', 1)->update(['status'=>'completed', 'starts_at'=>'2026-12-22 04:00:00']);
+        $this->get(self::HOST.'/analyst')->assertOk()->assertSee('id="pick_form_3"', false)
+            ->assertSee('data-long-upload data-pick-id="1"', false);
+        $this->postJson(self::HOST.'/analyst/autosave', $this->short())->assertOk()->assertJsonPath('saved', true);
+        $this->postJson(self::HOST.'/analyst/longtext', $this->article())->assertOk()->assertJsonPath('code', 200);
+        $this->assertDatabaseHas('ppb_games', ['id'=>1, 'status'=>'completed']);
+        $this->assertDatabaseHas('ppb_pick_results', $win + ['revision'=>1]);
+        $this->assertDatabaseCount('ppb_submissions', 2);
         Http::assertNothingSent();
     }
 

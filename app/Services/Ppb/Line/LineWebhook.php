@@ -183,11 +183,6 @@ class LineWebhook
             return 'INVALID_OPTION';
         }
         $choice=$state['choices'][$index];
-        $current = PpbAssignment::with('game')->find($choice['id']);
-        if ($current && ((int)$current->current_analyst_id===$id || $this->portal->open($current))
-            && app(\App\Services\Ppb\GameStartTime::class)->hasStarted($current->game)) {
-            $this->reply($reply,\App\Services\Ppb\GameStartTime::CLOSED_MESSAGE);return 'SUBMISSION_REJECTED';
-        }
         $cool='ppb-line-dm-option:'.$this->realm().':'.hash('sha256',$data);
         $optionLock = Cache::lock($cool, 10);
         if (! $optionLock->get()) return 'DUPLICATE_OPTION';
@@ -217,8 +212,7 @@ class LineWebhook
         }catch(\Throwable $e){
             if(!($e instanceof \Illuminate\Validation\ValidationException)
                 && !($e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface && $e->getStatusCode()<500))throw $e;
-            $error = $e instanceof \Illuminate\Validation\ValidationException && isset($e->errors()['kickoff'])
-                ? \App\Services\Ppb\GameStartTime::CLOSED_MESSAGE : '目前沒有安排您的班次，請聯繫排班人員確認。';
+            $error = '目前沒有安排您的班次，請聯繫排班人員確認。';
             if ($state['kind'] === 'long') {
                 if (!$this->messaging->push($user, $error)) return 'REJECTED_REPLY_FAILED';
             } else {

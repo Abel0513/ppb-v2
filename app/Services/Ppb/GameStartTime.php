@@ -4,13 +4,10 @@ namespace App\Services\Ppb;
 use App\Models\PpbGame;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\{DB, Schema};
-use Illuminate\Validation\ValidationException;
 
 /** Shared PR163/164 time resolution: explicit game value, then its ID-bound fixture. */
 final class GameStartTime
 {
-    public const CLOSED_MESSAGE = '此場比賽已開賽，無法上傳。';
-
     /** Match official sync and admin edits: fixture first, then game. Never lock a replacement fixture out of order. */
     public function lockGame(PpbGame $hint): PpbGame
     {
@@ -40,10 +37,5 @@ final class GameStartTime
     {
         $start = $this->actual($game, lock: $lock);
         return $start !== null && CarbonImmutable::now('Asia/Taipei')->gte($start);
-    }
-
-    public function assertUploadOpen(PpbGame $game, bool $lock = false): void
-    {
-        if ($this->hasStarted($game, $lock)) throw ValidationException::withMessages(['kickoff' => self::CLOSED_MESSAGE]);
     }
 }

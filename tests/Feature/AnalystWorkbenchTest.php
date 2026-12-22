@@ -50,8 +50,8 @@ class AnalystWorkbenchTest extends TestCase
         DB::table('ppb_games')->update(['starts_at'=>now('UTC')]);
         $this->get('https://v2.csdatw.xyz/analyst')->assertOk()->assertSee('data-workbench-autosave')->assertSee('data-long-upload data-pick-id',false);
         $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',['revision_token'=>$this->token(3),'pick_id'=>3,'recommend_pick'=>'推薦原文!','short_analysis'=>'短文原文'])
-            ->assertUnprocessable()->assertJsonPath('errors.kickoff.0','此場比賽已開賽，無法上傳。');
-        self::assertSame('推薦原文',DB::table('ppb_submissions')->where('id',3)->value('recommend_pick'));
+            ->assertOk();
+        self::assertSame('推薦原文!',DB::table('ppb_submissions')->where('id',3)->value('recommend_pick'));
         DB::table('ppb_games')->where('id',1)->update(['starts_at'=>now('UTC')->addHour()]);
         $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',['revision_token'=>$this->token(3),'pick_id'=>3,'recommend_pick'=>'推薦原文!','short_analysis'=>'短文原文'])->assertOk();
         self::assertSame('推薦原文!',DB::table('ppb_submissions')->where('id',3)->value('recommend_pick'));Http::assertNothingSent();
@@ -150,7 +150,7 @@ class AnalystWorkbenchTest extends TestCase
     }
 
 
-    public function test_history_only_and_empty_lists_clamp_and_ignore_cancelled_assignments_and_games(): void
+    public function test_workbench_filters_by_active_assignment_not_game_status(): void
     {
         $this->prepare();
         DB::table('ppb_games')->update(['recommended_at'=>now('UTC')->subDays(3),'starts_at'=>null]);
@@ -161,7 +161,7 @@ class AnalystWorkbenchTest extends TestCase
                 ->assertDontSee('data-workbench-autosave')->assertDontSee('?p=2');
         }
         DB::table('ppb_games')->update(['status'=>'cancelled']);
-        $this->get('https://v2.csdatw.xyz/analyst?p=9')->assertOk()->assertSee('共 0 筆 / 第 1 頁')->assertDontSee('data-game-id');
+        $this->get('https://v2.csdatw.xyz/analyst?p=9')->assertOk()->assertSee('共 1 筆 / 第 1 頁')->assertSee('data-game-id');
         DB::table('ppb_games')->update(['status'=>'scheduled']);
         DB::table('ppb_assignments')->update(['status'=>'cancelled']);
         self::assertSame(0,app(AnalystWorkbench::class)->page(7,1)['total']);
