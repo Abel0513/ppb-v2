@@ -129,4 +129,37 @@ class UploadLotteryNumberTest extends TestCase
         $this->save('short')->assertOk();self::assertSame('1234',PpbGame::find(1)->lotteryNumber());Http::assertSentCount(1);
     }
 
+
+    public function test_backfill_limits_candidates_and_reuses_cache_for_missing_and_placeholder_numbers(): void
+    {
+        $this->prepare();
+        $now = now('UTC');
+        foreach ([
+            2 => ['starts_at'=>null, 'notes'=>'{"lottery_no":"8888"}'],
+            3 => ['starts_at'=>$now->copy()->addHours(48)],
+            4 => ['starts_at'=>$now->copy()->addHours(48)->addMinute()],
+            5 => ['starts_at'=>$now],
+            6 => ['starts_at'=>$now->copy()->subMinute()],
+            7 => ['fixture_id'=>null],
+            8 => ['notes'=>'{"lottery_no":"456"}'],
+            9 => ['status'=>'cancelled'],
+        ] as $id => $changes) {
+            DB::table('ppb_games')->insert($changes + ['id'=>$id, 'game_number'=>$id, 'active_number'=>$id,
+                'month_key'=>'2026-12', 'game_type'=>1, 'status'=>'scheduled', 'fixture_id'=>1,
+                'recommended_at'=>$now->copy()->addHour(), 'starts_at'=>$now->copy()->addHours(2)]);
+        }
+        \Illuminate\Support\Sleep::fake(syncWithCarbon: true);
+        Http::fakeSequence()->push(['data'=>[$this->match()]])->push(['data'=>[]]);
+        $this->artisan('ppb:backfill-lottery-numbers')
+            ->expectsOutput('掃描 3 場，補號 2 場，略過／未開盤 1 場。')->assertSuccessful();
+        Http::assertSentCount(2);
+        self::assertSame('335', PpbGame::find(1)->lotteryNumber());
+        self::assertSame('335', PpbGame::find(2)->lotteryNumber());
+        self::assertNull(PpbGame::find(3)->lotteryNumber());
+        self::assertSame('456', PpbGame::find(8)->lotteryNumber());
+        self::assertSame(2, DB::table('ppb_schedule_events')->where('event','game.updated')->count());
+        $this->artisan('ppb:backfill-lottery-numbers')
+            ->expectsOutput('掃描 1 場，補號 0 場，略過／未開盤 1 場。')->assertSuccessful();
+        Http::assertSentCount(2);
+    }
 }

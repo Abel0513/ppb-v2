@@ -59,7 +59,12 @@ class LineOperations
 
     public function version(PpbAssignment $a): string
     {
-        return hash('sha256', json_encode([ScheduleVersion::assignment($a), DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->first()], JSON_THROW_ON_ERROR));
+        return self::versionWithState($a, DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->first());
+    }
+
+    public static function versionWithState(PpbAssignment $a, ?object $state): string
+    {
+        return hash('sha256', json_encode([ScheduleVersion::assignment($a, (bool) ($state->open_substitute ?? false)), $state], JSON_THROW_ON_ERROR));
     }
 
     /** Called with the game and assignment locked. Keep scores and publication history intact. */
@@ -71,9 +76,9 @@ class LineOperations
         }
     }
 
-    public function offer(PpbAssignment $hint, bool $open, string $version, int $actor): void
+    public function offer(PpbAssignment $hint, bool $open, string $version, int $actor): string
     {
-        DB::transaction(function () use ($hint, $open, $version, $actor) {
+        return DB::transaction(function () use ($hint, $open, $version, $actor) {
             $game = PpbGame::whereKey($hint->game_id)->lockForUpdate()->firstOrFail();
             $a = PpbAssignment::whereKey($hint->id)->lockForUpdate()->firstOrFail();
             $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->lockForUpdate()->first();
@@ -90,6 +95,7 @@ class LineOperations
             if ($state) DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->update(['open_substitute' => $open, 'updated_at' => now()]);
             else DB::table('ppb_line_manuscript_states')->insert(['assignment_id' => $a->id, 'open_substitute' => $open, 'created_at' => now(), 'updated_at' => now()]);
             LineAudit::event($game->id, $open ? 'line.offer_opened' : 'line.offer_closed', ['assignment_id' => $a->id], $actor);
+            return $this->version($a);
         });
     }
 

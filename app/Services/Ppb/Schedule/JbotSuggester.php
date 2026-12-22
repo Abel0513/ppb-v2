@@ -12,7 +12,7 @@ class JbotSuggester
         $messages=['disabled'=>'建議功能尚未啟用','unmapped_sport'=>'此球種尚未設定對照','no_fixture'=>'找不到賽程','empty'=>'目前尚無開盤資料','ambiguous'=>'找到多場相符賽事，請人工確認','no_match'=>'沒有相符的賽事','busy'=>'請稍後再試','rate_limited'=>'查詢暫時受限，請稍後再試','daily_limit'=>'今日 JBOT 查詢次數已達上限','error'=>'暫時無法取得建議編號','ok'=>'請核對隊名與時間後再套用'];
         return ['status'=>$status,'message'=>$messages[$status],'suggestion'=>$suggestion,'replaces'=>$suggestion!==null&&$current!==''&&$current!==$suggestion['id']];
     }
-    public function suggest(int $fixtureId,string $current='',bool $requireTime=false,?CarbonImmutable $startOverride=null):array
+    public function suggest(int $fixtureId,string $current='',bool $requireTime=false,?CarbonImmutable $startOverride=null,bool $waitForInterval=false):array
     {
         if(!config('ppb_schedule.jbot_enabled')||!is_string(config('ppb_schedule.jbot_token'))||config('ppb_schedule.jbot_token')==='')return $this->result('disabled');
         $f=DB::table('ppb_sport_fixtures')->where('id',$fixtureId)->first();if(!$f||(!$f->starts_at&&!$startOverride))return $this->result('no_fixture');
@@ -20,7 +20,7 @@ class JbotSuggester
         if(!in_array($sport,self::CODES,true))return $this->result('unmapped_sport');
         try{
             $start=($startOverride??CarbonImmutable::parse($f->starts_at,'UTC'))->tz('Asia/Taipei');$date=$start->format('Y-m-d');
-            $response=$this->query($sport,$date);if($response['status']!=='data'&&$response['status']!=='empty')return $this->result($response['status']);
+            $response=$this->query($sport,$date,$waitForInterval);if($response['status']!=='data'&&$response['status']!=='empty')return $this->result($response['status']);
             $matched=$this->match($response['rows'],$f,$start,$sport,$current,$requireTime);
             if(in_array($matched['status'],['empty','no_match'],true)&&$start->hour<6){
                 $response=$this->query($sport,$start->subDay()->format('Y-m-d'), true);if(!in_array($response['status'],['data','empty'],true))return $this->result($response['status']);

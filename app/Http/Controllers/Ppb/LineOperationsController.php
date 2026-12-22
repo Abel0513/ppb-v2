@@ -12,8 +12,13 @@ class LineOperationsController extends Controller
     public function offer(Request $request, PpbAssignment $assignment, LineOperations $operations)
     {
         $data = $request->validate(['open' => ['required', 'boolean'], 'revision_token' => ['required', 'regex:/^[a-f0-9]{64}$/D']]);
-        $operations->offer($assignment, (bool) $data['open'], $data['revision_token'], (int) Auth::guard('ppb')->id());
-        return back()->with('status', $data['open'] ? '已開放代班。' : '已取消開放。');
+        $revision = $operations->offer($assignment, (bool) $data['open'], $data['revision_token'], (int) Auth::guard('ppb')->id());
+        $message = $data['open'] ? '已開放代班。' : '已取消開放。';
+        if ($request->expectsJson()) {
+            return response()->json(['ok' => true, 'open_substitute' => (bool) $data['open'],
+                'revision_token' => $revision, 'message' => $message]);
+        }
+        return back()->with('status', $message);
     }
     public function reconcile(Request $request, PpbAssignment $assignment, LineOperations $operations)
     {

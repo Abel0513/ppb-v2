@@ -3,7 +3,7 @@ namespace App\Services\Ppb\Line;
 use App\Models\{PpbAssignment,PpbAnalyst};
 use App\Services\Ppb\Evaluation\EvaluationSubjects;
 use App\Services\Ppb\LegacyDisplayLabels;
-use Illuminate\Support\Facades\{DB,Schema};
+use Illuminate\Support\Facades\DB;
 
 /** Local-only values shared by the workbench and ADM:1521-1546 prefill. */
 final class AssignmentManuscripts
@@ -84,8 +84,8 @@ final class AssignmentManuscripts
             elseif((int)$a->current_analyst_id!==(int)$a->original_analyst_id)$sub=PpbAnalyst::find($a->original_analyst_id)?->name;
             else {
                 $old=(int)($legacy?->legacy_is_substitute??0);
-                if(!$old&&Schema::hasTable('ppb_line_manuscript_states')&&DB::table('ppb_line_manuscript_states')->where('assignment_id',$a->id)->where('open_substitute',true)->exists())$old=1;
-                if($old>0){
+                // 1 means open, not an original analyst ID.
+                if($old>1){
                     $map??=app(EvaluationSubjects::class)->mappings();
                     $sub=isset($map[$old])?PpbAnalyst::find($map[$old])?->name:LegacyDisplayLabels::unmappedAnalyst($old);
                 }

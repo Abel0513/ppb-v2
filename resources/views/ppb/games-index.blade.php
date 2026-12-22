@@ -3,7 +3,7 @@
 @section('title', $readOnly ? '賽事排班（唯讀）' : '賽事排班')
 @push('styles')
 <link rel="stylesheet" href="{{ asset('assets/ppb/ppb-schedule-dialogs.css') }}?v=v2-style-20261126">
-<link rel="stylesheet" href="{{ asset('assets/ppb/ppb-shift-ui4.css') }}?v=20261216-result">
+<link rel="stylesheet" href="{{ asset('assets/ppb/ppb-shift-ui4.css') }}?v=shift-offers-1">
 @endpush
 @section('body')
 @php
@@ -154,7 +154,7 @@
               $previewResultUrl = ($assignment || $legacyArchived || $unlinkedShort) ? $resultUrl($game, $assignment, $legacyPreview) : null;
             @endphp
             <div class="ppb-shift-row">
-              <span class="ppb-shift-label">推薦＋短文</span>
+              @include('ppb.partials.shift-label', ['seat'=>$assignment, 'label'=>'推薦＋短文'])
               @include('ppb.partials.schedule-rating-trigger', ['slotAssignment' => $assignment, 'archivedName' => $archiveName, 'pick' => $legacyPreview, 'colors' => $nameColor])
               <span class="ppb-shift-pick @if($previewResultUrl) ppb-shift-pick-toggle @endif"{{ $resultAttrs($previewResultUrl) }} @if($previewColor) style="background-color:{{ $previewColor }}" @endif>{{ ($assignment || $legacyArchived || $unlinkedShort) ? (($legacyPreview['recommend_pick'] ?? null) ?: '尚未推薦') : '尚未指派' }}</span>
               <span class="ppb-shift-note">{{ ($legacyPreview['short_analysis'] ?? null) ?: (($assignment || $legacyArchived || $unlinkedShort) ? '分析內容…' : '—') }}</span>
@@ -168,7 +168,7 @@
             $bonusResultUrl = ($bonus || $unlinkedBonus) ? $resultUrl($game, $bonus, $legacyBonus) : null;
           @endphp
           <div class="ppb-shift-row">
-            <span class="ppb-shift-label ppb-shift-label-bonus">BONUS</span>
+            @include('ppb.partials.shift-label', ['seat'=>$bonus, 'label'=>'BONUS'])
             @include('ppb.partials.schedule-rating-trigger', ['ratingKind'=>'bonus','slotAssignment' => $bonus, 'archivedName' => $unlinkedBonus['name'] ?? null, 'pick' => $legacyBonus, 'colors' => $bonusColor])
             <span class="ppb-shift-pick @if($bonusResultUrl) ppb-shift-pick-toggle @endif"{{ $resultAttrs($bonusResultUrl) }} @if($bonusPickColor) style="background-color:{{ $bonusPickColor }}" @endif>{{ ($bonus || $unlinkedBonus) ? (($legacyBonus['recommend_pick'] ?? null) ?: '尚未推薦') : '尚未指派' }}</span>
             <span class="ppb-shift-note">{{ ($legacyBonus['short_analysis'] ?? null) ?: (($bonus || $unlinkedBonus) ? '分析內容…' : '—') }}</span>
@@ -250,6 +250,31 @@
       /* shift.tpl toggleWin (ADM:2113-2140): POST, then swap the colour; failures alert msg || '更新失敗'. */
       (function () {
         const token='{{ csrf_token() }}';
+        @if(config('ppb_line.enabled'))
+        document.querySelectorAll('button[data-offer-url]').forEach(button => {
+          button.addEventListener('click', async () => {
+            if (button.disabled) return;
+            button.disabled = true;
+            try {
+              const response = await fetch(button.dataset.offerUrl, {
+                method: 'POST', credentials: 'same-origin',
+                headers: {'Accept':'application/json', 'X-CSRF-TOKEN':token, 'Content-Type':'application/json'},
+                body: JSON.stringify({open:button.getAttribute('aria-pressed') !== 'true', revision_token:button.dataset.revision})
+              });
+              const data = await response.json();
+              if (!response.ok || !data.ok) throw new Error();
+              button.dataset.revision = data.revision_token;
+              button.setAttribute('aria-pressed', String(data.open_substitute));
+              button.classList.toggle('ppb-shift-label-substitute', data.open_substitute);
+              button.title = data.open_substitute ? '點擊取消開放代班' : '點擊開放代班';
+            } catch {
+              alert('代班狀態更新失敗，請重新整理後再試。');
+            } finally {
+              button.disabled = false;
+            }
+          });
+        });
+        @endif
         const colors={1:'#22c55e',2:'#ef4444'};
         const toggle=async(el)=>{
           if(el.dataset.busy)return;

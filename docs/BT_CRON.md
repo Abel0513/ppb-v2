@@ -1,8 +1,8 @@
 # V2 寶塔計劃任務清單
 
-**切換前七項（共九條規則）全部停用，正式切換時才在寶塔逐項啟用。** 第 4 項分三條規則，其他指令各建立一個 Shell 任務。時間均為 Asia/Taipei（UTC+8），請先確認寶塔使用的時區。兩個時段的任務以同一條多小時規則設定。下列 cron 表達式供核對時間，執行內容只貼各自的 Shell 指令。
+**切換前八項（共十條規則）全部停用，正式切換時才在寶塔逐項啟用。** 第 4 項分三條規則，其他指令各建立一個 Shell 任務。時間均為 Asia/Taipei（UTC+8），請先確認寶塔使用的時區。兩個時段的任務以同一條多小時規則設定。下列 cron 表達式供核對時間，執行內容只貼各自的 Shell 指令。
 
-停用寶塔任務只會停止後續觸發。手動執行指令仍會處理資料，請勿在正式站以「立即執行」測試。這七項均由寶塔觸發，未註冊 Laravel scheduler，也沒有 Laravel 排程的重疊鎖。請在寶塔使用防重複執行設定，避免同一任務並行。
+停用寶塔任務只會停止後續觸發。手動執行指令仍會處理資料，請勿在正式站以「立即執行」測試。這八項均由寶塔觸發，未註冊 Laravel scheduler，也沒有 Laravel 排程的重疊鎖。請在寶塔使用防重複執行設定，避免同一任務並行。
 
 ## 1. LINE 發布逾時檢查
 
@@ -120,3 +120,15 @@ php artisan ppb:sync-analyst-ranking --restore=last-success --dry-run
 # 確認內容與 WP 狀態後才執行
 php artisan ppb:sync-analyst-ranking --restore=last-success
 ```
+
+## 8. 補查台彩賽事編號
+
+每 30 分鐘（`*/30 * * * *`），啟用寶塔防重複執行。請確認已啟用 JBOT 並與上傳流程共用快取。
+
+```sh
+su -s /bin/sh ppb-v2 -c 'cd /www/wwwroot/ppbaos.com && /www/server/php/84/bin/php artisan ppb:backfill-lottery-numbers'
+```
+
+只掃描有 fixture_id、狀態為 scheduled，且台彩編號空白或為 8888 的賽事。以賽事開賽時間優先，其次採用綁定賽程的開賽時間，兩者皆缺才用推薦時間篩選未來 48 小時。缺乏可核對的開賽時間時不寫入。沿用上傳補號的 WP 保護與發布流程，已發布長文可能觸發編號同步。
+
+共用 JBOT 球種與日期快取（有資料至少 10 分鐘）、8–9 秒間隔及每日 300 次額度。未開盤時保留原值，下次重查。成功補號記錄 `ppb.lottery_number_filled` 和賽事 ID。執行摘要列出掃描、補號及略過場數。

@@ -152,7 +152,9 @@
 <div class="ppb-sched-grid">
 @for($n=1;$n<=5;$n++)
 @if($isEdit)<div class="ppb-analyst-slot">@endif
-<label class="field-label">短文-分析師{{ $n }}<select class="field" name="short[{{ $n }}]" data-short-slot @disabled($holdSlots) required><option value="">請選擇分析師</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)old('short.'.$n,$selected['short'][$n]??'')===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
+<label class="field-label">短文-分析師{{ $n }}
+@if(isset($lockedSlots[$n]))<input type="hidden" name="short[{{ $n }}]" value="{{ $lockedSlots[$n] }}">@endif
+<select class="field" name="short[{{ $n }}]" data-short-slot @disabled($holdSlots || isset($lockedSlots[$n])) @if(isset($lockedSlots[$n])) title="代班進行中，無法修改" @endif required><option value="">請選擇分析師</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)($lockedSlots[$n] ?? old('short.'.$n,$selected['short'][$n]??''))===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
 @if($isEdit)
 {{-- D19 / shift_edit_modal.tpl:8,539; ADM:1521-1546,1377-1378: raw prefilled text travels with the same form. --}}
 @php $slotText=$slotContent['pick:'.$n]??[]; @endphp
@@ -162,7 +164,9 @@
 @endif
 @endfor
 @if($isEdit)<div class="ppb-analyst-slot">@endif
-<label class="field-label">BONUS-分析師<select class="field" name="bonus_id" @disabled($holdSlots) required><option value="">請選擇分析師</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)old('bonus_id',$selected['bonus']??'')===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
+<label class="field-label">BONUS-分析師
+@if(isset($lockedSlots['bonus']))<input type="hidden" name="bonus_id" value="{{ $lockedSlots['bonus'] }}">@endif
+<select class="field" name="bonus_id" @disabled($holdSlots || isset($lockedSlots['bonus'])) @if(isset($lockedSlots['bonus'])) title="代班進行中，無法修改" @endif required><option value="">請選擇分析師</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)($lockedSlots['bonus'] ?? old('bonus_id',$selected['bonus']??''))===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
 @if($isEdit)
 @php $bonusText=$slotContent['bonus:1']??[]; @endphp
 <label class="field-label">推薦內容<input class="field" name="recommend_pickb" maxlength="3000" value="{{ old('recommend_pickb',$bonusText['recommend']??'') }}" @disabled($holdSlots)></label>

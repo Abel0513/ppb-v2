@@ -116,3 +116,7 @@
 .ppb-insert-hold-dialog #ppbInsertHoldReason{font-weight:650;color:#374c6a}
 /* ADM:2113-2140 toggleWin target (admins only). */
 .ppb-shift-pick-toggle{cursor:pointer}
+.ppb-shift-label{box-sizing:border-box;line-height:1.35;display:flex;justify-content:center}
+button.ppb-shift-label{font-family:inherit;padding:0;border:0;cursor:pointer}
+button.ppb-shift-label:disabled{cursor:wait}
+.ppb-shift-label.ppb-shift-label-substitute{border:3px solid #ff6b00}
