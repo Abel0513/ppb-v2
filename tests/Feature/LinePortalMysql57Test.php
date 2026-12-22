@@ -77,7 +77,7 @@ class LinePortalMysql57Test extends TestCase
             $old=collect(app(AnalystPortal::class)->picks(7,'2026-12'))->firstWhere('pick_id',1);
             DB::table('ppb_games')->where('id',1)->update(['play_value'=>'3.5']);
             $this->postPick(1,['revision_token'=>$old['revision_token']])->assertConflict();
-            $this->postPick(6)->assertUnprocessable(); // recommended time already passed.
+            self::assertNotContains(6, array_column(app(AnalystPortal::class)->picks(7, '2026-12', 'upload'), 'pick_id'));
             $this->postPick(7)->assertOk(); // WP numbering lock does not lock manuscript content.
             $this->postPick(8)->assertOk(); // V2 copy may be overwritten; archived source is unchanged.
             self::assertSame(2,DB::table('ppb_submissions')->count());
@@ -114,6 +114,9 @@ class LinePortalMysql57Test extends TestCase
             $this->postPick(5)->assertOk(); // Completed substitution: same current analyst may overwrite.
             self::assertSame(7,(int)DB::table('ppb_submissions')->where('assignment_id',5)->value('submitted_analyst_id'));
             self::assertSame(0,DB::table('ppb_evaluation_attendance')->count());
+            // The recommendation window limits the list only. A current owner can still submit.
+            $this->postPick(6, ['short_analysis'=>'跨窗補稿'])->assertOk();
+            $this->assertDatabaseHas('ppb_submissions', ['assignment_id'=>6, 'submitted_analyst_id'=>7, 'analysis_text'=>'跨窗補稿']);
             self::assertSame($formal,DB::table('ppb_analysts')->orderBy('id')->get()->toJson());Http::assertNothingSent();
             config(['ppb_line.production_analyst_ids'=>[8]]);
             $this->get(self::HOST.'/analyst')->assertForbidden()->assertHeader('X-Ppb-Line-Reason','LINE_SESSION_CONTEXT');
