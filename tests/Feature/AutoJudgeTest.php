@@ -18,6 +18,7 @@ class AutoJudgeTest extends TestCase
     {
         parent::setUp();
         $this->businessDatabase();
+        Sleep::fake(true, true);
         Http::preventStrayRequests();
         DB::statement('ALTER TABLE ppb_games ADD COLUMN fixture_id INTEGER');
         DB::statement('ALTER TABLE ppb_games ADD COLUMN matchup_mode TEXT');
@@ -30,6 +31,12 @@ class AutoJudgeTest extends TestCase
         DB::table('ppb_games')->update(['fixture_id' => 1, 'notes' => '{"lottery_no":"1060"}']);
         DB::table('ppb_sport_fixtures')->insert(['id' => 1, 'starts_at' => '2026-12-31 11:00:00', 'sport' => '足球', 'league' => '英超', 'away_team' => '里茲聯', 'home_team' => '利物浦']);
         DB::table('ppb_submissions')->where('id', 3)->update(['status' => 'submitted', 'recommend_pick' => '推 不讓分 利物浦']);
+    }
+
+    protected function tearDown(): void
+    {
+        Sleep::fake(false);
+        parent::tearDown();
     }
 
     private function row(): array
@@ -148,6 +155,7 @@ class AutoJudgeTest extends TestCase
         if (in_array($case, ['tie','rematch'], true)) {
             $fixtures->insert(['id'=>2, 'starts_at'=>'2026-12-23 01:00:00'] + (array) $fixtures->first());
         }
+        if (in_array($case, ['missing','same','tie'], true)) Http::fake(fn () => Http::response([]));
         $slots = app(JudgingSlots::class);
         self::assertTrue($slots->eligible()->isEmpty());
         self::assertSame([], $slots->snapshot(1));

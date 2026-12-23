@@ -52,6 +52,15 @@ final class FinalScoreJudge
             $scores[$side] = $value;
         }
 
+        if ($pick['market'] === '比分格式讓分') {
+            if (! in_array($sport, ['FTB', 'ICE'], true) || $period !== '全場' || ! is_string($pick['line']) || ! in_array($pick['side'], ['home', 'away', null], true)
+                || ($pick['side'] === 'home' ? $pick['choice'] !== '主隊' : ($pick['side'] === 'away' ? $pick['choice'] !== '客隊' : $pick['choice'] !== '和局'))) {
+                return $this->skip('unsupported ratio handicap sport, period or choice');
+            }
+
+            return $this->comparison->ratio($pick['choice'], $pick['line'], $scores['home'], $scores['away']);
+        }
+
         if ($pick['market'] === '兩隊是否都進球') {
             if ($sport !== 'FTB' || $period !== '全場' || ! in_array($pick['choice'], ['是', '否'], true)
                 || $pick['side'] !== null || $pick['line'] !== null) {

@@ -6,7 +6,7 @@ namespace App\Services\Ppb\Judging;
 
 final class RecommendationParser
 {
-    /** A colon score is not a signed point line. No verified settlement rule. */
+    /** A colon handicap is handled by the PHP ratio path, never as a signed point line. */
     public static function hasRatio(string $text): bool
     {
         return preg_match('/[0-9０-９]\s*[:：]\s*[0-9０-９]/u', $text) === 1;
@@ -23,12 +23,15 @@ final class RecommendationParser
 
             return ['error' => '角球無比分資料', 'market' => '角球', 'description' => $description];
         }
-        if (self::hasRatio($text)) {
-            // Set a market so the generic GPT fallback cannot reinterpret the ratio.
-            return ['market' => '比分格式', 'error' => '比分格式結算規則未核實'];
-        }
         if (preg_match('/^(?:推薦?)?(?:全場)?兩隊是否都進球[:：,，]?(是|否)$/uD', preg_replace('/\s+/u', '', $text), $both)) {
             return ['period' => '全場', 'market' => '兩隊是否都進球', 'side' => null, 'choice' => $both[1], 'line' => null];
+        }
+        $compact = preg_replace('/[\s，,]+/u', '', mb_convert_kana($text, 'as', 'UTF-8'));
+        $bare = preg_replace('/^(?:推薦?)?(?:全場)?/u', '', $compact);
+        $ratioDefault = $game['play_type'] === 1 && self::ratio($game['play_value'] ?? null) !== null
+            && (preg_match('/^(?:讓分|受讓)/u', $bare) || in_array($bare, ['主隊', '客隊', '和局', ...$this->aliases($game['away']), ...$this->aliases($game['home'])], true));
+        if (self::hasRatio($text) || $ratioDefault) {
+            return $this->ratioPick($game, $text);
         }
         $text = str_replace(['•', '七六人'], ['.', '76人'], $text);
         $text = preg_replace('/[\s，,]+/u', '', $text);
@@ -55,16 +58,7 @@ final class RecommendationParser
             if ($name === '') {
                 continue;
             }
-            $aliases = [$name];
-            for ($i = 1; $i <= mb_strlen($name) - 2; $i++) {
-                $suffix = mb_substr($name, $i);
-                if (! preg_match('/[0-9]/', mb_substr($name, $i - 1, 1))) {
-                    $aliases[] = $suffix;
-                }
-            }
-            if (preg_match('/[A-Z]{2,}/', $name, $code)) {
-                $aliases[] = $code[0];
-            }
+            $aliases = $this->aliases($name);
             foreach ($aliases as $alias) {
                 if (substr_count($text, $alias) !== 1) {
                     continue;
@@ -98,6 +92,78 @@ final class RecommendationParser
         }
 
         return ['period' => $period, 'side' => array_key_first($matches)] + reset($matches);
+    }
+
+    /** Official rule supplied by the owner: 客:主 additions; no signed/decimal inference. */
+    public static function ratio(?string $value): ?array
+    {
+        if ($value === null) {
+            return null;
+        }
+        $value = mb_convert_kana($value, 'as', 'UTF-8');
+        if (! preg_match('/^\s*([0-9]{1,6})\s*[:：]\s*([0-9]{1,6})\s*$/uD', $value, $m)) {
+            return null;
+        }
+
+        return ['away' => (int) $m[1], 'home' => (int) $m[2]];
+    }
+
+    private function ratioPick(array $game, string $text): array
+    {
+        $error = fn (string $why) => ['market' => '比分格式讓分', 'error' => $why];
+        $line = self::ratio($game['play_value'] ?? null);
+        if ($game['play_type'] !== 1 || $line === null) {
+            return $error('比分格式讓分缺少有效場次盤口');
+        }
+        $text = str_replace('：', ':', mb_convert_kana($text, 'as', 'UTF-8'));
+        $text = preg_replace('/[\s，,]+/u', '', $text);
+        $text = preg_replace('/^推薦?/u', '', $text);
+        preg_match('/^(全場|第一節|上半場)/u', $text, $period);
+        if (($period[1] ?? '全場') !== '全場') {
+            return $error('比分格式讓分時段無法由場次盤口確認');
+        }
+        $text = substr($text, strlen($period[0] ?? ''));
+        $pattern = '/(?<![0-9.+−-])([0-9]{1,6}):([0-9]{1,6})(?![0-9.])/u';
+        preg_match_all($pattern, $text, $ratios, PREG_SET_ORDER);
+        foreach ($ratios as $ratio) {
+            if (['away' => (int) $ratio[1], 'home' => (int) $ratio[2]] !== $line) {
+                return $error('推薦讓分與場次盤口不一致');
+            }
+        }
+        $text = preg_replace($pattern, '', $text);
+        $text = preg_replace('/^讓分|讓分$/u', '', $text);
+        $choices = [];
+        if ($text === '和局') {
+            $choices['draw'] = ['side' => null, 'choice' => '和局'];
+        }
+        foreach (['away' => '客隊', 'home' => '主隊'] as $side => $choice) {
+            if ($text === $choice || in_array($text, $this->aliases($game[$side]), true)) {
+                $choices[$side] = compact('side', 'choice');
+            }
+        }
+        if (count($choices) !== 1) {
+            return $error('無法唯一辨識比分格式讓分隊伍或和局');
+        }
+
+        return ['period' => '全場', 'market' => '比分格式讓分', 'line' => $line['away'].':'.$line['home']] + reset($choices);
+    }
+
+    private function aliases(string $name): array
+    {
+        if ($name === '') {
+            return [];
+        }
+        $aliases = [$name];
+        for ($i = 1; $i <= mb_strlen($name) - 2; $i++) {
+            if (! preg_match('/[0-9]/', mb_substr($name, $i - 1, 1))) {
+                $aliases[] = mb_substr($name, $i);
+            }
+        }
+        if (preg_match('/[A-Z]{2,}/', $name, $code)) {
+            $aliases[] = $code[0];
+        }
+
+        return $aliases;
     }
 
     public static function opposite(string $line): string
