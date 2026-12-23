@@ -361,6 +361,73 @@ class SubstituteTest extends TestCase
         return $this->answer(['drafts' => [$this->draftBody ?? (str_contains($data['推薦方向'] ?? '', '不讓分') ? self::BONUS : self::BODY)]]);
     }
 
+    public static function expertNames(): array
+    {
+        // Null means a generated pick. Human photos are the assignment ID times ten.
+        $tail = [['丙', '50'], ['丁', '60'], ['戊', '70']];
+        return [
+            'two generated' => ['代稿員', [null, null, '丙', '丁', '戊'],
+                [['代稿員', '180'], ['潔西', '15950'], ...$tail]],
+            'generated before human Jessie' => ['潔西', [null, '潔西', '丙', '丁', '戊'],
+                [['潔西', '180'], ['潔西', '15950'], ...$tail]],
+            'human Jessie before generated' => ['潔西', ['潔西', null, '丙', '丁', '戊'],
+                [['潔西', '30'], ['潔西', '15950'], ...$tail]],
+            'generated sees human replacement' => ['潔西', ['甲', '甲', null, '丁', '戊'],
+                [['甲', '30'], ['潔西', '15950'], ['潔西', '15950'], ['丁', '60'], ['戊', '70']]],
+            'human sees generated replacement' => ['甲', ['甲', null, '潔西', '丁', '戊'],
+                [['甲', '30'], ['潔西', '15950'], ['潔西', '15950'], ['丁', '60'], ['戊', '70']]],
+            'human-only original names unchanged' => ['甲', ['甲', '甲', '潔西', '丁', '戊'],
+                [['甲', '30'], ['潔西', '15950'], ['潔西', '50'], ['丁', '60'], ['戊', '70']]],
+            'assignment order before sorting' => ['代稿員', [null, null, '丙', '丁', '戊'],
+                [['潔西', '15950'], ...$tail, ['代稿員', '180']], true],
+        ];
+    }
+
+    #[DataProvider('expertNames')]
+    public function test_generated_pick_names_and_photos_use_prior_display_names(
+        string $subName, array $names, array $expected, bool $sortFirstLast = false
+    ): void {
+        DB::table('ppb_analysts')->where('id', 18)->update(['name' => $subName, 'wp_photo' => '180']);
+        $answers = [];
+        foreach ([...$names, null] as $i => $name) {
+            $id = $i + 3;
+            $analyst = 100 + $id;
+            DB::table('ppb_analysts')->insert(['id' => $analyst, 'name' => $name ?? '原分析師', 'wp_photo' => (string) ($id * 10)]);
+            DB::table('ppb_assignments')->updateOrInsert(['id' => $id], [
+                'game_id' => 1, 'kind' => $i === 5 ? 'bonus' : 'pick', 'status' => 'active',
+                'slot_no' => 5 - $i, 'current_analyst_id' => $analyst, 'original_analyst_id' => $analyst,
+            ]);
+            if ($name !== null) {
+                DB::table('ppb_submissions')->insert([
+                    'game_id' => 1, 'assignment_id' => $id, 'kind' => 'pick', 'submitted_analyst_id' => $analyst,
+                    'status' => 'submitted', 'recommend_pick' => '推主隊', 'analysis_text' => "真人$id",
+                ]);
+                $answers['analyst'.($i + 1)] = ['recommend' => '主隊'];
+            }
+        }
+        Http::fake(fn () => $this->answer($answers));
+        $game = PpbGame::findOrFail(1);
+        $publisher = app(ExpertPublisher::class);
+        $drafts = app(Drafts::class);
+        $context = $drafts->context($game);
+        foreach ($publisher->picks($game) as $seat) {
+            if (!$drafts->vacant($seat)) continue;
+            Cache::put($drafts->key($game, $context, $seat), [
+                'title' => "推薦$seat->id", 'body' => "代稿$seat->id",
+                'label' => $sortFirstLast && $seat->id === 3 ? '客隊' : '主隊',
+            ]);
+        }
+        Cache::put('ppb:prepared:1', true);
+        $fields = $publisher->payload($game)['fields'];
+        $actual = array_map(fn ($i) => [$fields["分析師$i"], $fields["分析師{$i}照片"]], range(1, 5));
+        self::assertSame($expected, $actual);
+        self::assertSame([$subName, '180'], [$fields['分析師Bonus'], $fields['分析師bonus照片']]);
+        if ($sortFirstLast) {
+            self::assertSame('代稿3', $fields['分析師5推薦短文']);
+            self::assertSame('推薦4', $fields['分析師1推薦投注']);
+        }
+    }
+
     public function test_missing_sources_still_prepare_once_and_late_human_takes_priority(): void
     {
         Http::fake(fn ($r) => $this->gpt($r));
