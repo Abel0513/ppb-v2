@@ -444,7 +444,7 @@ class AutoJudgeManualScoresTest extends TestCase
         return ['sport' => 'FTB', 'league' => '義大利超級盃', 'away' => '拉齊歐', 'home' => '國際米蘭'];
     }
 
-    public function test_completed_and_empty_past_days_survive_new_clients_and_next_hour(): void
+    public function test_completed_day_survives_next_hour_but_empty_past_day_is_refetched(): void
     {
         $this->fakeRows(['2026-12-22' => [$this->row()]]);
         $recommended = CarbonImmutable::parse('2026-12-21 08:00:00', 'UTC');
@@ -452,10 +452,43 @@ class AutoJudgeManualScoresTest extends TestCase
         Http::assertSentCount(3);
         $this->travel(1)->hours();
         self::assertArrayHasKey('score', (new JbotScoresClient)->manual($this->remoteIdentity(), $recommended, null));
-        Http::assertSentCount(4); // Only the still-open Taipei date refreshes, not the two historical dates.
+        Http::assertSentCount(5); // Completed Dec22 remains cached; empty Dec21 and open Dec23 refresh.
         self::assertSame(1, count(Http::recorded(fn ($r) => $r['date'] === '2026-12-22')));
-        self::assertSame(1, count(Http::recorded(fn ($r) => $r['date'] === '2026-12-21')));
+        self::assertSame(2, count(Http::recorded(fn ($r) => $r['date'] === '2026-12-21')));
         $this->assertDatabaseCount('ppb_pick_results', 0);
+    }
+
+    public function test_closed_day_empty_success_expires_and_later_final_is_settled_by_next_schedule(): void
+    {
+        $closedDayCalls = 0;
+        Http::fake(function ($request) use (&$closedDayCalls) {
+            return Http::response($request['date'] === '2026-12-22' && ++$closedDayCalls > 1 ? [$this->row()] : []);
+        });
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        $this->assertDatabaseCount('ppb_pick_results', 0);
+        Http::assertSentCount(3);
+        $this->travel(60)->seconds();
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        $this->assertDatabaseCount('ppb_pick_results', 0);
+        Http::assertSentCount(3); // A new command still shares the bounded five-minute empty response.
+        $this->travel(241)->seconds();
+        $this->artisan('ppb:auto-judge')->expectsOutputToContain('已判=1')->assertSuccessful();
+        $this->assertDatabaseHas('ppb_pick_results', ['source_type' => 'assignment', 'source_id' => 3, 'result_state' => 1]);
+        self::assertSame(2, $closedDayCalls);
+        Http::assertSentCount(6);
+    }
+
+    public function test_legacy_thirty_day_empty_entry_is_ignored_without_evicting_completed_days(): void
+    {
+        Cache::put('ppb:auto-judge:scores:v1:FTB:2026-12-22', ['rows' => []], 30 * 86400);
+        Cache::put('ppb:auto-judge:scores:v1:FTB:2026-12-21', ['rows' => [$this->row(['time' => '2026-12-21T04:00'])]], 30 * 86400);
+        Http::fake(fn () => Http::response([$this->row()]));
+        $day = (new JbotScoresClient)->day('FTB', '2026-12-22', false, true);
+        self::assertSame('Final', $day['rows'][0]['status']);
+        Http::assertSentCount(1);
+        $retained = (new JbotScoresClient)->day('FTB', '2026-12-21', false, true);
+        self::assertSame('2026-12-21T04:00', $retained['rows'][0]['time']);
+        Http::assertSentCount(1);
     }
 
     public function test_non_final_day_refreshes_after_five_minutes_then_retains_final_for_thirty_days(): void
@@ -585,7 +618,7 @@ class AutoJudgeManualScoresTest extends TestCase
         $this->artisan('ppb:auto-judge')->assertSuccessful();
         $this->assertDatabaseHas('ppb_pick_results', ['source_id' => 3, 'result_state' => 1]);
         self::assertSame(2, $calls);
-        Http::assertSentCount(5);
+        Http::assertSentCount(6);
     }
 
     public static function localFirstCases(): array

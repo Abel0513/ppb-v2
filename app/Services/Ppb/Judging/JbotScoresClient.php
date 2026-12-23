@@ -95,14 +95,17 @@ final class JbotScoresClient
                     return $failure;
                 }
                 $cached = Cache::get($key);
-                if (is_array($cached) && isset($cached['rows']) && is_array($cached['rows'])) {
+                if (is_array($cached) && isset($cached['rows']) && is_array($cached['rows'])
+                    && ($cached['rows'] !== [] || (is_int($cached['empty_retry_at'] ?? null)
+                        && $cached['empty_retry_at'] > CarbonImmutable::now('UTC')->getTimestamp()))) {
                     return $cached;
                 }
                 $day = $this->fetch($sport, $date);
                 if (isset($day['error'])) {
                     return $this->rememberFailure($sport, $date, $day);
                 }
-                $closed = CarbonImmutable::parse($date, 'Asia/Taipei')->addDay()->addHours(4)->lte(CarbonImmutable::now('UTC'));
+                // Empty success is not evidence of a completed day: JBOT completeness is not established.
+                $closed = $day['rows'] !== [] && CarbonImmutable::parse($date, 'Asia/Taipei')->addDay()->addHours(4)->lte(CarbonImmutable::now('UTC'));
                 foreach ($day['rows'] as $row) {
                     if (! is_array($row) || isset($this->finalScore($row)['error'])) {
                         $closed = false;
@@ -110,6 +113,10 @@ final class JbotScoresClient
                     }
                 }
                 $value = ['rows' => $day['rows']];
+                if ($day['rows'] === []) {
+                    // Also reject old 30-day empty entries without a bounded retry timestamp.
+                    $value['empty_retry_at'] = CarbonImmutable::now('UTC')->addSeconds(300)->getTimestamp();
+                }
                 Cache::put($key, $value, $closed ? 30 * 86400 : 300);
 
                 return $value;
