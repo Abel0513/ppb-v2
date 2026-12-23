@@ -19,22 +19,7 @@ final class ExpertDrawTest extends TestCase
         }
         self::assertTrue(trim((string) config('ppb_line.gpt_api_key')) !== '', 'Missing PPB_LINE_GPT_API_KEY');
 
-        $game = [
-            'matchup' => '義大利超級盃 拉齊歐@國際米蘭',
-            'away' => '拉齊歐',
-            'home' => '國際米蘭',
-            'play_type' => 1,
-            'play_value' => '1:0',
-            'market_type' => 2,
-        ];
-        // Only the five standard picks participate. No names, accounts or BONUS.
-        $inputs = [
-            '推 讓分1：0，和局',
-            '推 讓分1:0，和局1:0',
-            '推 讓分1：0 拉齊歐',
-            '推 讓分1：0 國際米蘭1：0',
-            '推 讓分1:0，國際米蘭1:0',
-        ];
+        [$game, $inputs] = require __DIR__.'/../Fixtures/g66.php';
         $seats = array_map(fn (string $pick) => (object) ['recommend_pick' => $pick], $inputs);
 
         // Invoke the actual classifier in isolation. Never call publish() or access the database.
@@ -42,7 +27,10 @@ final class ExpertDrawTest extends TestCase
         $result = $method->invoke(app(ExpertPublisher::class), $game, $seats);
         self::assertArrayNotHasKey('_failed', $result, 'No usable response from the recommendation API.');
         $labels = array_map(fn ($n) => $result["analyst$n"]['recommend'], range(1, 5));
-        self::assertSame(['和局', '和局', '客隊', '主隊', '主隊'], $labels);
+        self::assertSame(['和局', '客隊', '主隊', '和局', '主隊'], $labels);
+        foreach (['analyst1', 'analyst4'] as $seat) {
+            self::assertSame('推 讓分 和局1:0', $result[$seat]['recommend_pick']);
+        }
         self::assertSame('意見分歧', $result['majority']);
     }
 }

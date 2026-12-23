@@ -61,7 +61,7 @@ final class ExpertRecommendConsensus
     }
 
     /** Canonical [recommend, recommend_pick] for a side, using the existing V2/legacy format strings. */
-    public static function format(array $game, string $side, string $input): array
+    public static function format(array $game, string $side, string $input, string $drawPick = ''): array
     {
         [$home, $away] = self::teamsFor($game);
         $pv = self::halfWidth(trim((string)($game['play_value'] ?? '')));
@@ -69,7 +69,7 @@ final class ExpertRecommendConsensus
         switch ($side) {
             case 'home': return ['主隊', $pt === 2 ? '推 不讓分 '.$home : '推 讓分 '.$home.$pv];
             case 'away': return ['客隊', $pt === 2 ? '推 不讓分 '.$away : '推 讓分 '.$away.self::flip($pv)];
-            case 'draw': return ['和局', '推 不讓分 和局'];
+            case 'draw': return ['和局', $pt === 1 ? $drawPick : '推 不讓分 和局'];
             case 'over': case 'under':
                 $w = $side === 'over' ? '大分' : '小分';
                 return [$w, str_contains($input, '總分') ? '推 總分大小 '.$pv.' '.$w : '推 '.$pv.' '.$w];
@@ -87,6 +87,7 @@ final class ExpertRecommendConsensus
     {
         $pt = (int)$game['play_type'];
         $sides = []; $votes = []; $anyInput = false;
+        $firstDrawPick = '';
         for ($i = 0; $i < 5; $i++) {
             $k = 'analyst'.($i + 1);
             $assigned = array_key_exists($i, $inputs);
@@ -102,7 +103,13 @@ final class ExpertRecommendConsensus
                 $sides[$i] = null; continue;
             }
             $sides[$i] = $side;
-            [$r, $p] = self::format($game, $side, $input);
+            $modelPick = $data[$k]['recommend_pick'] ?? null;
+            $drawPick = is_string($modelPick) && trim($modelPick) !== '' ? $modelPick : '';
+            [$r, $p] = self::format($game, $side, $input, $drawPick);
+            // A missing description still counts as a vote. Never borrow a losing side's text.
+            if ($side === 'draw' && $firstDrawPick === '') {
+                $firstDrawPick = $p;
+            }
             $data[$k] = ['recommend' => $r, 'recommend_pick' => $p];
             $votes[] = $side;
         }
@@ -122,7 +129,7 @@ final class ExpertRecommendConsensus
             $data['majority'] = $total ? '推 總分大小 '.$pv.' '.$w : '推 '.$pv.' '.$w;
             return $data;
         }
-        $data['majority'] = self::format($game, $win, '')[1];
+        $data['majority'] = self::format($game, $win, '', $firstDrawPick)[1];
         return $data;
     }
 
