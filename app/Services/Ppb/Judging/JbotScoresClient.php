@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
 
-/** One instance per command. Cache failures too, but never reuse last hour's scores. */
+/** Per-command memoization plus bounded, shared historical-day cache for manual discovery. */
 final class JbotScoresClient
 {
     private array $days = [];
@@ -69,7 +69,7 @@ final class JbotScoresClient
         return ['score' => ['status' => 'Final', 'result' => $result]];
     }
 
-    public function day(string $sport, string $date, bool $cachedOnly = false): array
+    public function day(string $sport, string $date, bool $cachedOnly = false, bool $shared = false): array
     {
         if (isset($this->days[$sport][$date])) {
             return $this->days[$sport][$date];
@@ -78,7 +78,37 @@ final class JbotScoresClient
             return ['error' => 'manual scores not prefetched'];
         }
 
-        return $this->days[$sport][$date] = $this->fetch($sport, $date);
+        if (! $shared) {
+            return $this->days[$sport][$date] = $this->fetch($sport, $date);
+        }
+
+        // Only successful day replies persist. No headers/token/quota/error payload is cached.
+        $key = 'ppb:auto-judge:scores:v1:'.$sport.':'.$date;
+        try {
+            return $this->days[$sport][$date] = Cache::lock($key.':lock', 120)->block(18, function () use ($key, $sport, $date) {
+                $cached = Cache::get($key);
+                if (is_array($cached) && isset($cached['rows']) && is_array($cached['rows'])) {
+                    return $cached;
+                }
+                $day = $this->fetch($sport, $date);
+                if (isset($day['error'])) {
+                    return $day;
+                }
+                $closed = CarbonImmutable::parse($date, 'Asia/Taipei')->addDay()->addHours(4)->lte(CarbonImmutable::now('UTC'));
+                foreach ($day['rows'] as $row) {
+                    if (! is_array($row) || isset($this->finalScore($row)['error'])) {
+                        $closed = false;
+                        break;
+                    }
+                }
+                $value = ['rows' => $day['rows']];
+                Cache::put($key, $value, $closed ? 30 * 86400 : 300);
+
+                return $value;
+            });
+        } catch (LockTimeoutException) {
+            return $this->days[$sport][$date] = ['error' => 'JBOT day cache busy', 'service_error' => true];
+        }
     }
 
     /** Query every Taipei day after recommendation through the last eligible kickoff.
@@ -87,12 +117,16 @@ final class JbotScoresClient
     {
         $now = CarbonImmutable::now('UTC');
         $latest = $now->subHours(4);
-        if ($recommended->gte($latest)) {
+        if (($explicit && ! $explicit->utc()->betweenIncluded($now->subDays(14), $latest)) || $recommended->gte($latest)) {
+            return ['error' => 'manual kickoff outside judging window'];
+        }
+        $expiredKey = 'ppb:auto-judge:expired:v1:'.hash('sha256', json_encode([$identity, $recommended->toIso8601String(), $explicit?->toIso8601String()]));
+        if (Cache::get($expiredKey) === true) {
             return ['error' => 'manual kickoff outside judging window'];
         }
         $matches = [];
         for ($day = $recommended->tz('Asia/Taipei')->startOfDay(); $day->lte($latest->tz('Asia/Taipei')->startOfDay()); $day = $day->addDay()) {
-            $data = $this->day($identity['sport'], $day->toDateString(), $cachedOnly);
+            $data = $this->day($identity['sport'], $day->toDateString(), $cachedOnly, true);
             if (isset($data['error'])) {
                 return $data + ['service_error' => true];
             }
@@ -116,6 +150,17 @@ final class JbotScoresClient
                 }
                 if ($start->lte($recommended) || $start->gt($latest)) {
                     continue;
+                }
+                // A single pre-window identity already proves there cannot be exactly one
+                // in-window identity over the full range: zero valid, or at least two total.
+                // This only rejects; it never turns an incomplete scan into a unique match.
+                if ($start->lt($now->subDays(14))) {
+                    // A verified Final identity suffices to reject even if the day's other games are live.
+                    if (! $cachedOnly && ! isset($this->finalScore($row)['error'])) {
+                        Cache::put($expiredKey, true, 30 * 86400);
+                    }
+
+                    return ['error' => 'manual kickoff outside judging window'];
                 }
                 $matches[] = ['row' => $row, 'start' => $start];
                 if (count($matches) > 1) {

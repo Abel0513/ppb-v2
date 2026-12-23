@@ -37,6 +37,19 @@ final class FixtureLookup
         return self::lookup($game, true, $lock);
     }
 
+    /** Absence is different from choose()/league/explicit-time rejection. Judging only. */
+    public static function hasJudgingCandidates(PpbGame $game, bool $lock = false): bool
+    {
+        ['away' => $away, 'home' => $home] = GameMatchup::resolve($game, null);
+        if ($away === '' || $home === '') {
+            return false;
+        }
+
+        // Include unknown/earlier times: an existing local identity must not become a remote fallback.
+        return DB::table('ppb_sport_fixtures')->where('away_team', $away)->where('home_team', $home)
+            ->when($lock, fn ($query) => $query->lockForUpdate())->get(['id'])->isNotEmpty();
+    }
+
     private static function lookup(PpbGame $game, bool $judging, bool $lock): ?object
     {
         ['league' => $league, 'away' => $away, 'home' => $home] = GameMatchup::resolve($game, null);

@@ -160,8 +160,7 @@ class AutoJudgeTest extends TestCase
         self::assertTrue($slots->eligible()->isEmpty());
         self::assertSame([], $slots->snapshot(1));
         $this->check();
-        if (in_array($case, ['missing','same','tie'], true)) Http::assertSentCount(4);
-        else Http::assertNothingSent();
+        Http::assertNothingSent();
         $this->assertDatabaseCount('ppb_pick_results', 0);
     }
 

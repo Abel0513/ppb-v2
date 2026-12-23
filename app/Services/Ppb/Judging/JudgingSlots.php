@@ -41,8 +41,10 @@ final class JudgingSlots
             ->whereBetween(DB::raw('COALESCE(ppb_games.starts_at, f.starts_at)'), $window)
             ->orderByRaw('COALESCE(ppb_games.starts_at, f.starts_at)')->pluck('ppb_games.id');
 
+        $remoteIds = [];
         $manual = PpbGame::whereNull('fixture_id')->where('matchup_mode', 'manual')
-            ->where('status', '!=', 'cancelled')->where('recommended_at', '<', $window[1])->lazyById();
+            ->where('status', '!=', 'cancelled')->where('recommended_at', '<', $window[1])
+            ->orderByDesc('recommended_at')->orderBy('id')->cursor();
         foreach ($manual as $game) {
             // Keep the existing earliest/ambiguous local fixture policy, even outside the window.
             $fixture = FixtureLookup::forJudging($game);
@@ -53,22 +55,33 @@ final class JudgingSlots
 
                 continue;
             }
+            if ($this->manualExclusion($game) !== null || FixtureLookup::hasJudgingCandidates($game)) {
+                Log::info('ppb.auto_judge', ['gid' => $game->id, 'reason' => $this->manualExclusion($game) ?? 'local fixture identity rejected']);
+
+                continue;
+            }
             if (! collect($this->readSlots($game, [], false))->contains(fn ($slot) => $slot['reason'] === null)) {
                 continue;
             }
-            $match = $this->manualMatch($game, false);
-            if (isset($match['error'])) {
-                if ($match['service_error'] ?? false) {
-                    $this->discoveryErrors++;
-                }
-                Log::info('ppb.auto_judge', ['gid' => $game->id, 'reason' => $match['error']]);
-
-                continue;
-            }
-            $ids->push($game->id);
+            // Discover lazily in snapshot(): settle bound/local games before spending on remote history.
+            $remoteIds[] = $game->id;
         }
 
-        return $ids->unique()->values();
+        return $ids->merge($remoteIds)->unique()->values();
+    }
+
+    private function manualExclusion(PpbGame $game): ?string
+    {
+        $number = $game->lotteryNumber();
+        if (! is_string($number) || ! preg_match('/^[0-9]{1,10}$/D', $number) || $number === '8888') {
+            return 'missing fixture identity';
+        }
+        $now = CarbonImmutable::now('UTC');
+        if ($game->starts_at && ! $game->starts_at->toImmutable()->utc()->betweenIncluded($now->subDays(14), $now->subHours(4))) {
+            return 'manual explicit kickoff outside judging window';
+        }
+
+        return null;
     }
 
     private function manualMatch(PpbGame $game, bool $lock): array
@@ -108,11 +121,26 @@ final class JudgingSlots
         $fixture = $manual ? FixtureLookup::forJudging($game, $lock) : null;
         $match = null;
         if ($manual && ! $fixture) {
+            $reason = $this->manualExclusion($game);
+            if ($reason !== null || FixtureLookup::hasJudgingCandidates($game, $lock)) {
+                if (! $lock) {
+                    Log::info('ppb.auto_judge', ['gid' => $game->id, 'reason' => $reason ?? 'local fixture identity rejected']);
+                }
+
+                return [];
+            }
             if (! $lock && ! collect($this->readSlots($game, [], false))->contains(fn ($slot) => $slot['reason'] === null)) {
                 return [];
             }
             $match = $this->manualMatch($game, $lock);
             if (isset($match['error'])) {
+                if (! $lock) {
+                    if ($match['service_error'] ?? false) {
+                        $this->discoveryErrors++;
+                    }
+                    Log::info('ppb.auto_judge', ['gid' => $game->id, 'reason' => $match['error']]);
+                }
+
                 return [];
             }
         }
