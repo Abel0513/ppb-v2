@@ -266,7 +266,7 @@ class GameController extends Controller
                 $insertGaps[(int)$after->id]=$state;
             }
         }
-        // PPB CT6 2026-11-06 | Reuse legacy WP long URLs, never render post IDs as links.
+        // Combine verified V2 article URLs with the existing legacy selection. Never link a post ID.
         // Preserve all WP state and number-lock decisions in the existing backend.
         // One batched read per source, not per game. No content bodies or DB writes.
         $longArticleLinks=[];
@@ -283,6 +283,7 @@ class GameController extends Controller
                 return $url;
             };
             $legacyUrls=[];
+            $legacyLinks=[];
             foreach (DB::table('ppb_legacy_pick_contents')->whereIn('game_id',$visibleGameIds)
                 ->where('kind','long')->orderBy('source_pick_id')
                 ->get(['game_id','recommend_pick']) as $item) {
@@ -291,7 +292,7 @@ class GameController extends Controller
             }
             foreach ($legacyUrls as $id=>$urls) {
                 // Do not guess when one legacy game references multiple distinct URLs.
-                if (count($urls)===1) $longArticleLinks[$id]=array_key_first($urls);
+                if (count($urls)===1) $legacyLinks[$id]=array_key_first($urls);
             }
             $verifiedUrls=[];
             foreach (DB::table('ppb_legacy_wp_articles')->whereIn('game_id',$visibleGameIds)
@@ -300,8 +301,19 @@ class GameController extends Controller
                 if ($url!==null) $verifiedUrls[(int)$article->game_id][$url]=true;
             }
             foreach ($verifiedUrls as $id=>$urls) {
-                if (count($urls)===1) $longArticleLinks[$id]=array_key_first($urls);
-                else unset($longArticleLinks[$id]);
+                if (count($urls)===1) $legacyLinks[$id]=array_key_first($urls);
+                else unset($legacyLinks[$id]);
+            }
+            // The index already eager-loads submissions. Preserve distinct legacy links as well.
+            foreach ($games->getCollection() as $game) {
+                $urls = [];
+                foreach ($game->submissions as $submission) {
+                    if ($submission->kind !== 'long') continue;
+                    $url = $safeLongUrl($submission->recommend_pick);
+                    if ($url !== null) $urls[$url] = true;
+                }
+                if (isset($legacyLinks[$game->id])) $urls[$legacyLinks[$game->id]] = true;
+                $longArticleLinks[$game->id] = array_keys($urls);
             }
         }
         $deletionBlocks=[];

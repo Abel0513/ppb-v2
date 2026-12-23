@@ -10,7 +10,7 @@
 
 Expert 與獨立長文僅在已確認站台和既有 WP ID 時退回 pending、submitted 以便更新原文。其餘轉 uncertain。獨立長文會保留請求識別，候選 ID 僅用於回讀核對。
 
-獨立長文若為 uncertain，管理員可手動執行 `php artisan ppb:reconcile-standalone 123`，將 123 換成本地獨立長文編號。此指令只向官網發出 GET，優先查候選文章 ID，缺少 ID 時以保留的 slug 查詢。核對作者、版本及內容指紋後才記為已發布。非零退出時請人工核對，尤其是缺少發布證據的舊紀錄，勿清空狀態重建。此指令不加入排程。
+獨立長文若為 uncertain，管理員可手動執行 `php artisan ppb:reconcile-standalone 123`，將 123 換成本地獨立長文編號。此指令只向官網發出 GET，優先查候選文章 ID，缺少 ID 時依[建文證據](VERIFIED_LEGACY_PARITY.md)核對原 slug 及 WP 撞名尾碼。核對作者、版本及內容指紋後才記為已發布。非零退出時請人工核對，尤其是缺少發布證據的舊紀錄，勿清空狀態重建。此指令不加入排程。
 
 ```sh
 su -s /bin/sh ppb-v2 -c 'cd /www/wwwroot/ppbaos.com && /www/server/php/84/bin/php artisan ppb:line-expire-processing'

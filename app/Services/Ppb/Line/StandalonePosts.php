@@ -78,10 +78,12 @@ class StandalonePosts
             $version = app(ManuscriptArchive::class)->latest('standalone', $id);
             if (!$version || !trim((string)$version->render_html)) app(ManuscriptArchive::class)->unavailable();
             $request = (string) Str::uuid();
+            $created = now('Asia/Taipei');
             $proof = [
                 'post_id'=>$id, 'wp_request_id'=>$request, 'version_id'=>$version->id,
                 'author'=>(int)$author->author_id, 'target'=>$post->wp_post_id ? (int)$post->wp_post_id : null,
-                'slug'=>$post->wp_post_id ? null : now('Asia/Taipei')->format('Ymd').'-s-'.$request,
+                'slug'=>$post->wp_post_id ? null : $created->format('md').'_L'.$created->format('His'),
+                'not_before_gmt'=>$created->copy()->utc()->format('Y-m-d\TH:i:s'),
                 'render_sha256'=>hash('sha256', $version->render_html),
                 'title_sha256'=>hash('sha256', $post->title),
             ];
@@ -136,20 +138,20 @@ class StandalonePosts
     private function confirm(array $proof, string $status): bool
     {
         $wp = $proof['candidate'] ?? $proof['target'];
-        $base = 'https://csdatw.com/wp-json/wp/v2/posts';
+        $publication = app(LongPublication::class);
         if ($wp) {
-            $response = $this->client()->get($base.'/'.$wp, ['context'=>'edit']);
+            $response = $this->client()->get('https://csdatw.com/wp-json/wp/v2/posts/'.$wp, ['context'=>'edit']);
             $remote = $response->json();
+            if (!$response->ok() || !is_int($wp) || !is_array($remote)) return false;
+            if (!$proof['target'] && $status === 'uncertain' && !isset($remote['slug'])) return false;
+            $result = $publication->verify($remote, $proof, $wp, $proof['author']);
+        } elseif (isset($proof['not_before_gmt'])) {
+            $result = $publication->findCreated($this->client(), $proof, $proof['author']);
         } else {
-            $response = $this->client()->get($base, ['slug'=>$proof['slug'],'context'=>'edit','status'=>'any','per_page'=>2]);
-            $rows = $response->json();
-            if (!is_array($rows) || !array_is_list($rows) || count($rows) !== 1) return false;
-            $remote = $rows[0];
-            $wp = $remote['id'] ?? null;
+            $remote = $publication->exactSlug($this->client(), $proof['slug']);
+            $result = $publication->verify($remote, $proof, $remote['id'], $proof['author']);
         }
-        if (!$response->ok() || !is_int($wp) || !is_array($remote)) return false;
-        if (!$proof['target'] && $status === 'uncertain' && !isset($remote['slug'])) return false;
-        $result = app(LongPublication::class)->verify($remote, $proof, $wp, $proof['author']);
+        $wp = $result['post']['id'];
         return DB::transaction(function () use ($proof, $status, $result, $wp) {
             $post = DB::table('ppb_standalone_posts')->where('id',$proof['post_id'])->lockForUpdate()->sole();
             $archive = app(ManuscriptArchive::class);

@@ -59,7 +59,7 @@ class VerifiedLegacyParityTest extends TestCase
         self::assertStringContainsString('文章分類',$html);$before=DB::table('ppb_standalone_posts')->count();
         $this->postJson('https://v2.csdatw.xyz/liff/longtext/standalone',['category'=>'','request_id'=>(string)\Illuminate\Support\Str::uuid(),'text'=>'原稿'])->assertUnprocessable()->assertJsonPath('errors.category.0','請選擇文章分類');self::assertSame($before,DB::table('ppb_standalone_posts')->count());
     }
-    public function test_standalone_slug_uses_taipei_date_and_reserved_request_identity():void
+    public function test_llf_348_standalone_slug_is_taipei_date_and_time():void
     {
         $this->businessDatabase();$this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-11 01:05:09','Asia/Taipei'));$this->withSession(['ppb_line_identity'=>$this->lineIdentity()]);
         $id=$this->postJson('https://v2.csdatw.xyz/liff/longtext/standalone',['category'=>117,'mode'=>'text','request_id'=>(string)\Illuminate\Support\Str::uuid(),'text'=>'原稿'])->assertOk()->json('id');
@@ -69,15 +69,32 @@ class VerifiedLegacyParityTest extends TestCase
         $post = DB::table('ppb_standalone_posts')->where('id', $id)->sole();
         self::assertSame('uncertain', $post->status);
         self::assertTrue(\Illuminate\Support\Str::isUuid($post->wp_request_id));
-        Http::assertSent(fn ($r) => $r->method() === 'POST' && $r['slug'] === '20261211-s-'.$post->wp_request_id);
+        Http::assertSent(fn ($r) => $r->method() === 'POST' && $r['slug'] === '1211_L010509');
     }
-    public function test_create_uses_reserved_slug_and_update_omits_slug():void
+    public function test_wpf_924_today_long_serials_and_update_omits_slug():void
     {
         $this->businessDatabase();$this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-11 13:05:09','Asia/Taipei'));$this->withSession(['ppb_line_identity'=>$this->lineIdentity()]);
         DB::table('ppb_games')->where('id',1)->update(['recommended_at'=>now('UTC')]);
         $job=['game'=>PpbGame::find(1),'a'=>PpbAssignment::find(1),'analyst'=>\App\Models\PpbAnalyst::find(7),'s'=>(object)['analysis_text'=>'原文'],'state'=>(object)['wp_post_id'=>null]];
         $method=new \ReflectionMethod(LineManuscriptEffects::class,'payload');$effects=app(LineManuscriptEffects::class);
-        $job['slug']='reserved-uuid';
+        $slug = new \ReflectionMethod(LineManuscriptEffects::class, 'newSlug');
+        DB::table('ppb_submissions')->where('kind','long')->update(['recommend_pick'=>null]);
+        self::assertSame('1211_L01', $slug->invoke($effects));
+        // One native, one archived with a V2 copy, and one archive without a submission.
+        DB::table('ppb_submissions')->where('id',1)->update(['recommend_pick'=>'https://csdatw.com/1211_l01/']);
+        DB::table('ppb_submissions')->where('id',2)->update(['recommend_pick'=>'https://csdatw.com/1211_l02/', 'legacy_source_pick_id'=>71]);
+        foreach ([71=>'2026-12-11 00:00:00',72=>'2026-12-11 23:59:59',73=>'2026-12-12 00:00:00',74=>'2026-12-10 23:59:59'] as $id=>$time) {
+            DB::table('ppb_legacy_pick_contents')->insert(['source_pick_id'=>$id,'game_id'=>1,'kind'=>'long',
+                'legacy_recommended_time'=>$time,'recommend_pick'=>'https://csdatw.com/legacy/']);
+        }
+        self::assertSame('1211_L04', $slug->invoke($effects));
+        DB::table('ppb_submissions')->where('id',2)->update(['recommend_pick'=>'']);
+        self::assertSame('1211_L04', $slug->invoke($effects));
+        DB::table('ppb_games')->update(['recommended_at'=>'2026-12-11 16:00:00']);
+        self::assertSame('1211_L03', $slug->invoke($effects));
+        DB::table('ppb_games')->update(['recommended_at'=>'2026-12-10 16:00:00']);
+        $job['slug']=$slug->invoke($effects);
+        self::assertSame('1211_L04', $job['slug']);
         self::assertSame($job['slug'],$method->invoke($effects,$job)['slug']);
         $job['state']->wp_post_id=123;$payload=$method->invoke($effects,$job);self::assertArrayNotHasKey('slug',$payload);self::assertSame(123,$payload['target_post_id']);Http::assertNothingSent();
     }

@@ -33,7 +33,7 @@ class StandalonePostTest extends TestCase
     {
         $this->businessDatabase();$id=$this->submitPost()->assertOk()->json('id');$this->production();$payloads=[];
         Http::swap((new Factory)->preventStrayRequests()->fake(function($r)use(&$payloads){if($r->method()==='POST'){$payloads[]=$r->data();return Http::response(['post_id'=>123]);}return Http::response(['id'=>123,'status'=>'publish','author'=>17,'content'=>['raw'=>'','rendered'=>$payloads[0]['replacements']['{{content}}']],'link'=>'https://csdatw.com/123']);}));
-        $s=app(StandalonePosts::class);$s->publish($id);$s->publish($id);self::assertCount(1,$payloads);$p=$payloads[0];self::assertSame(27624,$p['template_id']);self::assertSame([376],$p['categories']);self::assertSame([145,151,119],$p['tags']);self::assertSame(17,$p['post_author']);self::assertMatchesRegularExpression('/^20261231-s-[a-f0-9-]{36}$/',$p['slug']);self::assertStringNotContainsString('賽事時間',$p['replacements']['{{content}}']);self::assertSame('published',DB::table('ppb_standalone_posts')->sole()->status);
+        $s=app(StandalonePosts::class);$s->publish($id);$s->publish($id);self::assertCount(1,$payloads);$p=$payloads[0];self::assertSame(27624,$p['template_id']);self::assertSame([376],$p['categories']);self::assertSame([145,151,119],$p['tags']);self::assertSame(17,$p['post_author']);self::assertSame('1231_L230000',$p['slug']);self::assertStringNotContainsString('賽事時間',$p['replacements']['{{content}}']);self::assertSame('published',DB::table('ppb_standalone_posts')->sole()->status);
         $v=app(ManuscriptArchive::class)->latest('standalone',$id);self::assertSame(123,$v->published_wp_id);
         DB::table('ppb_standalone_posts')->where('id',$id)->update(['status'=>'submitted']);$s->publish($id);self::assertSame(123,$payloads[1]['target_post_id']);self::assertArrayNotHasKey('slug',$payloads[1]);Http::assertSentCount(4);
     }
@@ -54,14 +54,15 @@ class StandalonePostTest extends TestCase
         Http::swap((new Factory)->preventStrayRequests()->fake(function ($r) use (&$remote,&$requests,&$fixed,$case) {
             $requests[] = $r->method();
             if ($r->method() === 'POST') {
-                $remote = ['id'=>321,'author'=>17,'status'=>'publish','slug'=>$r['slug'],'link'=>'https://csdatw.com/321',
+                $remote = ['id'=>321,'author'=>17,'status'=>'publish','slug'=>strtolower($r['slug']).'-2','link'=>'https://csdatw.com/321',
+                    'date_gmt'=>now('UTC')->format('Y-m-d\TH:i:s'), 'title'=>['raw'=>$r['post_title']],
                     'content'=>['raw'=>$r['replacements']['{{content}}']]];
                 if ($case === 'lost') throw new \Illuminate\Http\Client\ConnectionException('中斷');
                 return Http::response(['post_id'=>321]);
             }
             if ($case === 'lost') {
-                if ($r['slug'] !== $remote['slug']) return Http::response([],400);
-                return Http::response($fixed ? [$remote] : [$remote,$remote]);
+                if ((int)$r['author'] !== 17) return Http::response([],400);
+                return Http::response($fixed ? [$remote] : [$remote,array_replace($remote,['id'=>322,'slug'=>'1231_l230000-3'])]);
             }
             if (!str_contains($r->url(), '/posts/321?')) return Http::response([],400);
             if ($fixed) {
@@ -91,7 +92,7 @@ class StandalonePostTest extends TestCase
         self::assertSame(1, count(array_keys($requests,'POST')));
     }
 
-    public function test_same_second_submissions_reserve_distinct_slugs_before_post(): void
+    public function test_same_second_submissions_share_slug_but_keep_distinct_request_ids(): void
     {
         $this->businessDatabase();
         $ids = [$this->submitPost()->json('id'), $this->submitPost()->json('id')];
@@ -102,7 +103,8 @@ class StandalonePostTest extends TestCase
             return Http::response([],502);
         }));
         foreach ($ids as $id) app(StandalonePosts::class)->publish($id);
-        self::assertCount(2,array_unique($slugs));
+        self::assertSame(['1231_L230000','1231_L230000'],$slugs);
+        self::assertCount(2, DB::table('ppb_standalone_posts')->pluck('wp_request_id')->unique());
     }
 
     public function test_wrong_wp_author_is_uncertain_and_never_retried():void

@@ -128,7 +128,7 @@ WordPress adapter 只接受固定正式 HTTPS host，禁止 redirect，TLS 驗�
 `ppb:line-expire-processing` 將指派稿件 updated_at 超過 15 分鐘的 processing 改 uncertain、寫事件。Expert 與獨立長文依遠端 ID 分流處理，
 由[寶塔計劃任務](BT_CRON.md)每 5 分鐘執行。逾時檢查不依賴 LINE 功能開關，不呼叫外部服務。
 管理端「核對並重設」只讀取 WP。已有文章 ID 時按 ID 查詢。未知 ID 時依賽事、指派與請求 ID 取回原 slug，
-以 `status=any`、`context=edit` 查詢 posts，不重算日期或流水號。只有未保存 slug 的舊請求才查 `v2-line-{assignment}`。
+先查詢建文回應中的候選 ID。沒有 ID 時，日期格式依作者分頁比對原 slug、數字尾碼與發文證據，UUID 格式沿用精確 slug 查詢。詳見 [長文對帳](VERIFIED_LEGACY_PARITY.md)。不重算日期或流水號。只有未保存 slug 的舊請求才查 `v2-line-{assignment}`。
 必須找到唯一且 ID、作者、發布狀態與查詢條件相符的文章，才採用 ID、鎖號、標記 published 並結清占位列。
 空結果、遠端錯誤、草稿、作者不符或多筆候選均無法證明發布結果。保留待對帳請求，請人工核對，勿重複建文。
 核對前後驗版本，提交順序 scope→game→assignment→state。
@@ -325,7 +325,7 @@ ops/legacy-readonly/request.json 與 main 完全一致；沒有重新執行任�
   strip_tags 截斷未閉合的 `<` 尾段；本文原有轉義不變。
 * 「核對並重設」已有 wp_post_id 時改按該 ID 唯讀核對，允許已改 slug 的同作者文章；
   404、空回應、不同 ID／作者／狀態均拒絕，既有編號與占位列保持不變。
-  僅沒有編號時才按固定 slug 搜尋；HTTP 前後仍驗 revision，避免併發變更被覆蓋。
+  沒有編號時按原建文證據核對；HTTP 前後仍驗 revision，避免併發變更被覆蓋。
 * 更正上一輪誤修：LIFF AnalystPortal::stats 完整恢復 9891de7 的查詢與近十場／連續
   結果計算，不加三個月日期限制；畫面不再標示該限制。原本的 2000 筆保護仍保留，
   本輪沒有藉由截斷歷史去迴避它。LineStatsHistoryTest 證明 2020 年紀錄仍計入近十場

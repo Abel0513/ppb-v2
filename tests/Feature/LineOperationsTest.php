@@ -131,6 +131,34 @@ class LineOperationsTest extends TestCase
         $this->production();Http::swap((new Factory)->preventStrayRequests()->fake(['*'=>Http::response(['post_id'=>123])]));
         app(LineManuscriptEffects::class)->run(1,'long');Http::assertNothingSent();
     }
+    public function test_create_id_is_only_a_candidate_until_suffixed_slug_and_content_are_verified(): void
+    {
+        $this->businessDatabase();
+        $this->sendManuscript(1, true)->assertOk();
+        $this->production();
+        $this->staff();
+        $slug = '1231_l01-copy';
+        $posts = 0;
+        Http::swap((new Factory)->preventStrayRequests()->fake(function ($request) use (&$slug, &$html, &$posts) {
+            if ($request->method() === 'POST') {
+                ++$posts;
+                $html = $request['replacements']['{{content}}'];
+                return Http::response(['post_id'=>123]);
+            }
+            self::assertStringContainsString('/posts/123?', $request->url());
+            return Http::response(['id'=>123, 'author'=>17, 'status'=>'publish', 'slug'=>$slug,
+                'link'=>'https://csdatw.com/'.$slug.'/', 'content'=>['raw'=>$html]]);
+        }));
+        $effects = app(LineManuscriptEffects::class);
+        $effects->run(1, 'long');
+        $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id'=>1, 'wp_status'=>'uncertain', 'wp_post_id'=>null]);
+        $slug = '1231_l01-12';
+        $this->postJson(self::BASE.'1/line-reconcile', ['revision_token'=>$this->revision()])->assertRedirect();
+        $this->assertDatabaseHas('ppb_submissions', ['assignment_id'=>1, 'recommend_pick'=>'https://csdatw.com/1231_l01-12/']);
+        $effects->run(1, 'long');
+        self::assertSame(1, $posts);
+    }
+
     public function test_lost_create_response_is_reconciled_using_the_persisted_slug_after_midnight(): void
     {
         $this->businessDatabase();
@@ -140,22 +168,26 @@ class LineOperationsTest extends TestCase
         $remote = $event = null;
         $requests = [];
         Http::swap((new Factory)->preventStrayRequests()->fake(function ($request) use (&$remote, &$event, &$requests) {
-            $requests[] = [$request->method(), $request['slug']];
+            $requests[] = [$request->method(), $request['slug'] ?? $request['author']];
             if ($request->method() === 'POST') {
                 $event = json_decode(DB::table('ppb_schedule_events')->where('event', 'line.publish_started')
                     ->sole()->detail_json, true, flags: JSON_THROW_ON_ERROR);
-                $remote = ['id'=>123, 'author'=>$request['post_author'], 'slug'=>strtolower($request['slug']), 'status'=>'publish',
+                $remote = ['id'=>123, 'author'=>$request['post_author'], 'slug'=>strtolower($request['slug']).'-2', 'status'=>'publish',
+                    'date_gmt'=>now('UTC')->format('Y-m-d\TH:i:s'), 'title'=>['raw'=>$request['post_title']],
                     'link'=>'https://csdatw.com/long/123', 'content'=>['raw'=>$request['replacements']['{{content}}']]];
                 throw new \Illuminate\Http\Client\ConnectionException('模擬建文後連線中斷');
             }
-            return Http::response([$remote]);
+            $original = array_replace($remote, ['id'=>122,'slug'=>'1231_l01','date_gmt'=>'2026-12-30T15:00:00']);
+            $wrong = array_replace($remote, ['id'=>124, 'slug'=>'1231_l01-copy']);
+            $wrongBody = array_replace($remote, ['id'=>125, 'slug'=>'1231_l01-10', 'content'=>['raw'=>'不同文章']]);
+            return Http::response($request['page'] === 1 ? [$original, $wrong, $wrongBody] : [$remote], 200, ['X-WP-TotalPages'=>'2']);
         }));
         $effects = app(LineManuscriptEffects::class);
         $effects->run(1, 'long');
         $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', 1)->sole();
         self::assertSame('uncertain', $state->wp_status);
         self::assertNull($state->wp_post_id);
-        self::assertSame('20261231-l-'.$state->wp_request_id, $event['slug']);
+        self::assertSame('1231_L01', $event['slug']);
         self::assertSame($state->wp_request_id, $event['wp_request_id']);
         self::assertSame(1, $event['assignment_id']);
 
@@ -168,7 +200,7 @@ class LineOperationsTest extends TestCase
             'wp_post_id'=>123, 'wp_request_id'=>null]);
         $this->assertDatabaseHas('ppb_publications', ['wp_post_id'=>'line-'.$state->wp_request_id, 'status'=>'failed']);
         $effects->run(1, 'long');
-        self::assertSame([['POST',$event['slug']], ['GET',$event['slug']]], $requests);
+        self::assertSame([['POST',$event['slug']], ['GET',17],['GET',17]], $requests);
         self::assertSame('verified', app(\App\Services\Ppb\Line\LongPublication::class)->lastPhase(PpbAssignment::findOrFail(1), $state->wp_request_id));
         $this->assertDatabaseHas('ppb_submissions', ['assignment_id'=>1,'recommend_pick'=>$remote['link']]);
         $this->assertDatabaseHas('ppb_manuscript_versions', ['published_wp_id'=>123, 'published_html'=>$remote['content']['raw']]);
@@ -321,7 +353,7 @@ class LineOperationsTest extends TestCase
         $this->postJson(self::BASE.'3/line-offer',['open'=>1,'revision_token'=>$this->revision(3)])->assertUnprocessable();Http::assertNothingSent();
     }
 
-    public function test_local_failure_releases_placeholder_and_retry_reserves_a_new_slug(): void
+    public function test_local_failure_releases_placeholder_and_retry_uses_new_request_with_same_serial(): void
     {
         $this->businessDatabase();
         $this->sendManuscript(1,true)->assertOk();
@@ -346,7 +378,9 @@ class LineOperationsTest extends TestCase
         $effects->run(1,'long');
         $slugs=DB::table('ppb_schedule_events')->where('event','line.publish_started')->pluck('detail_json')
             ->map(fn($json)=>json_decode($json,true)['slug']);
-        self::assertCount(2,$slugs->unique());
+        self::assertSame(['1231_L01','1231_L01'], $slugs->all());
+        self::assertCount(2, DB::table('ppb_schedule_events')->where('event','line.publish_started')->pluck('detail_json')
+            ->map(fn ($json)=>json_decode($json,true)['wp_request_id'])->unique());
         $this->postJson(self::BASE.'1/line-reconcile',['revision_token'=>$this->revision()])->assertUnprocessable();
         $this->assertDatabaseHas('ppb_line_manuscript_states',['assignment_id'=>1,'wp_status'=>'uncertain','wp_post_id'=>null]);
         $this->assertDatabaseMissing('ppb_publications',['wp_post_id'=>'555']);
@@ -418,6 +452,30 @@ class LineOperationsTest extends TestCase
         $this->assertDatabaseCount('ppb_substitutions',1);
         $this->assertDatabaseCount('ppb_evaluation_attendance',0);
         Http::assertNothingSent();
+    }
+
+    public function test_schedule_combines_native_and_archived_long_links_without_ids_or_duplicates(): void
+    {
+        $this->businessDatabase();
+        DB::statement('ALTER TABLE ppb_games ADD COLUMN has_long_article INT DEFAULT 1');
+        DB::statement('CREATE TABLE ppb_legacy_wp_articles (game_id INTEGER, source_pick_id INTEGER, wp_link TEXT)');
+        $this->staff();
+        $path = 'https://v2.csdatw.xyz/admin/games?match_no=G1';
+        $native = 'https://csdatw.com/20261222-l-d8a996d2-2890-47d5-96e4-a55145beb56e/';
+        $legacy = 'https://csdatw.com/1218_l01/';
+        DB::table('ppb_submissions')->where('kind','long')->update(['recommend_pick'=>'30966']);
+        DB::table('ppb_submissions')->where('kind','pick')->update(['recommend_pick'=>'https://csdatw.com/short/']);
+        $this->get($path)->assertOk()->assertSee('尚未提供長文連結')->assertDontSee('href="30966"', false)
+            ->assertDontSee('href="https://csdatw.com/short/"', false);
+        DB::table('ppb_submissions')->where('id',1)->update(['status'=>'submitted', 'recommend_pick'=>$native]);
+        $this->get($path)->assertOk()->assertSee('href="'.$native.'" target="_blank"', false)->assertDontSee('尚未提供長文連結');
+        DB::table('ppb_legacy_pick_contents')->insert(['source_pick_id'=>71,'game_id'=>1,'kind'=>'long','recommend_pick'=>$legacy]);
+        DB::table('ppb_legacy_wp_articles')->insert(['source_pick_id'=>71,'game_id'=>1,'wp_link'=>$legacy]);
+        DB::table('ppb_submissions')->where('id',2)->update(['recommend_pick'=>$legacy]);
+        $html = $this->get($path)->assertOk()->getContent();
+        foreach ([$native, $legacy] as $url) self::assertSame(1, substr_count($html, 'href="'.$url.'"'));
+        DB::table('ppb_submissions')->where('kind','long')->update(['recommend_pick'=>'https://csdatw.com.evil.invalid/']);
+        $this->get($path)->assertOk()->assertSee('href="'.$legacy.'"', false)->assertDontSee('href="https://csdatw.com.evil.invalid/"', false);
     }
 
     public function test_empty_shift_opens_then_liff_takeover_appears_on_the_admin_card(): void

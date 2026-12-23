@@ -154,7 +154,7 @@ class LineOperations
         return $count;
     }
 
-    /** Read WP by our fixed namespace only. A failed/ambiguous lookup never authorizes retry. */
+    /** Recover the submitted base slug from the request, even after midnight. A failed/ambiguous lookup never authorizes retry. */
     private function creationSlug(PpbAssignment $assignment, object $state): string
     {
         if (!$state->wp_request_id || $state->wp_site !== 'https://csdatw.com') throw new \RuntimeException();
@@ -193,23 +193,34 @@ class LineOperations
                 $res = $client->get('https://csdatw.com/wp-json/wp/v2/posts/'.$knownId, ['context' => 'edit']);
                 $post = $res->json();
                 if (!$res->ok() || !is_array($post) || ($post['id'] ?? null) !== $knownId) throw new \RuntimeException();
+                if ($before->wp_request_id === null && ($post['author'] ?? null) === $author
+                    && app(LongNumberSwap::class)->confirmsRollback($hint, $before, $post)) {
+                    $result = ['post'=>$post, 'rollback'=>true];
+                } else {
+                    $result = $publication->verify($post, $publication->proof($hint, $before), $knownId, $author);
+                }
             } else {
                 $slug = $this->creationSlug($hint, $before);
-                $res = $client->get('https://csdatw.com/wp-json/wp/v2/posts', ['slug' => $slug, 'status' => 'any', 'context' => 'edit', 'per_page' => 2]);
-                $posts = $res->json();
-                if (!$res->ok() || !is_array($posts) || !array_is_list($posts) || count($posts) !== 1) throw new \RuntimeException();
-                $post = $posts[0];
-                // WordPress may lowercase the submitted slug.
-                if (!is_string($post['slug'] ?? null) || strcasecmp($post['slug'], $slug) !== 0) throw new \RuntimeException();
-            }
-            if ($knownId && $before->wp_request_id === null && ($post['author'] ?? null) === $author
-                && app(LongNumberSwap::class)->confirmsRollback($hint, $before, $post)) {
-                $result = ['post'=>$post, 'rollback'=>true];
-            } else {
-                $proof = $publication->proof($hint, $before);
-                if ($knownId === null && $proof['slug'] !== $slug) throw new \RuntimeException();
-                $result = $publication->verify($post, $proof, $knownId ?? $post['id'], $author);
-                if ($knownId === null && !$result['url']) throw new \RuntimeException('LINE_WP_MISSING_LINK');
+                if (LongPublication::isLegacySlug($slug)) {
+                    $proof = $publication->proof($hint, $before);
+                    if ($proof['slug'] !== $slug) throw new \RuntimeException();
+                    $candidate = $publication->candidate($hint, $before->wp_request_id);
+                    if ($candidate !== null) {
+                        $res = $client->get('https://csdatw.com/wp-json/wp/v2/posts/'.$candidate, ['context'=>'edit']);
+                        $post = $res->json();
+                        if (!$res->ok() || !isset($post['slug'])) throw new \RuntimeException();
+                        $result = $publication->verify($post, $proof, $candidate, $author);
+                    } else {
+                        $result = $publication->findCreated($client, $proof, $author);
+                    }
+                } else {
+                    // UUID receipts and v2-line-{id} lookups retain exact slug matching.
+                    $post = $publication->exactSlug($client, $slug);
+                    $proof = $publication->proof($hint, $before);
+                    if ($proof['slug'] !== $slug) throw new \RuntimeException();
+                    $result = $publication->verify($post, $proof, $post['id'], $author);
+                }
+                if (!$result['url']) throw new \RuntimeException('LINE_WP_MISSING_LINK');
             }
         } catch (\Throwable $e) {
             $result = null;
