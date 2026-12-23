@@ -17,9 +17,10 @@ class LegacyUnsettledCount
 {
     // The badge uses the legacy migration boundary as its lower time limit.
     private const WINDOW_START = '2026-10-15 00:00:00';
-    private const CACHE_PREFIX = 'ppb:legacy-unsettled:v5:';
-    private const LAST_KEY = 'ppb:legacy-unsettled:last:v2';
-    private const PREVIOUS_LAST_KEY = 'ppb:legacy-unsettled:last:v1';
+    // Badge and dropdown only. Display codes can be reassigned or reused across months.
+    private const HIDDEN_GAME_IDS = [713, 636, 639];
+    private const CACHE_PREFIX = 'ppb:legacy-unsettled:v6:';
+    private const LAST_KEY = 'ppb:legacy-unsettled:last:v3';
 
     public function __construct(private SchedulePickDisplay $display) {}
 
@@ -27,7 +28,7 @@ class LegacyUnsettledCount
     public static function lastKnown(): ?int
     {
         try {
-            $value = Cache::get(self::LAST_KEY)['count'] ?? Cache::get(self::PREVIOUS_LAST_KEY);
+            $value = Cache::get(self::LAST_KEY)['count'] ?? null;
         } catch (\Throwable) {
             return null;
         }
@@ -73,6 +74,7 @@ class LegacyUnsettledCount
         $out = [];
         PpbGame::where('recommended_at', '>=', $start->toDateTimeString())->where('recommended_at', '<', $end->toDateTimeString())
             ->where('status', '!=', 'cancelled')
+            ->whereNotIn('id', self::HIDDEN_GAME_IDS)
             ->with(['assignments' => fn ($q) => $q->where('status', 'active')])
             ->chunkById(200, function ($batch) use (&$out) {
                 if ($batch->isEmpty()) return;
