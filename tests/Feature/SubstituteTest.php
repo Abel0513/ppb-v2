@@ -1166,13 +1166,14 @@ class SubstituteTest extends TestCase
         $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id'=>3,'open_substitute'=>0,'content_sha256'=>hash('sha256',$row->analysis_text)]);
         $this->assertDatabaseHas('ppb_manuscript_versions', ['subject_id'=>3,'analyst_id'=>18,'source'=>'automatic','raw_text'=>$row->analysis_text]);
         $this->schedulePage()->assertSee('>潔西</div>', false)->assertSee($row->analysis_text)
-            ->assertSee($row->recommend_pick.($kind === 'pick' ? '( 代Synthetic 7 )' : '(Synthetic 7代)'));
+            ->assertSee($row->recommend_pick.($kind === 'pick' ? '( 代Synthetic 7 )' : '(代Synthetic 7)'));
     }
 
-    private function previewRecovery(string $args): string
+    private function previewRecovery(string $args, ?string &$output = null): string
     {
         self::assertSame(0, \Illuminate\Support\Facades\Artisan::call('ppb:recover-substitute '.$args));
-        self::assertSame(1, preg_match('/--apply=[a-f0-9]{64}/', \Illuminate\Support\Facades\Artisan::output(), $m));
+        $output = \Illuminate\Support\Facades\Artisan::output();
+        self::assertSame(1, preg_match('/--apply=[a-f0-9]{64}/', $output, $m));
         return 'ppb:recover-substitute '.$args.' '.$m[0];
     }
 
@@ -1210,8 +1211,24 @@ class SubstituteTest extends TestCase
         $stale = $this->previewRecovery($args);
         DB::table('ppb_submissions')->where('assignment_id',4)->update(['analysis_text'=>'另一版系統補文']);
         $this->artisan($stale)->assertFailed();
-        $replace = $this->previewRecovery($args);
+        $replace = $this->previewRecovery($args, $preview);
+        self::assertStringContainsString('新推薦 = "推 全場讓分 洛杉磯湖人+2.5"', $preview);
+        self::assertStringContainsString('新短文 = "'.self::BODY.'"', $preview);
+        self::assertStringContainsString('保留原標題', $preview);
+        self::assertStringContainsString('原代稿內文', $preview);
+        $this->assertDatabaseCount('ppb_substitutions', 1);
+        Http::assertNotSent(fn ($r) => str_contains($r->url(), 'csdatw.com'));
+        $gptCalls = fn () => Http::recorded(fn ($r) => str_contains($r->url(), 'openai.com'))->count();
+        $beforeApply = $gptCalls();
+        self::assertGreaterThan(0, $beforeApply);
         $this->artisan($replace)->assertSuccessful();
+        self::assertSame($beforeApply, $gptCalls());
+        $fields = Http::recorded(fn ($r) => str_ends_with($r->url(), '/acf/v3/expert/321'))->sole()[0]['fields'];
+        foreach ($fields as $key => $value) {
+            self::assertStringContainsString($key.' = '.json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $preview);
+        }
+        Http::assertSent(fn ($r) => $r->method() === 'PUT' && $r->data() === ['status'=>'publish', 'content'=>'']);
+        $this->assertDatabaseHas('ppb_submissions', ['assignment_id'=>4,'recommend_pick'=>'推 全場讓分 洛杉磯湖人+2.5']);
         $this->artisan($replace)->assertFailed();
         $this->assertDatabaseCount('ppb_substitutions',2);
         $this->assertDatabaseCount('ppb_evaluation_attendance',2);
@@ -1223,6 +1240,24 @@ class SubstituteTest extends TestCase
         self::assertFalse(\App\Services\Ppb\ScheduleManager::newDuplicate([1=>18,4=>18], $assignments));
         self::assertTrue(\App\Services\Ppb\ScheduleManager::newDuplicate([1=>18,2=>18,4=>18], $assignments));
         $this->schedulePage()->assertSee('原代稿推薦( 代羽羽 )')->assertSee('原代稿內文')->assertSee('( 代運彩ABC )')->assertSee(self::BODY);
+    }
+
+    public function test_recovery_rejects_expired_preview_and_changes_to_other_seats_without_writing(): void
+    {
+        $this->batch(16);
+        DB::table('ppb_game_expert_publications')->insert(['game_id'=>1,'wp_site'=>'https://csdatw.com','wp_expert_id'=>321,'status'=>'published']);
+        DB::table('ppb_submissions')->insert(['assignment_id'=>3,'game_id'=>1,'kind'=>'pick','status'=>'submitted',
+            'submitted_analyst_id'=>7,'recommend_pick'=>'推 全場讓分','analysis_text'=>'系統補文']);
+        $args = '1 7 --replace-system-text="推 全場讓分"';
+        $expired = $this->previewRecovery($args);
+        $this->travel(31)->minutes();
+        $this->artisan($expired)->assertFailed();
+        $stale = $this->previewRecovery($args);
+        DB::table('ppb_submissions')->where('assignment_id',1)->update(['recommend_pick'=>'另一席的新稿']);
+        $this->artisan($stale)->assertFailed();
+        $this->assertDatabaseCount('ppb_substitutions',0);
+        $this->assertDatabaseCount('ppb_evaluation_attendance',0);
+        Http::assertNotSent(fn ($r) => str_contains($r->url(), 'csdatw.com'));
     }
 
     public function test_recovery_retry_only_updates_existing_expert_after_a_failed_acf(): void

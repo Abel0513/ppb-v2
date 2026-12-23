@@ -7,7 +7,9 @@ use App\Services\Ppb\GameStartTime;
 use App\Services\Ppb\Line\{AnalystPortal, AssignmentManuscripts, ExpertPublisher, SubmissionDeadline};
 use App\Services\Ppb\Substitute\{Drafts, Form, GenerateDraft};
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Symfony\Component\Console\Output\OutputInterface;
 
 final class RecoverSubstitute extends Command
 {
@@ -15,7 +17,7 @@ final class RecoverSubstitute extends Command
         {--restore= : 已核實發布的舊代稿 assignment ID，只補登不發布}
         {--replace-system-text= : 已核實為系統補文的原推薦，重寫兩欄並更新既有 Expert}
         {--retry : 僅重試既有 Expert 更新}
-        {--apply= : 預覽輸出的版本，未指定只讀}';
+        {--apply= : 預覽輸出的版本，未指定時僅產生預覽}';
 
     protected $description = '按原負責人修復單一短文代班，預設只預覽';
 
@@ -64,38 +66,72 @@ final class RecoverSubstitute extends Command
         }
         $row = app(AssignmentManuscripts::class)->row($a);
         $version = $portal->version($a, $row, $game);
-        $token = hash('sha256', json_encode([$version, $publication, $context, $restore, $draft, $replace, $retry], JSON_THROW_ON_ERROR));
-        if (!$this->option('apply')) {
+        $source = hash('sha256', json_encode([$version, $publication, $context, $rows, $restore, $draft, $replace, $retry], JSON_THROW_ON_ERROR));
+        $token = $this->option('apply');
+        if ($token === null) {
+            if ($replace !== null) {
+                try { $stats = app(Form::class)->recent($context); } catch (\Throwable) { $stats = []; }
+                $result = app(GenerateDraft::class)->make($context, $rows, $seat, $stats, [], []);
+                $draft = $result['market'] + ['body' => $result['body']];
+            }
+            $plan = $restore === null ? $publisher->recoveryPlan($game, $rows, $a->id, $draft) : null;
+            $preview = compact('source', 'draft', 'plan');
+            $token = hash('sha256', json_encode($preview, JSON_THROW_ON_ERROR));
+            if (!Cache::put('ppb:recovery:'.$token, $preview, now()->addMinutes(30))) {
+                return $this->reject('無法保存預覽');
+            }
             $this->line("game=$game->id assignment=$a->id owner=$owner Expert=$publication->wp_expert_id");
-            $this->output->writeln(json_encode([$seat->recommend_pick, $seat->analysis_text, $draft], JSON_UNESCAPED_UNICODE),
-                \Symfony\Component\Console\Output\OutputInterface::OUTPUT_RAW);
+            $this->showValues('目前稿件', ['推薦' => $seat->recommend_pick, '短文' => $seat->analysis_text]);
+            if ($draft) $this->showValues('將寫入的稿件', ['新推薦' => $draft['title'], '新短文' => $draft['body']]);
+            if ($plan) {
+                $this->showValues('將覆寫的 WordPress 欄位（保留原標題）', $plan['payload']['post']);
+                $this->showValues('將覆寫的整場 ACF 欄位（含其他席位）', $plan['payload']['fields']);
+            } else {
+                $this->info('只補登，不更新官網。');
+            }
+            $this->line('預覽有效 30 分鐘');
             $this->line("--apply=$token");
             return self::SUCCESS;
         }
-        if (!hash_equals($token, $this->option('apply'))) return $this->reject('版本已變動，請重新預覽');
-        if (!$restore && !$publisher->enabled()) return $this->reject('Expert 未啟用');
-        if ($replace !== null) {
-            try { $stats = app(Form::class)->recent($context); } catch (\Throwable) { $stats = []; }
-            $result = app(GenerateDraft::class)->make($context, $rows, $seat, $stats, [], []);
-            $draft = $result['market'] + ['body' => $result['body']];
+        if (!preg_match('/^[a-f0-9]{64}$/D', $token)) return self::INVALID;
+        $preview = Cache::get('ppb:recovery:'.$token);
+        if (!$preview || $preview['source'] !== $source
+            || !hash_equals($token, hash('sha256', json_encode($preview, JSON_THROW_ON_ERROR)))) {
+            return $this->reject('預覽已過期或版本已變動，請重新預覽');
         }
+        ['draft' => $draft, 'plan' => $plan] = $preview;
+        if ($plan && !$publisher->enabled()) return $this->reject('Expert 未啟用');
         if (!$retry) {
-            DB::transaction(function () use ($game, $a, $portal, $version, $publication, $draft) {
+            $saved = DB::transaction(function () use ($game, $a, $portal, $version, $publication, $draft, $publisher, $rows, $plan) {
                 $locked = app(GameStartTime::class)->lockGame($game);
                 $current = DB::table('ppb_game_expert_publications')->where('game_id', $game->id)->lockForUpdate()->first();
                 $assignment = $locked->assignments()->whereKey($a->id)->lockForUpdate()->firstOrFail();
                 $assignment->setRelation('game', $locked);
                 $row = app(AssignmentManuscripts::class)->row($assignment, true);
-                abort_unless($publication == $current && hash_equals($version, $portal->version($assignment, $row, $locked)), 409);
+                if ($publication != $current || $rows != $publisher->picks($locked)
+                    || !hash_equals($version, $portal->version($assignment, $row, $locked))) return false;
                 $portal->takeOver($assignment, $draft);
+                // Rebuild locally using the preview classification. Any drift rolls back the takeover.
+                abort_if($plan && !$publisher->matchesPlan($locked, $publisher->picks($locked), $plan), 409, '官網欄位已變動，請重新預覽');
+                return true;
             });
+            if (!$saved) return $this->reject('席位已變動，請重新預覽');
             $this->info('已完成潔西代班與原負責人曠職登錄。');
         }
         if ($restore !== null) return self::SUCCESS;
         if (!$retry) app(\App\Services\Ppb\Line\LineManuscriptEffects::class)->scoreTakeover($a->id);
-        $result = $publisher->updateRecovered($game, $a->id, $publication);
+        $result = $publisher->updateRecovered($game, $a->id, $publication, $plan);
         $this->line("Expert $result");
         return $result === 'updated' ? self::SUCCESS : self::FAILURE;
+    }
+
+    private function showValues(string $heading, array $values): void
+    {
+        $this->info($heading);
+        foreach ($values as $key => $value) {
+            $json = json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+            $this->output->writeln("$key = $json", OutputInterface::OUTPUT_RAW);
+        }
     }
 
     private function reject(string $message): int
