@@ -161,7 +161,6 @@ class ExpertPublisher
         // D13: one call for all recommendations; D15 fixes legacy PHP 5.6 string indexing.
         $fallback=['majority'=>'特殊玩法','_failed'=>true];for($i=1;$i<=5;$i++)$fallback['analyst'.$i]=['recommend'=>'特殊玩法','recommend_pick'=>'特殊玩法'];
         $inputs = array_column($normal, 'recommend_pick');
-        $fallback = ExpertRecommendConsensus::apply($info, $inputs, $fallback, failed: true);
         if(!config('ppb_line.gpt_api_key'))return $fallback;
         try{
             $body=['model'=>'gpt-5.4','messages'=>[

@@ -83,7 +83,7 @@ final class ExpertRecommendConsensus
      * @param array $data decoded GPT JSON
      * @return array same shape as $data with normalized analysts and PHP-computed majority
      */
-    public static function apply(array $game, array $inputs, array $data, bool $failed = false): array
+    public static function apply(array $game, array $inputs, array $data): array
     {
         $pt = (int)$game['play_type'];
         $sides = []; $votes = []; $anyInput = false;
@@ -92,14 +92,9 @@ final class ExpertRecommendConsensus
             $assigned = array_key_exists($i, $inputs);
             $input = $assigned ? trim((string)$inputs[$i]) : '';
             if (!$assigned) continue;                  // D17: payload ignores GPT for unassigned slots
-            if ($input === '' && $failed) continue; // Preserve D15 for assigned seats on API failure.
             if ($input === '') { $data[$k] = ['recommend' => '', 'recommend_pick' => '']; continue; } // empty submission
             $anyInput = true;
-            $rec = $data[$k] ?? null;
-            // An explicit analyst pick outranks a missing or contradictory model classification.
-            $draw = in_array($pt, [1, 2], true)
-                && preg_match('/^(?:推)?(?:不?讓分)?和局$/u', preg_replace('/[\s\p{P}\p{So}\x{FE0F}]+/u', '', $input));
-            $side = $draw ? 'draw' : self::side($game, $rec);
+            $side = self::side($game, $data[$k] ?? null);
             if ($pt === 4) { $sides[$i] = 'special'; continue; }
             if ($side === null) {
                 // Non-empty input whose GPT recommend is not an allowed value: 特殊玩法, not counted.

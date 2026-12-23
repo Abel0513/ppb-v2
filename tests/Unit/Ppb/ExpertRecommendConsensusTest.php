@@ -121,20 +121,22 @@ class ExpertRecommendConsensusTest extends TestCase
         self::assertSame('推 總分大小 231.5 大分', $out['majority']);
     }
 
-    public function test_handicap_and_moneyline_draws_are_counted_once_even_when_model_disagrees(): void
+    public function test_draw_votes_follow_only_model_labels_for_both_markets(): void
     {
         foreach ([1, 2] as $type) {
-            $game = $this->game($type, '-1', 2);
-            $out = C::apply($game, ['和局', '⚽ 推 不讓分：和局！', '主勝', '客勝'], $this->gpt(['S','H','H','A']));
-            foreach (['analyst1', 'analyst2'] as $key) {
-                self::assertSame(['recommend'=>'和局','recommend_pick'=>'推 不讓分 和局'], $out[$key]);
-            }
-            self::assertSame('推 不讓分 和局', $out['majority']);
-            $tie = C::apply($game, ['推和局', '不讓分和局', '主勝', '客勝', '客勝'], $this->gpt(['S','S','H','A','A']));
-            self::assertSame(C::SPLIT, $tie['majority']);
-            $model = C::apply($game, ['平手收場', '不看好和局'], $this->gpt(['D','S']));
-            self::assertSame('和局', $model['analyst1']['recommend']);
-            self::assertSame(C::SPECIAL, $model['analyst2']['recommend']);
+            $game = $this->game($type, '1:0', 2);
+            $out = C::apply($game, ['和局', '推 不讓分 和局', '客勝'], $this->gpt(['S','H','A']));
+            self::assertSame(C::SPECIAL, $out['analyst1']['recommend']);
+            self::assertSame('主隊', $out['analyst2']['recommend']);
+            self::assertSame(C::SPLIT, $out['majority']);
+            self::assertSame(C::SPECIAL, C::apply($game, ['和局'], [])['analyst1']['recommend']);
+
+            $votes = C::apply($game, ['甲','乙','丙','丁','戊'], $this->gpt(['D','D','A','H','H']));
+            self::assertSame('和局', $votes['analyst1']['recommend']);
+            self::assertSame('和局', $votes['analyst2']['recommend']);
+            self::assertSame(C::SPLIT, $votes['majority']);
+            $win = C::apply($game, ['甲','乙','丙','丁'], $this->gpt(['D','D','A','H']));
+            self::assertSame($win['analyst1']['recommend_pick'], $win['majority']);
         }
         self::assertSame(C::SPECIAL, C::apply($this->game(3, '3'), ['和局'], $this->gpt(['D']))['majority']);
     }

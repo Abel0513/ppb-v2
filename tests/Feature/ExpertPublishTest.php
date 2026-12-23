@@ -68,7 +68,7 @@ class ExpertPublishTest extends TestCase
         Http::assertSent(fn($r)=>str_contains($r->url(),'api.openai.com')&&$r['model']==='gpt-5.4'&&$r['max_completion_tokens']===300&&$r['response_format']===['type'=>'json_object']&&str_starts_with($r['messages'][1]['content'],substr($expected,0,strpos($expected,"【合盤推薦規則】")))&&str_contains($r['messages'][1]['content'],"【輸入正規化規則")&&str_ends_with($r['messages'][1]['content'],substr($expected,strpos($expected,"【合盤推薦規則】")))&&$r['messages'][0]['content']==='你是運動彩券分析助手，只輸出 JSON，不輸出任何說明。');
         Http::assertSent(fn($r)=>str_contains($r->url(),'/acf/v3/')&&$r['fields']['合盤推薦']==='特殊玩法'&&$r['fields']['分析師1推薦']==='特殊玩法'&&$r['fields']['分析師1推薦投注']==='特殊玩法'&&$r['fields']['分析師1照片']==='77');
     }
-    public function test_explicit_draw_reaches_expert_fields_even_when_recommendation_api_fails(): void
+    public function test_draw_text_does_not_override_d15_when_recommendation_api_fails(): void
     {
         $this->businessDatabase();
         $this->production();
@@ -76,9 +76,9 @@ class ExpertPublishTest extends TestCase
         DB::table('ppb_submissions')->where('id', 3)->update(['status'=>'submitted', 'recommend_pick'=>'推 不讓分 和局']);
         self::assertSame('created', app(ExpertPublisher::class)->publish(PpbGame::find(1)));
         Http::assertSent(fn ($r) => str_contains($r->url(), '/acf/v3/')
-            && $r['fields']['分析師1推薦'] === '和局'
-            && $r['fields']['分析師1推薦投注'] === '推 不讓分 和局'
-            && $r['fields']['合盤推薦'] === '推 不讓分 和局');
+            && $r['fields']['分析師1推薦'] === '特殊玩法'
+            && $r['fields']['分析師1推薦投注'] === '特殊玩法'
+            && $r['fields']['合盤推薦'] === '特殊玩法');
     }
 
     public function test_failed_gpt_uses_d15_for_assigned_seats_and_d17_for_empty_slots():void
