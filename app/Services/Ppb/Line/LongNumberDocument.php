@@ -221,7 +221,7 @@ final class LongNumberDocument
         throw new LongNumberException('SWAP_META_ENCODING');
     }
 
-    public function replace(array $before, mixed $old, mixed $new, bool $preserveTitle = false): array
+    public function replace(array $before, mixed $old, mixed $new, bool $preserveTitle = false, ?string $gameTime = null): array
     {
         $old = $this->number($old);
         $new = $this->number($new);
@@ -233,10 +233,22 @@ final class LongNumberDocument
         if (! in_array($header['number'], [$old, $new], true)) {
             throw new LongNumberException('SWAP_NUMBER_MISMATCH');
         }
-        if ($header['number'] === $new) {
-            return $before;
+        // Only touch digits in the number and the immediately following game-time line.
+        // Work backwards so decoded offsets remain valid even across month/day width changes.
+        $edits = [];
+        if ($gameTime !== null && preg_match(
+            '~\G[0-9]+\s*[｜|][^<]*</(div|p)>\s*<(?:div|p)\b[^>]*>\s*賽事時間[：:]\s*(\d{1,2})月(\d{1,2})日\s+(\d{2}):(\d{2})(?=\s*</(?:div|p)>)~u',
+            $editor, $parts, PREG_OFFSET_CAPTURE, $header['offset']
+        )) {
+            preg_match_all('/[0-9]+/', $gameTime, $digits);
+            foreach ([3, 2, 1, 0] as $index) {
+                [$current, $offset] = $parts[$index + 2];
+                if ($current !== $digits[0][$index]) $edits[] = [$offset, strlen($current), $digits[0][$index]];
+            }
         }
-        $nextEditor = substr_replace($editor, $new, $header['offset'], strlen($header['number']));
+        if ($header['number'] !== $new) $edits[] = [$header['offset'], strlen($header['number']), $new];
+        if (!$edits) return $before;
+        $nextEditor = $editor;
         $raw = $before['elementor'];
         $matches = [];
         for ($i = 0,$length = strlen($raw); $i < $length; $i++) {
@@ -261,10 +273,15 @@ final class LongNumberDocument
             throw new LongNumberException('SWAP_META_ENCODING');
         }
         [$start,$token] = $matches[0];
-        $from = $this->tokenOffset($token, $header['offset']);
-        $to = $this->tokenOffset($token, $header['offset'] + strlen($header['number']));
+        $nextToken = $token;
+        foreach ($edits as [$offset, $length, $value]) {
+            $from = $this->tokenOffset($token, $offset);
+            $to = $this->tokenOffset($token, $offset + $length);
+            $nextToken = substr_replace($nextToken, $value, $from, $to - $from);
+            $nextEditor = substr_replace($nextEditor, $value, $offset, $length);
+        }
         $next = $before;
-        $next['elementor'] = substr_replace($raw, substr_replace($token, $new, $from, $to - $from), $start, strlen($token));
+        $next['elementor'] = substr_replace($raw, $nextToken, $start, strlen($token));
         $next['rendered'] = str_replace($editor, $nextEditor, $before['rendered']);
         if (! $preserveTitle && str_contains($before['title'], '運彩編號')) {
             $title = $this->header($before['title'], 'SWAP_TITLE_MISMATCH');

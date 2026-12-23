@@ -5,7 +5,7 @@ use App\Models\PpbGame;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\{DB, Schema};
 
-/** Shared PR163/164 time resolution: explicit game value, then its ID-bound fixture. */
+/** Shared PR163/164 time resolution: explicit value, bound fixture, then read-only legacy lookup. */
 final class GameStartTime
 {
     /** Match official sync and admin edits: fixture first, then game. Never lock a replacement fixture out of order. */
@@ -30,7 +30,14 @@ final class GameStartTime
     {
         if ($game->starts_at !== null) return $game->starts_at->toImmutable()->tz('Asia/Taipei');
         $fixture ??= $this->fixture($game, $lock);
+        if (empty($fixture->starts_at)) $fixture = FixtureLookup::forGame($game);
         return $fixture?->starts_at ? CarbonImmutable::parse($fixture->starts_at, 'UTC')->tz('Asia/Taipei') : null;
+    }
+
+    public function articleTime(PpbGame $game, ?object $fixture = null): ?string
+    {
+        $start = $this->actual($game, $fixture) ?? $game->recommended_at?->toImmutable();
+        return $start?->tz('Asia/Taipei')->format('n月j日 H:i');
     }
 
     public function hasStarted(PpbGame $game, bool $lock = false): bool

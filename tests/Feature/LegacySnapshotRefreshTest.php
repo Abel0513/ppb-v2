@@ -126,6 +126,32 @@ class LegacySnapshotRefreshTest extends TestCase
         return app(\App\Services\Ppb\LegacySnapshot\SnapshotRefresh::class)->run($this->fixtureDirectory, $apply, $apply ? $this->backup() : null, $apply, $updateVideos);
     }
 
+    public function test_import_binds_the_next_day_fixture_after_recommendation(): void
+    {
+        $this->fixture['games'][0]['recommended_time'] = '2026-12-23 16:00:00';
+        $this->fixture['fixtures'][0]['game_time'] = '2026-12-24 09:00:00';
+        $this->fixture['fixtures'][] = ['id'=>2302, 'game_time'=>'2026-12-23 16:00:00'] + $this->fixture['fixtures'][0];
+        $this->refresh(true);
+        $game = DB::table('ppb_games')->where('id', 8100)->first();
+        self::assertSame('fixture', $game->matchup_mode);
+        self::assertSame('2026-12-24 01:00:00', $game->starts_at);
+        self::assertSame('2301', (string) DB::table('ppb_sport_fixtures')->where('id', $game->fixture_id)->value('source_id'));
+    }
+
+    public function test_reimport_preserves_manual_game_but_resolves_cross_day_time_without_binding(): void
+    {
+        $this->fixture['games'][0]['recommended_time'] = '2026-12-23 16:00:00';
+        $fixture = $this->fixture['fixtures'][0];
+        $this->fixture['fixtures'] = [];
+        $this->refresh(true);
+        $this->fixture['fixtures'][] = ['game_time'=>'2026-12-24 11:30:00'] + $fixture;
+        $this->refresh(true);
+        $game = \App\Models\PpbGame::findOrFail(8100);
+        self::assertSame('12月24日 11:30', app(\App\Services\Ppb\GameStartTime::class)->articleTime($game));
+        self::assertNull($game->fresh()->fixture_id);
+        self::assertNull($game->fresh()->starts_at);
+    }
+
     public function test_dry_run_reports_inserts_but_never_writes_to_v2_even_temporarily(): void
     {
         $writes = [];

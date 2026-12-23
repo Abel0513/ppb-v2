@@ -90,6 +90,18 @@ class LegacySnapshotImportTest extends TestCase
         parent::tearDown();
     }
 
+    public function test_import_binds_the_next_day_fixture_after_recommendation(): void
+    {
+        $this->fixture['games'][0]['recommended_time'] = '2026-12-23 16:00:00';
+        $this->fixture['fixtures'][0]['game_time'] = '2026-12-24 09:00:00';
+        $this->fixture['fixtures'][] = ['id'=>2302, 'game_time'=>'2026-12-23 16:00:00'] + $this->fixture['fixtures'][0];
+        $this->import();
+        $game = DB::table('ppb_games')->where('id', 8100)->first();
+        self::assertSame('fixture', $game->matchup_mode);
+        self::assertSame('2026-12-24 01:00:00', $game->starts_at);
+        self::assertSame('2301', (string) DB::table('ppb_sport_fixtures')->where('id', $game->fixture_id)->value('source_id'));
+    }
+
     public function test_import_uses_legacy_lineage_and_second_run_keeps_existing_rows(): void
     {
         $this->import();

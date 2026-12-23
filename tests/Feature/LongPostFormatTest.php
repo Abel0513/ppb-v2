@@ -218,6 +218,34 @@ class LongPostFormatTest extends TestCase
         self::assertSame($source,(new \ReflectionMethod(LineManuscriptEffects::class,'renderInput'))->invoke(app(LineManuscriptEffects::class),$source));
     }
 
+    public function test_automatic_number_republish_recomputes_header_when_fixture_arrives_after_first_post(): void
+    {
+        $this->businessDatabase();
+        $this->sendManuscript(1,true)->assertOk();
+        $this->production();
+        $this->wp();
+        config(['ppb_line.long_number_swap_enabled'=>false, 'ppb_schedule.jbot_enabled'=>true, 'ppb_schedule.jbot_token'=>'synthetic']);
+        foreach (['fixture_id INT','matchup_mode TEXT','league TEXT','sport TEXT'] as $column) {
+            DB::statement('ALTER TABLE ppb_games ADD COLUMN '.$column);
+        }
+        DB::statement('CREATE TABLE ppb_sport_fixtures (id INT, starts_at DATETIME, league TEXT, away_team TEXT, home_team TEXT)');
+        DB::table('ppb_games')->update(['league'=>'美國職籃', 'matchup_mode'=>'manual', 'away_team'=>'金州勇士',
+            'home_team'=>'洛杉磯快艇', 'recommended_at'=>'2026-12-23 08:00:00', 'matchup_text'=>'美國職籃 金州勇士@洛杉磯快艇']);
+        app(LineManuscriptEffects::class)->run(1, 'long');
+        self::assertStringContainsString('賽事時間：12月23日 16:00', $this->payloads[0]['replacements']['{{content}}']);
+        DB::table('ppb_sport_fixtures')->insert(['id'=>939, 'league'=>'美國職籃', 'away_team'=>'金州勇士',
+            'home_team'=>'洛杉磯快艇', 'starts_at'=>'2026-12-24 03:30:00']);
+        Cache::put('ppb:jbot:v1:NBA:2026-12-24', ['status'=>'data','rows'=>[
+            ['id'=>367,'away'=>'金州勇士','home'=>'洛杉磯快艇','time'=>'2026-12-24 11:30:00'],
+        ]]);
+        self::assertTrue(app(\App\Services\Ppb\Schedule\UploadLotteryNumber::class)->fill(1));
+        self::assertSame(123, $this->payloads[1]['target_post_id']);
+        $content = $this->payloads[1]['replacements']['{{content}}'];
+        self::assertStringContainsString('運彩編號367｜', $content);
+        self::assertStringContainsString('賽事時間：12月24日 11:30', $content);
+        self::assertSame('published', $this->state()->wp_status);
+    }
+
     public function test_number_republish_never_first_publishes_an_unpublished_pending_long(): void
     {
         $this->businessDatabase();$this->sendManuscript(1,true)->assertOk();$this->production();$this->wp();

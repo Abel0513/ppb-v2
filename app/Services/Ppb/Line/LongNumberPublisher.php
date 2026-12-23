@@ -11,7 +11,7 @@ class LongNumberPublisher
 {
     public function __construct(private LongNumberWp $wp, private LongNumberDocument $doc) {}
 
-    public function prepare(array $base, ?string $number): array
+    public function prepare(array $base, ?string $number, ?string $gameTime = null): array
     {
         $old = $this->doc->number($base['number']);
         $desired = $this->doc->number($number ?? '');
@@ -22,19 +22,19 @@ class LongNumberPublisher
             throw new LongNumberException('SWAP_MANUAL_LAYOUT');
         }
         $this->doc->content($before, $template);
-        $expected = $this->doc->replace($base['post'], $old, $desired);
+        $expected = $this->doc->replace($base['post'], $old, $desired, gameTime: $gameTime);
         $noop = $this->doc->matches($before, $expected, false);
         if (! $this->doc->matches($before, $base['post'], false) && ! $noop) {
             throw new LongNumberException('SWAP_MANUAL_CONTENT');
         }
-        $after = $this->doc->replace($before, $old, $desired);
+        $after = $this->doc->replace($before, $old, $desired, gameTime: $gameTime);
         $this->doc->verifyNumber($after, $desired);
 
         return compact('before', 'after', 'base', 'template', 'number', 'noop', 'desired');
     }
 
     /** WPF:828-844 / LNR:26-48: current verified document, not a V2-only baseline. */
-    public function prepareCurrent(int $id, int $author, ?string $link, ?string $oldNumber, ?string $number): array
+    public function prepareCurrent(int $id, int $author, ?string $link, ?string $oldNumber, ?string $number, ?string $gameTime = null): array
     {
         $before = $this->doc->snapshot($this->wp->post($id));
         if ($before['id'] !== $id || $before['author'] !== $author || ($link !== null && rtrim($before['link'], '/') !== rtrim($link, '/'))) {
@@ -44,7 +44,7 @@ class LongNumberPublisher
         $template = $this->doc->template($this->wp->template());
         $this->doc->content($before, $template);
         $desired = $this->doc->number($number ?? '');
-        $after = $this->doc->replace($before, $oldNumber ?? '', $desired, true);
+        $after = $this->doc->replace($before, $oldNumber ?? '', $desired, true, $gameTime);
         $this->doc->verifyNumber($after, $desired);
         $noop = $this->doc->matches($before, $after);
         $base = ['post' => $before, 'template' => $template, 'number' => $this->doc->number($oldNumber ?? '')];

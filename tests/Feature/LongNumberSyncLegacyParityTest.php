@@ -41,7 +41,7 @@ class LongNumberSyncLegacyParityTest extends TestCase
         // Old edit modal requires analyst_name1-5, analyst_nameb and reviewer (edit 95-343).
         foreach ([11, 12, 13, 14] as $id) { DB::table('ppb_analysts')->insert(['id' => $id, 'name' => 'Fixture analyst '.$id, 'status' => 'active', 'user_type' => 0]); }
         DB::table('ppb_analysts')->insert(['id' => 21, 'name' => 'Fixture reviewer', 'status' => 'active', 'user_type' => 1]);
-        DB::statement('CREATE TABLE ppb_sport_fixtures (id INT)');
+        DB::statement('CREATE TABLE ppb_sport_fixtures (id INT, starts_at DATETIME, league TEXT, away_team TEXT, home_team TEXT)');
         DB::statement('CREATE TABLE ppb_legacy_analyst_links (legacy_analyst_id INT,analyst_id INT)');
         DB::table('ppb_legacy_analyst_links')->insert(['legacy_analyst_id' => 107, 'analyst_id' => 7]);
         DB::statement('CREATE TABLE ppb_evaluation_ratings (id INTEGER PRIMARY KEY,source_type TEXT,source_id INT,result_state INT)');
@@ -151,6 +151,38 @@ return Http::response([$p]);
     private function save(?string $n = '336', array $extra = [])
     {
         return $this->putJson('https://v2.csdatw.xyz/admin/games/1', $extra + ['revision_token' => ScheduleVersion::game(PpbGame::findOrFail(1)), 'lottery_no' => $n, 'play_type' => 1, 'play_value' => '2.5', 'market_type' => 1]);
+    }
+
+    public static function timeCases(): array
+    {
+        return [
+            ['多倫多暴龍', '曼斐斯灰熊', '364', '01:00', '09:00', false, null],
+            ['金州勇士', '洛杉磯快艇', '367', '03:30', '11:30', false, null],
+            ['金州勇士', '洛杉磯快艇', '367', '03:30', '11:30', true, null],
+            ['金州勇士', '洛杉磯快艇', '367', '03:30', '12:15', true, '2026-12-24 04:15:00'],
+        ];
+    }
+
+    #[DataProvider('timeCases')]
+    public function test_manual_change_syncs_number_and_time_preserving_body_and_post_date($away, $home, $number, $utc, $local, $bound, $explicit): void
+    {
+        $this->prepare(old: null);
+        DB::table('ppb_games')->update(['league'=>'美國職籃', 'away_team'=>$away, 'home_team'=>$home,
+            'recommended_at'=>'2026-12-23 08:00:00', 'matchup_text'=>"美國職籃 $away@$home",
+            'fixture_id'=>$bound ? 926 : null, 'matchup_mode'=>$bound ? 'fixture' : 'manual', 'starts_at'=>$explicit]);
+        DB::table('ppb_sport_fixtures')->insert(['id'=>926,'league'=>'美國職籃','away_team'=>$away,'home_team'=>$home,'starts_at'=>"2026-12-24 $utc:00"]);
+        $oldTime = $bound && !$explicit ? '12月24日 11:30' : '12月23日 16:00';
+        $body = '<p>原稿中的賽事時間：12月23日 16:00</p>';
+        $editor = "<div><p>運彩編號8888｜ $away@$home</p><p>賽事時間：$oldTime</p>$body</div>";
+        $tree = json_decode($this->post['meta']['_elementor_data'], true);
+        $tree[1]['elements'][1]['settings']['editor'] = $editor;
+        $this->post['meta']['_elementor_data'] = json_encode($tree);
+        $this->post['content']['rendered'] = $editor;
+        $date = $this->post['date'];
+        $this->save($number)->assertRedirect()->assertSessionHasNoErrors();
+        self::assertSame("<div><p>運彩編號{$number}｜ $away@$home</p><p>賽事時間：12月24日 $local</p>$body</div>", $this->post['content']['rendered']);
+        self::assertSame($date, $this->post['date']);
+        self::assertSame($number, PpbGame::find(1)->lotteryNumber());
     }
 
     public static function sources(): array
