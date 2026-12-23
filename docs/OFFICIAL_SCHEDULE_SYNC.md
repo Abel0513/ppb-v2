@@ -45,7 +45,10 @@ planner 是純函式：依 id 排序、exact 優先、首次唯一5／6／8小�
 
 D2 業主定案：新增／編輯表單不再顯示 JBOT 按鈕，也沒有套用建議的前端程式；手動 lottery_no 欄位保留。原唯讀建議 API 保留其既有權限與節流，表單不再呼叫。
 
-LINE 私訊、LIFF 短文／長文、工作台自動存檔成功後，交易外經 UploadLotteryNumber 查詢。只在該場 lottery_no 空值且有綁定 fixture 時查一次 JbotSuggester；沿用上述快取、間隔、每日上限與 PPB_JBOT_SUGGEST_ENABLED（預設 false）。0／多筆不填，下次成功存稿再查（仍受快取與配額保護）；自動寫入額外要求可解析時間，並與 GameStartTime 實際開賽時間相差不超過 ±15 分鐘。缺少時間不自動填。
+LINE 私訊、LIFF 短文／長文、工作台自動存檔成功後，交易外經 UploadLotteryNumber 查詢。上傳與排程只處理空白或 8888，沿用球種與日期快取、間隔、每日上限與 PPB_JBOT_SUGGEST_ENABLED（預設 false）。僅採用唯一符合的有效編號。查無資料或多筆相符時保留原值，記錄 line.jbot_fill_skipped。
+
+- 綁定賽程沿用 fixture 的聯盟、球種和主客隊。手動對戰未綁定時改用 GameMatchup::resolve 與賽事球種。兩者有實際開賽時間時都要求 JBOT 時間可解析且在設定容差內，最多 ±15 分鐘。已綁定但沒有實際開賽時間仍不填。
+- 未綁定且沒有開賽時間的手動對戰，依 V2 SnapshotImporter::importFixtures 與匯入遊戲時的 fixtureKey，以推薦日查同球種，要求 JBOT 時間含明確日期且換算台北後同日，主客相符。推薦時分不代表開賽時分，不回寫開賽時間，也不推算隔日或前日。這是 V2 匯入比對的依據，舊站手動補號的時間規則尚未查證。
 
 寫入前重新讀取與核對版本，ScheduleManager 在 scope／game／assignment 鎖內只補空白編號，不同步槽位或稿件；管理員查詢期間已手動填號就保留。已發布長文仍須 canFillLotteryNumber 證明 8888 佔位，開啟安全換號旗標時經 LongNumberSwap（沒有 baseline 仍拒絕，不作 lazy baseline），否則沿用既有補號／重發路徑。任何 JBOT／補號例外均不回退已成功存稿或改成上傳失敗，不記例外內文／憑證／隊名。
 

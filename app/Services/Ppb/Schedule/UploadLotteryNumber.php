@@ -15,19 +15,26 @@ class UploadLotteryNumber
         try {
             if(!config('ppb_schedule.jbot_enabled')||DB::transactionLevel()!==0)return false;
             $game=PpbGame::findOrFail($gameId);
-            if(!in_array(trim((string)$game->lotteryNumber()),['','8888'],true)||!$game->fixture_id)return false;
+            if(!in_array(trim((string)$game->lotteryNumber()),['','8888'],true))return false;
             $start=app(GameStartTime::class)->actual($game);
-            if (!$start || ($scheduled && ($game->status !== 'scheduled' || $start->lte(now()) || $start->gt(now()->addHours(48))))) return false;
-            $version=ScheduleVersion::game($game);
-            $result=app(JbotSuggester::class)->suggest((int)$game->fixture_id,'',true,$start,$scheduled);
-            if(($result['status']??null)!=='ok')return false;
-            $suggestion=$result['suggestion'];
-            // Automatic application requires a real timestamp, not the manual suggester's optional time.
-            if(!is_string($suggestion['time']??null)||trim($suggestion['time'])==='')return false;
-            $time=CarbonImmutable::parse($suggestion['time'],'Asia/Taipei');
-            if(abs($start->timestamp-$time->timestamp)>900)return false;
+            $manual = !$game->fixture_id && $game->matchup_mode === 'manual';
+            if (!$manual && !$game->fixture_id) return $this->skip($gameId, 'NO_FIXTURE');
+            $reference = $start ?? ($manual ? $game->recommended_at : null);
+            if (!$reference) return $this->skip($gameId, 'MISSING_TIME');
+            if ($scheduled && ($game->status !== 'scheduled' || $reference->lte(now()) || $reference->gt(now()->addHours(48)))) return false;
+            $version = ScheduleVersion::game($game);
+            $jbot = app(JbotSuggester::class);
+            $result = $manual
+                ? $jbot->suggestManual($game, $start, $scheduled)
+                : $jbot->suggest((int)$game->fixture_id, '', true, $start, $scheduled);
+            if ($result['status'] !== 'ok') return $this->skip($gameId, strtoupper($result['status']));
+            $suggestion = $result['suggestion'];
+            if (!is_string($suggestion['time'] ?? null) || trim($suggestion['time']) === '') return $this->skip($gameId, 'MISSING_TIME');
+            $time = CarbonImmutable::parse($suggestion['time'], 'Asia/Taipei');
+            if ($start && abs($start->timestamp - $time->timestamp) > 900) return $this->skip($gameId, 'OUTSIDE_WINDOW');
+            if (!$start && $scheduled && $time->lte(now())) return $this->skip($gameId, 'ALREADY_STARTED');
             $number=$suggestion['id'];
-            if(!is_string($number)||!preg_match('/^[0-9]{1,10}$/D',$number)||in_array($number,['0','8888'],true))return false;
+            if(!is_string($number)||!preg_match('/^[0-9]{1,10}$/D',$number)||in_array($number,['0','8888'],true))return $this->skip($gameId, 'INVALID_NUMBER');
             // Re-read after HTTP. The manager/swap checks this original version under its existing locks.
             $game=PpbGame::findOrFail($gameId);
             if(!in_array(trim((string)$game->lotteryNumber()),['','8888'],true))return false;
@@ -47,8 +54,17 @@ class UploadLotteryNumber
             return true;
         }catch(\Throwable $e){
             // No exception text, response, token, or team names in audit/logs; upload remains successful.
-            try{LineAudit::event($gameId,'line.jbot_fill_skipped',['code'=>'JBOT_FILL_UNAVAILABLE']);}catch(\Throwable $ignored){}
-            return false;
+            return $this->skip($gameId, 'UNAVAILABLE');
         }
+    }
+
+    private function skip(int $gameId, string $reason): bool
+    {
+        try {
+            LineAudit::event($gameId, 'line.jbot_fill_skipped', ['code' => 'JBOT_FILL_'.$reason]);
+        } catch (\Throwable $ignored) {
+            // An audit failure must not undo a successful upload.
+        }
+        return false;
     }
 }

@@ -15,7 +15,12 @@ class UploadLotteryNumberTest extends TestCase
     private function prepare():void
     {
         $this->businessDatabase();Cache::flush();
-        Schema::table('ppb_games',fn($t)=>$t->unsignedBigInteger('fixture_id')->nullable());
+        Schema::table('ppb_games',function ($t) {
+            $t->unsignedBigInteger('fixture_id')->nullable();
+            $t->string('matchup_mode')->nullable();
+            $t->string('league')->nullable();
+            $t->string('sport')->nullable();
+        });
         Schema::create('ppb_sport_fixtures',function($t){$t->id();$t->string('sport');$t->string('league');$t->string('away_team');$t->string('home_team');$t->dateTime('starts_at')->nullable();});
         DB::table('ppb_sport_fixtures')->insert(['id'=>1,'sport'=>'籃球','league'=>'美國職籃','away_team'=>'A','home_team'=>'H','starts_at'=>now('UTC')->addHours(2)]);
         DB::table('ppb_games')->where('id',1)->update(['fixture_id'=>1,'starts_at'=>now('UTC')->addHours(2),'notes'=>json_encode(['keep'=>'preserved'])]);
@@ -130,6 +135,95 @@ class UploadLotteryNumberTest extends TestCase
         $this->save('short')->assertOk();self::assertSame('1234',PpbGame::find(1)->lotteryNumber());Http::assertSentCount(1);
     }
 
+
+    private function manualGame(): array
+    {
+        $this->prepare();
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-23 12:00:00', 'Asia/Taipei')->utc());
+        DB::table('ppb_games')->where('id', 1)->update([
+            'fixture_id'=>null, 'matchup_mode'=>'manual', 'league'=>'美國職籃', 'sport'=>'other',
+            'away_team'=>'多倫多暴龍', 'home_team'=>'曼斐斯灰熊', 'starts_at'=>null,
+            'matchup_text'=>'美國職籃 多倫多暴龍@曼斐斯灰熊', 'recommended_at'=>now('UTC')->addHours(4),
+        ]);
+        return ['id'=>'364', 'away'=>'多倫多暴龍', 'home'=>'曼斐斯灰熊', 'time'=>'2026-12-23 21:00:00'];
+    }
+
+    #[DataProvider('paths')]
+    public function test_manual_upload_uses_taipei_date_and_game_teams_without_assuming_kickoff(string $path): void
+    {
+        $row = $this->manualGame();
+        Http::fake(fn () => Http::response(['data'=>[$row]]));
+        $this->save($path)->assertOk();
+        self::assertSame('364', PpbGame::find(1)->lotteryNumber());
+        Http::assertSent(fn ($r) => $r['sport'] === 'NBA' && $r['date'] === '2026-12-23');
+        self::assertNull(PpbGame::find(1)->starts_at);
+    }
+
+    public static function manualMisses(): array
+    {
+        return [
+            ['empty','EMPTY'], ['unrelated','NO_MATCH'], ['two','AMBIGUOUS'],
+            ['next_day','NO_MATCH'], ['known_start','NO_MATCH'], ['missing_time','NO_MATCH'], ['clock_only','NO_MATCH'],
+        ];
+    }
+
+    #[DataProvider('manualMisses')]
+    public function test_manual_miss_keeps_placeholder_and_records_reason(string $case, string $reason): void
+    {
+        $row = $this->manualGame();
+        DB::table('ppb_games')->where('id', 1)->update([
+            'notes'=>'{"lottery_no":"8888"}', 'starts_at'=>$case === 'known_start' ? now('UTC')->addHours(6) : null,
+        ]);
+        $rows = match ($case) {
+            'empty'=>[], 'unrelated'=>[['home'=>'其他隊'] + $row],
+            'two'=>[$row, ['id'=>'365', 'time'=>'2026-12-23 22:00:00'] + $row],
+            'next_day'=>[['time'=>'2026-12-23T16:01:00Z'] + $row],
+            'missing_time'=>[['time'=>null] + $row],
+            'clock_only'=>[['time'=>'21:00:00'] + $row],
+            'known_start'=>[$row],
+        };
+        Http::fake(fn () => Http::response(['data'=>$rows]));
+        self::assertFalse(app(UploadLotteryNumber::class)->fill(1));
+        self::assertSame('8888', PpbGame::find(1)->lotteryNumber());
+        $this->assertDatabaseHas('ppb_schedule_events', [
+            'game_id'=>1, 'event'=>'line.jbot_fill_skipped', 'detail_json'=>json_encode(['code'=>'JBOT_FILL_'.$reason]),
+        ]);
+    }
+
+    public function test_manual_number_entered_during_lookup_wins_and_prevents_further_queries(): void
+    {
+        $row = $this->manualGame();
+        Http::fake(function () use ($row) {
+            DB::table('ppb_games')->where('id', 1)->update(['notes'=>'{"lottery_no":"1234"}']);
+            return Http::response(['data'=>[$row]]);
+        });
+        self::assertFalse(app(UploadLotteryNumber::class)->fill(1));
+        Cache::flush();
+        self::assertFalse(app(UploadLotteryNumber::class)->fill(1));
+        self::assertSame('1234', PpbGame::find(1)->lotteryNumber());
+        Http::assertSentCount(1);
+    }
+
+    public function test_backfill_includes_manual_games_only_in_future_window_and_shares_sport_date_cache(): void
+    {
+        $row = $this->manualGame();
+        $now = now('UTC');
+        foreach ([2=>$now->copy()->addHours(4), 3=>$now, 4=>$now->copy()->addHours(48)->addSecond()] as $id=>$at) {
+            DB::table('ppb_games')->insert([
+                'id'=>$id, 'game_number'=>$id, 'active_number'=>$id, 'month_key'=>'2026-12', 'game_type'=>1,
+                'status'=>'scheduled', 'recommended_at'=>$at, 'matchup_mode'=>'manual', 'league'=>'美國職籃',
+                'matchup_text'=>'美國職籃 金州勇士@洛杉磯快艇', 'notes'=>'{"lottery_no":"8888"}',
+            ]);
+        }
+        Http::fake(fn () => Http::response(['data'=>[$row, [
+            'id'=>'367','away'=>'金州勇士','home'=>'洛杉磯快艇','time'=>'2026-12-23 20:00:00',
+        ]]]));
+        $this->artisan('ppb:backfill-lottery-numbers')
+            ->expectsOutput('掃描 2 場，補號 2 場，略過／未開盤 0 場。')->assertSuccessful();
+        Http::assertSentCount(1);
+        self::assertSame('364', PpbGame::find(1)->lotteryNumber());
+        self::assertSame('367', PpbGame::find(2)->lotteryNumber());
+    }
 
     public function test_backfill_limits_candidates_and_reuses_cache_for_missing_and_placeholder_numbers(): void
     {

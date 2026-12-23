@@ -15,12 +15,12 @@ class BackfillLotteryNumbers extends Command
     public function handle(UploadLotteryNumber $numbers): int
     {
         $now = now('UTC');
-        // Match GameStartTime::actual. A recommendation alone can select a candidate,
-        // but fill() still requires a verified start before applying a suggestion.
+        // Use the recommendation for selection only when no actual start is available.
         $time = 'COALESCE(ppb_games.starts_at, f.starts_at, ppb_games.recommended_at)';
         $games = PpbGame::query()->select('ppb_games.*')
             ->leftJoin('ppb_sport_fixtures as f', 'f.id', '=', 'ppb_games.fixture_id')
-            ->where('ppb_games.status', 'scheduled')->whereNotNull('ppb_games.fixture_id')
+            ->where('ppb_games.status', 'scheduled')
+            ->where(fn ($q) => $q->whereNotNull('ppb_games.fixture_id')->orWhere('ppb_games.matchup_mode', 'manual'))
             ->whereRaw("$time > ? AND $time <= ?", [$now, $now->copy()->addHours(48)])
             ->lazyById(200, 'ppb_games.id', 'id');
 
