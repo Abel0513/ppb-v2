@@ -87,11 +87,11 @@ class LineManuscriptEffectsTest extends TestCase
         $payloads=[];
         Http::swap((new Factory)->preventStrayRequests()->fake(function($r)use(&$payloads){
             if($r->method()==='POST'){$payloads[]=$r->data();return Http::response(['post_id'=>123]);}
-            return Http::response(['id'=>123,'status'=>'publish','author'=>17,'content'=>['raw'=>DB::table('ppb_manuscript_versions')->latest('id')->value('render_html')]]);
+            return Http::response(['id'=>123,'slug'=>'1231_l01-2','link'=>'https://csdatw.com/1231_l01-2/','status'=>'publish','author'=>17,'content'=>['raw'=>DB::table('ppb_manuscript_versions')->latest('id')->value('render_html')]]);
         }));
         $effects=app(LineManuscriptEffects::class);$effects->run(1);$effects->run(1);
         self::assertCount(1,$payloads);self::assertArrayNotHasKey('target_post_id',$payloads[0]);
-        self::assertMatchesRegularExpression('/^20261231-l-[a-f0-9-]{36}$/',$payloads[0]['slug']);self::assertSame([117],$payloads[0]['categories']);
+        self::assertSame('1231_L01',$payloads[0]['slug']);self::assertSame([117],$payloads[0]['categories']);
         self::assertStringNotContainsString('<script>',$payloads[0]['replacements']['{{content}}']);
         self::assertStringContainsString('&lt;script&gt;',$payloads[0]['replacements']['{{content}}']);
         self::assertSame('published',DB::table('ppb_line_manuscript_states')->where('assignment_id',1)->value('wp_status'));

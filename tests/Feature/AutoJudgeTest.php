@@ -282,7 +282,6 @@ class AutoJudgeTest extends TestCase
 
     private function rewriteImport(bool $manual = false): void
     {
-        DB::statement('ALTER TABLE ppb_legacy_pick_contents ADD COLUMN legacy_recommended_time DATETIME');
         DB::statement('CREATE TABLE ppb_legacy_analyst_links (legacy_analyst_id INTEGER, analyst_id INTEGER)');
         DB::table('ppb_legacy_analyst_links')->insert(['legacy_analyst_id'=>72,'analyst_id'=>7]);
         DB::table('ppb_legacy_pick_contents')->insert(['source_pick_id'=>99,'game_id'=>1,'kind'=>'pick',

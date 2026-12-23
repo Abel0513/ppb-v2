@@ -318,6 +318,7 @@ class LongNumberSwapTest extends TestCase
             self::assertSame(0, DB::transactionLevel());
             if ($r->method() === 'POST' && str_ends_with($r->url(), '/clone-from-template')) {
                 $wp->p['slug'] = $r['slug'];
+                $wp->p['date_gmt'] = now('UTC')->format('Y-m-d\TH:i:s');
                 $wp->p['title']['raw'] = $r['post_title'];
                 $tree = json_decode($wp->p['meta']['_elementor_data'], true);
                 $tree[1]['elements'][1]['settings']['editor'] = '<article>'.$r['replacements']['{{content}}'].'</article>';
@@ -325,7 +326,7 @@ class LongNumberSwapTest extends TestCase
 
                 return $lost ? Http::response([], 504) : Http::response(['post_id' => 301]);
             }
-            if ($lost && $r->method() === 'GET' && $r['slug'] === $wp->p['slug']) {
+            if ($lost && $r->method() === 'GET' && (int)$r['author'] === 17) {
                 return Http::response([$wp->p]);
             }
             if ($r->method() === 'GET' && str_contains($r->url(), '/posts/301')) {

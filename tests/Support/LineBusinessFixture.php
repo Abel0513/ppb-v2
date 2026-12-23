@@ -25,7 +25,7 @@ trait LineBusinessFixture
         Schema::table('ppb_analysts', fn (Blueprint $t) => $t->unsignedBigInteger('author_id')->nullable());
         foreach ([
             'ppb_games (id INTEGER PRIMARY KEY,home_team TEXT,away_team TEXT,matchup_text TEXT,status TEXT,recommended_at DATETIME,starts_at DATETIME NULL,wp_locked_at DATETIME NULL,month_key TEXT,game_type INT,game_number INT DEFAULT 1,market_type INT DEFAULT 1,active_number INT,play_type INT,play_value TEXT,notes TEXT,created_at DATETIME,updated_at DATETIME)',
-            'ppb_legacy_pick_contents (source_pick_id INTEGER PRIMARY KEY,game_id INT,kind TEXT,legacy_analyst_id INT,legacy_is_substitute INT,legacy_is_win INT,recommend_pick TEXT,short_analysis TEXT)',
+            'ppb_legacy_pick_contents (source_pick_id INTEGER PRIMARY KEY,legacy_recommended_time DATETIME,game_id INT,kind TEXT,legacy_analyst_id INT,legacy_is_substitute INT,legacy_is_win INT,recommend_pick TEXT,short_analysis TEXT)',
             'ppb_substitutions (id INTEGER PRIMARY KEY,assignment_id INT,from_analyst_id INT,to_analyst_id INT,performed_by_account_id INT NULL,reason TEXT,changed_at DATETIME)',
             'ppb_evaluation_attendance (id INTEGER PRIMARY KEY,subject_type TEXT,subject_id INT,game_id INT,attendance_status INT,waived_submission_id INT NULL,revision INT,actor_id INT NULL,created_at DATETIME,updated_at DATETIME,UNIQUE(subject_type,subject_id,game_id))',
             'ppb_publications (id INTEGER PRIMARY KEY,game_id INT,wp_site TEXT,wp_post_id TEXT,status TEXT,verified_at DATETIME NULL,created_at DATETIME,updated_at DATETIME)',

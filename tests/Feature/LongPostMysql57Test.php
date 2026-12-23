@@ -33,7 +33,7 @@ class LongPostMysql57Test extends TestCase
                 'ppb_publications (id BIGINT AUTO_INCREMENT PRIMARY KEY,game_id BIGINT,wp_site VARCHAR(120),wp_post_id VARCHAR(60),status VARCHAR(24),verified_at DATETIME NULL,created_at DATETIME NULL,updated_at DATETIME NULL)',
                 'ppb_schedule_scopes (month_key VARCHAR(7),game_type INT,UNIQUE(month_key,game_type))',
                 'ppb_substitutions (id BIGINT PRIMARY KEY,assignment_id BIGINT)',
-                'ppb_legacy_pick_contents (source_pick_id BIGINT PRIMARY KEY,game_id BIGINT,kind VARCHAR(16),legacy_analyst_id BIGINT,legacy_is_win TINYINT,legacy_is_substitute TINYINT)',
+                'ppb_legacy_pick_contents (source_pick_id BIGINT PRIMARY KEY,legacy_recommended_time DATETIME,recommend_pick TEXT,game_id BIGINT,kind VARCHAR(16),legacy_analyst_id BIGINT,legacy_is_win TINYINT,legacy_is_substitute TINYINT)',
             ]as$table)DB::statement('CREATE TEMPORARY TABLE '.$table.' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci');
             \Tests\Support\ManuscriptSchema::temporary();
             // MySQL information_schema intentionally omits temporary tables; only discovery is adapted.

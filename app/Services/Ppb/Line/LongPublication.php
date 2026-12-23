@@ -4,6 +4,7 @@ namespace App\Services\Ppb\Line;
 
 use App\Models\{PpbAssignment, PpbGame};
 use App\Services\Ppb\VerifiedWpRecorder;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\DB;
 
 final class LongPublication
@@ -48,6 +49,7 @@ final class LongPublication
             'author' => $payload['post_author'],
             'target' => $payload['target_post_id'] ?? null,
             'slug' => $job['slug'],
+            'not_before_gmt' => now('UTC')->format('Y-m-d\TH:i:s'),
             'placeholder_number' => $job['game']->lotteryNumber() === null,
         ];
         LineAudit::event($job['game']->id, 'line.publish_prepared', $proof);
@@ -69,6 +71,86 @@ final class LongPublication
         throw new \RuntimeException('LINE_WP_MISSING_PROOF');
     }
 
+    public function candidate(PpbAssignment $assignment, string $request): ?int
+    {
+        $events = DB::table('ppb_schedule_events')->where('game_id', $assignment->game_id)
+            ->where('event', 'line.publish_candidate')->pluck('detail_json');
+        foreach ($events as $json) {
+            $event = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
+            if ($event['wp_request_id'] === $request && $event['assignment_id'] === $assignment->id) {
+                return $event['candidate'];
+            }
+        }
+        return null;
+    }
+
+    public static function isLegacySlug(string $slug): bool
+    {
+        return preg_match('/^[0-9]{4}_L[0-9]{2,}$/iD', $slug) === 1;
+    }
+
+    public function exactSlug(PendingRequest $client, string $slug): array
+    {
+        $response = $client->get('https://csdatw.com/wp-json/wp/v2/posts', [
+            'slug'=>$slug, 'context'=>'edit', 'status'=>'any', 'per_page'=>2,
+        ]);
+        $rows = $response->json();
+        if (!$response->ok() || !is_array($rows) || !array_is_list($rows) || count($rows) !== 1
+            || !is_int($rows[0]['id'] ?? null) || !is_string($rows[0]['slug'] ?? null)
+            || strcasecmp($rows[0]['slug'], $slug) !== 0) throw new \RuntimeException('LINE_WP_UNVERIFIED');
+        return $rows[0];
+    }
+
+    private function matchesSlug(string $base, mixed $actual): bool
+    {
+        if (!is_string($actual)) return false;
+        if (strcasecmp($base, $actual) === 0) return true;
+        // Only the legacy date-based names may acquire a WordPress collision suffix.
+        return self::isLegacySlug($base)
+            && preg_match('/^'.preg_quote($base, '/').'-(?:[2-9]|[1-9][0-9]+)$/iD', $actual);
+    }
+
+    /** Exact WP slug filters omit -2, -3, etc. Scan the author's recent posts and require a unique proof. */
+    public function findCreated(PendingRequest $client, array $proof, int $author): array
+    {
+        if (!isset($proof['not_before_gmt']) || $proof['target'] !== null || $proof['author'] !== $author) throw new \RuntimeException('LINE_WP_INVALID_PROOF');
+        $match = null;
+        // WP filters by site-local post_date. Cover timezone offsets, then compare date_gmt exactly.
+        $after = \Carbon\CarbonImmutable::parse($proof['not_before_gmt'], 'UTC')->subDay()->toIso8601String();
+        for ($page = 1; ; $page++) {
+            $response = $client->get('https://csdatw.com/wp-json/wp/v2/posts', [
+                'author'=>$author, 'after'=>$after, 'status'=>'publish', 'context'=>'edit',
+                'orderby'=>'id', 'order'=>'asc', 'per_page'=>100, 'page'=>$page,
+            ]);
+            $posts = $response->json();
+            if (!$response->ok() || !is_array($posts) || !array_is_list($posts)) throw new \RuntimeException('LINE_WP_LOOKUP_FAILED');
+            foreach ($posts as $post) {
+                if (!$this->matchesSlug($proof['slug'], $post['slug'] ?? null)) continue;
+                $date = $post['date_gmt'] ?? null;
+                if (!is_string($date) || !preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/D', $date)) {
+                    throw new \RuntimeException('LINE_WP_MISSING_DATE');
+                }
+                if ($date < $proof['not_before_gmt'] || !is_int($post['id'] ?? null)
+                    || !is_string($post['title']['raw'] ?? null)) continue;
+                try {
+                    $candidate = $this->verify($post, $proof, $post['id'], $author);
+                } catch (\RuntimeException $e) {
+                    if (!in_array($e->getMessage(), ['LINE_WP_UNVERIFIED','LINE_WP_CONTENT_MISMATCH'], true)) throw $e;
+                    continue;
+                }
+                if (DB::table('ppb_manuscript_versions')->where('published_wp_id', $post['id'])->exists()) continue;
+                if ($match !== null) throw new \RuntimeException('LINE_WP_AMBIGUOUS');
+                $match = $candidate;
+            }
+            $pages = $response->header('X-WP-TotalPages');
+            if (($pages === '' && count($posts) >= 100) || ($pages !== '' && !ctype_digit((string) $pages))) {
+                throw new \RuntimeException('LINE_WP_INCOMPLETE_LOOKUP');
+            }
+            if ($page >= (int) $pages) break;
+        }
+        return $match ?? throw new \RuntimeException('LINE_WP_NO_MATCH');
+    }
+
     /** Compare the exact replacement, not the template surrounding the Elementor editor. */
     public function verify(array $post, array $proof, int $id, int $author, array $response = []): array
     {
@@ -77,7 +159,7 @@ final class LongPublication
         if ($id <= 0 || ($post['id'] ?? null) !== $id || ($post['author'] ?? null) !== $author
             || $proof['author'] !== $author || ($post['status'] ?? null) !== 'publish'
             || ($proof['target'] !== null && $proof['target'] !== $id)
-            || ($proof['target'] === null && isset($post['slug']) && strcasecmp($post['slug'], $proof['slug']) !== 0)
+            || ($proof['target'] === null && isset($post['slug']) && !$this->matchesSlug($proof['slug'], $post['slug']))
             || (isset($post['title']['raw']) && hash('sha256', $post['title']['raw']) !== $proof['title_sha256'])) {
             throw new \RuntimeException('LINE_WP_UNVERIFIED');
         }

@@ -156,7 +156,7 @@ class LineManuscriptEffects
             DB::table('ppb_publications')->insert(['game_id' => $game->id, 'wp_site' => $site,
                 'wp_post_id' => 'line-'.$request, 'status' => 'uploading', 'created_at' => now(), 'updated_at' => now()]);
             app(LongPublication::class)->phase($game->id, $a->id, $request, 'preparing');
-            $slug = $state->wp_post_id ? null : now('Asia/Taipei')->format('Ymd').'-l-'.$request;
+            $slug = $state->wp_post_id ? null : $this->newSlug();
             LineAudit::event($game->id, 'line.publish_started', [
                 'assignment_id' => $a->id, 'wp_request_id' => $request, 'slug' => $slug,
             ]);
@@ -189,6 +189,12 @@ class LineManuscriptEffects
             $postId = $res->json('post_id');
             if (!$res->successful() || !(is_int($postId) && $postId > 0)) throw new \RuntimeException('LINE_WP_UNCERTAIN');
             if ($job['state']->wp_post_id && (int) $job['state']->wp_post_id !== $postId) throw new \RuntimeException('LINE_WP_ID_MISMATCH');
+            if (!$job['state']->wp_post_id) {
+                // A failed GET must not lose the ID returned by the create. This is not a verified binding.
+                LineAudit::event($job['game']->id, 'line.publish_candidate', [
+                    'assignment_id'=>$job['a']->id, 'wp_request_id'=>$job['request'], 'candidate'=>$postId,
+                ]);
+            }
             $verify = Http::withBasicAuth($user, $password)->withoutRedirecting()->timeout(15)
                 ->get($site.'/wp-json/wp/v2/posts/'.$postId, ['context' => 'edit']);
             if (!$verify->ok()) throw new \RuntimeException('LINE_WP_UNVERIFIED');
@@ -286,4 +292,23 @@ class LineManuscriptEffects
         return $payload;
     }
 
+    private function newSlug(): string
+    {
+        // WPF 924–954 counts picks, not WP IDs, requests or distinct URLs.
+        $day = \Carbon\CarbonImmutable::now('Asia/Taipei')->startOfDay();
+        $end = $day->addDay();
+        $native = DB::table('ppb_submissions as s')->join('ppb_games as g', 'g.id', '=', 's.game_id')
+            ->where('s.kind', 'long')->where('s.recommend_pick', '<>', '')
+            ->where('g.recommended_at', '>=', $day->utc())->where('g.recommended_at', '<', $end->utc())->count();
+
+        // The archive stores Taipei wall time. Count its pick only until a V2 copy has a value.
+        $legacy = DB::table('ppb_legacy_pick_contents as p')
+            ->where('p.kind', 'long')->where('p.recommend_pick', '<>', '')
+            ->where('p.legacy_recommended_time', '>=', $day)->where('p.legacy_recommended_time', '<', $end)
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('ppb_submissions as s')
+                ->whereColumn('s.legacy_source_pick_id', 'p.source_pick_id')
+                ->where('s.kind', 'long')->where('s.recommend_pick', '<>', ''))->count();
+
+        return $day->format('md').'_L'.str_pad((string) ($native + $legacy + 1), 2, '0', STR_PAD_LEFT);
+    }
 }

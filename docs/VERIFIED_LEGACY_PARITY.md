@@ -29,6 +29,21 @@
 
 `down()` 只允許移除空的新增表；表內有任何紀錄時拋出 `PPB_GAME_EXPERT_REQUIRES_REVIEWED_RECOVERY`，不自動丟失 Expert 身分。正式回復應先關閉 Expert 發布旗標並停止相關操作，備份新表、核對所有已建立的 Expert ID 及 processing／uncertain 狀態，再經人工審查決定是否清理新表並執行空表 down。WP Expert 文章不由 down 刪除。保留非空表、回復應用程式版本也是可行的回復方式。此文件不是執行回復或刪資料的授權。
 
+## 長文網址、對帳及排班總表
+
+本次按業主提供的舊碼摘錄復原新建網址。舊版 ThinkPHP 檔案未包含在此工作區，排班對照採用專案留存的匯出程式和舊碼行號。
+
+- 綁賽事長文依 `Application/WordPress/Controller/WordPressApiController.class.php` 第 924–954 行。LINE 私訊與 LIFF 共用台北當日 `md_L` 加序號，從 01 起算，至少兩位。計算推薦日期為台北今天、`is_long=1` 且 `recommend_pick != ''` 的筆數再加一。以發文當天決定日期前綴，計數不使用發文時間、文章 ID 或不重複網址數。
+- 原生長文依 `ppb_submissions.kind=long`、非空 `recommend_pick` 及 `ppb_games.recommended_at`，將台北當日零時到次日零時的半開區間轉 UTC。匯入稿依 `ppb_legacy_pick_contents.legacy_recommended_time` 台北時間及封存的同名欄位。已有非空 V2 長文以 `legacy_source_pick_id` 對到 `source_pick_id` 時只計 V2 那筆。匯入時可能只有封存資料有網址，甚至沒有對應投稿，見 `SnapshotImporter.php` 第 470–543 行。
+- 獨立長文依 `Application/Line/Controller/LiffController.class.php` 第 347–366 行，使用台北 `md_LHis`，例如 `0719_L190640`。兩類文章更新只送 `target_post_id`，不送 slug，不改既有文章網址。
+- 排班長文位置對照 `Application/Admin/View/AdminSchedule/shift.tpl` 第 1034–1035 行及 `AdminScheduleController.class.php` 第 326、1225、1546 行。見 `scripts/legacy/export-cutover-snapshot.php` 第 155–173 行和 [舊資料欄位對照](LEGACY_SNAPSHOT_CUTOVER.md)。沿用原本的舊稿、已核對 WP 連結選擇規則，合併 V2 長文 `recommend_pick`，同場同網址只列一次。只使用經驗證的 csdatw.com 或 www.csdatw.com HTTPS 網址，文字與 href 同為網址並另開分頁。文章 ID 不組成網址。
+
+### WordPress 撞名與逾時
+
+UUID 保留在發布請求及稽核資料，網址允許 WP 轉小寫或加單一數字尾碼（從 `-2` 起）。已知文章 ID 或建文回應中的候選 ID 以 ID 讀回。候選 ID 在驗證前不能作更新目標。舊 UUID 請求仍用原 slug 精確查詢。
+
+新請求若缺少 ID，WordPress 的精確 slug 查詢無法找到加尾碼的文章。以作者分頁唯讀查詢已發布文章，查詢起點預留一天涵蓋站點時區，再以 `date_gmt` 比對建文前保存的 UTC 時間。核對原 slug 或數字尾碼、作者、發布狀態、標題和內容指紋，排除已有稿件版本綁定的 WP ID。只有唯一相符並通過既有版本檢查才採用。未找到、無法核實或多筆相符均保留待核對，不重送建文。未改 WP 接收端，測試使用模擬回應。
+
 ## 功能與安全邊界
 
 Expert：POST `/wp/v2/expert` 須 201；更新用 PUT；再 POST `/acf/v3/expert/{id}`，外層只有 `fields`。建立後先存 ID，再送 ACF；ACF 失敗保留 ID 並標 uncertain，不自動重建。沒有 author payload、沒有作者讀回比對。後台存檔僅重發已存在的 Expert，短文／BONUS 上傳不觸發 Expert。本批不新增首次發布入口或排程；不自動採用／回填舊表 ID。原有「處理中不可覆寫」改接到新表；Expert 稿件來源重複或 game／kind／分析師歸屬不符時，在 GPT／WP 外呼前拒絕。
@@ -53,7 +68,7 @@ Expert：POST `/wp/v2/expert` 須 201；更新用 PUT；再 POST `/acf/v3/expert
 | 項目 | 舊碼出處 | V2 檔案 | 主要測試 |
 |---|---|---|---|
 | 1 Expert 建立／更新、ACF、場次唯一 ID、GPT、排序 | WPF:318–540、555–750；ADM:1482–1485；D8/D13/D15 | `ExpertPublisher.php`、`ExpertRecommendPrompt.php`、000024 | `ExpertPublishTest`：201、PUT 重用、ACF、失敗保留 ID、精確 prompt、fallback、排序、代班／同名、後台 HTTP 改稿 |
-| 2 長文日期序號 slug，更新只送 target | WPF:924–935、950–953 | `LineManuscriptEffects.php` | `VerifiedLegacyParityTest::test_wpf_924_today_long_serials_and_update_omits_slug` |
+| 2 長文日期序號 slug，更新只送 target | WPF:924–954 | `LineManuscriptEffects.php` | `VerifiedLegacyParityTest::test_wpf_924_today_long_serials_and_update_omits_slug` |
 | 3 三行標頭、thinsp、舊 style | WPF:888–902；LLF:739–743 | `LineManuscriptEffects.php`、`LongTextFormatter.php` | `VerifiedLegacyParityTest::test_wpf_900_header_is_exact_legacy_html_and_uses_matchup_split_without_fixture`；`LineMatchPublicationParityTest` |
 | 4 長文舊演算法與獨立文；保留 HTML 跳脫 | LLF:719–833；LSR:149–161；WPF:906–921；D16 | `LongTextFormatter.php` | `LongPostRulesTest` 全部原對抗輸入＋3000 組來源 oracle 比對；`LongPostReviewTest` 的 D16 四種輸入 |
 | 5 GPT 校正原文／範例、120 秒、模型與呼叫次數 | WPF:1098–1171；PIP:276/312；LLF:330 | `LegacyGptPrompts.php`、`LineManuscriptEffects.php`、`LineWebhook.php`、`StandalonePosts.php` | `VerifiedLegacyParityTest` 精確 JSON／timeout／短輸出／非 200；獨立文一次；`LineWebhookTest::test_pip_276_and_wpf_908_adjust_message_long_twice_only_in_production` |
@@ -65,7 +80,7 @@ Expert：POST `/wp/v2/expert` 須 201；更新用 PUT；再 POST `/acf/v3/expert
 | 11 管理員空殼指令及順序 | PIP:160、326–357、376–378、569–570、832 | `LineWebhook.php` | `LineWebhookTest::test_pip_admin_stubs_precede_menu_and_never_perform_external_actions` |
 | 12 後台短文／BONUS 可改；長文內容唯讀；其他欄位不因發布鎖住 | ADM:1365–1439、1482–1485 | `ManuscriptController.php`、`GameController.php`、`ScheduleManager.php`、`games-form.blade.php` | `ExpertPublishTest::test_existing_expert_backend_short_edit_stores_text_and_performs_one_put_and_acf`；`LongPostFormatTest::test_adm_1433_backend_cannot_edit_long_manuscript_content`；W2／排班並發回歸 |
 | 13 刪長文專用旗標、ok 判斷；不刪 Expert | ADM:1460–1467、1754–1757；WPF:1084–1092 | `LongPostDeletion.php`、`GameController.php`、`config/ppb_line.php` | `LongPostDeletionTest`：清除長文、刪場次、endpoint/body、旗標／realm、失敗不重試、豁免關聯、後台 HTTP 與先驗證後外呼 |
-| 14 獨立文時間 slug | LLF:348 | `StandalonePosts.php` | `VerifiedLegacyParityTest::test_llf_348_standalone_slug_is_taipei_date_and_time` |
+| 14 獨立文時間 slug | LLF:347–366 | `StandalonePosts.php` | `VerifiedLegacyParityTest::test_llf_348_standalone_slug_is_taipei_date_and_time` |
 | 15 私訊切分保留原行及分析空行 | PIP:633–658 | `LineWebhook.php` | `LineWebhookTest::test_pip_633_split_preserves_recommendation_and_inner_blank_lines`；既有空行測試依 PHP trim 原文更新 |
 | 16 成功後解除長文處理鎖；保留 10 秒去重 | PIP:89–92、109–123 | `LineWebhook.php` | `LineWebhookTest::test_pip_processing_long_lock_replies_without_mutation_and_success_releases_lock`；既有重複 event／option、重送 WP ID、成功文字測試 |
 | 17 固定分類下拉及空值訊息 | dashboard.tpl:1931–1941、2459；LLF:271–277 | `portal.blade.php`、`LinePortalController.php` | `VerifiedLegacyParityTest::test_standalone_category_select_has_only_owner_confirmed_options_and_empty_is_rejected` |

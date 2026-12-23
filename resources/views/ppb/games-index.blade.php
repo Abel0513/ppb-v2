@@ -184,11 +184,14 @@
               <span class="ppb-shift-label ppb-shift-label-long">分析文</span>
               @include('ppb.partials.schedule-rating-trigger', ['ratingKind'=>'long','slotAssignment' => $long, 'archivedName' => $unlinkedLong['name'] ?? null, 'pick' => $pickDisplay['assigned'][$long?->id] ?? $unlinkedLong['preview'] ?? [], 'colors' => $longColor])
               {{-- PPB CT6 | Old is_long=1 pick.recommend_pick stores WP URL; short_analysis is the WP post ID. --}}
-              @if(isset($longArticleLinks[(int)$game->id]))
-                <a class="ppb-shift-long-note" style="color:#0000ee;text-decoration:underline" href="{{ $longArticleLinks[(int)$game->id] }}" target="_blank" rel="noopener noreferrer" title="開啟原 WordPress 分析文章">{{ $longArticleLinks[(int)$game->id] }}</a>
-              @else
-                <span class="ppb-shift-long-note">尚未提供長文連結</span>
-              @endif
+              <span class="ppb-shift-long-note">
+                @forelse($longArticleLinks[$game->id] ?? [] as $url)
+                  @unless($loop->first)<br>@endunless
+                  <a style="color:#0000ee;text-decoration:underline" href="{{ $url }}" target="_blank" rel="noopener noreferrer" title="開啟原 WordPress 分析文章">{{ $url }}</a>
+                @empty
+                  尚未提供長文連結
+                @endforelse
+              </span>
             </div>
           @endif
           {{-- PPB CT6 | WP lock is enforced by the backend and explained only in management actions. --}}

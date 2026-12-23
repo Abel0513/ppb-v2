@@ -31,7 +31,6 @@ final class ScheduledAnalystTasksTest extends TestCase
         Storage::fake('local');
         Http::preventStrayRequests();
         $this->travelTo(CarbonImmutable::parse('2027-01-01 01:30', 'Asia/Taipei'));
-        DB::statement('ALTER TABLE ppb_legacy_pick_contents ADD COLUMN legacy_recommended_time DATETIME');
         DB::statement('CREATE TABLE ppb_accounts (id INTEGER PRIMARY KEY)');
         DB::statement('CREATE TABLE ppb_legacy_analyst_links (legacy_analyst_id INTEGER, analyst_id INTEGER)');
         DB::table('ppb_legacy_analyst_links')->insert(['legacy_analyst_id' => 72, 'analyst_id' => 7]);
