@@ -78,21 +78,29 @@ final class JbotScoresClient
             return ['error' => 'manual scores not prefetched'];
         }
 
+        $failure = Cache::get($this->failureKey($sport, $date));
+        if (is_array($failure) && isset($failure['error'])) {
+            return $this->days[$sport][$date] = $failure;
+        }
         if (! $shared) {
-            return $this->days[$sport][$date] = $this->fetch($sport, $date);
+            return $this->days[$sport][$date] = $this->rememberFailure($sport, $date, $this->fetch($sport, $date));
         }
 
-        // Only successful day replies persist. No headers/token/quota/error payload is cached.
+        // Successful replies and typed failures have separate lifetimes; no credentials/body in failures.
         $key = 'ppb:auto-judge:scores:v1:'.$sport.':'.$date;
         try {
             return $this->days[$sport][$date] = Cache::lock($key.':lock', 120)->block(18, function () use ($key, $sport, $date) {
+                $failure = Cache::get($this->failureKey($sport, $date));
+                if (is_array($failure) && isset($failure['error'])) {
+                    return $failure;
+                }
                 $cached = Cache::get($key);
                 if (is_array($cached) && isset($cached['rows']) && is_array($cached['rows'])) {
                     return $cached;
                 }
                 $day = $this->fetch($sport, $date);
                 if (isset($day['error'])) {
-                    return $day;
+                    return $this->rememberFailure($sport, $date, $day);
                 }
                 $closed = CarbonImmutable::parse($date, 'Asia/Taipei')->addDay()->addHours(4)->lte(CarbonImmutable::now('UTC'));
                 foreach ($day['rows'] as $row) {
@@ -111,10 +119,39 @@ final class JbotScoresClient
         }
     }
 
+    private function failureKey(string $sport, string $date): string
+    {
+        return 'ppb:auto-judge:score-failure:v1:'.$sport.':'.$date;
+    }
+
+    private function rememberFailure(string $sport, string $date, array $day): array
+    {
+        // Only failures from an actual paid HTTP attempt; configuration/quota/lock/backoff do not qualify.
+        if (isset($day['error']) && (isset($day['http']) || in_array($day['error'], ['JBOT timeout', 'JBOT network'], true))) {
+            $failure = ['error' => $day['error'], 'service_error' => true];
+            Cache::put($this->failureKey($sport, $date), $failure, CarbonImmutable::now('Asia/Taipei')->addDay()->startOfDay());
+
+            return $failure;
+        }
+
+        return $day;
+    }
+
+    public static function historyGapReason(CarbonImmutable $recommended): ?string
+    {
+        // This is an admission refusal, NOT an inferred kickoff date or a partial-history uniqueness claim.
+        // Older recommendations need unqueried pre-window history to prove uniqueness; do not spend quota guessing it.
+        return $recommended->utc()->lt(CarbonImmutable::now('UTC')->subDays(14))
+            ? 'manual history uniqueness unproven before judging window' : null;
+    }
+
     /** Query every Taipei day after recommendation through the last eligible kickoff.
      * No per-run request cap: only fetch()'s shared paid-plan controls apply. */
     public function manual(array $identity, CarbonImmutable $recommended, ?CarbonImmutable $explicit, bool $cachedOnly = false): array
     {
+        if ($reason = self::historyGapReason($recommended)) {
+            return ['error' => $reason];
+        }
         $now = CarbonImmutable::now('UTC');
         $latest = $now->subHours(4);
         if (($explicit && ! $explicit->utc()->betweenIncluded($now->subDays(14), $latest)) || $recommended->gte($latest)) {

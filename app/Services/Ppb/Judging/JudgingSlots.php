@@ -76,6 +76,9 @@ final class JudgingSlots
         if (! is_string($number) || ! preg_match('/^[0-9]{1,10}$/D', $number) || $number === '8888') {
             return 'missing fixture identity';
         }
+        if ($game->recommended_at && ($reason = JbotScoresClient::historyGapReason($game->recommended_at->toImmutable()))) {
+            return $reason;
+        }
         $now = CarbonImmutable::now('UTC');
         if ($game->starts_at && ! $game->starts_at->toImmutable()->utc()->betweenIncluded($now->subDays(14), $now->subHours(4))) {
             return 'manual explicit kickoff outside judging window';

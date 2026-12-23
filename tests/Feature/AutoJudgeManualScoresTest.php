@@ -6,8 +6,10 @@ use App\Services\Ppb\Judging\JbotScoresClient;
 use App\Services\Ppb\Judging\JudgingSlots;
 use App\Services\Ppb\Judging\ManualSportResolver;
 use Carbon\CarbonImmutable;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Sleep;
@@ -163,7 +165,20 @@ class AutoJudgeManualScoresTest extends TestCase
 
     public function test_owner_g61_g62_g63_score_identities_are_selected_without_matching_fixtures(): void
     {
+        $this->travelTo(CarbonImmutable::parse('2026-12-24 02:00:00', 'Asia/Taipei'));
         DB::table('ppb_games')->update(['status' => 'cancelled']);
+        // Owner-verified IDs/leagues/dates; teams are synthetic because the old teams were not supplied.
+        foreach ([61 => ['中華職棒', '2026-05-02'], 69 => ['美國職棒', '2026-05-04'],
+            160 => ['美國職棒', '2026-06-02'], 224 => ['美國職棒', '2026-06-23'],
+            442 => ['日本職棒', '2026-09-02'], 605 => ['美國職籃', '2026-10-25'], 636 => ['美國職籃', '2026-11-04']] as $oldId => [$oldLeague, $date]) {
+            $old = (array) DB::table('ppb_games')->where('id', 1)->first();
+            $old = array_replace($old, ['id' => $oldId, 'status' => 'scheduled', 'league' => $oldLeague,
+                'recommended_at' => $date.' 08:00:00', 'away_team' => 'synthetic away '.$oldId, 'home_team' => 'synthetic home '.$oldId,
+                'matchup_text' => $oldLeague.' synthetic away '.$oldId.'@synthetic home '.$oldId]);
+            DB::table('ppb_games')->insert($old);
+            DB::table('ppb_assignments')->insert(['id' => $oldId, 'game_id' => $oldId, 'current_analyst_id' => 7, 'kind' => 'pick', 'slot_no' => 1, 'status' => 'active']);
+            DB::table('ppb_submissions')->insert(['id' => $oldId, 'game_id' => $oldId, 'assignment_id' => $oldId, 'submitted_analyst_id' => 7, 'kind' => 'pick', 'status' => 'submitted', 'recommend_pick' => '推 兩隊是否都進球，是']);
+        }
         $rows = [];
         foreach ([
             777 => ['英格蘭超級聯賽', '阿斯頓維拉', '切爾西', '04:00', 'FTB', 2, 0],
@@ -192,7 +207,12 @@ class AutoJudgeManualScoresTest extends TestCase
             self::assertSame($away, $slot['context']['manual_score']['result']['away']['score']);
             self::assertSame($home, $slot['context']['manual_score']['result']['home']['score']);
         }
-        Http::assertSentCount(6); // FTB/NBA × three dates, shared by both NBA games.
+        Http::assertSentCount(6); // Cold cache: FTB/NBA × three dates; seven old games never query.
+        Http::assertNotSent(fn ($r) => $r['date'] < '2026-12-21' || ! in_array($r['sport'], ['FTB', 'NBA'], true));
+        foreach ([61, 69, 160, 224, 442, 605, 636] as $oldId) {
+            self::assertSame([], $slots->snapshot($oldId));
+        }
+        Http::assertSentCount(6);
     }
 
     public function test_all_g66_verbatim_picks_settle_but_existing_bonus_result_is_untouched(): void
@@ -283,7 +303,7 @@ class AutoJudgeManualScoresTest extends TestCase
 
     public static function boundaryCases(): array
     {
-        return [[14400, true], [14399, false], [14 * 86400, true], [14 * 86400 + 1, false]];
+        return [[14400, true], [14399, false], [14 * 86400 - 3601, true], [14 * 86400, false], [14 * 86400 + 1, false]];
     }
 
     #[DataProvider('boundaryCases')]
@@ -301,12 +321,12 @@ class AutoJudgeManualScoresTest extends TestCase
         self::assertCount($before, Http::recorded());
     }
 
-    public function test_manual_fourteen_day_expiry_is_rechecked_immediately_before_write(): void
+    public function test_remote_history_admission_is_rechecked_before_write_when_recommendation_crosses_fourteen_days(): void
     {
-        $slots = $this->primedBoundary(14 * 86400);
+        $slots = $this->primedBoundary(14 * 86400 - 3601);
         $snapshot = $slots->snapshot(1)[3];
         $before = count(Http::recorded());
-        $this->travel(1)->seconds();
+        $this->travel(2)->seconds();
         self::assertFalse($slots->store(1, 3, $snapshot, 1));
         self::assertCount($before, Http::recorded());
         $this->assertDatabaseCount('ppb_pick_results', 0);
@@ -314,7 +334,7 @@ class AutoJudgeManualScoresTest extends TestCase
 
     public function test_daily_scan_has_no_per_run_request_cap_and_obeys_shared_interval(): void
     {
-        DB::table('ppb_games')->update(['recommended_at' => now('UTC')->subDays(24)]);
+        DB::table('ppb_games')->update(['recommended_at' => now('UTC')->subDays(13)]);
         $date = now('UTC')->subDay()->tz('Asia/Taipei')->toDateString();
         $times = [];
         $row = $this->row(['time' => now('UTC')->subDay()->tz('Asia/Taipei')->format('Y-m-d\TH:i:s')]);
@@ -325,10 +345,43 @@ class AutoJudgeManualScoresTest extends TestCase
         });
         $this->artisan('ppb:auto-judge')->assertSuccessful();
         $this->assertDatabaseCount('ppb_pick_results', 1);
-        Http::assertSentCount(25);
+        Http::assertSentCount(14);
         for ($i = 1; $i < count($times); $i++) {
             self::assertSame(8, $times[$i] - $times[$i - 1]);
         }
+    }
+
+    public function test_no_per_run_call_cap_for_multiple_recent_sports(): void
+    {
+        $times = [];
+        Http::fake(function () use (&$times) {
+            $times[] = now('UTC')->timestamp;
+
+            return Http::response([]);
+        });
+        $recommended = now('UTC')->toImmutable()->subDays(13);
+        foreach (['FTB', 'NBA'] as $sport) {
+            self::assertSame('no exact manual score match', (new JbotScoresClient)->manual(array_replace($this->remoteIdentity(), ['sport' => $sport]), $recommended, null)['error']);
+        }
+        Http::assertSentCount(28); // 14 complete dates × two sports, with no arbitrary per-run ceiling.
+        for ($i = 1; $i < count($times); $i++) {
+            self::assertSame(8, $times[$i] - $times[$i - 1]);
+        }
+    }
+
+    public function test_recent_recommendation_admission_includes_exactly_fourteen_days_but_not_one_second_earlier(): void
+    {
+        $now = now('UTC')->toImmutable();
+        self::assertNull(JbotScoresClient::historyGapReason($now->subDays(14)));
+        self::assertNotNull(JbotScoresClient::historyGapReason($now->subDays(14)->subSecond()));
+        DB::table('ppb_games')->update(['recommended_at' => $now->subDays(14)->subSecond()]);
+        $this->fakeRows(['2026-12-22' => [$this->row()]]);
+        Log::spy();
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        Http::assertNothingSent();
+        $this->assertDatabaseCount('ppb_pick_results', 0);
+        Log::shouldHaveReceived('info')->withArgs(fn ($name, $data) => $name === 'ppb.auto_judge'
+            && ($data['reason'] ?? null) === 'manual history uniqueness unproven before judging window')->atLeast()->once();
     }
 
     public static function remotePreflightCases(): array
@@ -424,37 +477,99 @@ class AutoJudgeManualScoresTest extends TestCase
         Http::assertSentCount(3);
     }
 
-    public function test_error_days_do_not_become_persistent_absence_or_hide_next_success(): void
+    public function test_error_days_are_not_absence_and_are_retried_after_taipei_midnight(): void
     {
         Http::fakeSequence()->push([], 500)->push([$this->row()]);
-        self::assertArrayHasKey('error', (new JbotScoresClient)->day('FTB', '2026-12-22', false, true));
+        $first = (new JbotScoresClient)->day('FTB', '2026-12-22', false, true);
+        self::assertSame('JBOT HTTP 500', $first['error']);
+        self::assertArrayNotHasKey('rows', $first);
+        $this->travel(1)->hours();
+        self::assertSame($first, (new JbotScoresClient)->day('FTB', '2026-12-22', false, true));
+        Http::assertSentCount(1);
+        $this->travelTo(now('Asia/Taipei')->toImmutable()->addDay()->startOfDay());
         self::assertArrayHasKey('rows', (new JbotScoresClient)->day('FTB', '2026-12-22', false, true));
         Http::assertSentCount(2);
     }
 
-    public function test_expired_final_identity_rejects_early_and_is_not_rescanned_next_schedule(): void
+    public static function paidDayErrors(): array
+    {
+        return [['invalid'], ['http'], ['timeout']];
+    }
+
+    #[DataProvider('paidDayErrors')]
+    public function test_paid_errors_survive_next_hour_and_never_turn_into_an_empty_success(string $case): void
+    {
+        DB::table('ppb_games')->update(['recommended_at' => '2026-12-22 00:00:00']);
+        Http::fake(function () use ($case) {
+            if ($case === 'timeout') {
+                throw new ConnectionException('synthetic error 28');
+            }
+
+            return $case === 'http' ? Http::response([], 503) : Http::response(['unexpected' => 'envelope']);
+        });
+        $first = (new JbotScoresClient)->day('FTB', '2026-12-22', false, true);
+        self::assertTrue($first['service_error']);
+        self::assertArrayNotHasKey('rows', $first);
+        $used = Cache::get('ppb:jbot:daily:2026-12-23');
+        self::assertSame(1, $used);
+        $this->travel(1)->hours();
+        self::assertSame($first, (new JbotScoresClient)->day('FTB', '2026-12-22', false, true));
+        self::assertSame($first, (new JbotScoresClient)->day('FTB', '2026-12-22')); // Bound lookup cannot re-buy the same failure.
+        self::assertSame($used, Cache::get('ppb:jbot:daily:2026-12-23'));
+        $this->artisan('ppb:auto-judge')->expectsOutputToContain('手動比對服務異常=1')->assertFailed();
+        $this->assertDatabaseCount('ppb_pick_results', 0);
+        self::assertSame(1, Cache::get('ppb:jbot:daily:2026-12-23'));
+    }
+
+    public function test_file_cache_keeps_typed_failure_across_fresh_cache_store_instances(): void
+    {
+        $old = Cache::getDefaultDriver();
+        $path = storage_path('framework/testing/auto-judge-errors-'.uniqid());
+        config(['cache.stores.auto_judge_file' => ['driver' => 'file', 'path' => $path, 'lock_path' => $path]]);
+        Http::fake(fn () => Http::response(['unexpected' => 'envelope']));
+        try {
+            Cache::setDefaultDriver('auto_judge_file');
+            $first = (new JbotScoresClient)->day('FTB', '2026-12-22', false, true);
+            self::assertSame('invalid JBOT response', $first['error']);
+            Cache::purge('auto_judge_file');
+            $this->travel(1)->hours();
+            self::assertSame($first, (new JbotScoresClient)->day('FTB', '2026-12-22', false, true));
+            Http::assertSentCount(1);
+            self::assertSame(1, Cache::get('ppb:jbot:daily:2026-12-23'));
+        } finally {
+            Cache::setDefaultDriver($old);
+            Cache::purge('auto_judge_file');
+            File::deleteDirectory($path);
+        }
+        self::assertDirectoryDoesNotExist($path);
+    }
+
+    public function test_old_recommendation_is_unproven_not_inferred_expired_even_if_a_recent_match_exists(): void
     {
         $recommended = CarbonImmutable::parse('2026-05-01 01:00:00', 'UTC');
-        $old = $this->row(['time' => '2026-05-02T04:00']);
-        // Other unfinished games prevent a whole-day Final cache, but cannot invalidate this rejection proof.
-        $this->fakeRows(['2026-05-02' => [$old, $this->row(['away' => 'other', 'status' => 'Live'])], '2026-12-22' => [$this->row()]]);
-        self::assertSame('manual kickoff outside judging window', (new JbotScoresClient)->manual($this->remoteIdentity(), $recommended, null)['error']);
-        Http::assertSentCount(2); // Never traverse the other 234 days; no possibly ambiguous result is written.
+        // A partial recent-day cache is also insufficient; do not reinterpret its one row as unique.
+        Cache::put('ppb:auto-judge:scores:v1:FTB:2026-12-22', ['rows' => [$this->row()]], 86400);
+        // Neither the old match nor a recent rematch may be used without the complete history proof.
+        $this->fakeRows(['2026-05-02' => [$this->row(['time' => '2026-05-02T04:00'])], '2026-12-22' => [$this->row()]]);
+        foreach ([null, CarbonImmutable::parse('2026-12-22T04:00', 'Asia/Taipei')] as $explicit) {
+            self::assertSame('manual history uniqueness unproven before judging window', (new JbotScoresClient)->manual($this->remoteIdentity(), $recommended, $explicit)['error']);
+        }
         $this->travel(1)->hours();
-        self::assertSame('manual kickoff outside judging window', (new JbotScoresClient)->manual($this->remoteIdentity(), $recommended, null)['error']);
-        Http::assertSentCount(2);
+        self::assertArrayHasKey('error', (new JbotScoresClient)->manual($this->remoteIdentity(), $recommended, null));
+        Http::assertNothingSent();
         $this->assertDatabaseCount('ppb_pick_results', 0);
     }
 
-    public function test_cold_history_exceeding_daily_quota_resumes_from_successful_cached_days_next_day(): void
+    public function test_cold_old_history_never_spends_quota_even_when_all_historical_days_would_fail(): void
     {
         $recommended = now('UTC')->toImmutable()->subDays(310);
-        Http::fake(fn () => Http::response([]));
-        self::assertArrayHasKey('service_error', (new JbotScoresClient)->manual($this->remoteIdentity(), $recommended, null));
-        Http::assertSentCount(300); // Existing paid-plan cap, not a per-run cap.
+        Http::fake(fn () => Http::response(['unexpected' => 'invalid scores envelope']));
+        self::assertSame('manual history uniqueness unproven before judging window', (new JbotScoresClient)->manual($this->remoteIdentity(), $recommended, null)['error']);
         $this->travel(1)->days();
-        self::assertSame('no exact manual score match', (new JbotScoresClient)->manual($this->remoteIdentity(), $recommended, null)['error']);
-        Http::assertSentCount(312); // 300 completed days retained; only 12 newly reachable dates fetched.
+        self::assertArrayHasKey('error', (new JbotScoresClient)->manual($this->remoteIdentity(), $recommended, null));
+        Http::assertNothingSent();
+        self::assertNull(Cache::get('ppb:jbot:daily:2026-12-23'));
+        self::assertNull(Cache::get('ppb:jbot:daily:2026-12-24'));
     }
 
     public function test_next_hour_command_can_settle_previously_non_final_game(): void
