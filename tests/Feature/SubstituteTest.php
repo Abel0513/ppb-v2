@@ -42,7 +42,8 @@ class SubstituteTest extends TestCase
             'ppb_line.wp_expert_rest_base' => 'expert', 'ppb_line.wp_site' => 'https://csdatw.com',
             'ppb_line.wp_user' => 'synthetic', 'ppb_line.wp_app_password' => 'synthetic']);
         $this->withSession(['ppb_line_identity' => $this->lineIdentity()]);
-        Http::fake(function ($r) use ($line, $wp) {
+        $nextId = 321;
+        Http::fake(function ($r) use ($line, $wp, &$nextId) {
             if ($wp && str_contains($r->url(), 'csdatw.com')) return $wp($r);
             if (str_contains($r->url(), 'api.line.me')) {
                 return $line ? $line($r) : Http::response([]);
@@ -51,7 +52,7 @@ class SubstituteTest extends TestCase
                 return Http::response([]);
             }
             if (str_ends_with($r->url(), '/wp/v2/expert')) {
-                return Http::response(['id' => 321], 201);
+                return Http::response(['id' => $nextId++], 201);
             }
             if (str_contains($r->url(), 'csdatw.com')) {
                 return Http::response([]);
@@ -334,6 +335,8 @@ class SubstituteTest extends TestCase
         DB::statement('ALTER TABLE ppb_analysts ADD COLUMN wp_photo TEXT');
         DB::table('ppb_analysts')->insert(['id' => 18, 'name' => '潔西', 'wp_photo' => '15950']);
         DB::statement('ALTER TABLE ppb_games ADD COLUMN fixture_id INTEGER');
+        DB::statement('ALTER TABLE ppb_games ADD COLUMN league TEXT');
+        DB::statement('ALTER TABLE ppb_games ADD COLUMN sport TEXT');
         DB::statement('CREATE TABLE ppb_sport_fixtures (id INTEGER PRIMARY KEY,starts_at DATETIME,sport TEXT,league TEXT,away_team TEXT,home_team TEXT)');
         DB::table('ppb_sport_fixtures')->insert(['id' => 1, 'starts_at' => '2027-01-02 01:00:00', 'sport' => '籃球', 'league' => '美國職籃', 'away_team' => '洛杉磯湖人', 'home_team' => '明尼蘇達灰狼']);
         DB::table('ppb_games')->update(['fixture_id' => 1, 'play_value' => '-2.5', 'matchup_text' => '洛杉磯湖人 @ 明尼蘇達灰狼', 'notes' => '{"lottery_no":"123"}']);
@@ -346,6 +349,8 @@ class SubstituteTest extends TestCase
         return Http::response(['choices' => [['finish_reason' => 'stop', 'message' => ['content' => json_encode($data)]]]]);
     }
 
+    private ?string $draftBody = null;
+
     private function gpt($req)
     {
         $data = json_decode($req['messages'][1]['content'], true);
@@ -353,7 +358,7 @@ class SubstituteTest extends TestCase
             return $this->answer(['index' => 0, 'code' => 'OK']);
         }
 
-        return $this->answer(['drafts' => [str_contains($data['推薦方向'] ?? '', '不讓分') ? self::BONUS : self::BODY]]);
+        return $this->answer(['drafts' => [$this->draftBody ?? (str_contains($data['推薦方向'] ?? '', '不讓分') ? self::BONUS : self::BODY)]]);
     }
 
     public function test_missing_sources_still_prepare_once_and_late_human_takes_priority(): void
@@ -779,11 +784,11 @@ class SubstituteTest extends TestCase
     {
         $this->batch(11);
         $this->travel(30)->minutes();
-        DB::table('ppb_games')->update(['play_value'=>'invalid']);
+        config(['ppb_line.gpt_api_key' => '']);
         $this->artisan('ppb:record-late')->assertFailed();
         self::assertFalse(Cache::has('ppb:prepared:1'));
         self::assertSame([], $this->messages());
-        DB::table('ppb_games')->update(['play_value'=>'-2.5']);
+        config(['ppb_line.gpt_api_key' => 'test']);
         $this->artisan('ppb:record-late --stage=2')->assertSuccessful();
         self::assertTrue(Cache::has('ppb:prepared:1'));
         self::assertCount(1,$this->messages());
@@ -933,7 +938,7 @@ class SubstituteTest extends TestCase
         self::assertSame(range(1, 100), $ids);
     }
 
-    public function test_unsupported_and_unbound_games_still_notify_absence_once_without_generating(): void
+    public function test_baseball_and_unbound_bonus_both_generate_publish_and_notify_once(): void
     {
         $this->batch(11);
         $this->travel(30)->minutes();
@@ -941,16 +946,93 @@ class SubstituteTest extends TestCase
         DB::table('ppb_submissions')->insert(['assignment_id'=>3,'game_id'=>1,'kind'=>'pick',
             'submitted_analyst_id'=>7,'status'=>'draft','recommend_pick'=>'未送審']);
         $game = (array) DB::table('ppb_games')->first();
-        DB::table('ppb_games')->insert(['id'=>2,'fixture_id'=>null,'game_number'=>2]+$game);
+        DB::table('ppb_games')->insert(['id'=>2,'fixture_id'=>null,'game_number'=>2,'away_team'=>'洛杉磯湖人','home_team'=>'明尼蘇達灰狼']+$game);
         DB::table('ppb_assignments')->insert(['id'=>4,'game_id'=>2,'kind'=>'bonus','status'=>'active',
             'current_analyst_id'=>7,'original_analyst_id'=>7]);
         foreach ([1,2] as $_) $this->artisan('ppb:record-late')->assertSuccessful();
-        Http::assertSentCount(1);
+        self::assertCount(1, $this->messages());
+        self::assertCount(2, Http::recorded(fn ($r) => str_contains($r->url(), '/acf/')));
+        Http::assertSent(fn ($r) => str_contains($r->url(), 'openai.com') && (json_decode($r['messages'][1]['content'], true)['運動'] ?? '') === '棒球');
         foreach ([1,2] as $id) {
             self::assertStringContainsString("G$id ", $this->messages()[0]);
             $this->assertDatabaseHas('ppb_evaluation_attendance',['game_id'=>$id,'attendance_status'=>2]);
         }
         self::assertStringContainsString('已記曠職', $this->messages()[0]);
+    }
+
+    public static function incompleteGames(): array
+    {
+        return [
+            '781' => ['美國職籃', 'other', '底特律活塞', '奧克拉荷馬雷霆', '', 1, 'invalid', '籃球', '活塞與雷霆若都先求穩，雙方可能僵持到最後，看好雷霆。'],
+            '782' => ['義大利超級盃', 'other', '—', '—', '', null, null, '運動賽事', '雙方開局可能都力求穩健，本場看好彼此拉鋸到最後。'],
+            'empty' => ['', '', '', '', '', 3, null, '運動賽事', '雙方開局可能都力求穩健，本場看好彼此拉鋸到最後。'],
+            'equal' => ['新聯盟', 'other', '同名', '同名', '新聯盟 New York@San Diego', 4, '全場勝負', '運動賽事', 'New York作客San Diego，兩邊可能都先穩住局面，看好主場一方。'],
+            'one side' => ['冰球聯盟', '冰球', '飛鷹', '', '', 5, '射門次數', '冰球', '飛鷹若能多創造射門機會，應有機會壓制對手，支持飛鷹。'],
+            'no total' => ['聯賽', '網球', '甲方', '乙方', '', 3, null, '網球', '甲方若未能把握開局，乙方有機會取得優勢，看好乙方。'],
+        ];
+    }
+
+    #[DataProvider('incompleteGames')]
+    public function test_incomplete_game_reaches_expert_without_jbot($league, $sport, $away, $home, $matchup, $type, $value, $label, $body): void
+    {
+        $this->batch(16);
+        $this->travel(30)->minutes();
+        config(['ppb_schedule.jbot_token' => 'synthetic']);
+        DB::table('ppb_games')->update(compact('league', 'sport') + [
+            'fixture_id'=>null, 'starts_at'=>null, 'away_team'=>$away, 'home_team'=>$home,
+            'matchup_text'=>$matchup ?: ($away && $away !== '—' && $home ? "$league $away@$home" : $league),
+            'play_type'=>$type, 'play_value'=>$value,
+        ]);
+        $this->draftBody = $body;
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        Http::assertNotSent(fn ($r) => str_contains($r->url(), 'sportsbot'));
+        Http::assertSent(fn ($r) => str_contains($r->url(), 'openai.com')
+            && (json_decode($r['messages'][1]['content'], true)['運動'] ?? '') === $label);
+        $requests = Http::recorded(fn ($r) => str_contains($r->url(), '/acf/'));
+        self::assertCount(1, $requests);
+        $fields = $requests->first()[0]['fields'];
+        self::assertSame($league, $fields['聯盟']);
+        self::assertSame($body, $fields['分析師1推薦短文']);
+        self::assertNotEmpty($fields['分析師1推薦投注']);
+        self::assertSame('2026-12-31 16:00:00', $fields['日期']);
+        if (in_array($type, [4, 5], true)) {
+            self::assertSame('推 '.$value, $fields['分析師1推薦投注']);
+        }
+        if ($league === '美國職籃') {
+            self::assertSame('底特律活塞', $fields['賽事客隊']);
+            self::assertSame('奧克拉荷馬雷霆', $fields['賽事主隊']);
+            self::assertStringNotContainsString('invalid', $fields['分析師1推薦投注']);
+        }
+        if ($matchup) {
+            self::assertSame('New York', $fields['賽事客隊']);
+            self::assertSame('San Diego', $fields['賽事主隊']);
+        }
+        self::assertCount(1, $this->messages());
+        $this->assertDatabaseHas('ppb_evaluation_attendance', ['game_id'=>1, 'attendance_status'=>2]);
+    }
+
+    public function test_unresolved_fixture_uses_game_time_and_sport_for_bonus_without_inventing_periods(): void
+    {
+        $this->batch(11, 'bonus');
+        DB::table('ppb_games')->update([
+            'fixture_id'=>999, 'league'=>'聯賽', 'sport'=>'網球', 'play_type'=>2,
+            'starts_at'=>'2027-01-02 01:00:00', 'away_team'=>'甲方', 'home_team'=>'乙方',
+        ]);
+        $g = app(Drafts::class)->context(PpbGame::find(1));
+        self::assertNull($g['fixture']);
+        self::assertSame('TNS', $g['sport']);
+        self::assertSame('2027-01-02 09:00', $g['start']->format('Y-m-d H:i'));
+        $odds = ['normal_h1'=>['s'=>1, 'h'=>1.2], 'normal_q1'=>['s'=>1, 'a'=>1.5]];
+        $market = app(Markets::class)->choose($g, [], $odds);
+        self::assertTrue($market['fallback']);
+        self::assertSame('推 全場不讓分 乙方', $market['title']);
+        $this->travel(30)->minutes();
+        $this->draftBody = '甲方若未能把握開局，乙方有機會取得優勢，看好乙方。';
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        Http::assertSent(fn ($r) => str_contains($r->url(), '/acf/')
+            && $r['fields']['Bonus推薦短文'] === $this->draftBody
+            && $r['fields']['日期'] === '2027-01-02 09:00:00');
     }
 
     public function test_unsubmitted_text_is_still_vacant_for_automatic_substitution(): void

@@ -41,7 +41,7 @@ final class PpbSubstitute extends Command
         foreach ($games->orderBy('id')->get() as $game) {
             try {
                 $g = $drafts->context($game);
-                if (! $g || (! $dry && $g['start']->isPast())) {
+                if (! $g || (! $dry && $g['start']?->isPast())) {
                     continue;
                 }
                 $rows = $publisher->picks($game);
@@ -79,9 +79,6 @@ final class PpbSubstitute extends Command
                         continue;
                     }
                     try {
-                        if ($p->kind === 'pick' && (! in_array($g['type'], [1, 2, 3], true) || ($g['type'] !== 2 && $g['line'] === null))) {
-                            throw new \RuntimeException;
-                        }
                         if ($stats === null) {
                             try {
                                 $stats = $form->recent($g);
@@ -104,14 +101,17 @@ final class PpbSubstitute extends Command
                         if ($dry) {
                             $this->line('BACKGROUND '.json_encode($writer->diagnostics()));
                         }
-                        $ctx = compact('stats', 'background', 'away', 'home') + ['sport' => $g['sport'] === 'FTB' ? '足球' : '籃球', 'pick' => $market['pick']];
+                        $ctx = compact('stats', 'background', 'away', 'home') + [
+                            'sport' => $g['sportLabel'], 'league' => $g['league'],
+                            'matchup' => $g['matchup'], 'pick' => $market['pick'],
+                        ];
                         $body = $writer->write($ctx, array_merge($src, $compare), $market['line'] ?? null);
                         if (! $body) {
                             throw new \RuntimeException;
                         }
                         $compare[] = $body;
                         if (! $dry) {
-                            if ($g['start']->isPast()) {
+                            if ($g['start']?->isPast()) {
                                 throw new \RuntimeException;
                             }
                             // Keep the first valid concurrent preparation. Replace malformed entries only.

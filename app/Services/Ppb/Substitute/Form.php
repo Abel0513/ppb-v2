@@ -75,10 +75,17 @@ final class Form
         }
     }
 
+    private function canQuery(array $g): bool
+    {
+        return $g['start'] && $g['sport'] && $g['league'] && $g['away'] && $g['home']
+            && $g['away'] !== $g['home'];
+    }
+
     public function odds(array $g): array
     {
         $this->events = [];
         $this->offline = null;
+        if (!$this->canQuery($g)) return [];
         if (! preg_match('/^[0-9]{1,10}$/D', $g['number']) || $g['number'] === '8888') {
             $this->events[] = ['odds' => 'invalid lottery number'];
 
@@ -110,6 +117,7 @@ final class Form
     {
         $this->events = [];
         $this->offline = null;
+        if (!$this->canQuery($g)) return [];
         $gap = false;
         $previousFailure = false;
         $stop = 'window';
@@ -161,7 +169,7 @@ final class Form
                     if ((! is_int($p) && ! is_string($p)) || (! is_int($q) && ! is_string($q)) || ! ctype_digit((string) $p) || ! ctype_digit((string) $q)) {
                         continue;
                     }
-                    if ($g['sport'] !== 'FTB' && (int) $p === (int) $q) {
+                    if (in_array($g['sport'], ['NBA', 'BSK'], true) && (int) $p === (int) $q) {
                         continue;
                     }
                     $matches[] = $a === $teams[$side] ? [(int) $p, (int) $q, '客'] : [(int) $q, (int) $p, '主'];

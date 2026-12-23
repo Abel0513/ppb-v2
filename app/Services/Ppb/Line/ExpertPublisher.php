@@ -2,6 +2,7 @@
 namespace App\Services\Ppb\Line;
 
 use App\Models\{PpbAssignment,PpbGame,PpbAnalyst};
+use App\Services\Ppb\GameMatchup;
 use App\Services\Ppb\GameStartTime;
 use Illuminate\Support\Facades\{DB,Http,Schema};
 use Illuminate\Support\Str;
@@ -155,22 +156,23 @@ class ExpertPublisher
         }
         return $picks;
     }
-    private function recommends(PpbGame $game,array $normal): array
+    private function recommends(array $info, array $normal): array
     {
         // D13: one call for all recommendations; D15 fixes legacy PHP 5.6 string indexing.
         $fallback=['majority'=>'特殊玩法','_failed'=>true];for($i=1;$i<=5;$i++)$fallback['analyst'.$i]=['recommend'=>'特殊玩法','recommend_pick'=>'特殊玩法'];
+        $inputs = array_column($normal, 'recommend_pick');
         if(!config('ppb_line.gpt_api_key'))return $fallback;
         try{
             $body=['model'=>'gpt-5.4','messages'=>[
                 ['role'=>'system','content'=>'你是運動彩券分析助手，只輸出 JSON，不輸出任何說明。'],
-                ['role'=>'user','content'=>ExpertRecommendPrompt::make(['matchup'=>$game->matchup_text,'play_type'=>$game->play_type,'market_type'=>$game->market_type,'play_value'=>$game->play_value],array_map(fn($p)=>['recommend_pick'=>$p->recommend_pick],$normal))]],
+                ['role'=>'user','content'=>ExpertRecommendPrompt::make($info,array_map(fn($p)=>['recommend_pick'=>$p->recommend_pick],$normal))]],
                 'max_completion_tokens'=>300,'response_format'=>['type'=>'json_object']];
             $res=Http::withToken(config('ppb_line.gpt_api_key'))->withoutRedirecting()->timeout(30)->withBody(json_encode($body,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),'application/json')->post('https://api.openai.com/v1/chat/completions');
             $text=$res->json('choices.0.message.content');if(!is_string($text))return $fallback;
             // WPF:745-746: an empty decoded object/array is falsy and uses the D15 fallback.
             $data=json_decode($text,true);if(!($data && is_array($data)))return $fallback;
             // Owner request 2026-12-16 (pt273u): normalize seats and compute 合盤推薦 in PHP; GPT majority is ignored.
-            return ExpertRecommendConsensus::apply(['matchup'=>$game->matchup_text,'play_type'=>$game->play_type,'market_type'=>$game->market_type,'play_value'=>$game->play_value],array_map(fn($p)=>(string)$p->recommend_pick,$normal),$data);
+            return ExpertRecommendConsensus::apply($info, $inputs, $data);
         }catch(\Throwable $e){return $fallback;}
     }
     /** WPF:555-607, stable ties preserve the original id order (owner-noted difference). */
@@ -206,14 +208,21 @@ class ExpertPublisher
             $subPhoto = trim((string) $profile?->wp_photo) ?: '15950';
         }
         $normal=array_values(array_filter($all,fn($p)=>$p->kind==='pick'));
-        $recs=$this->recommends($game,$normal);$items=[];$seen=[];
+        $clock = app(GameStartTime::class);
+        $fixture = $clock->fixture($game);
+        $match = GameMatchup::resolve($game, $fixture);
+        $info = $match + [
+            'matchup' => (string) $game->matchup_text, 'play_type' => $game->play_type,
+            'market_type' => $game->market_type, 'play_value' => $game->play_value,
+        ];
+        $recs=$this->recommends($info,$normal);$items=[];$seen=[];
         foreach ($normal as $index => $slot) {
             if (isset($slot->generatedLabel)) {
                 $recs['analyst'.($index+1)]=['recommend'=>$slot->generatedLabel,'recommend_pick'=>$slot->recommend_pick];
             }
         }
         if (array_filter($normal,fn($p)=>isset($p->generatedLabel))) {
-            $recs=ExpertRecommendConsensus::apply(['matchup'=>$game->matchup_text,'play_type'=>$game->play_type,'market_type'=>$game->market_type,'play_value'=>$game->play_value],array_column($normal,'recommend_pick'),$recs);
+            $recs=ExpertRecommendConsensus::apply($info,array_column($normal,'recommend_pick'),$recs);
         }
         for($i=0;$i<5;$i++){
             $p=$normal[$i]??null;
@@ -242,13 +251,10 @@ class ExpertPublisher
             $items[]=['name'=>$name,'photo'=>$photo,'recommend'=>$rec['recommend']??'','recommend_pick'=>(string)($rec['recommend_pick']??''),'short_analysis'=>(string)$p->analysis_text,'is_empty'=>false,'index'=>$i];
         }
         $items=self::sortAnalysts($items);
-        $parts=explode('@',(string)$game->matchup_text);$home=trim(end($parts));$away=trim(preg_replace('/.*\s/','',trim($parts[0])));
-        $clock = app(GameStartTime::class);
-        $fixture = $clock->fixture($game);
         $start = $clock->actual($game, $fixture) ?? $game->recommended_at;
         $number=$game->lotteryNumber();$number=empty($number)?'8888':$number;
         // WPF:325,342-345: fixture binding, never fuzzy team/time lookup.
-        $fields=['賽事編號'=>$number,'日期'=>$start?->tz('Asia/Taipei')->format('Y-m-d H:i:s')??'','聯盟'=>$fixture?->league??'','賽事主隊'=>$fixture?->home_team??$home,'賽事客隊'=>$fixture?->away_team??$away];
+        $fields=['賽事編號'=>$number,'日期'=>$start?->tz('Asia/Taipei')->format('Y-m-d H:i:s')??'','聯盟'=>$match['league'],'賽事主隊'=>$match['home'],'賽事客隊'=>$match['away']];
         foreach($items as $i=>$item){$n=$i+1;foreach([''=>'name','照片'=>'photo','推薦'=>'recommend','推薦投注'=>'recommend_pick','推薦短文'=>'short_analysis'] as $suffix=>$key)$fields['分析師'.$n.$suffix]=$item[$key];$fields['分析師'.$n.'狀態']='正常';}
         $fields['合盤推薦']=$recs['majority']??'特殊玩法';$bonus=current(array_filter($all,fn($p)=>$p->kind==='bonus'))?:null;
         $b=$bonus&&!isset($bonus->generatedLabel)?PpbAnalyst::find($bonus->current_analyst_id):null;

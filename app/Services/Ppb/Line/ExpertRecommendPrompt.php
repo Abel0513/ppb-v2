@@ -6,9 +6,7 @@ final class ExpertRecommendPrompt
 {
     public static function make(array $gameInfo,array $normalPicks): string
     {
-        $parts = explode('@', $gameInfo['matchup']);
-        $home = trim(end($parts));
-        $away = trim(preg_replace('/.*\s/', '', trim($parts[0])));
+        [$home, $away] = ExpertRecommendConsensus::teamsFor($gameInfo);
 
         $playTypeMap = array(1 => '讓分', 2 => '不讓分', 3 => '大小分', 4 => '特殊玩法');
         $marketTypeMap = array(1 => '兩路盤', 2 => '三路盤');

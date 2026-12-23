@@ -35,9 +35,16 @@ final class ExpertRecommendConsensus
         return [trim(end($parts)), trim(preg_replace('/.*\s/', '', trim($parts[0])))];
     }
 
+    public static function teamsFor(array $game): array
+    {
+        return isset($game['home'], $game['away'])
+            ? [$game['home'], $game['away']]
+            : self::teams((string) $game['matchup']);
+    }
+
     /**
      * Side of one GPT answer, decided ONLY by recommend being exactly an allowed value for the play type:
-     * 讓分: 主隊|客隊; 不讓分: 主隊|客隊|和局; 大小分: 大分|小分.
+     * 讓分: 主隊|客隊|和局; 不讓分: 主隊|客隊|和局; 大小分: 大分|小分.
      * Returns home|away|draw|over|under, or null for anything else (特殊玩法, empty, line-only, unknown text).
      * recommend_pick is never used to guess a side.
      */
@@ -49,20 +56,20 @@ final class ExpertRecommendConsensus
         if ($pt === 3) return ['大分' => 'over', '小分' => 'under'][$r] ?? null;
         if ($r === '主隊') return 'home';
         if ($r === '客隊') return 'away';
-        if ($r === '和局' && $pt === 2) return 'draw';
+        if ($r === '和局' && in_array($pt, [1, 2], true)) return 'draw';
         return null;
     }
 
     /** Canonical [recommend, recommend_pick] for a side, using the existing V2/legacy format strings. */
-    public static function format(array $game, string $side, string $input): array
+    public static function format(array $game, string $side, string $input, string $drawPick = ''): array
     {
-        [$home, $away] = self::teams((string)$game['matchup']);
+        [$home, $away] = self::teamsFor($game);
         $pv = self::halfWidth(trim((string)($game['play_value'] ?? '')));
         $pt = (int)$game['play_type'];
         switch ($side) {
             case 'home': return ['主隊', $pt === 2 ? '推 不讓分 '.$home : '推 讓分 '.$home.$pv];
             case 'away': return ['客隊', $pt === 2 ? '推 不讓分 '.$away : '推 讓分 '.$away.self::flip($pv)];
-            case 'draw': return ['和局', '推 不讓分 和局'];
+            case 'draw': return ['和局', $pt === 1 ? $drawPick : '推 不讓分 和局'];
             case 'over': case 'under':
                 $w = $side === 'over' ? '大分' : '小分';
                 return [$w, str_contains($input, '總分') ? '推 總分大小 '.$pv.' '.$w : '推 '.$pv.' '.$w];
@@ -80,6 +87,7 @@ final class ExpertRecommendConsensus
     {
         $pt = (int)$game['play_type'];
         $sides = []; $votes = []; $anyInput = false;
+        $firstDrawPick = '';
         for ($i = 0; $i < 5; $i++) {
             $k = 'analyst'.($i + 1);
             $assigned = array_key_exists($i, $inputs);
@@ -87,8 +95,7 @@ final class ExpertRecommendConsensus
             if (!$assigned) continue;                  // D17: payload ignores GPT for unassigned slots
             if ($input === '') { $data[$k] = ['recommend' => '', 'recommend_pick' => '']; continue; } // empty submission
             $anyInput = true;
-            $rec = $data[$k] ?? null;
-            $side = self::side($game, $rec);
+            $side = self::side($game, $data[$k] ?? null);
             if ($pt === 4) { $sides[$i] = 'special'; continue; }
             if ($side === null) {
                 // Non-empty input whose GPT recommend is not an allowed value: 特殊玩法, not counted.
@@ -96,7 +103,13 @@ final class ExpertRecommendConsensus
                 $sides[$i] = null; continue;
             }
             $sides[$i] = $side;
-            [$r, $p] = self::format($game, $side, $input);
+            $modelPick = $data[$k]['recommend_pick'] ?? null;
+            $drawPick = is_string($modelPick) && trim($modelPick) !== '' ? $modelPick : '';
+            [$r, $p] = self::format($game, $side, $input, $drawPick);
+            // A missing description still counts as a vote. Never borrow a losing side's text.
+            if ($side === 'draw' && $firstDrawPick === '') {
+                $firstDrawPick = $p;
+            }
             $data[$k] = ['recommend' => $r, 'recommend_pick' => $p];
             $votes[] = $side;
         }
@@ -116,7 +129,7 @@ final class ExpertRecommendConsensus
             $data['majority'] = $total ? '推 總分大小 '.$pv.' '.$w : '推 '.$pv.' '.$w;
             return $data;
         }
-        $data['majority'] = self::format($game, $win, '')[1];
+        $data['majority'] = self::format($game, $win, '', $firstDrawPick)[1];
         return $data;
     }
 

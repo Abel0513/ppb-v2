@@ -121,6 +121,60 @@ class ExpertRecommendConsensusTest extends TestCase
         self::assertSame('推 總分大小 231.5 大分', $out['majority']);
     }
 
+    public function test_g66_preserves_both_handicap_draws_and_recomputes_the_tie(): void
+    {
+        [$game, $inputs, $response] = require __DIR__.'/../../Fixtures/g66.php';
+        $result = C::apply($game, $inputs, $response);
+        foreach (['analyst1', 'analyst4'] as $seat) {
+            self::assertSame(['recommend' => '和局', 'recommend_pick' => '推 讓分 和局1:0'], $result[$seat]);
+        }
+        self::assertSame('推 讓分 拉齊歐-1:0', $result['analyst2']['recommend_pick']);
+        self::assertSame($response['analyst3'], $result['analyst3']);
+        self::assertSame($response['analyst5'], $result['analyst5']);
+        self::assertSame(C::SPLIT, $result['majority']);
+    }
+
+    public function test_handicap_draw_majority_uses_first_nonblank_draw_pick_without_inventing_a_line(): void
+    {
+        [$game, $inputs, $response] = require __DIR__.'/../../Fixtures/g66.php';
+        $inputs[4] = ''; // Two draws, one away and one home.
+        $response['analyst1']['recommend_pick'] = '推 讓分 和局１：０';
+        self::assertSame('推 讓分 和局１：０', C::apply($game, $inputs, $response)['majority']);
+        foreach (['', '  ', null, []] as $missing) {
+            $response['analyst1']['recommend_pick'] = $missing;
+            $result = C::apply($game, $inputs, $response);
+            self::assertSame(['recommend' => '和局', 'recommend_pick' => ''], $result['analyst1']);
+            self::assertSame('推 讓分 和局1:0', $result['majority']);
+        }
+        unset($response['analyst4']['recommend_pick']);
+        self::assertSame('', C::apply($game, $inputs, $response)['majority']);
+
+        $game['play_type'] = 2;
+        $result = C::apply($game, $inputs, $response);
+        self::assertSame('推 不讓分 和局', $result['analyst1']['recommend_pick']);
+        self::assertSame('推 不讓分 和局', $result['majority']);
+    }
+
+    public function test_draw_votes_follow_only_model_labels_for_both_markets(): void
+    {
+        foreach ([1, 2] as $type) {
+            $game = $this->game($type, '1:0', 2);
+            $out = C::apply($game, ['和局', '推 不讓分 和局', '客勝'], $this->gpt(['S','H','A']));
+            self::assertSame(C::SPECIAL, $out['analyst1']['recommend']);
+            self::assertSame('主隊', $out['analyst2']['recommend']);
+            self::assertSame(C::SPLIT, $out['majority']);
+            self::assertSame(C::SPECIAL, C::apply($game, ['和局'], [])['analyst1']['recommend']);
+
+            $votes = C::apply($game, ['甲','乙','丙','丁','戊'], $this->gpt(['D','D','A','H','H']));
+            self::assertSame('和局', $votes['analyst1']['recommend']);
+            self::assertSame('和局', $votes['analyst2']['recommend']);
+            self::assertSame(C::SPLIT, $votes['majority']);
+            $win = C::apply($game, ['甲','乙','丙','丁'], $this->gpt(['D','D','A','H']));
+            self::assertSame($win['analyst1']['recommend_pick'], $win['majority']);
+        }
+        self::assertSame(C::SPECIAL, C::apply($this->game(3, '3'), ['和局'], $this->gpt(['D']))['majority']);
+    }
+
     public function test_parser_accepts_only_exact_allowed_recommend_values(): void
     {
         $g = $this->game(1, '-3.5');
@@ -131,7 +185,7 @@ class ExpertRecommendConsensusTest extends TestCase
         self::assertNull(C::side($g, ['recommend'=>'主', 'recommend_pick'=>'']));
         self::assertNull(C::side($g, ['recommend'=>'客', 'recommend_pick'=>'']));
         self::assertNull(C::side($g, ['recommend'=>'', 'recommend_pick'=>'推 讓分 湖人+3.5']));
-        self::assertNull(C::side($g, ['recommend'=>'和局', 'recommend_pick'=>'']));   // 和局 not allowed for 讓分
+        self::assertSame('draw', C::side($g, ['recommend'=>'和局', 'recommend_pick'=>'']));
         self::assertNull(C::side($g, ['recommend'=>'??', 'recommend_pick'=>'??']));
         self::assertNull(C::side($g, 'garbage'));
         self::assertNull(C::side($g, ['recommend'=>'', 'recommend_pick'=>'']));

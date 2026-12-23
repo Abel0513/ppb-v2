@@ -49,7 +49,7 @@ final class Writer
     public function background(array $src, string $x, string $y): array
     {
         $this->extraction = ['peers' => count($src), 'accepted' => 0, 'rejected' => [], 'status' => 'no peers'];
-        if (! $src) {
+        if (! $src || $x === '' || $y === '') {
             return [];
         }
         $aliases = [];
@@ -148,7 +148,7 @@ final class Writer
 
     private function context(array $ctx): array
     {
-        return array_filter(['運動' => $ctx['sport'], '作客' => $ctx['away'], '主場' => $ctx['home'], '推薦方向' => $ctx['pick'], '賽前統計' => $ctx['stats'], '背景' => $ctx['background']]);
+        return array_filter(['運動' => $ctx['sport'], '聯盟' => $ctx['league'] ?? null, '對戰' => $ctx['matchup'] ?? null, '作客' => $ctx['away'], '主場' => $ctx['home'], '推薦方向' => $ctx['pick'], '賽前統計' => $ctx['stats'], '背景' => $ctx['background']]);
     }
 
     // Remove isolated process asides only. Recheck the entire edited candidate.
@@ -190,7 +190,7 @@ final class Writer
         if ($this->copied($s, $compare)) {
             return 'COPY';
         }
-        $teams = [$ctx['away'], $ctx['home']];
+        $teams = array_filter([$ctx['away'], $ctx['home']], fn ($name) => $name !== '');
         foreach ($teams as $t) {
             if (! str_contains($s, $t)) {
                 return 'TEAM';
@@ -203,10 +203,12 @@ final class Writer
         if (! $basic && ! $ctx['stats'] && ! $ctx['background'] && preg_match('/一向|向來|通常|歷來|慣於|本季|近[一二兩三四五六七八九十]+戰/u', $z)) {
             return 'HABIT';
         }
-        if (preg_match('/可查|我|本人|筆者|主隊|客隊|先看|畢竟|其實|老實說|說穿|預期|盤面|盤感|盤勢|訊號|受注|盤口|賠率|指定時段|持球點|弱側|肘區|第二落點/u', $s)) {
+        if ((count($teams) === 2 && preg_match('/主隊|客隊/u', $z))
+            || preg_match('/可查|我|本人|筆者|先看|畢竟|其實|老實說|說穿|預期|盤面|盤感|盤勢|訊號|受注|盤口|賠率|指定時段|持球點|弱側|肘區|第二落點/u', $z)) {
             return 'WORDS';
         }
-        if (preg_match($ctx['sport'] === '足球' ? '/籃板|投籃|擋拆|護框|三分線/u' : '/角球|傳中|射門|破門|球門|越位|定位球/u', $s)) {
+        if (($ctx['sport'] === '足球' && preg_match('/籃板|投籃|擋拆|護框|三分線/u', $z))
+            || ($ctx['sport'] === '籃球' && preg_match('/角球|傳中|射門|破門|球門|越位|定位球/u', $z))) {
             return 'SPORT';
         }
         $head = mb_substr(preg_replace('/[\s，。；、]/u', '', $s), 0, 7);
@@ -245,7 +247,7 @@ final class Writer
             if ($basic) {
                 $ctx['stats'] = [];
             }
-            $prompt = '回 {"drafts":["甲稿","乙稿"]}。自由寫兩版不同角度的台灣繁體運彩賽前短評，不加標題。兩隊簡稱都要用原字，結尾自然點明推薦對象、時段與方向。只寫比賽，不寫欄位名、取材過程、資料多寡或來源。禁第一人稱、主隊、客隊、先看、畢竟、其實、說穿了、老實說、預期、盤面、訊號、受注、盤感、盤口、賠率。勿以若、一旦、只要起頭。禁盤線、細碎戰術、杜撰戰績、球員與傷病。未明示的事只能作賽前推論，不能寫成球隊習慣。';
+            $prompt = '回 {"drafts":["甲稿","乙稿"]}。自由寫兩版不同角度的台灣繁體運彩賽前短評，不加標題。已提供的隊名用原字，缺少隊名可稱主隊、客隊或雙方，不可捏造隊名。球種不明時不用特定球種術語，不假設賽制。結尾自然點明推薦對象、時段與方向。只寫比賽，不寫欄位名、取材過程、資料多寡或來源。兩隊名齊全時禁用主隊、客隊。禁第一人稱、先看、畢竟、其實、說穿了、老實說、預期、盤面、訊號、受注、盤感、盤口、賠率。勿以若、一旦、只要起頭。禁盤線、細碎戰術、杜撰戰績、球員與傷病。未明示的事只能作賽前推論，不能寫成球隊習慣。';
             $prompt .= $basic ? '可很短，不限開頭，不寫數字、戰績或傷病。' : '每篇約六十至九十字。背景只取事實，不抄措辭或推理。乙稿只用主客身分及可能走勢獨立推論。';
             $prompt .= match (count($ctx['stats'])) {
                 0 => '從主客身分、雙方攻守取捨與比賽可能走勢解釋推薦，不斷言慣常表現或近況。',
