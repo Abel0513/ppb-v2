@@ -3,7 +3,7 @@
 namespace App\Services\Ppb;
 
 use App\Models\PpbGame;
-use Illuminate\Support\Facades\{DB, Schema};
+use Illuminate\Support\Facades\DB;
 
 /** LegacyScheduleRepair::lookup. All comparison timestamps here are UTC. */
 final class FixtureLookup
@@ -25,7 +25,7 @@ final class FixtureLookup
 
     public static function forGame(PpbGame $game): ?object
     {
-        if (!$game->recommended_at || !Schema::hasColumns('ppb_sport_fixtures', ['starts_at', 'away_team', 'home_team'])) return null;
+        if (!$game->recommended_at || !DB::connection()->getSchemaBuilder()->hasColumns('ppb_sport_fixtures', ['starts_at', 'away_team', 'home_team'])) return null;
         ['away' => $away, 'home' => $home] = GameMatchup::resolve($game, null);
         if ($away === '' || $home === '') return null;
         $recommended = $game->recommended_at->toImmutable()->utc()->toDateTimeString();
