@@ -868,7 +868,7 @@ class LegacyAdminUiTest extends TestCase
 
         $this->get(self::HOST.'/admin/games')->assertOk()
             ->assertSee('data-url="/admin/games/unsettled-count">—</span>', false);
-        Cache::put('ppb:legacy-unsettled:last:v1', 7);
+        Cache::put('ppb:legacy-unsettled:last:v3', ['count' => 7, 'games' => []]);
         $this->get(self::HOST.'/admin/games')->assertOk()
             ->assertSee('class="admin-unsettled-count" id="ppbUnsettledCount" data-url="/admin/games/unsettled-count">7</span>', false);
 
@@ -890,11 +890,53 @@ class LegacyAdminUiTest extends TestCase
 
         $this->travel(5)->minutes();
         $this->getJson($url)->assertOk()->assertExactJson($expected);
-        self::assertSame($expected, Cache::get('ppb:legacy-unsettled:last:v2'));
+        self::assertSame($expected, Cache::get('ppb:legacy-unsettled:last:v3'));
         $this->travel(6)->minutes();
 
         Schema::drop('ppb_games');
         $this->getJson($url)->assertOk()->assertExactJson(['count' => null, 'games' => []]);
+    }
+
+    public function test_unsettled_badge_excludes_only_the_three_game_ids_without_changing_records(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-23 12:00:00', 'Asia/Taipei'));
+        $this->actor(['schedules.view']);
+        $this->pickResultsTable();
+        DB::table('ppb_analysts')->insert(['id' => 12, 'name' => '分析師']);
+        foreach ([
+            713 => [1, '2026-12-01', '測試 測試上傳A@測試上傳B'],
+            636 => [11, '2026-11-04', '美國職籃 費城76人@底特律活塞'],
+            639 => [14, '2026-11-05', '世界大賽(BO5) DK戰隊@BLG戰隊'],
+            785 => [11, '2026-12-04', '美國職籃 金州勇士@洛杉磯快艇'],
+        ] as $id => [$number, $date, $matchup]) {
+            DB::table('ppb_games')->insert([
+                'id' => $id, 'month_key' => substr($date, 0, 7), 'game_type' => 1, 'game_number' => $number,
+                'recommended_at' => $date.' 08:00:00', 'status' => 'completed', 'matchup_text' => $matchup,
+            ]);
+            $assignment = DB::table('ppb_assignments')->insertGetId([
+                'game_id' => $id, 'kind' => 'pick', 'slot_no' => 1, 'original_analyst_id' => 12, 'current_analyst_id' => 12,
+            ]);
+            DB::table('ppb_submissions')->insert([
+                'game_id' => $id, 'assignment_id' => $assignment, 'kind' => 'pick', 'submitted_analyst_id' => 12,
+                'status' => 'submitted', 'recommend_pick' => '推 全場大分', 'analysis_text' => '分析內容',
+            ]);
+        }
+        $records = fn () => collect(['ppb_games', 'ppb_assignments', 'ppb_submissions', 'ppb_pick_results'])
+            ->map(fn ($table) => DB::table($table)->get()->toJson())->all();
+        $before = $records();
+        Cache::put('ppb:legacy-unsettled:v5:2026-12-23', ['count' => 4, 'games' => []]);
+        Cache::put('ppb:legacy-unsettled:last:v2', ['count' => 4, 'games' => []]);
+        self::assertNull(\App\Services\Ppb\LegacyUnsettledCount::lastKnown());
+        $this->getJson(self::HOST.'/admin/games/unsettled-count')->assertOk()->assertExactJson([
+            'count' => 1, 'games' => [[
+                'code' => 'G11', 'at' => '12/04 16:00', 'matchup' => '美國職籃 金州勇士@洛杉磯快艇',
+                'url' => '/admin/games?game_id=785#ppb-game-785',
+            ]],
+        ]);
+        $this->get(self::HOST.'/admin/games?game_id=636')->assertOk()
+            ->assertSee('data-url="/admin/games/unsettled-count">1</span>', false)
+            ->assertSee('id="ppb-game-636"', false);
+        self::assertSame($before, $records());
     }
 
     public function test_unsettled_links_open_the_exact_historical_card_with_result_controls(): void
