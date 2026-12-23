@@ -35,7 +35,7 @@ class ManuscriptArchive
     public function record(string $type,int $subject,int $analyst,string $kind,string $source,string $raw,?string $request=null,?array $file=null): object
     {
         try {
-            if(!in_array($type,['assignment','standalone'],true)||!in_array($source,['line_dm','liff','admin','republish'],true)||!in_array($kind,['pick','bonus','long','standalone'],true))$this->unavailable();
+            if(!in_array($type,['assignment','standalone'],true)||!in_array($source,['line_dm','liff','admin','republish','automatic'],true)||!in_array($kind,['pick','bonus','long','standalone'],true))$this->unavailable();
             return DB::transaction(function()use($type,$subject,$analyst,$kind,$source,$raw,$request,$file){
                 if($type==='assignment'){
                     $hint=PpbAssignment::findOrFail($subject);PpbGame::whereKey($hint->game_id)->lockForUpdate()->firstOrFail();PpbAssignment::whereKey($subject)->lockForUpdate()->firstOrFail();

@@ -27,6 +27,15 @@ class LineManuscriptEffects
         return $this->publish($a);
     }
 
+    public function scoreTakeover(int $assignmentId): void
+    {
+        try {
+            $this->run($assignmentId, 'short');
+        } catch (\Throwable) {
+            \Illuminate\Support\Facades\Log::warning('代班已完成，稿件待補評。', ['assignment_id' => $assignmentId]);
+        }
+    }
+
     public function retryScore(int $assignmentId): bool
     {
         if (! config('ppb_line.enabled') || config('ppb_line.mode') !== 'production'

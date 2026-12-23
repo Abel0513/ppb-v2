@@ -154,7 +154,7 @@
 @if($isEdit)<div class="ppb-analyst-slot">@endif
 <label class="field-label">短文-分析師{{ $n }}
 @if(isset($lockedSlots[$n]))<input type="hidden" name="short[{{ $n }}]" value="{{ $lockedSlots[$n] }}">@endif
-<select class="field" name="short[{{ $n }}]" data-short-slot @disabled($holdSlots || isset($lockedSlots[$n])) @if(isset($lockedSlots[$n])) title="代班進行中，無法修改" @endif required><option value="">請選擇分析師</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)($lockedSlots[$n] ?? old('short.'.$n,$selected['short'][$n]??''))===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
+<select class="field" name="short[{{ $n }}]" data-short-slot data-current="{{ $selected['short'][$n] ?? '' }}" @disabled($holdSlots || isset($lockedSlots[$n])) @if(isset($lockedSlots[$n])) title="代班進行中，無法修改" @endif required><option value="">請選擇分析師</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)($lockedSlots[$n] ?? old('short.'.$n,$selected['short'][$n]??''))===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
 @if($isEdit)
 {{-- D19 / shift_edit_modal.tpl:8,539; ADM:1521-1546,1377-1378: raw prefilled text travels with the same form. --}}
 @php $slotText=$slotContent['pick:'.$n]??[]; @endphp
@@ -241,8 +241,8 @@ function refreshFixtureStamp(){if(q('#fixtureStamp'))q('#fixtureStamp').value=fi
 fixture?.addEventListener('change',refreshFixtureStamp);refreshFixtureStamp();
 q('#ppbScheduleForm')?.addEventListener('submit',function(e){
  refreshFixtureStamp();
- const vals=Array.from(document.querySelectorAll('[data-short-slot]')).map(s=>s.value).filter(Boolean);
- if(new Set(vals).size!==vals.length){e.preventDefault();alert('短文五個位置不可指派同一位分析師。');return;}
+ const shorts=Array.from(document.querySelectorAll('[data-short-slot]'));
+ if(shorts.some(s=>s.value && s.value!==s.dataset.current && shorts.some(t=>t!==s && t.value===s.value))){e.preventDefault();alert('短文五個位置不可指派同一位分析師。');return;}
  const insertMonth=@json($isInsert ? $insertMonth : '');
  const insertType=@json($isInsert ? $insertType : '');
  if(insertMonth && (q('#matchDate')?.value||'').slice(0,7)!==insertMonth){

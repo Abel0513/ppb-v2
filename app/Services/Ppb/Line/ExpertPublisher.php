@@ -61,25 +61,62 @@ class ExpertPublisher
     {
         return $this->enabled() ? $this->send($hint, requiredDrafts: $requiredDrafts) : 'configuration_error';
     }
-    private function send(PpbGame|PpbAssignment $hint, bool $window = false, array $requiredDrafts = []): string
+
+    /** Simulate the takeover before writing anything. Freeze GPT decisions for replay under lock. */
+    public function recoveryPlan(PpbGame $game, array $rows, int $assignment, ?array $draft): array
+    {
+        $proposed = array_map(fn ($row) => clone $row, $rows);
+        foreach ($proposed as $p) {
+            if ($p->id == $assignment && $draft !== null) {
+                $p->current_analyst_id = 18;
+                $p->submission_status = 'submitted';
+                $p->recommend_pick = $draft['title'];
+                $p->analysis_text = $draft['body'];
+                $p->generatedLabel = $draft['label'];
+            }
+        }
+        $classification = null;
+        $payload = $this->buildPayload($game, $proposed, $classification);
+        // Recovery never renames the Expert. Number-correction flows still sync their titles.
+        unset($payload['post']['title']);
+
+        return compact('payload', 'classification');
+    }
+
+    public function matchesPlan(PpbGame $game, array $rows, array $plan): bool
+    {
+        $classification = $plan['classification'];
+        $payload = $this->buildPayload($game, $rows, $classification);
+        unset($payload['post']['title']);
+
+        return $payload === $plan['payload'];
+    }
+
+    public function updateRecovered(PpbGame $game, int $assignment, object $expected, array $plan): string
+    {
+        return $this->enabled() ? $this->send($game, requiredDrafts: [$assignment], expected: $expected, plan: $plan) : 'configuration_error';
+    }
+
+    private function send(PpbGame|PpbAssignment $hint, bool $window = false, array $requiredDrafts = [], ?object $expected = null, ?array $plan = null): string
     {
         $gameId=$hint instanceof PpbAssignment?$hint->game_id:$hint->id;
-        $job=DB::transaction(function()use($gameId,$window,$requiredDrafts){
+        $job=DB::transaction(function()use($gameId,$window,$requiredDrafts,$expected,$plan){
             $game=PpbGame::whereKey($gameId)->lockForUpdate()->firstOrFail();
             $row=DB::table('ppb_game_expert_publications')->where('game_id',$gameId)->lockForUpdate()->first();
+            if ($expected && (!$row?->wp_expert_id || $row != $expected)) return 'skipped';
             if ($window && $game->status !== 'scheduled') return 'skipped';
             $action = $this->windowAction($row);
             if (!in_array($action, ['create', 'update'], true)) return $action;
             $seats = $game->assignments()->where('status','active')->orderBy('id')->lockForUpdate()->get();
             app(AssignmentManuscripts::class)->bindImports($seats);
-            // Recheck before claiming publication, then use these exact rows even if cache expires.
+            // Recovery must match the committed submissions before claiming the update.
             $prepared = null;
             if ($requiredDrafts) {
                 $prepared = $this->picks($game);
-                if (!app(\App\Services\Ppb\Substitute\Drafts::class)->overlay($game, $prepared, $requiredDrafts)) {
-                    return 'drafts_missing';
-                }
+                $saved = array_filter($prepared, fn ($p) => isset($p->generatedLabel));
+                if (array_diff($requiredDrafts, array_column($saved, 'id'))) return 'drafts_missing';
             }
+            if ($plan && !$this->matchesPlan($game, $prepared, $plan)) return 'skipped';
             $request=(string)Str::uuid();$values=['status'=>'processing','wp_request_id'=>$request,'updated_at'=>now()];
             if($row)DB::table('ppb_game_expert_publications')->where('id',$row->id)->update($values);
             else DB::table('ppb_game_expert_publications')->insert($values+['game_id'=>$gameId,'wp_site'=>'https://csdatw.com','created_at'=>now()]);
@@ -91,7 +128,8 @@ class ExpertPublisher
         $sent = false;
         try{
             // No external request in a DB transaction. Unknown creates are never resent; known identities use PUT.
-            $payload=$job['prepared'] === null ? $this->payload($job['game']) : $this->buildPayload($job['game'], $job['prepared']);
+            $payload = $plan['payload'] ?? ($job['prepared'] === null
+                ? $this->payload($job['game']) : $this->buildPayload($job['game'], $job['prepared']));
             $client=Http::withBasicAuth(config('ppb_line.wp_user'),config('ppb_line.wp_app_password'))->withoutRedirecting()->timeout(30);
             $client->beforeSending(function () use (&$sent) { $sent = true; });
             $base='https://csdatw.com/wp-json/wp/v2/expert';$id=$job['row']?->wp_expert_id;
@@ -154,6 +192,23 @@ class ExpertPublisher
                 'analysis_text' => $imported ? $archive?->short_analysis : $s?->analysis_text,
             ];
         }
+        // Preserve the generated market and #285 byline even when 18 covers multiple seats.
+        // A later human edit must never inherit obsolete classification metadata.
+        $byId = collect($picks)->keyBy('id');
+        if ($byId->contains(fn ($p) => (int) $p->current_analyst_id === 18)) {
+            $events = DB::table('ppb_schedule_events')->where('game_id', $game->id)
+                ->where('event', 'line.manuscript_submitted')->orderBy('id')->pluck('detail_json');
+            foreach ($events as $json) {
+                $event = json_decode($json, true);
+                $p = $byId->get($event['assignment_id'] ?? null);
+                if (!$p || (int) $p->current_analyst_id !== 18 || !\App\Services\Ppb\ManuscriptStatus::formal($p->submission_status)) continue;
+                unset($p->generatedLabel);
+                if (($event['actor_boundary'] ?? null) === 'automatic' && $event['submission_id'] == $p->submission_id
+                    && $event['payload_sha256'] === AnalystPortal::draftHash((string) $p->recommend_pick, (string) $p->analysis_text)) {
+                    $p->generatedLabel = $event['label'];
+                }
+            }
+        }
         return $picks;
     }
     private function recommends(array $info, array $normal): array
@@ -189,16 +244,15 @@ class ExpertPublisher
     }
     public function payload(PpbGame $game): array
     {
-        $all=$this->picks($game);
-        app(\App\Services\Ppb\Substitute\Drafts::class)->overlay($game,$all);
-        return $this->buildPayload($game, $all);
+        return $this->buildPayload($game, $this->picks($game));
     }
 
-    private function buildPayload(PpbGame $game, array $all): array
+    private function buildPayload(PpbGame $game, array $all, ?array &$classification = null): array
     {
-        // Keep seat order and vacancy checks intact. Only generated substitutes may override an empty slot.
+        // Neither incomplete drafts nor stale events can supply an unpublished version.
         foreach ($all as $slot) {
-            if (!isset($slot->generatedLabel) && !\App\Services\Ppb\ManuscriptStatus::formal($slot->submission_status)) {
+            if (!\App\Services\Ppb\ManuscriptStatus::formal($slot->submission_status)) {
+                unset($slot->generatedLabel);
                 $slot->recommend_pick = $slot->analysis_text = null;
             }
         }
@@ -215,7 +269,9 @@ class ExpertPublisher
             'matchup' => (string) $game->matchup_text, 'play_type' => $game->play_type,
             'market_type' => $game->market_type, 'play_value' => $game->play_value,
         ];
-        $recs=$this->recommends($info,$normal);$items=[];$seen=[];
+        $classification ??= $this->recommends($info, $normal);
+        $recs = $classification;
+        $items=[];$seen=[];
         foreach ($normal as $index => $slot) {
             if (isset($slot->generatedLabel)) {
                 $recs['analyst'.($index+1)]=['recommend'=>$slot->generatedLabel,'recommend_pick'=>$slot->recommend_pick];

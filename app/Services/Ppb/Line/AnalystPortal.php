@@ -287,41 +287,78 @@ class AnalystPortal
             if ($workbench) {
                 app(AnalystWorkbench::class)->assertWritable($id, $game);
             }
-            $absence = null;
-            // PIP:443-459 / LLF:130-161 are short/BONUS paths; long is always an own assignment.
-            if ($kind !== 'long' && $open) {
-                $from = (int) $a->current_analyst_id;
-                if ($from !== $id) {
-                    DB::table('ppb_substitutions')->insert(['assignment_id' => $a->id, 'from_analyst_id' => $from,
-                        'to_analyst_id' => $id, 'performed_by_account_id' => null, 'reason' => 'LINE 開放代班上傳', 'changed_at' => now()]);
-                    $subject = app(EvaluationSubjects::class)->forNative($from);
-                    $query = DB::table('ppb_evaluation_attendance')->where('subject_type', $subject['type'])
-                        ->where('subject_id', $subject['id'])->where('game_id', $game->id);
-                    $old = $query->lockForUpdate()->first();
-                    $absence = ['before' => $old ? (array) $old : null, 'subject' => $subject, 'attendance_status' => 2];
-                    $attendance = ['attendance_status' => 2, 'waived_submission_id' => null, 'actor_id' => null,
-                        'revision' => $old ? (int) $old->revision + 1 : 1, 'updated_at' => now()];
-                    // PIP:443-459 / LLF:145-161: substitution overwrites existing attendance.
-                    if ($old) $query->update($attendance);
-                    else $query->insert($attendance + ['subject_type' => $subject['type'], 'subject_id' => $subject['id'], 'game_id' => $game->id, 'created_at' => now()]);
-                    $a->update(['current_analyst_id' => $id]);
-                }
-            }
-            $values = ['submitted_analyst_id' => $id, 'recommend_pick' => $kind === 'long' ? ($state?->wp_post_id ? $row?->recommend_pick : null) : $recommend, 'analysis_text' => $text,
-                'status' => 'submitted', 'submitted_at' => now(), 'updated_at' => now(), 'last_edited_by_account_id' => null];
-            if ($row) { DB::table('ppb_submissions')->where('id', $row->id)->update($values + ['assignment_id'=>$a->id]); $submissionId = $row->id; }
-            else $submissionId = DB::table('ppb_submissions')->insertGetId($values + ['game_id' => $game->id,
-                'assignment_id' => $a->id, 'submitted_analyst_id' => $id, 'kind' => $a->kind, 'content_body' => null,
-                'legacy_source_pick_id' => null, 'created_at' => now()]);
-            $this->syncState($a, $row, $state, $text);
-            app(ManuscriptArchive::class)->record('assignment',$a->id,$id,$a->kind,$directMessage?'line_dm':'liff',$rawText,$requestId,$rawFile);
-            DB::table('ppb_manuscript_drafts')->where('assignment_id',$a->id)->where('analyst_id',$id)->delete();
-            if ($row && $row->status === 'approved') LineAudit::event($game->id, 'line.reapproval_required', ['assignment_id' => $a->id, 'submission_id' => $submissionId]);
-            DB::table('ppb_schedule_events')->insert(['game_id' => $game->id, 'actor_id' => null,
-                'event' => 'line.manuscript_submitted', 'detail_json' => json_encode(['actor_boundary' => 'line_analyst',
-                    'analyst_id' => $id, 'assignment_id' => $a->id, 'submission_id' => $submissionId,
-                    'request_id' => $requestId, 'payload_sha256' => $hash, 'absence' => $absence], JSON_THROW_ON_ERROR), 'created_at' => now()]);
+            $this->writeSubmission($a, $row, $state, $id, $kind, $text, $recommend, $open,
+                $directMessage ? 'line_dm' : 'liff', $rawText, $requestId, $hash, $rawFile);
         }, 3); } catch (\Illuminate\Database\QueryException $e) { app(ManuscriptArchive::class)->unavailable(); }
+    }
+
+    public const AUTO_REASON = '自動上稿代班';
+
+    /** Internal only. Caller holds game and assignment locks and has verified the draft/revision. */
+    public function takeOver(PpbAssignment $a, array $draft): void
+    {
+        $id = 18;
+        abort_unless(DB::transactionLevel() && $a->status === 'active' && in_array($a->kind, ['pick','bonus'], true)
+            && (int) $a->current_analyst_id !== $id && (int) $a->current_analyst_id === (int) $a->original_analyst_id
+            && !$a->substitutions()->exists() && !$this->open($a), 409);
+        AssignmentEligibility::lock([$id], outgoing: [$a->current_analyst_id]);
+        $state = $this->lockManuscriptState($a);
+        $row = app(AssignmentManuscripts::class)->row($a, true);
+        abort_unless($this->owns($row, $a, (int) $a->current_analyst_id)
+            && trim($draft['title']) !== '' && trim($draft['body']) !== '', 409);
+        abort_unless(app(SubmissionDeadline::class)->record($a, 2), 409);
+        $this->writeSubmission($a, $row, $state, $id, 'short', $draft['body'], $draft['title'], true,
+            'automatic', $draft['body'], (string) \Illuminate\Support\Str::uuid(),
+            self::draftHash($draft['title'], $draft['body']), null, ['label' => $draft['label']]);
+    }
+
+    public static function draftHash(string $title, string $body): string
+    {
+        return hash('sha256', json_encode([$title, $body], JSON_THROW_ON_ERROR));
+    }
+
+    private function writeSubmission(PpbAssignment $a, ?object $row, ?object $state, int $id, string $kind,
+        string $text, string $recommend, bool $open, string $source, string $rawText, string $requestId,
+        string $hash, ?array $rawFile, array $meta = []): void
+    {
+        $game = $a->game;
+        $automatic = $source === 'automatic';
+        $absence = null;
+        // PIP:443-459 / LLF:130-161 are short/BONUS paths; long is always an own assignment.
+        if ($kind !== 'long' && $open) {
+            $from = (int) $a->current_analyst_id;
+            if ($from !== $id) {
+                DB::table('ppb_substitutions')->insert(['assignment_id' => $a->id, 'from_analyst_id' => $from,
+                    'to_analyst_id' => $id, 'performed_by_account_id' => null, 'reason' => $automatic ? self::AUTO_REASON : 'LINE 開放代班上傳', 'changed_at' => now()]);
+                $subject = app(EvaluationSubjects::class)->forNative($from);
+                $query = DB::table('ppb_evaluation_attendance')->where('subject_type', $subject['type'])
+                    ->where('subject_id', $subject['id'])->where('game_id', $game->id);
+                $old = $query->lockForUpdate()->first();
+                $absence = ['before' => $old ? (array) $old : null, 'subject' => $subject, 'attendance_status' => 2];
+                $attendance = ['attendance_status' => 2, 'waived_submission_id' => null, 'actor_id' => null,
+                    'revision' => $old ? (int) $old->revision + 1 : 1, 'updated_at' => now()];
+                // PIP:443-459 / LLF:145-161: substitution overwrites existing attendance.
+                if ($old) {
+                    if (!$automatic) $query->update($attendance); // Stage 2 already recorded the absence.
+                }
+                else $query->insert($attendance + ['subject_type' => $subject['type'], 'subject_id' => $subject['id'], 'game_id' => $game->id, 'created_at' => now()]);
+                $a->update(['current_analyst_id' => $id]);
+            }
+        }
+        $values = ['submitted_analyst_id' => $id, 'recommend_pick' => $kind === 'long' ? ($state?->wp_post_id ? $row?->recommend_pick : null) : $recommend, 'analysis_text' => $text,
+            'status' => 'submitted', 'submitted_at' => now(), 'updated_at' => now(), 'last_edited_by_account_id' => null];
+        if ($row) { DB::table('ppb_submissions')->where('id', $row->id)->update($values + ['assignment_id'=>$a->id]); $submissionId = $row->id; }
+        else $submissionId = DB::table('ppb_submissions')->insertGetId($values + ['game_id' => $game->id,
+            'assignment_id' => $a->id, 'submitted_analyst_id' => $id, 'kind' => $a->kind, 'content_body' => null,
+            'legacy_source_pick_id' => null, 'created_at' => now()]);
+        $this->syncState($a, $row, $state, $text);
+        app(ManuscriptArchive::class)->record('assignment',$a->id,$id,$a->kind,$source,$rawText,$requestId,$rawFile);
+        DB::table('ppb_manuscript_drafts')->where('assignment_id',$a->id)->where('analyst_id',$id)->delete();
+        if ($row && $row->status === 'approved') LineAudit::event($game->id, 'line.reapproval_required', ['assignment_id' => $a->id, 'submission_id' => $submissionId]);
+        DB::table('ppb_schedule_events')->insert(['game_id' => $game->id, 'actor_id' => null,
+            'event' => 'line.manuscript_submitted', 'detail_json' => json_encode($meta + ['actor_boundary' => $automatic ? 'automatic' : 'line_analyst',
+                'analyst_id' => $id, 'assignment_id' => $a->id, 'submission_id' => $submissionId,
+                'request_id' => $requestId, 'payload_sha256' => $hash, 'absence' => $absence], JSON_THROW_ON_ERROR), 'created_at' => now()]);
     }
 
     public function lockManuscriptState(PpbAssignment $a): ?object
