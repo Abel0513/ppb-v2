@@ -381,7 +381,9 @@ class SubstituteTest extends TestCase
         $tail = [['丙', '50'], ['丁', '60'], ['戊', '70']];
         return [
             'two generated' => ['代稿員', [null, null, '丙', '丁', '戊'],
-                [['代稿員', '180'], ['潔西', '15950'], ...$tail]],
+                [['原分析師', '30'], ['潔西', '15950'], ...$tail]],
+            'single generated pick and generated bonus' => ['潔西', [null, '乙', '丙', '丁', '戊'],
+                [['潔西', '180'], ['乙', '40'], ...$tail]],
             'generated before human Jessie' => ['潔西', [null, '潔西', '丙', '丁', '戊'],
                 [['潔西', '180'], ['潔西', '15950'], ...$tail]],
             'human Jessie before generated' => ['潔西', ['潔西', null, '丙', '丁', '戊'],
@@ -393,7 +395,7 @@ class SubstituteTest extends TestCase
             'human-only original names unchanged' => ['甲', ['甲', '甲', '潔西', '丁', '戊'],
                 [['甲', '30'], ['潔西', '15950'], ['潔西', '50'], ['丁', '60'], ['戊', '70']]],
             'assignment order before sorting' => ['代稿員', [null, null, '丙', '丁', '戊'],
-                [['潔西', '15950'], ...$tail, ['代稿員', '180']], true],
+                [['潔西', '15950'], ...$tail, ['原分析師', '30']], true],
         ];
     }
 
@@ -441,6 +443,33 @@ class SubstituteTest extends TestCase
             self::assertSame('代稿3', $fields['分析師5推薦短文']);
             self::assertSame('推薦4', $fields['分析師1推薦投注']);
         }
+    }
+
+    public function test_generated_and_human_takeovers_count_the_same_current_writer_only_among_picks(): void
+    {
+        Http::fake(fn () => $this->answer(['analyst2' => ['recommend' => '主隊']]));
+        DB::table('ppb_analysts')->where('id', 7)->update(['name'=>'原甲', 'wp_photo'=>'70']);
+        DB::table('ppb_analysts')->where('id', 8)->update(['name'=>'原乙', 'wp_photo'=>'80']);
+        DB::table('ppb_assignments')->where('id', 1)->update(['original_analyst_id'=>18, 'current_analyst_id'=>18]);
+        DB::table('ppb_submissions')->where('assignment_id', 1)->update(['submitted_analyst_id'=>18]);
+        $game = PpbGame::findOrFail(1);
+        $publisher = app(ExpertPublisher::class);
+        $drafts = app(Drafts::class);
+        $seat = collect($publisher->picks($game))->firstWhere('id', 3);
+        Cache::put($drafts->key($game, $drafts->context($game), $seat), ['title'=>'自動推薦','body'=>'代稿','label'=>'主隊']);
+        $this->submitPrepared();
+        $single = $publisher->payload($game)['fields'];
+        self::assertSame(['潔西', '15950'], [$single['分析師1'], $single['分析師1照片']]);
+
+        DB::table('ppb_assignments')->insert(['id'=>4, 'game_id'=>1, 'kind'=>'pick', 'slot_no'=>4,
+            'status'=>'active', 'original_analyst_id'=>8, 'current_analyst_id'=>18]);
+        DB::table('ppb_submissions')->insert(['assignment_id'=>4, 'game_id'=>1, 'kind'=>'pick', 'status'=>'submitted',
+            'submitted_analyst_id'=>18, 'recommend_pick'=>'推主隊', 'analysis_text'=>'人工稿']);
+        $both = $publisher->payload($game)['fields'];
+        self::assertSame(['原甲', '70', '自動推薦', '代稿'], [
+            $both['分析師1'], $both['分析師1照片'], $both['分析師1推薦投注'], $both['分析師1推薦短文'],
+        ]);
+        self::assertSame(['原乙', '80', '人工稿'], [$both['分析師2'], $both['分析師2照片'], $both['分析師2推薦短文']]);
     }
 
     public function test_missing_sources_still_prepare_once_and_late_human_takes_priority(): void
@@ -1181,8 +1210,8 @@ class SubstituteTest extends TestCase
     {
         $this->batch(16);
         $this->travel(30)->minutes();
-        DB::table('ppb_analysts')->where('id',7)->update(['name'=>'羽羽']);
-        DB::table('ppb_analysts')->where('id',8)->update(['name'=>'運彩ABC']);
+        DB::table('ppb_analysts')->where('id',7)->update(['name'=>'羽羽','wp_photo'=>'707']);
+        DB::table('ppb_analysts')->where('id',8)->update(['name'=>'運彩ABC','wp_photo'=>'808']);
         DB::table('ppb_assignments')->where('id',3)->update(['id'=>8126,'slot_no'=>4]);
         DB::table('ppb_assignments')->insert(['id'=>4,'slot_no'=>1,'game_id'=>1,'kind'=>'pick','status'=>'active','current_analyst_id'=>8,'original_analyst_id'=>8]);
         DB::table('ppb_submissions')->insert(['id'=>8061,'assignment_id'=>8126,'game_id'=>1,'kind'=>'pick','status'=>'legacy_imported',
@@ -1235,7 +1264,15 @@ class SubstituteTest extends TestCase
         $this->assertDatabaseHas('ppb_evaluation_attendance',['subject_id'=>8,'attendance_status'=>2]);
         $this->assertDatabaseHas('ppb_submissions',['assignment_id'=>4,'submitted_analyst_id'=>18,'analysis_text'=>self::BODY]);
         Http::assertSent(fn ($r) => $r->method()==='PUT' && str_ends_with($r->url(),'/wp/v2/expert/321'));
-        Http::assertSent(fn ($r) => str_ends_with($r->url(),'/acf/v3/expert/321') && $r['fields']['分析師1']==='潔西' && $r['fields']['分析師2']==='潔西');
+        // G68: check each byline against its own text after Expert sorting.
+        $byText = [];
+        foreach ([1, 2] as $i) {
+            $byText[$fields["分析師{$i}推薦短文"]] = [
+                $fields["分析師$i"], $fields["分析師{$i}照片"], $fields["分析師{$i}推薦投注"],
+            ];
+        }
+        self::assertSame(['運彩ABC', '808', '推 全場讓分 洛杉磯湖人+2.5'], $byText[self::BODY]);
+        self::assertSame(['羽羽', '707', '原代稿推薦'], $byText['原代稿內文']);
         $assignments = $game->assignments()->get();
         self::assertFalse(\App\Services\Ppb\ScheduleManager::newDuplicate([1=>18,4=>18], $assignments));
         self::assertTrue(\App\Services\Ppb\ScheduleManager::newDuplicate([1=>18,2=>18,4=>18], $assignments));

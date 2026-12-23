@@ -192,7 +192,7 @@ class ExpertPublisher
                 'analysis_text' => $imported ? $archive?->short_analysis : $s?->analysis_text,
             ];
         }
-        // Preserve the generated market and #285 byline even when 18 covers multiple seats.
+        // Preserve the generated market. Byline selection happens later for all picks.
         // A later human edit must never inherit obsolete classification metadata.
         $byId = collect($picks)->keyBy('id');
         if ($byId->contains(fn ($p) => (int) $p->current_analyst_id === 18)) {
@@ -271,7 +271,8 @@ class ExpertPublisher
         ];
         $classification ??= $this->recommends($info, $normal);
         $recs = $classification;
-        $items=[];$seen=[];
+        $items = [];
+        $ordinaryNames = [];
         foreach ($normal as $index => $slot) {
             if (isset($slot->generatedLabel)) {
                 $recs['analyst'.($index+1)]=['recommend'=>$slot->generatedLabel,'recommend_pick'=>$slot->recommend_pick];
@@ -285,20 +286,17 @@ class ExpertPublisher
             // D17 / WPF:422-430: an unassigned slot never reads GPT recommendations.
             if(!$p){$items[]=['name'=>'','photo'=>'','recommend'=>'','recommend_pick'=>'','short_analysis'=>'','is_empty'=>true,'index'=>$i];continue;}
             $rec=$recs['analyst'.($i+1)]??['recommend'=>'','recommend_pick'=>''];
-            if (isset($p->generatedLabel)) {
-                // WPF:404-413 compares displayed names in assignment ID order, before sorting.
-                $appearedNames = array_column(array_filter($items, fn ($item) => !$item['is_empty']), 'name');
+            $generated = isset($p->generatedLabel);
+            if ($generated) {
+                // Keep the generated recommendation verbatim, independent of the byline.
+                $rec = ['recommend' => $p->generatedLabel, 'recommend_pick' => $p->recommend_pick];
                 $name = $subName;
                 $photo = $subPhoto;
-                if (!empty($name) && in_array($name, $appearedNames)) {
-                    $name = '潔西';
-                    $photo = '15950';
-                }
-                $seen[] = $name;
-                $items[]=['name'=>$name,'photo'=>$photo,'recommend'=>$p->generatedLabel,'recommend_pick'=>$p->recommend_pick,'short_analysis'=>$p->analysis_text,'is_empty'=>false,'index'=>$i];
-                continue;
+            } else {
+                $profile = PpbAnalyst::find($p->current_analyst_id);
+                $name = (string) $profile?->name;
+                $photo = (string) $profile?->wp_photo;
             }
-            $profile=PpbAnalyst::find($p->current_analyst_id);
             // WPF:373-401: replacement only for is_substitute >1 and duplicate same-analyst picks.
             $completed=(int)$p->current_analyst_id!==(int)$p->original_analyst_id;
             // C2 / ADM:626-633: a cleared substitute marker is is_substitute=0, so no replacement.
@@ -307,12 +305,20 @@ class ExpertPublisher
             $count=count(array_filter($normal,fn($n)=>(int)$n->current_analyst_id===(int)$p->current_analyst_id));
             if($sub>1 && $count>1){
                 $native=$completed?$sub:(app(\App\Services\Ppb\Evaluation\EvaluationSubjects::class)->mappings()[$sub]??$sub);
-                $profile=PpbAnalyst::find($native)??$profile;
+                if ($original = PpbAnalyst::find($native)) {
+                    $name = (string) $original->name;
+                    $photo = (string) $original->wp_photo;
+                }
             }
-            $name=(string)($profile?->name??'');$photo=(string)($profile?->wp_photo??'');$originalName=$name;
-            // Preserve V2 human-seat comparisons: original human names plus displayed generated names.
-            if($name!==''&&in_array($name,$seen,true)){$name='潔西';$photo='15950';}
-            if($originalName!=='')$seen[]=$originalName;
+            // WPF:404-413: both kinds of substitutes compare prior displayed names before sorting.
+            $prior = $sub > 1 ? array_column($items, 'name') : $ordinaryNames;
+            $beforeFallback = $name;
+            if ($name !== '' && in_array($name, $prior, true)) {
+                $name = '潔西';
+                $photo = '15950';
+            }
+            // Preserve the existing V2 comparison inputs for ordinary picks.
+            $ordinaryNames[] = $generated ? $name : $beforeFallback;
             $items[]=['name'=>$name,'photo'=>$photo,'recommend'=>$rec['recommend']??'','recommend_pick'=>(string)($rec['recommend_pick']??''),'short_analysis'=>(string)$p->analysis_text,'is_empty'=>false,'index'=>$i];
         }
         $items=self::sortAnalysts($items);
