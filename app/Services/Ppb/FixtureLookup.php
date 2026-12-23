@@ -26,13 +26,32 @@ final class FixtureLookup
     public static function forGame(PpbGame $game): ?object
     {
         if (!$game->recommended_at || !DB::connection()->getSchemaBuilder()->hasColumns('ppb_sport_fixtures', ['starts_at', 'away_team', 'home_team'])) return null;
-        ['away' => $away, 'home' => $home] = GameMatchup::resolve($game, null);
+        return self::lookup($game, false, false);
+    }
+
+    /** A display time may be shared by several IDs, but judging requires one identity. */
+    public static function forJudging(PpbGame $game, bool $lock = false): ?object
+    {
+        if ($game->fixture_id !== null || $game->matchup_mode !== 'manual' || !$game->recommended_at) return null;
+
+        return self::lookup($game, true, $lock);
+    }
+
+    private static function lookup(PpbGame $game, bool $judging, bool $lock): ?object
+    {
+        ['league' => $league, 'away' => $away, 'home' => $home] = GameMatchup::resolve($game, null);
         if ($away === '' || $home === '') return null;
+
         $recommended = $game->recommended_at->toImmutable()->utc()->toDateTimeString();
         $rows = DB::table('ppb_sport_fixtures')->where('away_team', $away)->where('home_team', $home)
-            ->where('starts_at', '>', $recommended)->get();
+            ->where('starts_at', '>', $recommended)
+            ->when($lock, fn ($query) => $query->lockForUpdate())->get();
+        $fixture = self::choose($rows, $recommended, (string) $game->matchup_text, $judging);
+        if (!$judging) return $fixture;
+        if (!$fixture || ($league !== '' && $league !== $fixture->league)) return null;
+        if ($game->starts_at && $game->starts_at->toImmutable()->utc()->toDateTimeString() !== $fixture->starts_at) return null;
 
-        return self::choose($rows, $recommended, (string) $game->matchup_text, false);
+        return $fixture;
     }
 
     private static function choose(iterable $rows, string $recommended, string $matchup, bool $binding): ?object
