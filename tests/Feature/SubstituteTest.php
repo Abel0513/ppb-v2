@@ -392,8 +392,8 @@ class SubstituteTest extends TestCase
                 [['甲', '30'], ['潔西', '15950'], ['潔西', '15950'], ['丁', '60'], ['戊', '70']]],
             'human sees generated replacement' => ['甲', ['甲', null, '潔西', '丁', '戊'],
                 [['甲', '30'], ['潔西', '15950'], ['潔西', '15950'], ['丁', '60'], ['戊', '70']]],
-            'human-only original names unchanged' => ['甲', ['甲', '甲', '潔西', '丁', '戊'],
-                [['甲', '30'], ['潔西', '15950'], ['潔西', '50'], ['丁', '60'], ['戊', '70']]],
+            'ordinary Jessie matches the previous displayed replacement' => ['甲', ['甲', '甲', '潔西', '丁', '戊'],
+                [['甲', '30'], ['潔西', '15950'], ['潔西', '15950'], ['丁', '60'], ['戊', '70']]],
             'assignment order before sorting' => ['代稿員', [null, null, '丙', '丁', '戊'],
                 [['潔西', '15950'], ...$tail, ['原分析師', '30']], true],
         ];

@@ -272,7 +272,6 @@ class ExpertPublisher
         $classification ??= $this->recommends($info, $normal);
         $recs = $classification;
         $items = [];
-        $ordinaryNames = [];
         foreach ($normal as $index => $slot) {
             if (isset($slot->generatedLabel)) {
                 $recs['analyst'.($index+1)]=['recommend'=>$slot->generatedLabel,'recommend_pick'=>$slot->recommend_pick];
@@ -310,15 +309,12 @@ class ExpertPublisher
                     $photo = (string) $original->wp_photo;
                 }
             }
-            // WPF:404-413: both kinds of substitutes compare prior displayed names before sorting.
-            $prior = $sub > 1 ? array_column($items, 'name') : $ordinaryNames;
-            $beforeFallback = $name;
+            // WPF:404-413: compare final displayed names of earlier non-empty picks before sorting.
+            $prior = array_column(array_filter($items, fn ($item) => !$item['is_empty']), 'name');
             if ($name !== '' && in_array($name, $prior, true)) {
                 $name = '潔西';
                 $photo = '15950';
             }
-            // Preserve the existing V2 comparison inputs for ordinary picks.
-            $ordinaryNames[] = $generated ? $name : $beforeFallback;
             $items[]=['name'=>$name,'photo'=>$photo,'recommend'=>$rec['recommend']??'','recommend_pick'=>(string)($rec['recommend_pick']??''),'short_analysis'=>(string)$p->analysis_text,'is_empty'=>false,'index'=>$i];
         }
         $items=self::sortAnalysts($items);
