@@ -19,10 +19,13 @@ final class JbotScoresClient
 
     public function lookup(array $game): array
     {
+        if (($game['score_source'] ?? null) === 'manual_jbot') {
+            return ['score' => $game['manual_score']];
+        }
         $sport = $game['sport'];
         $start = CarbonImmutable::parse($game['start'], 'UTC')->tz('Asia/Taipei');
         $date = $start->toDateString();
-        $day = $this->days[$sport][$date] ??= $this->fetch($sport, $date);
+        $day = $this->day($sport, $date);
         if (isset($day['error'])) {
             return $day + ['service_error' => true];
         }
@@ -45,6 +48,12 @@ final class JbotScoresClient
             return ['error' => $matches ? 'ambiguous match' : 'no exact match'];
         }
         $row = reset($matches);
+
+        return $this->finalScore($row);
+    }
+
+    private function finalScore(array $row): array
+    {
         if (($row['status'] ?? null) !== 'Final') {
             return ['error' => 'not Final'];
         }
@@ -58,6 +67,74 @@ final class JbotScoresClient
         }
 
         return ['score' => ['status' => 'Final', 'result' => $result]];
+    }
+
+    public function day(string $sport, string $date, bool $cachedOnly = false): array
+    {
+        if (isset($this->days[$sport][$date])) {
+            return $this->days[$sport][$date];
+        }
+        if ($cachedOnly) {
+            return ['error' => 'manual scores not prefetched'];
+        }
+
+        return $this->days[$sport][$date] = $this->fetch($sport, $date);
+    }
+
+    /** Query every Taipei day after recommendation through the last eligible kickoff.
+     * No per-run request cap: only fetch()'s shared paid-plan controls apply. */
+    public function manual(array $identity, CarbonImmutable $recommended, ?CarbonImmutable $explicit, bool $cachedOnly = false): array
+    {
+        $now = CarbonImmutable::now('UTC');
+        $latest = $now->subHours(4);
+        if ($recommended->gte($latest)) {
+            return ['error' => 'manual kickoff outside judging window'];
+        }
+        $matches = [];
+        for ($day = $recommended->tz('Asia/Taipei')->startOfDay(); $day->lte($latest->tz('Asia/Taipei')->startOfDay()); $day = $day->addDay()) {
+            $data = $this->day($identity['sport'], $day->toDateString(), $cachedOnly);
+            if (isset($data['error'])) {
+                return $data + ['service_error' => true];
+            }
+            foreach ($data['rows'] as $row) {
+                if (! is_array($row) || ($row['league'] ?? null) !== $identity['league']
+                    || ($row['away'] ?? null) !== $identity['away'] || ($row['home'] ?? null) !== $identity['home']) {
+                    continue;
+                }
+                $raw = $row['time'] ?? null;
+                if (! is_string($raw) || strlen($raw) > 80 || ! preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,6})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})?$/D', $raw)) {
+                    return ['error' => 'manual match missing kickoff'];
+                }
+                $parts = date_parse($raw);
+                if (! $parts['year'] || ! $parts['month'] || ! $parts['day'] || $parts['warning_count'] || $parts['error_count']) {
+                    return ['error' => 'manual match invalid kickoff'];
+                }
+                try {
+                    $start = CarbonImmutable::parse($raw, 'Asia/Taipei')->utc();
+                } catch (\Throwable) {
+                    return ['error' => 'manual match invalid kickoff'];
+                }
+                if ($start->lte($recommended) || $start->gt($latest)) {
+                    continue;
+                }
+                $matches[] = ['row' => $row, 'start' => $start];
+                if (count($matches) > 1) {
+                    return ['error' => 'ambiguous manual score match'];
+                }
+            }
+        }
+        if (! $matches) {
+            return ['error' => 'no exact manual score match'];
+        }
+        ['row' => $row, 'start' => $start] = $matches[0];
+        if (! $start->betweenIncluded($now->subDays(14), $latest)) {
+            return ['error' => 'manual kickoff outside judging window'];
+        }
+        if ($explicit && ! $explicit->utc()->equalTo($start)) {
+            return ['error' => 'manual kickoff conflicts with explicit start'];
+        }
+
+        return $this->finalScore($row) + ['start' => $start->toDateTimeString()];
     }
 
     public function fetch(string $sport, string $date, bool $odds = false, bool $preview = false, bool $history = false): array

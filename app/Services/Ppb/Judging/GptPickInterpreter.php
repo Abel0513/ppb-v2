@@ -16,10 +16,10 @@ final class GptPickInterpreter
 讓分：side 為 home 或 away，choice 為相應的主隊或客隊。line 是所選隊伍的有號字串，讓分為負、受讓為正。
 不讓分：主隊或客隊同上，和局的 side 為 null。line 一律 null。
 大小：side 為 null。單隊總分：side 為該隊。兩者 choice 為大分或小分，line 為無正負號的數字字串。
-兩隊是否都進球：只接受全場，choice 為是或否，side 和 line 一律 null。不要將比分格式 X:Y 轉為讓分。
+兩隊是否都進球：只接受全場，choice 為是或否，side 和 line 一律 null。比分格式讓分 X:Y 已由 PHP 依場次 play_value 專用規則處理；本解譯器不要將 X:Y 轉為有號盤口，遇此輸入回 ambiguous=true。
 只允許整數或半分。推薦寫明盤口時以推薦為準。缺少盤口時只可在全場同玩法使用 play_value；
 play_type 1 為主隊讓分盤（選客隊須反號），3 為全場大小盤。不得推測其他盤口。
-比例讓分、正確比數、不敗、角球、其他特殊玩法、混合投注、資料不足或有歧義時 ambiguous=true，其餘欄位為 null。明確時 ambiguous=false。
+正確比數、不敗、角球、其他特殊玩法、混合投注、資料不足或有歧義時 ambiguous=true，其餘欄位為 null。明確時 ambiguous=false。
 TEXT;
 
     private const ENUMS = [

@@ -10,8 +10,8 @@ use App\Services\Ppb\Judging\JbotScoresClient;
 use App\Services\Ppb\Judging\JudgingSlots;
 use App\Services\Ppb\Judging\RecommendationParser;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 
 final class PpbAutoJudge extends Command
 {
@@ -22,8 +22,9 @@ final class PpbAutoJudge extends Command
     public function handle(JudgingSlots $slots, JbotScoresClient $scores, RecommendationParser $parser, FinalScoreJudge $judge): int
     {
         $lock = Cache::lock('ppb:auto-judge:running', 7200);
-        if (!$lock->get()) {
+        if (! $lock->get()) {
             $this->info('自動判勝仍在執行，略過本次排程。');
+
             return self::SUCCESS;
         }
         try {
@@ -37,9 +38,9 @@ final class PpbAutoJudge extends Command
     {
         $gpt = new GptPickInterpreter(max(0, min(300, (int) config('ppb_schedule.auto_judge_max_gpt_calls'))));
         $lookups = $errors = $settled = $total = 0;
-        foreach ($slots->eligible() as $gid) {
+        foreach ($slots->eligible($scores) as $gid) {
             $snapshot = $slots->snapshot($gid);
-            if (!$snapshot) {
+            if (! $snapshot) {
                 Log::info('ppb.auto_judge', ['gid' => $gid, 'reason' => '賽事已異動或無可判席位，略過']);
             }
             foreach ($snapshot as $assignment => $slot) {
@@ -50,7 +51,9 @@ final class PpbAutoJudge extends Command
                 if ($reason === null) {
                     $lookup = $scores->lookup($game);
                     $lookups++;
-                    if ($lookup['service_error'] ?? false) $errors++;
+                    if ($lookup['service_error'] ?? false) {
+                        $errors++;
+                    }
                     $reason = $lookup['error'] ?? null;
                 }
                 if ($reason === null) {
@@ -77,7 +80,10 @@ final class PpbAutoJudge extends Command
         // Counts refer to recommendations. Several can share one JBOT response.
         $skipped = $total - $settled - $errors;
         $this->info("待判=$total 已判=$settled 略過=$skipped 需查比分=$lookups JBOT異常=$errors");
-        if ($errors > 0 && $errors === $lookups) {
+        if ($slots->discoveryErrors() > 0) {
+            $this->warn('手動比對服務異常='.$slots->discoveryErrors());
+        }
+        if (($errors > 0 && $errors === $lookups) || ($lookups === 0 && $slots->discoveryErrors() > 0)) {
             $this->error('本批比分查詢全部失敗，請檢查 JBOT 設定、額度及服務狀態。');
 
             return self::FAILURE;

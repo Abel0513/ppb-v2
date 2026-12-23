@@ -51,6 +51,22 @@ final class ScoreComparison
         return ['state' => $margin > 0 ? 1 : 2, 'reason' => "$choice margin ".($margin / 2)];
     }
 
+    /** Verified three-way integer handicap: additions are away:home; ties are a draw, not a push. */
+    public function ratio(string $choice, string $line, int $home, int $away): array
+    {
+        $add = RecommendationParser::ratio($line);
+        if (! $add || ! in_array($choice, ['主隊', '客隊', '和局'], true) || min($home, $away) < 0 || max($home, $away) > intdiv(PHP_INT_MAX, 8)) {
+            return $this->unknown('invalid ratio handicap');
+        }
+        $home += $add['home'];
+        $away += $add['away'];
+        $winner = match ($home <=> $away) {
+            1 => '主隊', -1 => '客隊', 0 => '和局'
+        };
+
+        return ['state' => $choice === $winner ? 1 : 2, 'reason' => "比分格式讓分加後 {$away}:{$home}，{$winner}"];
+    }
+
     private function unknown(string $reason): array
     {
         return ['state' => null, 'reason' => $reason];

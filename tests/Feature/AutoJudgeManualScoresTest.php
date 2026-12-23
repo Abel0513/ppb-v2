@@ -1,0 +1,390 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Services\Ppb\Judging\JbotScoresClient;
+use App\Services\Ppb\Judging\JudgingSlots;
+use App\Services\Ppb\Judging\ManualSportResolver;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Sleep;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\LineBusinessFixture;
+use Tests\TestCase;
+
+class AutoJudgeManualScoresTest extends TestCase
+{
+    use LineBusinessFixture;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->businessDatabase();
+        Sleep::fake(true, true);
+        $this->travelTo(CarbonImmutable::parse('2026-12-23 12:00:00', 'UTC'));
+        DB::statement('ALTER TABLE ppb_games ADD COLUMN fixture_id INTEGER');
+        DB::statement('ALTER TABLE ppb_games ADD COLUMN matchup_mode TEXT');
+        DB::statement('ALTER TABLE ppb_games ADD COLUMN league TEXT');
+        DB::statement("ALTER TABLE ppb_games ADD COLUMN sport TEXT DEFAULT 'other'");
+        DB::statement('CREATE TABLE ppb_sport_fixtures (id INTEGER PRIMARY KEY,starts_at DATETIME,sport TEXT,league TEXT,away_team TEXT,home_team TEXT)');
+        DB::statement('CREATE TABLE ppb_evaluation_ratings (id INTEGER PRIMARY KEY,source_type TEXT,source_id INTEGER,result_state INTEGER)');
+        DB::statement('CREATE TABLE IF NOT EXISTS ppb_accounts (id INTEGER PRIMARY KEY)');
+        (require database_path('migrations/2026_12_16_000031_create_ppb_pick_results.php'))->up();
+        config(['ppb_schedule.jbot_token' => 'synthetic', 'ppb_schedule.auto_judge_max_gpt_calls' => 0]);
+        DB::table('ppb_games')->where('id', 1)->update(['fixture_id' => null, 'starts_at' => null, 'matchup_mode' => 'manual', 'sport' => 'other',
+            'recommended_at' => '2026-12-21 08:00:00', 'league' => '義大利超級盃', 'away_team' => '拉齊歐', 'home_team' => '國際米蘭', 'matchup_text' => '義大利超級盃 拉齊歐@國際米蘭',
+            'play_type' => 1, 'play_value' => '1:0', 'notes' => '{"lottery_no":"1060"}']);
+        // League evidence from a different matchup. There is no matching local fixture.
+        DB::table('ppb_sport_fixtures')->insert(['id' => 1, 'league' => '義大利超級盃', 'sport' => '足球', 'away_team' => 'other away', 'home_team' => 'other home', 'starts_at' => '2026-12-20 01:00:00']);
+        DB::table('ppb_submissions')->where('id', 3)->update(['status' => 'submitted', 'recommend_pick' => '推 讓分1：0 拉齊歐']);
+        Http::preventStrayRequests();
+    }
+
+    protected function tearDown(): void
+    {
+        Sleep::fake(false);
+        parent::tearDown();
+    }
+
+    private function row(array $changes = []): array
+    {
+        return array_replace(['league' => '義大利超級盃', 'away' => '拉齊歐', 'home' => '國際米蘭', 'time' => '2026-12-22T04:00', 'status' => 'Final',
+            'result' => ['away' => ['score' => 2], 'home' => ['score' => 1]]], $changes);
+    }
+
+    private function fakeRows(array $byDate): void
+    {
+        Http::fake(function ($request) use ($byDate) {
+            self::assertSame(0, DB::transactionLevel(), 'No JBOT requests inside SQL transactions');
+
+            return Http::response($byDate[$request['date']] ?? []);
+        });
+    }
+
+    public function test_fixture_missing_but_unique_scores_select_and_settle_imported_recommendation_without_backfill(): void
+    {
+        DB::table('ppb_submissions')->where('id', 3)->update(['status' => 'legacy_imported', 'legacy_source_pick_id' => 99, 'recommend_pick' => null, 'content_body' => '{"_ppb_legacy_pick_v1":true}']);
+        DB::table('ppb_legacy_pick_contents')->insert(['source_pick_id' => 99, 'game_id' => 1, 'kind' => 'pick', 'legacy_analyst_id' => 72, 'recommend_pick' => '推 讓分1：0 拉齊歐', 'legacy_is_win' => 0]);
+        $before = DB::table('ppb_games')->get()->toJson();
+        $archive = DB::table('ppb_legacy_pick_contents')->get()->toJson();
+        $this->fakeRows(['2026-12-22' => [$this->row()]]);
+        $this->artisan('ppb:auto-judge')->expectsOutputToContain('待判=1 已判=1')->assertSuccessful();
+        $this->assertDatabaseHas('ppb_pick_results', ['source_type' => 'legacy', 'source_id' => 99, 'result_state' => 1]);
+        self::assertSame($before, DB::table('ppb_games')->get()->toJson());
+        self::assertSame($archive, DB::table('ppb_legacy_pick_contents')->get()->toJson());
+        Http::assertSentCount(3);
+        Http::assertSent(fn ($r) => $r['sport'] === 'FTB' && $r['date'] === '2026-12-21');
+    }
+
+    public function test_unlinked_imported_recommendation_is_read_from_existing_schedule_display(): void
+    {
+        DB::table('ppb_submissions')->where('id', 3)->update(['assignment_id' => null, 'status' => 'legacy_imported', 'legacy_source_pick_id' => 99, 'recommend_pick' => null, 'content_body' => '{"_ppb_legacy_pick_v1":true}']);
+        DB::table('ppb_legacy_pick_contents')->insert(['source_pick_id' => 99, 'game_id' => 1, 'kind' => 'pick', 'legacy_analyst_id' => 72, 'recommend_pick' => '推 讓分1：0，和局', 'legacy_is_win' => 0]);
+        $this->fakeRows(['2026-12-22' => [$this->row()]]);
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        $this->assertDatabaseHas('ppb_pick_results', ['source_type' => 'legacy', 'source_id' => 99, 'result_state' => 2]);
+    }
+
+    public static function missingMatches(): array
+    {
+        return [['none'], ['multiple'], ['across days'], ['not Final'], ['no time'], ['bad time'], ['reverse teams'], ['wrong league'], ['date only'], ['relative time']];
+    }
+
+    #[DataProvider('missingMatches')]
+    public function test_missing_ambiguous_or_unverified_scores_never_settle_and_log_a_reason(string $case): void
+    {
+        $row = $this->row();
+        $dates = ['2026-12-22' => [$row]];
+        if ($case === 'none') {
+            $dates = [];
+        }
+        if ($case === 'multiple') {
+            $dates['2026-12-22'][] = $this->row(['time' => '2026-12-22T06:00']);
+        }
+        if ($case === 'across days') {
+            $dates['2026-12-23'] = [$this->row(['time' => '2026-12-23T04:00'])];
+        }
+        if ($case === 'not Final') {
+            $dates['2026-12-22'][0]['status'] = 'Live';
+        }
+        if ($case === 'no time') {
+            unset($dates['2026-12-22'][0]['time']);
+        }
+        if ($case === 'bad time') {
+            $dates['2026-12-22'][0]['time'] = '2026-02-30T01:00';
+        }
+        if ($case === 'date only') {
+            $dates['2026-12-22'][0]['time'] = '2026-12-22';
+        }
+        if ($case === 'relative time') {
+            $dates['2026-12-22'][0]['time'] = '2026-12-22T04:00 +1 day';
+        }
+        if ($case === 'reverse teams') {
+            $dates['2026-12-22'][0] = array_replace($row, ['away' => $row['home'], 'home' => $row['away']]);
+        }
+        if ($case === 'wrong league') {
+            $dates['2026-12-22'][0]['league'] = 'different';
+        }
+        Log::spy();
+        $this->fakeRows($dates);
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        $this->assertDatabaseCount('ppb_pick_results', 0);
+        Log::shouldHaveReceived('info')->withArgs(fn ($name, $data) => $name === 'ppb.auto_judge' && $data['gid'] === 1 && isset($data['reason']))->atLeast()->once();
+    }
+
+    public function test_ambiguous_local_fixture_ids_can_use_unique_remote_identity_without_binding_either(): void
+    {
+        foreach ([2, 3] as $id) {
+            DB::table('ppb_sport_fixtures')->insert(['id' => $id, 'league' => '義大利超級盃', 'sport' => '足球', 'away_team' => '拉齊歐', 'home_team' => '國際米蘭', 'starts_at' => '2026-12-21 20:00:00']);
+        }
+        $this->fakeRows(['2026-12-22' => [$this->row()]]);
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        $this->assertDatabaseHas('ppb_pick_results', ['source_type' => 'assignment', 'source_id' => 3, 'result_state' => 1]);
+        self::assertNull(DB::table('ppb_games')->value('fixture_id'));
+    }
+
+    public function test_known_leagues_use_verified_evidence_unknown_or_conflicting_leagues_do_not_query(): void
+    {
+        $resolver = app(ManualSportResolver::class);
+        self::assertSame('FTB', $resolver->resolve('英格蘭超級聯賽')); // Bundled verified fixture snapshot.
+        self::assertSame('NBA', $resolver->resolve('美國職籃')); // Existing explicit league map.
+        DB::table('ppb_sport_fixtures')->insert(['id' => 2, 'league' => '義大利超級盃', 'sport' => '籃球']);
+        self::assertNull($resolver->resolve('義大利超級盃'));
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        Http::assertNothingSent();
+        DB::table('ppb_games')->update(['league' => 'unverified league']);
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        Http::assertNothingSent();
+    }
+
+    public function test_owner_g61_g62_g63_score_identities_are_selected_without_matching_fixtures(): void
+    {
+        DB::table('ppb_games')->update(['status' => 'cancelled']);
+        $rows = [];
+        foreach ([
+            777 => ['英格蘭超級聯賽', '阿斯頓維拉', '切爾西', '04:00', 'FTB', 2, 0],
+            778 => ['美國職籃', '紐約尼克', '克里夫蘭騎士', '08:00', 'NBA', 100, 107],
+            779 => ['美國職籃', '印第安那溜馬', '洛杉磯湖人', '11:00', 'NBA', 108, 109],
+        ] as $id => [$league,$away,$home,$time,$sport,$awayScore,$homeScore]) {
+            $game = (array) DB::table('ppb_games')->first();
+            $game['id'] = $id;
+            $game['status'] = 'scheduled';
+            $game['league'] = $league;
+            $game['away_team'] = $away;
+            $game['home_team'] = $home;
+            $game['matchup_text'] = "$league $away@$home";
+            DB::table('ppb_games')->insert($game);
+            DB::table('ppb_assignments')->insert(['id' => $id, 'game_id' => $id, 'current_analyst_id' => 7, 'kind' => 'pick', 'slot_no' => 1, 'status' => 'active']);
+            // This owner-supplied text is only a formal-row marker here; actual G61–63 picks were not supplied.
+            DB::table('ppb_submissions')->insert(['id' => $id, 'game_id' => $id, 'assignment_id' => $id, 'submitted_analyst_id' => 7, 'kind' => 'pick', 'status' => 'submitted', 'recommend_pick' => '推 兩隊是否都進球，是']);
+            $rows[$sport][] = ['league' => $league, 'away' => $away, 'home' => $home, 'time' => '2026-12-22T'.$time, 'status' => 'Final', 'result' => ['away' => ['score' => $awayScore], 'home' => ['score' => $homeScore]]];
+        }
+        Http::fake(fn ($r) => Http::response($r['date'] === '2026-12-22' ? ($rows[$r['sport']] ?? []) : []));
+        $slots = app(JudgingSlots::class);
+        self::assertSame([777, 778, 779], $slots->eligible()->all());
+        foreach ([777 => [2, 0], 778 => [100, 107], 779 => [108, 109]] as $id => [$away,$home]) {
+            $slot = $slots->snapshot($id)[$id];
+            self::assertNull($slot['context']['fixture']);
+            self::assertSame($away, $slot['context']['manual_score']['result']['away']['score']);
+            self::assertSame($home, $slot['context']['manual_score']['result']['home']['score']);
+        }
+        Http::assertSentCount(6); // FTB/NBA × three dates, shared by both NBA games.
+    }
+
+    public function test_all_g66_verbatim_picks_settle_but_existing_bonus_result_is_untouched(): void
+    {
+        config(['ppb_schedule.auto_judge_max_gpt_calls' => 20, 'ppb_line.gpt_api_key' => 'synthetic']);
+        $texts = ['推 讓分1：0 拉齊歐', '推 讓分1：0，和局', '推 讓分1:0，和局1:0', '推 讓分1：0 國際米蘭1：0', '推 讓分1:0，國際米蘭1:0', '推 兩隊是否都進球，是'];
+        foreach ($texts as $i => $text) {
+            $id = $i + 3;
+            if ($i) {
+                DB::table('ppb_assignments')->insert(['id' => $id, 'game_id' => 1, 'current_analyst_id' => 7, 'kind' => $i === 5 ? 'bonus' : 'pick', 'slot_no' => $i + 1, 'status' => 'active']);
+                DB::table('ppb_submissions')->insert(['id' => $id, 'game_id' => 1, 'assignment_id' => $id, 'submitted_analyst_id' => 7, 'kind' => $i === 5 ? 'bonus' : 'pick', 'status' => 'submitted', 'recommend_pick' => $text]);
+            } else {
+                DB::table('ppb_submissions')->where('id', 3)->update(['recommend_pick' => $text]);
+            }
+        }
+        DB::table('ppb_pick_results')->insert(['game_id' => 1, 'source_type' => 'assignment', 'source_id' => 8, 'result_state' => 1]);
+        $before = DB::table('ppb_pick_results')->where('source_id', 8)->first();
+        $this->fakeRows(['2026-12-22' => [$this->row()]]);
+        $this->artisan('ppb:auto-judge')->expectsOutputToContain('已判=5')->assertSuccessful();
+        foreach ([3 => 1, 4 => 2, 5 => 2, 6 => 2, 7 => 2, 8 => 1] as $id => $state) {
+            $this->assertDatabaseHas('ppb_pick_results', ['source_type' => 'assignment', 'source_id' => $id, 'result_state' => $state]);
+        }
+        self::assertEquals($before, DB::table('ppb_pick_results')->where('source_id', 8)->first());
+        Http::assertSentCount(3);
+    }
+
+    public function test_mismatched_ratio_stays_unsettled_without_generic_gpt_calls(): void
+    {
+        config(['ppb_schedule.auto_judge_max_gpt_calls' => 20, 'ppb_line.gpt_api_key' => 'synthetic']);
+        DB::table('ppb_games')->update(['play_value' => '2:0']);
+        $this->fakeRows(['2026-12-22' => [$this->row()]]);
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        $this->assertDatabaseCount('ppb_pick_results', 0);
+        Http::assertSentCount(3);
+        Http::assertNotSent(fn ($r) => str_contains($r->url(), 'openai.com'));
+    }
+
+    public function test_same_sport_day_is_shared_and_existing_daily_cap_still_blocks_http(): void
+    {
+        $game = (array) DB::table('ppb_games')->first();
+        $game['id'] = 2;
+        DB::table('ppb_games')->insert($game);
+        DB::table('ppb_assignments')->insert(['id' => 4, 'game_id' => 2, 'current_analyst_id' => 7, 'kind' => 'pick', 'slot_no' => 1, 'status' => 'active']);
+        DB::table('ppb_submissions')->insert(['id' => 4, 'assignment_id' => 4, 'game_id' => 2, 'submitted_analyst_id' => 7, 'kind' => 'pick', 'status' => 'submitted', 'recommend_pick' => '推 讓分1：0，和局']);
+        $this->fakeRows(['2026-12-22' => [$this->row()]]);
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        Http::assertSentCount(3);
+        $this->assertDatabaseCount('ppb_pick_results', 2);
+        self::assertSame(3, Cache::get('ppb:jbot:daily:2026-12-23'));
+        DB::table('ppb_pick_results')->delete();
+        Cache::put('ppb:jbot:daily:2026-12-23', 300);
+        Http::fake();
+        $this->artisan('ppb:auto-judge')->expectsOutputToContain('手動比對服務異常=2')->assertFailed();
+        Http::assertNothingSent();
+        $this->assertDatabaseCount('ppb_pick_results', 0);
+    }
+
+    public function test_write_rechecks_window_binding_identity_and_uses_no_network_inside_transaction(): void
+    {
+        $this->fakeRows(['2026-12-22' => [$this->row()]]);
+        $slots = app(JudgingSlots::class);
+        $slot = $slots->snapshot(1)[3];
+        $count = count(Http::recorded());
+        $this->travel(15)->days();
+        self::assertFalse($slots->store(1, 3, $slot, 1));
+        self::assertCount($count, Http::recorded());
+        $this->assertDatabaseCount('ppb_pick_results', 0);
+    }
+
+    private function primedBoundary(int $age): JudgingSlots
+    {
+        $start = now('UTC')->toImmutable()->subSeconds($age);
+        $recommended = $start->subHour();
+        DB::table('ppb_games')->update(['recommended_at' => $recommended]);
+        $date = $start->tz('Asia/Taipei')->toDateString();
+        $this->fakeRows([$date => [$this->row(['time' => $start->tz('Asia/Taipei')->format('Y-m-d\TH:i:s')])]]);
+        $scores = app(JbotScoresClient::class);
+        for ($day = $recommended->tz('Asia/Taipei')->startOfDay(); $day->lte(now('UTC')->toImmutable()->subHours(4)->tz('Asia/Taipei')->startOfDay()); $day = $day->addDay()) {
+            Cache::forget('ppb:jbot:last-call'); // Prime cache without advancing the exact boundary clock.
+            $scores->day('FTB', $day->toDateString());
+        }
+        $slots = app(JudgingSlots::class);
+        $slots->eligible($scores);
+
+        return $slots;
+    }
+
+    public static function boundaryCases(): array
+    {
+        return [[14400, true], [14399, false], [14 * 86400, true], [14 * 86400 + 1, false]];
+    }
+
+    #[DataProvider('boundaryCases')]
+    public function test_manual_score_window_uses_actual_kickoff_including_both_boundaries(int $age, bool $allowed): void
+    {
+        $slots = $this->primedBoundary($age);
+        $before = count(Http::recorded());
+        $snapshot = $slots->snapshot(1);
+        self::assertSame($allowed, isset($snapshot[3]));
+        if ($allowed) {
+            self::assertTrue($slots->store(1, 3, $snapshot[3], 1));
+        } else {
+            $this->assertDatabaseCount('ppb_pick_results', 0);
+        }
+        self::assertCount($before, Http::recorded());
+    }
+
+    public function test_manual_fourteen_day_expiry_is_rechecked_immediately_before_write(): void
+    {
+        $slots = $this->primedBoundary(14 * 86400);
+        $snapshot = $slots->snapshot(1)[3];
+        $before = count(Http::recorded());
+        $this->travel(1)->seconds();
+        self::assertFalse($slots->store(1, 3, $snapshot, 1));
+        self::assertCount($before, Http::recorded());
+        $this->assertDatabaseCount('ppb_pick_results', 0);
+    }
+
+    public function test_daily_scan_has_no_per_run_request_cap_and_obeys_shared_interval(): void
+    {
+        DB::table('ppb_games')->update(['recommended_at' => now('UTC')->subDays(24)]);
+        $date = now('UTC')->subDay()->tz('Asia/Taipei')->toDateString();
+        $times = [];
+        $row = $this->row(['time' => now('UTC')->subDay()->tz('Asia/Taipei')->format('Y-m-d\TH:i:s')]);
+        Http::fake(function ($r) use ($date, $row, &$times) {
+            $times[] = now('UTC')->timestamp;
+
+            return Http::response($r['date'] === $date ? [$row] : []);
+        });
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        $this->assertDatabaseCount('ppb_pick_results', 1);
+        Http::assertSentCount(25);
+        for ($i = 1; $i < count($times); $i++) {
+            self::assertSame(8, $times[$i] - $times[$i - 1]);
+        }
+    }
+
+    public static function concurrentChanges(): array
+    {
+        return [['binding'], ['fixture'], ['sport'], ['recommendation'], ['number'], ['reset'], ['cancelled']];
+    }
+
+    #[DataProvider('concurrentChanges')]
+    public function test_manual_write_does_not_overwrite_changed_identity_or_manual_result(string $change): void
+    {
+        $this->fakeRows(['2026-12-22' => [$this->row()]]);
+        $slots = app(JudgingSlots::class);
+        $snapshot = $slots->snapshot(1)[3];
+        $before = count(Http::recorded());
+        if ($change === 'binding') {
+            DB::table('ppb_games')->update(['fixture_id' => 1]);
+        }
+        if ($change === 'fixture') {
+            DB::table('ppb_sport_fixtures')->update(['league' => '義大利超級盃', 'away_team' => '拉齊歐', 'home_team' => '國際米蘭', 'starts_at' => $snapshot['context']['start']]);
+        }
+        if ($change === 'sport') {
+            DB::table('ppb_sport_fixtures')->update(['sport' => '籃球']);
+        }
+        if ($change === 'recommendation') {
+            DB::table('ppb_submissions')->where('id', 3)->update(['recommend_pick' => '推 讓分1：0 國際米蘭1：0']);
+        }
+        if ($change === 'number') {
+            DB::table('ppb_games')->update(['notes' => '{"lottery_no":"1061"}']);
+        }
+        if ($change === 'reset') {
+            DB::table('ppb_pick_results')->insert(['game_id' => 1, 'source_type' => 'assignment', 'source_id' => 3, 'result_state' => 0]);
+        }
+        if ($change === 'cancelled') {
+            DB::table('ppb_games')->update(['status' => 'cancelled']);
+        }
+        self::assertFalse($slots->store(1, 3, $snapshot, 1));
+        self::assertCount($before, Http::recorded());
+        $this->assertDatabaseCount('ppb_pick_results', $change === 'reset' ? 1 : 0);
+    }
+
+    public function test_cancelled_missing_or_duplicate_submissions_and_existing_reset_skip_before_paid_discovery(): void
+    {
+        DB::table('ppb_pick_results')->insert(['game_id' => 1, 'source_type' => 'assignment', 'source_id' => 3, 'result_state' => 0]);
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        Http::assertNothingSent();
+        DB::table('ppb_pick_results')->delete();
+        DB::table('ppb_submissions')->where('id', 3)->update(['recommend_pick' => '']);
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        Http::assertNothingSent();
+        DB::table('ppb_submissions')->where('id', 3)->update(['recommend_pick' => '推 讓分1：0 拉齊歐']);
+        $row = (array) DB::table('ppb_submissions')->where('id', 3)->first();
+        $row['id'] = 4;
+        DB::table('ppb_submissions')->insert($row);
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        Http::assertNothingSent();
+        DB::table('ppb_submissions')->where('id',4)->delete();
+        DB::table('ppb_games')->update(['status' => 'cancelled']);
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        Http::assertNothingSent();
+    }
+}
