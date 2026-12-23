@@ -145,7 +145,7 @@ class SchedulePickDisplay
                 if (trim((string) ($pick['short_analysis'] ?? '')) === '' && trim($slot['analysis']) !== '') $pick['short_analysis'] = $slot['analysis'];
                 if (!empty($slot['substitute_label'])) {
                     $pick['recommend_pick'] = (string) ($pick['recommend_pick'] ?? '')
-                        .($assignment->kind === 'bonus' ? '(代'.$slot['substitute_label'].')' : '( 代'.$slot['substitute_label'].' )');
+                        .($assignment->kind === 'bonus' ? '('.$slot['substitute_label'].'代)' : '( 代'.$slot['substitute_label'].' )');
                 }
                 $assigned[$id] = $pick;
             }

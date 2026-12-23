@@ -3,6 +3,7 @@
 namespace App\Services\Ppb\Line;
 
 use App\Models\PpbAssignment;
+use App\Services\Ppb\ManuscriptStatus;
 use App\Services\Ppb\Evaluation\AttendanceWaivers;
 use App\Services\Ppb\Evaluation\EvaluationSubjects;
 use Carbon\CarbonImmutable;
@@ -33,10 +34,12 @@ final class SubmissionDeadline
                 return false;
             }
             if ($row->status === 'legacy_imported') {
+                if (in_array($a->kind, ['pick', 'bonus'], true)) return ManuscriptStatus::incomplete($legacy?->recommend_pick, $legacy?->short_analysis);
                 return trim((string) $legacy?->recommend_pick) === '' && trim((string) $legacy?->short_analysis) === '';
             }
         }
 
+        if (in_array($a->kind, ['pick', 'bonus'], true)) return ManuscriptStatus::incomplete($row?->recommend_pick, $row?->analysis_text);
         return trim((string) $row?->recommend_pick) === '' && trim((string) $row?->analysis_text) === '';
     }
 

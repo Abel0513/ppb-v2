@@ -77,7 +77,7 @@ class SubstituteTest extends TestCase
     }
 
     #[DataProvider('batches')]
-    public function test_taipei_stages_record_absence_and_publish_without_locking_uploads(int $hour, string $kind): void
+    public function test_taipei_stages_record_absence_and_transfer_ownership_before_publication(int $hour, string $kind): void
     {
         $this->batch($hour, $kind);
         $this->travel(-30)->minutes();
@@ -104,7 +104,7 @@ class SubstituteTest extends TestCase
         self::assertCount(1, Http::recorded(fn ($r) => str_ends_with($r->url(), '/acf/v3/expert/321')));
         $this->travel(2)->minutes();
         $this->get('https://v2.csdatw.xyz/liff/upload')->assertOk()->assertDontSee('上稿已鎖定')
-            ->assertSee('value="3"', false);
+            ->assertDontSee('value="3"', false);
         $name = $kind === 'pick' ? '分析師1' : '分析師Bonus';
         $photo = $kind === 'pick' ? '分析師1照片' : '分析師bonus照片';
         Http::assertSent(fn ($r) => str_ends_with($r->url(), '/acf/v3/expert/321') && $r['fields'][$name] === '潔西' && $r['fields'][$photo] === '15950');
@@ -114,12 +114,11 @@ class SubstituteTest extends TestCase
         self::assertSame('123', $fields[$photo]);
         DB::table('ppb_analysts')->where('id', 18)->update(['wp_photo' => ' ']);
         self::assertSame('15950', app(ExpertPublisher::class)->payload(PpbGame::find(1))['fields'][$photo]);
-        $this->postJson('https://v2.csdatw.xyz/liff/upload/draft', ['pick_id'=>3, 'revision_token'=>$this->token(3), 'draft_seq'=>1, 'short_analysis'=>'草稿'])->assertOk();
-        $this->assertDatabaseHas('ppb_manuscript_drafts', ['assignment_id'=>3, 'body'=>'草稿']);
-        $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave', ['revision_token'=>$this->token(3),'pick_id'=>3,'recommend_pick'=>'主勝','short_analysis'=>'自動存'])->assertOk();
-        $this->sendManuscript(3)->assertOk();
-        $this->sendMessageManuscript(3, false, ['short_analysis'=>'私訊補稿'])->assertOk();
-        $this->assertDatabaseHas('ppb_submissions', ['assignment_id'=>3, 'analysis_text'=>'私訊補稿']);
+        $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave', ['revision_token'=>$this->token(3),'pick_id'=>3,'recommend_pick'=>'主勝','short_analysis'=>'自動存'])->assertNotFound();
+        $this->sendManuscript(3)->assertNotFound();
+        $this->sendMessageManuscript(3, false, ['short_analysis'=>'私訊補稿'])->assertNotFound();
+        $this->assertDatabaseHas('ppb_substitutions', ['assignment_id'=>3,'from_analyst_id'=>7,'to_analyst_id'=>18]);
+        $this->assertDatabaseHas('ppb_submissions', ['assignment_id'=>3,'submitted_analyst_id'=>18,'status'=>'submitted']);
         $this->assertDatabaseHas('ppb_evaluation_attendance', ['subject_id'=>7, 'attendance_status'=>2, 'revision'=>2]);
     }
 
@@ -279,7 +278,7 @@ class SubstituteTest extends TestCase
             }
         }
         DB::table('ppb_games')->update(['recommended_at' => '2026-12-31 03:00:00']);
-        DB::table('ppb_submissions')->insert(['assignment_id' => 3, 'game_id' => 1, 'kind' => 'pick', 'submitted_analyst_id' => 7, 'status' => 'submitted', 'analysis_text' => '完成']);
+        DB::table('ppb_submissions')->insert(['assignment_id' => 3, 'game_id' => 1, 'kind' => 'pick', 'submitted_analyst_id' => 7, 'status' => 'submitted', 'analysis_text' => '完成', 'recommend_pick' => '推薦']);
         foreach (['10:30', '11:15', '11:30'] as $time) {
             $this->travelTo(CarbonImmutable::parse('2026-12-31 '.$time, 'Asia/Taipei'));
             $this->artisan('ppb:record-late')->assertSuccessful();
@@ -333,7 +332,7 @@ class SubstituteTest extends TestCase
         config(['cache.default' => 'array', 'ppb_schedule.jbot_token' => '', 'ppb_line.gpt_api_key' => 'test']);
         DB::statement('ALTER TABLE ppb_analysts ADD COLUMN analyst_level INTEGER');
         DB::statement('ALTER TABLE ppb_analysts ADD COLUMN wp_photo TEXT');
-        DB::table('ppb_analysts')->insert(['id' => 18, 'name' => '潔西', 'wp_photo' => '15950']);
+        DB::table('ppb_analysts')->insert(['id' => 18, 'name' => '潔西', 'status' => 'active', 'wp_photo' => '15950']);
         DB::statement('ALTER TABLE ppb_games ADD COLUMN fixture_id INTEGER');
         DB::statement('ALTER TABLE ppb_games ADD COLUMN league TEXT');
         DB::statement('ALTER TABLE ppb_games ADD COLUMN sport TEXT');
@@ -359,6 +358,21 @@ class SubstituteTest extends TestCase
         }
 
         return $this->answer(['drafts' => [$this->draftBody ?? (str_contains($data['推薦方向'] ?? '', '不讓分') ? self::BONUS : self::BODY)]]);
+    }
+
+    private function submitPrepared(): void
+    {
+        DB::transaction(function () {
+            $game = PpbGame::whereKey(1)->lockForUpdate()->firstOrFail();
+            $drafts = app(Drafts::class);
+            $context = $drafts->context($game);
+            foreach (app(ExpertPublisher::class)->picks($game) as $seat) {
+                if (!$drafts->vacant($seat)) continue;
+                $draft = $drafts->read($drafts->key($game, $context, $seat));
+                $assignment = $game->assignments()->whereKey($seat->id)->lockForUpdate()->firstOrFail();
+                app(\App\Services\Ppb\Line\AnalystPortal::class)->takeOver($assignment, $draft);
+            }
+        });
     }
 
     public static function expertNames(): array
@@ -417,7 +431,8 @@ class SubstituteTest extends TestCase
                 'label' => $sortFirstLast && $seat->id === 3 ? '客隊' : '主隊',
             ]);
         }
-        Cache::put('ppb:prepared:1', true);
+        $this->submitPrepared();
+        Cache::flush();
         $fields = $publisher->payload($game)['fields'];
         $actual = array_map(fn ($i) => [$fields["分析師$i"], $fields["分析師{$i}照片"]], range(1, 5));
         self::assertSame($expected, $actual);
@@ -439,12 +454,15 @@ class SubstituteTest extends TestCase
         $publisher = app(ExpertPublisher::class);
         $game = PpbGame::find(1);
         $fields = $publisher->payload($game)['fields'];
-        self::assertSame(self::BODY, $fields['分析師1推薦短文']);
-        self::assertSame('潔西', $fields['分析師1']);
-        self::assertSame('15950', $fields['分析師1照片']);
-        self::assertSame('推 全場讓分 洛杉磯湖人+2.5', $fields['分析師1推薦投注']);
+        self::assertEmpty($fields['分析師1推薦短文']);
+        self::assertNotSame('潔西', $fields['分析師1']);
+        $drafts = app(Drafts::class);
+        $seat = collect($publisher->picks($game))->firstWhere('id', 3);
+        $draft = $drafts->read($drafts->key($game, $drafts->context($game), $seat));
+        self::assertSame(self::BODY, $draft['body']);
+        self::assertSame('推 全場讓分 洛杉磯湖人+2.5', $draft['title']);
         $game->play_value = '-3.5';
-        self::assertEmpty($publisher->payload($game)['fields']['分析師1推薦短文']);
+        self::assertNull($drafts->read($drafts->key($game, $drafts->context($game), $seat)));
         DB::table('ppb_submissions')->insert(['assignment_id' => 3, 'game_id' => 1, 'kind' => 'pick', 'submitted_analyst_id' => 7, 'status' => 'submitted', 'analysis_text' => '人工', 'recommend_pick' => '湖人']);
         self::assertSame('人工', $publisher->payload($game->refresh())['fields']['分析師1推薦短文']);
         $this->assertDatabaseCount('ppb_evaluation_attendance', 0);
@@ -539,6 +557,7 @@ class SubstituteTest extends TestCase
         config(['ppb_schedule.jbot_token' => 'fake']);
         Http::fake(fn ($r) => str_contains($r->url(), 'sportsbot') ? Http::response([], 429) : $this->gpt($r));
         $this->artisan('ppb:substitute --game=1')->expectsOutputToContain('source=unpriced')->assertSuccessful();
+        $this->submitPrepared();
         $fields = app(ExpertPublisher::class)->payload(PpbGame::find(1))['fields'];
         self::assertSame(self::BONUS, $fields['Bonus推薦短文']);
         self::assertSame('潔西', $fields['分析師Bonus']);
@@ -909,7 +928,7 @@ class SubstituteTest extends TestCase
         self::assertSame(1, DB::table('ppb_evaluation_attendance')->sole()->revision);
     }
 
-    public function test_expert_retry_rebuilds_missing_or_invalid_draft_despite_ready_marker(): void
+    public function test_expert_retry_uses_committed_submission_after_cache_loss(): void
     {
         $attempts = 0;
         $this->batch(11, wp: function ($request) use (&$attempts) {
@@ -918,18 +937,11 @@ class SubstituteTest extends TestCase
         });
         $this->travel(31)->minutes();
         $this->artisan('ppb:record-late')->assertFailed();
-        $game = PpbGame::findOrFail(1);
-        $drafts = app(Drafts::class);
-        $seat = collect(app(ExpertPublisher::class)->picks($game))->firstWhere('id', 3);
-        $key = $drafts->key($game, $drafts->context($game), $seat);
-        self::assertNotNull($drafts->read($key));
-        Cache::forget($key);
-        self::assertTrue(Cache::has('ppb:prepared:1'));
+        Cache::flush();
         $this->artisan('ppb:record-late --stage=2')->assertFailed();
-        self::assertNotNull($drafts->read($key));
-        Cache::put($key, ['body'=>'缺少推薦欄位']);
         $this->artisan('ppb:record-late --stage=2')->assertSuccessful();
-        self::assertNotNull($drafts->read($key));
+        $this->assertDatabaseCount('ppb_substitutions', 1);
+        $this->assertDatabaseCount('ppb_manuscript_versions', 1);
         self::assertSame(3, $attempts);
         $this->assertDatabaseCount('ppb_evaluation_attendance', 1);
         self::assertCount(1, $this->messages());
@@ -1110,6 +1122,127 @@ class SubstituteTest extends TestCase
         $this->travel(30)->minutes();
         $this->artisan('ppb:record-late')->expectsOutputToContain('ready=1 failed=0')->assertSuccessful();
         Http::assertSent(fn ($r) => str_contains($r->url(),'/acf/v3/expert/') && $r['fields']['分析師1']==='潔西');
-        $this->assertDatabaseHas('ppb_submissions',['assignment_id'=>3,'status'=>'draft','analysis_text'=>'尚未完成']);
+        $this->assertDatabaseHas('ppb_submissions',['assignment_id'=>3,'status'=>'submitted','submitted_analyst_id'=>18,'analysis_text'=>self::BODY]);
+    }
+
+    private function schedulePage()
+    {
+        DB::statement('CREATE TABLE ppb_legacy_wp_articles (game_id INTEGER, source_pick_id INTEGER, wp_link TEXT)');
+        $user = \Mockery::mock(\App\Models\PpbAccount::class)->makePartial();
+        $user->forceFill(['id'=>71,'username'=>'staff','name'=>'staff','is_active'=>true]);
+        $user->shouldReceive('hasPpbPermission')->andReturn(true);
+        $roles = \Mockery::mock(\Illuminate\Database\Eloquent\Relations\BelongsToMany::class);
+        $roles->shouldReceive('where')->andReturnSelf();
+        $roles->shouldReceive('exists')->andReturn(false);
+        $user->shouldReceive('roles')->andReturn($roles);
+        $this->actingAs($user, 'ppb');
+        return $this->get('https://v2.csdatw.xyz/admin/games?match_no=G1')->assertOk();
+    }
+
+    #[DataProvider('batches')]
+    public function test_incomplete_autosave_becomes_a_real_substitute_even_after_cache_expiry(int $hour, string $kind): void
+    {
+        $this->batch($hour, $kind);
+        DB::table('ppb_submissions')->insert(['assignment_id'=>3,'game_id'=>1,'kind'=>$kind,'status'=>'submitted',
+            'submitted_analyst_id'=>7,'recommend_pick'=>$kind === 'pick' ? '推 全場讓分' : ' ',
+            'analysis_text'=>$kind === 'pick' ? '' : '只有內容']);
+        $this->travel(15)->minutes();
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        $this->travel(15)->minutes();
+        $this->artisan('ppb:record-late')->assertSuccessful();
+        Cache::flush();
+        $this->travel(8)->days();
+        $this->assertDatabaseHas('ppb_assignments', ['id'=>3,'current_analyst_id'=>18,'original_analyst_id'=>7]);
+        $this->assertDatabaseHas('ppb_evaluation_attendance', ['subject_id'=>7,'attendance_status'=>2,'revision'=>2]);
+        $this->assertDatabaseCount('ppb_evaluation_attendance', 1);
+        $this->assertDatabaseHas('ppb_schedule_events', ['event'=>'late.recorded']);
+        $this->assertDatabaseHas('ppb_schedule_events', ['event'=>'absence.recorded']);
+        $row = DB::table('ppb_submissions')->where('assignment_id',3)->sole();
+        self::assertSame('submitted', $row->status);
+        self::assertSame(18, $row->submitted_analyst_id);
+        self::assertNotEmpty(trim($row->recommend_pick));
+        self::assertNotSame('推 全場讓分', $row->recommend_pick);
+        self::assertSame($kind === 'pick' ? self::BODY : self::BONUS, $row->analysis_text);
+        $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id'=>3,'open_substitute'=>0,'content_sha256'=>hash('sha256',$row->analysis_text)]);
+        $this->assertDatabaseHas('ppb_manuscript_versions', ['subject_id'=>3,'analyst_id'=>18,'source'=>'automatic','raw_text'=>$row->analysis_text]);
+        $this->schedulePage()->assertSee('>潔西</div>', false)->assertSee($row->analysis_text)
+            ->assertSee($row->recommend_pick.($kind === 'pick' ? '( 代Synthetic 7 )' : '(Synthetic 7代)'));
+    }
+
+    private function previewRecovery(string $args): string
+    {
+        self::assertSame(0, \Illuminate\Support\Facades\Artisan::call('ppb:recover-substitute '.$args));
+        self::assertSame(1, preg_match('/--apply=[a-f0-9]{64}/', \Illuminate\Support\Facades\Artisan::output(), $m));
+        return 'ppb:recover-substitute '.$args.' '.$m[0];
+    }
+
+    public function test_g68_restore_then_replace_system_text_uses_two_real_takeovers_and_one_expert_update(): void
+    {
+        $this->batch(16);
+        $this->travel(30)->minutes();
+        DB::table('ppb_analysts')->where('id',7)->update(['name'=>'羽羽']);
+        DB::table('ppb_analysts')->where('id',8)->update(['name'=>'運彩ABC']);
+        DB::table('ppb_assignments')->where('id',3)->update(['id'=>8126,'slot_no'=>4]);
+        DB::table('ppb_assignments')->insert(['id'=>4,'slot_no'=>1,'game_id'=>1,'kind'=>'pick','status'=>'active','current_analyst_id'=>8,'original_analyst_id'=>8]);
+        DB::table('ppb_submissions')->insert(['id'=>8061,'assignment_id'=>8126,'game_id'=>1,'kind'=>'pick','status'=>'legacy_imported',
+            'legacy_source_pick_id'=>21,'submitted_analyst_id'=>7,'analysis_text'=>'']);
+        DB::table('ppb_submissions')->insert(['assignment_id'=>4,'game_id'=>1,'kind'=>'pick','status'=>'submitted',
+            'submitted_analyst_id'=>8,'recommend_pick'=>'推 全場讓分','analysis_text'=>'系統補文']);
+        DB::table('ppb_game_expert_publications')->insert(['game_id'=>1,'wp_site'=>'https://csdatw.com','wp_expert_id'=>321,'status'=>'published']);
+        DB::table('ppb_evaluation_attendance')->insert(['subject_type'=>'v2','subject_id'=>7,'game_id'=>1,'attendance_status'=>2,'revision'=>2,'updated_at'=>now()]);
+        $before = DB::table('ppb_evaluation_attendance')->sole();
+        \App\Services\Ppb\Line\LineAudit::event(1,'absence.recorded',['assignment_id'=>8126,'analyst_id'=>7]);
+        $game = PpbGame::find(1);
+        $drafts = app(Drafts::class);
+        $seat = collect(app(ExpertPublisher::class)->picks($game))->firstWhere('id',8126);
+        $this->artisan('ppb:recover-substitute 1 7 --restore=8126')->assertFailed();
+        Cache::put($drafts->key($game,$drafts->context($game),$seat), ['title'=>'原代稿推薦','body'=>'原代稿內文','label'=>'客隊']);
+        $restore = $this->previewRecovery('1 7 --restore=8126');
+        $this->assertDatabaseCount('ppb_substitutions',0);
+        $this->artisan($restore)->assertSuccessful();
+        $this->artisan($restore)->assertFailed();
+        Http::assertNothingSent();
+        self::assertEquals($before, DB::table('ppb_evaluation_attendance')->sole());
+        $this->assertDatabaseHas('ppb_submissions',['id'=>8061,'submitted_analyst_id'=>18,'analysis_text'=>'原代稿內文']);
+        $this->assertDatabaseHas('ppb_line_manuscript_states',['assignment_id'=>8126,'source_analyst_id'=>7,'legacy_source_pick_id'=>21]);
+        Cache::flush();
+        $args = '1 8 --replace-system-text="推 全場讓分"';
+        $stale = $this->previewRecovery($args);
+        DB::table('ppb_submissions')->where('assignment_id',4)->update(['analysis_text'=>'另一版系統補文']);
+        $this->artisan($stale)->assertFailed();
+        $replace = $this->previewRecovery($args);
+        $this->artisan($replace)->assertSuccessful();
+        $this->artisan($replace)->assertFailed();
+        $this->assertDatabaseCount('ppb_substitutions',2);
+        $this->assertDatabaseCount('ppb_evaluation_attendance',2);
+        $this->assertDatabaseHas('ppb_evaluation_attendance',['subject_id'=>8,'attendance_status'=>2]);
+        $this->assertDatabaseHas('ppb_submissions',['assignment_id'=>4,'submitted_analyst_id'=>18,'analysis_text'=>self::BODY]);
+        Http::assertSent(fn ($r) => $r->method()==='PUT' && str_ends_with($r->url(),'/wp/v2/expert/321'));
+        Http::assertSent(fn ($r) => str_ends_with($r->url(),'/acf/v3/expert/321') && $r['fields']['分析師1']==='潔西' && $r['fields']['分析師2']==='潔西');
+        $assignments = $game->assignments()->get();
+        self::assertFalse(\App\Services\Ppb\ScheduleManager::newDuplicate([1=>18,4=>18], $assignments));
+        self::assertTrue(\App\Services\Ppb\ScheduleManager::newDuplicate([1=>18,2=>18,4=>18], $assignments));
+        $this->schedulePage()->assertSee('原代稿推薦( 代羽羽 )')->assertSee('原代稿內文')->assertSee('( 代運彩ABC )')->assertSee(self::BODY);
+    }
+
+    public function test_recovery_retry_only_updates_existing_expert_after_a_failed_acf(): void
+    {
+        $calls = 0;
+        $this->batch(16, wp: function ($request) use (&$calls) {
+            if (str_contains($request->url(), '/acf/')) return Http::response([], ++$calls === 1 ? 503 : 200);
+            return Http::response([]);
+        });
+        DB::table('ppb_game_expert_publications')->insert(['game_id'=>1,'wp_site'=>'https://csdatw.com','wp_expert_id'=>321,'status'=>'published']);
+        DB::table('ppb_submissions')->insert(['assignment_id'=>3,'game_id'=>1,'kind'=>'pick','status'=>'submitted',
+            'submitted_analyst_id'=>7,'recommend_pick'=>'推 全場讓分','analysis_text'=>'系統補文']);
+        $this->artisan($this->previewRecovery('1 7 --replace-system-text="推 全場讓分"'))->assertFailed();
+        Cache::flush();
+        $this->artisan($this->previewRecovery('1 7 --retry'))->assertSuccessful();
+        $this->artisan('ppb:recover-substitute 1 7 --retry')->assertFailed();
+        $this->assertDatabaseCount('ppb_substitutions', 1);
+        $this->assertDatabaseCount('ppb_manuscript_versions', 1);
+        $this->assertDatabaseHas('ppb_evaluation_attendance', ['subject_id'=>7, 'revision'=>1, 'attendance_status'=>2]);
+        Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/wp/v2/expert'));
+        self::assertSame(2, $calls);
     }
 }

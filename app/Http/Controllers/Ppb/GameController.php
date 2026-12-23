@@ -519,8 +519,7 @@ class GameController extends Controller
         }
         $short=[];
         foreach(range(1,5) as $n) $short[$n]=!empty($v['short'][$n])?(int)$v['short'][$n]:null;
-        $ids=array_values(array_filter($short));
-        if(count($ids)!==count(array_unique($ids))) {
+        if(ScheduleManager::newDuplicate($short, $game?->assignments)) {
             throw ValidationException::withMessages(['short'=>'同一場的短文五個名額不得重複指派同一位分析師。']);
         }
         $hasLong=$this->longVisibility($request,$game);

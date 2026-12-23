@@ -6,6 +6,8 @@ use App\Models\PpbAssignment;
 use App\Models\PpbGame;
 use App\Services\Ppb\GameStartTime;
 use App\Services\Ppb\Line\DeadlineReminders;
+use App\Services\Ppb\Line\AnalystPortal;
+use App\Services\Ppb\Substitute\Drafts;
 use App\Services\Ppb\Line\ExpertPublisher;
 use App\Services\Ppb\Line\SubmissionDeadline;
 use Illuminate\Console\Command;
@@ -62,7 +64,7 @@ class PpbRecordLate extends Command
     {
         $window = [$batch->subMinutes(90)->utc(), $batch->addMinutes(90)->utc()];
         $games = PpbGame::where('status', 'scheduled')->whereBetween('recommended_at', $window)->orderBy('id');
-        $targets = $jobs = [];
+        $targets = $jobs = $pending = [];
         $failed = false;
         foreach ($games->get() as $hint) {
             $gameId = $hint->id;
@@ -70,7 +72,7 @@ class PpbRecordLate extends Command
                 continue;
             }
             try {
-                [$heading, $missing] = DB::transaction(function () use ($hint, $gameId, $window, $stage, $deadline) {
+                [$heading, $missing] = DB::transaction(function () use ($hint, $gameId, $window, $stage, $deadline, $batch) {
                     $clock = app(GameStartTime::class);
                     $game = $clock->lockGame($hint);
                     if ($game->status !== 'scheduled' || !$game->recommended_at?->betweenIncluded(...$window) || $clock->hasStarted($game)) {
@@ -78,7 +80,15 @@ class PpbRecordLate extends Command
                     }
                     $missing = [];
                     $assignments = PpbAssignment::where('game_id', $gameId)->where('status', 'active')->orderBy('id')->lockForUpdate()->get();
+                    // A failed WP request or group push must retry against the saved submission.
+                    $submitted = $stage === 2 ? DB::table('ppb_substitutions')
+                        ->whereIn('assignment_id', $assignments->pluck('id'))->where('reason', AnalystPortal::AUTO_REASON)
+                        ->where('changed_at', '>=', $batch->utc())->pluck('from_analyst_id', 'assignment_id') : [];
                     foreach ($assignments as $a) {
+                        if (isset($submitted[$a->id]) && (int) $a->current_analyst_id === 18) {
+                            $missing[$a->id] = [(int) $submitted[$a->id], $a->kind, true];
+                            continue;
+                        }
                         $a->setRelation('game', $game);
                         if (! $deadline->missing($a)) {
                             continue;
@@ -87,18 +97,19 @@ class PpbRecordLate extends Command
                         if (! $deadline->record($a, $stage)) {
                             continue;
                         }
-                        $missing[$a->id] = [$id, $a->kind];
+                        $missing[$a->id] = [$id, $a->kind, false];
                     }
 
                     $matchup = trim((string) $game->matchup_text) ?: '未知賽事';
 
                     return [$game->display_code.' '.$matchup, $missing];
                 }, 3);
-                foreach ($missing as $assignment => [$id, $kind]) {
+                foreach ($missing as $assignment => [$id, $kind, $saved]) {
                     $targets[$gameId]['heading'] = $heading;
                     $targets[$gameId]['analysts'][$id] = true;
                     if ($stage === 2 && in_array($kind, ['pick', 'bonus'], true)) {
                         $jobs[$gameId][] = (string) $assignment;
+                        if (!$saved) $pending[$gameId][(string) $assignment] = $id;
                     }
                 }
             } catch (\Throwable) {
@@ -124,11 +135,34 @@ class PpbRecordLate extends Command
             }
             try {
                 $game = PpbGame::findOrFail($gameId);
-                if (Cache::get($claim) !== $slots
-                    || !app(\App\Services\Ppb\Substitute\Drafts::class)->overlay($game, $publisher->picks($game), $slots)) {
-                    if ($this->call('ppb:substitute', ['--game' => (string) $gameId, '--only' => $slots]) !== self::SUCCESS
-                        || ! Cache::put($claim, $slots, 86400)) {
+                if ($owners = $pending[$gameId] ?? []) {
+                    $required = array_map('strval', array_keys($owners));
+                    if ($this->call('ppb:substitute', ['--game' => (string) $gameId, '--only' => $required]) !== self::SUCCESS
+                        || !Cache::put($claim, $required, 86400)) {
                         throw new \RuntimeException('代稿準備失敗');
+                    }
+                    DB::transaction(function () use ($game, $publisher, $deadline, $owners) {
+                        $clock = app(GameStartTime::class);
+                        $locked = $clock->lockGame($game);
+                        if ($locked->status !== 'scheduled' || $clock->hasStarted($locked)) throw new \RuntimeException();
+                        $seats = $locked->assignments()->whereIn('id', array_keys($owners))->orderBy('id')
+                            ->lockForUpdate()->get()->keyBy('id');
+                        $rows = collect($publisher->picks($locked))->keyBy('id');
+                        $drafts = app(Drafts::class);
+                        $context = $drafts->context($locked);
+                        foreach ($owners as $id => $owner) {
+                            $a = $seats->get($id);
+                            if (!$a || (int) $a->current_analyst_id !== $owner || !$deadline->missing($a)) {
+                                throw new \RuntimeException('席位已變動');
+                            }
+                            $a->setRelation('game', $locked);
+                            $draft = $drafts->read($drafts->key($locked, $context, $rows->get($id)));
+                            if (!$draft) throw new \RuntimeException('代稿已失效');
+                            app(AnalystPortal::class)->takeOver($a, $draft);
+                        }
+                    }, 3);
+                    foreach (array_keys($owners) as $id) {
+                        app(\App\Services\Ppb\Line\LineManuscriptEffects::class)->scoreTakeover($id);
                     }
                 }
                 $game = PpbGame::findOrFail($gameId);

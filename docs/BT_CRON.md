@@ -44,7 +44,7 @@ su -s /bin/sh ppb-v2 -c 'cd /www/wwwroot/ppbaos.com && /www/server/php/84/bin/ph
 |---|---|---|
 | 10:30–39、15:30–39 | `30-39 10,15 * * *` | 提醒，無考勤寫入 |
 | 11:15–24、16:15–24 | `15-24 11,16 * * *` | 記遲到並警告，允許補交 |
-| 11:30–39、16:30–39 | `30-39 11,16 * * *` | 記曠職，仍可補稿，需代稿的場次完成準備後才通知 |
+| 11:30–39、16:30–39 | `30-39 11,16 * * *` | 記原負責人曠職，短文與 BONUS 由潔西接手投稿並發布後通知 |
 
 三次都以當日 11:00 或 16:00 為中心，取 recommended_at 前後 90 分鐘含邊界，只處理 scheduled 且尚未開賽的賽事。保留手動豁免和既有代班。緩衝期無額外任務。
 
@@ -63,7 +63,7 @@ su -s /bin/sh ppb-v2 -c 'cd /www/wwwroot/ppbaos.com && /www/server/php/84/bin/ph
 
 代稿準備、Expert 發布與群組通知分別記錄進度。已知文章 ID 的 `pending` 可用 `--stage=2` 補跑更新。`uncertain` 請先對帳，禁止重新建文。每群提醒依場次分段，每則含提醒文字最多 4,800 個 UTF-16 單位。補跑時跳過已獲 LINE 受理且記錄成功的段落。
 
-考勤不依賴推播開關。鎖定以 ppb_schedule_events 的 absence.recorded 識別原分析師和個別席位。缺稿的推薦與 BONUS 由 [代班指令](SUBSTITUTE.md) 準備，成功後依 production、LinePolicy、WP 發布開關與憑證發布 Expert。長文不由該指令生成。若指令回傳非零，依 game ID 檢查失敗場次與 WP 發布狀態，切勿盲目重發。回退時先停用這三條規則並安排人工考勤及代班，前版會私訊，禁止直接恢復前版排程。既有考勤與對外發送不自動撤回。
+考勤不依賴推播開關。短文與 BONUS 的推薦和短文須同時非空才算交稿。原負責人與席位記在 absence.recorded。缺稿的推薦與 BONUS 由 [代班指令](SUBSTITUTE.md) 準備，成功後依 production、LinePolicy、WP 發布開關與憑證發布 Expert。長文不由該指令生成。若指令回傳非零，依 game ID 檢查失敗場次與 WP 發布狀態，切勿盲目重發。回退時先停用這三條規則並安排人工考勤及代班，前版會私訊，禁止直接恢復前版排程。既有考勤與對外發送不自動撤回。
 
 ```sh
 su -s /bin/sh ppb-v2 -c 'cd /www/wwwroot/ppbaos.com && /www/server/php/84/bin/php artisan ppb:record-late'

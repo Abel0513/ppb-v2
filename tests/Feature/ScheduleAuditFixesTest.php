@@ -83,7 +83,7 @@ class ScheduleAuditFixesTest extends TestCase
         self::assertSame('TEXT10', $display[10]['short_analysis']);
         self::assertSame(1, $display[10]['is_win']);
         self::assertSame('REC11( 代Synthetic 8 )', $display[11]['recommend_pick']);
-        self::assertSame('BONUS(代Synthetic 7)', $display[12]['recommend_pick']);
+        self::assertSame('BONUS(Synthetic 7代)', $display[12]['recommend_pick']);
         self::assertSame([10 => 1], collect(app(SchedulePickDisplay::class)->load($games, false)['assigned'])->map(fn ($p) => (int) ($p['is_win'] ?? 0))->filter()->all());
     }
 }

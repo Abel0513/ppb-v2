@@ -252,7 +252,7 @@ class ScheduleManager
                 }
                 // Number-only edits must tolerate pre-existing multi-seat takeovers.
                 if (array_filter($missing['short'] ?? []) || array_filter($reassign, fn ($move) => $move[0]->kind === 'pick')) {
-                    $this->assertDistinctShorts($short + ($missing['short'] ?? []));
+                    $this->assertDistinctShorts($short + ($missing['short'] ?? []), $children);
                 }
                 $this->moveSeats($reassign, fn () => $this->fillPublishedSlots($locked, $retained, $missing));
                 app(FormManuscripts::class)->apply($locked,$slots['_content']??[]);
@@ -323,7 +323,6 @@ class ScheduleManager
 
     /** D19 / ADM:1366-1469: reassign in place; empty slots remove their manuscripts. */
     private function syncSlots(PpbGame $game,array $slots): void {
-        $this->assertDistinctShorts($slots['short'] ?? []);
         $wanted=[];
         foreach (range(1,5) as $n) {
             if (!empty($slots['short'][$n])) $wanted['pick:'.$n]=['kind'=>'pick','slot_no'=>$n,'analyst'=>(int)$slots['short'][$n]];
@@ -333,6 +332,7 @@ class ScheduleManager
             $wanted['long:1']=['kind'=>'long','slot_no'=>1,'analyst'=>(int)$slots['long']];
         }
         $existing=PpbAssignment::where('game_id',$game->id)->whereIn('kind',['pick','bonus','long'])->lockForUpdate()->get();
+        $this->assertDistinctShorts($slots['short'] ?? [], $existing);
         $keep=[];$reassign=[];$remove=[];
         foreach ($existing as $assignment) {
             $key=$assignment->kind.':'.$assignment->slot_no;
@@ -365,10 +365,23 @@ class ScheduleManager
         });
     }
 
-    private function assertDistinctShorts(array $short): void
+    /** Multiple takeovers can already share an author. Never add a new duplicate. */
+    public static function newDuplicate(array $short, $existing): bool
     {
         $ids = array_filter(array_map('intval', $short));
-        if (count($ids) !== count(array_unique($ids))) {
+        $counts = array_count_values($ids);
+        if (count($counts) === count($ids)) return false;
+        $before = collect($existing)->where('kind', 'pick')->where('status', 'active')
+            ->pluck('current_analyst_id', 'slot_no');
+        foreach ($ids as $slot => $author) {
+            if ($counts[$author] > 1 && (int) $before->get($slot) !== $author) return true;
+        }
+        return false;
+    }
+
+    private function assertDistinctShorts(array $short, $existing): void
+    {
+        if (self::newDuplicate($short, $existing)) {
             $this->reject('短文五個名額不得重複指派同一位分析師。');
         }
     }

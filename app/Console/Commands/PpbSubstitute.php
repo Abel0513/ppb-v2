@@ -2,13 +2,11 @@
 
 namespace App\Console\Commands;
 
-use App\Models\PpbAnalyst;
 use App\Models\PpbGame;
 use App\Services\Ppb\Line\ExpertPublisher;
 use App\Services\Ppb\Substitute\Drafts;
 use App\Services\Ppb\Substitute\Form;
-use App\Services\Ppb\Substitute\Markets;
-use App\Services\Ppb\Substitute\Writer;
+use App\Services\Ppb\Substitute\GenerateDraft;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
 use Symfony\Component\Console\Output\OutputInterface;
@@ -19,7 +17,7 @@ final class PpbSubstitute extends Command
 
     protected $description = 'Prepare missing Expert picks and BONUS without changing attendance or publishing';
 
-    public function handle(Drafts $drafts, ExpertPublisher $publisher, Form $form, Markets $markets, Writer $writer): int
+    public function handle(Drafts $drafts, ExpertPublisher $publisher, Form $form, GenerateDraft $generator): int
     {
         $dry = $this->option('dry-run');
         $form->preview($dry);
@@ -89,26 +87,9 @@ final class PpbSubstitute extends Command
                                 $this->line('JBOT '.json_encode($form->diagnostics()));
                             }
                         }
-                        $market = $markets->choose($g, $stats, $p->kind === 'bonus' ? $odds : null);
-                        $src = $this->peers($rows, $p);
-                        $away = $g['awayShort'];
-                        $home = $g['homeShort'];
-                        try {
-                            $background = $writer->background($src, $away, $home);
-                        } catch (\Throwable) {
-                            $background = [];
-                        }
-                        if ($dry) {
-                            $this->line('BACKGROUND '.json_encode($writer->diagnostics()));
-                        }
-                        $ctx = compact('stats', 'background', 'away', 'home') + [
-                            'sport' => $g['sportLabel'], 'league' => $g['league'],
-                            'matchup' => $g['matchup'], 'pick' => $market['pick'],
-                        ];
-                        $body = $writer->write($ctx, array_merge($src, $compare), $market['line'] ?? null);
-                        if (! $body) {
-                            throw new \RuntimeException;
-                        }
+                        ['market' => $market, 'body' => $body, 'src' => $src, 'background' => $background] =
+                            $generator->make($g, $rows, $p, $stats, $odds, $compare);
+                        if ($dry) $this->line('BACKGROUND '.json_encode($generator->diagnostics()));
                         $compare[] = $body;
                         if (! $dry) {
                             if ($g['start']?->isPast()) {
@@ -153,30 +134,5 @@ final class PpbSubstitute extends Command
         }
 
         return $failed || ($id && ! $count) ? self::FAILURE : self::SUCCESS;
-    }
-
-    private function peers(array $rows, object $slot): array
-    {
-        try {
-            $names = PpbAnalyst::whereIn('id', array_column($rows, 'current_analyst_id'))->get(['name', 'display_name', 'line_name', 'line_id'])->flatMap(fn ($profile) => array_values($profile->getAttributes()))->filter()->all();
-            $src = [];
-            foreach ($rows as $p) {
-                if ($p->kind !== 'pick' || $p->current_analyst_id == $slot->current_analyst_id || !\App\Services\Ppb\ManuscriptStatus::formal($p->submission_status) || ! trim((string) $p->recommend_pick)) {
-                    continue;
-                }
-                $text = trim(strip_tags(html_entity_decode((string) $p->analysis_text)));
-                if (! $text || mb_strlen($text) > 600 || preg_match('~https?:|@|line\s*id|分析師|賽後|終場|已完賽|\d{8,}|Bearer|sk-~iu', $text)) {
-                    continue;
-                }
-                $text = str_ireplace($names, '＊', $text);
-                if (! in_array($text, $src, true)) {
-                    $src['S'.(count($src) + 1)] = $text;
-                }
-            }
-
-            return $src;
-        } catch (\Throwable) {
-            return [];
-        }
     }
 }

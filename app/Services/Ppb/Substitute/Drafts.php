@@ -60,8 +60,8 @@ final class Drafts
         if (!in_array($p->kind, ['pick', 'bonus'], true) || !$p->current_analyst_id) return false;
         if ($p->submission_status === 'draft') return true;
 
-        return in_array($p->submission_status, [null, 'legacy_imported', 'submitted'], true)
-            && trim((string) $p->recommend_pick) === '' && trim((string) $p->analysis_text) === '';
+        return ($p->submission_status === null || \App\Services\Ppb\ManuscriptStatus::formal($p->submission_status))
+            && \App\Services\Ppb\ManuscriptStatus::incomplete($p->recommend_pick, $p->analysis_text);
     }
 
     public function key(PpbGame $game, array $g, object $p): string
@@ -77,30 +77,5 @@ final class Drafts
             if (!is_string($draft[$field] ?? null) || trim($draft[$field]) === '') return null;
         }
         return $draft;
-    }
-
-    // Only mutate the publisher's in-memory rows. Required seats must all be covered.
-    public function overlay(PpbGame $game, array $rows, array $required = []): bool
-    {
-        $missing = array_fill_keys($required, true);
-        try {
-            $empty = array_filter($rows, $this->vacant(...));
-            if (!$empty || !Cache::has('ppb:prepared:'.$game->id)) return !$missing;
-            $g = $this->context($game);
-            if (!$g) return !$missing;
-
-            foreach ($empty as $p) {
-                $draft = $this->read($this->key($game, $g, $p));
-                if (!$draft) continue;
-                $p->analysis_text = $draft['body'];
-                $p->recommend_pick = $draft['title'];
-                $p->generatedLabel = $draft['label'];
-                unset($missing[$p->id]);
-            }
-        } catch (\Throwable) {
-            // Optional drafts must not block ordinary human-only publications.
-            return !$required;
-        }
-        return !$missing;
     }
 }

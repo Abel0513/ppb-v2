@@ -28,14 +28,15 @@ class OwnerLateRecordTest extends TestCase
         $this->prepare();DB::table('ppb_games')->where('id',1)->update(['recommended_at'=>now('UTC')->startOfHour()->addSeconds($offset)]);
         $this->artisan('ppb:record-late')->assertSuccessful();self::assertSame($write?2:0,DB::table('ppb_evaluation_attendance')->count());
     }
-    public static function contents():array{return [[null,null,true],['','',true],[" \t\n","\r\n ",true],['0','',false],['','0',false],['推薦','',false],['','內容',false]];}
+    public static function contents():array{return [[null,null,true],['','',true],[" \t\n","\r\n ",true],['0','',false],['','0',false],['推薦','',false],['','內容',false],['推薦','內容',false]];}
     #[DataProvider('contents')]
-    public function test_d22_both_trimmed_fields_must_be_empty_for_all_kinds(?string $rec,?string $body,bool $write):void
+    public function test_bonus_requires_both_fields_while_long_still_accepts_one(?string $rec,?string $body,bool $write):void
     {
         $this->prepare();DB::table('ppb_assignments')->where('id',3)->update(['kind'=>'bonus']);DB::table('ppb_submissions')->where('id',3)->update(['kind'=>'bonus']);
         DB::table('ppb_submissions')->update(['status'=>'submitted','recommend_pick'=>$rec,'analysis_text'=>$body]);
-        $this->artisan('ppb:record-late')->assertSuccessful();self::assertSame($write?2:0,DB::table('ppb_evaluation_attendance')->count());
-        self::assertSame($write?3:0,DB::table('ppb_schedule_events')->where('event','late.recorded')->count());Http::assertNothingSent();
+        $bonus = trim((string) $rec) === '' || trim((string) $body) === '';
+        $this->artisan('ppb:record-late')->assertSuccessful();self::assertSame($write?2:(int)$bonus,DB::table('ppb_evaluation_attendance')->count());
+        self::assertSame($write?3:(int)$bonus,DB::table('ppb_schedule_events')->where('event','late.recorded')->count());Http::assertNothingSent();
     }
     public static function substitutions():array{return [['open'],['imported_open'],['changed_owner'],['history']];}
     #[DataProvider('substitutions')]
@@ -69,13 +70,13 @@ class OwnerLateRecordTest extends TestCase
         self::assertSame(0,DB::table('ppb_schedule_events')->where('event','late.recorded')->count());
         self::assertSame(0,DB::table('ppb_schedule_events')->where('detail_json','like','%CANCELLED_UNVERIFIED%')->count());Http::assertNothingSent();
     }
-    public function test_d22_missing_submission_counts_empty_but_imported_nonempty_content_does_not():void
+    public function test_missing_submission_and_partial_import_both_count_as_missing():void
     {
         $this->prepare();DB::table('ppb_assignments')->where('id',2)->update(['status'=>'cancelled']);
         DB::table('ppb_submissions')->where('id',1)->delete();
         DB::table('ppb_legacy_pick_contents')->insert(['source_pick_id'=>30,'game_id'=>1,'kind'=>'pick','legacy_is_substitute'=>0,'short_analysis'=>'已匯入內容','recommend_pick'=>'']);
         DB::table('ppb_submissions')->where('id',3)->update(['status'=>'legacy_imported','legacy_source_pick_id'=>30]);
-        $this->artisan('ppb:record-late')->assertSuccessful();self::assertSame(1,DB::table('ppb_schedule_events')->where('event','late.recorded')->count());
+        $this->artisan('ppb:record-late')->assertSuccessful();self::assertSame(2,DB::table('ppb_schedule_events')->where('event','late.recorded')->count());
         self::assertSame(1,json_decode(DB::table('ppb_schedule_events')->where('event','late.recorded')->value('detail_json'),true)['assignment_id']);Http::assertNothingSent();
     }
 
