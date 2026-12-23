@@ -77,6 +77,7 @@ class ExpertPublisher
         }
         $classification = null;
         $payload = $this->buildPayload($game, $proposed, $classification);
+        // Recovery never renames the Expert. Number-correction flows still sync their titles.
         unset($payload['post']['title']);
 
         return compact('payload', 'classification');
@@ -129,8 +130,6 @@ class ExpertPublisher
             // No external request in a DB transaction. Unknown creates are never resent; known identities use PUT.
             $payload = $plan['payload'] ?? ($job['prepared'] === null
                 ? $this->payload($job['game']) : $this->buildPayload($job['game'], $job['prepared']));
-            // WordPress updates preserve the existing title only when the field is omitted.
-            if ($job['row']?->wp_expert_id !== null) unset($payload['post']['title']);
             $client=Http::withBasicAuth(config('ppb_line.wp_user'),config('ppb_line.wp_app_password'))->withoutRedirecting()->timeout(30);
             $client->beforeSending(function () use (&$sent) { $sent = true; });
             $base='https://csdatw.com/wp-json/wp/v2/expert';$id=$job['row']?->wp_expert_id;

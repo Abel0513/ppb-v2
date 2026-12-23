@@ -47,7 +47,6 @@ class ExpertPublishTest extends TestCase
         Http::assertSentCount(9);$creates=Http::recorded(fn($r)=>$r->method()==='POST'&&str_ends_with($r->url(),'/wp/v2/expert'));self::assertCount(1,$creates);
         self::assertSame(['title'=>'20261231_8888','status'=>'publish','content'=>''],$creates->first()[0]->data());
         self::assertCount(2,Http::recorded(fn($r)=>$r->method()==='PUT'&&str_ends_with($r->url(),'/wp/v2/expert/321')));
-        Http::assertNotSent(fn ($r) => $r->method() === 'PUT' && array_key_exists('title', $r->data()));
         self::assertCount(3,Http::recorded(fn($r)=>str_ends_with($r->url(),'/acf/v3/expert/321')&&array_keys($r->data())===['fields']));
         Http::assertNotSent(fn($r)=>$r->method()==='GET'||isset($r['author']));
         $row=DB::table('ppb_game_expert_publications')->sole();self::assertSame(321,$row->wp_expert_id);self::assertSame('published',$row->status);

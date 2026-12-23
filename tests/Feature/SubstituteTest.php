@@ -1279,5 +1279,8 @@ class SubstituteTest extends TestCase
         $this->assertDatabaseHas('ppb_evaluation_attendance', ['subject_id'=>7, 'revision'=>1, 'attendance_status'=>2]);
         Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/wp/v2/expert'));
         self::assertSame(2, $calls);
+        $updates = Http::recorded(fn ($r) => $r->method() === 'PUT');
+        self::assertCount(2, $updates);
+        foreach ($updates as [$request]) self::assertArrayNotHasKey('title', $request->data());
     }
 }
