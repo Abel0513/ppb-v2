@@ -149,7 +149,13 @@ class GameController extends Controller
                 ?: ((int)$a->id <=> (int)$b->id);
         };
         if ($overview) return $this->scheduleOverview($request, $games, $matchNo, $matchDate, $public);
-        $filtered=$matchNo!=='' || $matchDate!=='' || $month!==''
+        // The badge targets a stable ID, even when multiple historical games share a display code.
+        $targeted = $request->routeIs('ppb.games.index') && $request->has('game_id');
+        if ($targeted) {
+            $id = filter_var($request->query('game_id'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            $games->whereKey($id ?: 0);
+        }
+        $filtered=$targeted || $matchNo!=='' || $matchDate!=='' || $month!==''
             || in_array($type,['1','2'],true)
             || in_array($status,['scheduled','completed','cancelled'],true);
         if ($filtered) {

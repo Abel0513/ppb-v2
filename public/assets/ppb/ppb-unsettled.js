@@ -30,7 +30,7 @@
     const rows = document.createDocumentFragment();
     for (const game of games) {
       const item = document.createElement('li');
-      const linked = typeof game.url === 'string' && /^\/[\w-]+(?:\/[\w-]+)*$/.test(game.url);
+      const linked = typeof game.url === 'string' && /^\/admin\/games\?game_id=([1-9]\d*)#ppb-game-\1$/.test(game.url);
       const row = document.createElement(linked ? 'a' : 'div');
       row.className = 'admin-unsettled-row';
       if (linked) row.href = game.url;

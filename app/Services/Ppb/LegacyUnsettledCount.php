@@ -17,7 +17,7 @@ class LegacyUnsettledCount
 {
     // The badge uses the legacy migration boundary as its lower time limit.
     private const WINDOW_START = '2026-10-15 00:00:00';
-    private const CACHE_PREFIX = 'ppb:legacy-unsettled:v4:';
+    private const CACHE_PREFIX = 'ppb:legacy-unsettled:v5:';
     private const LAST_KEY = 'ppb:legacy-unsettled:last:v2';
     private const PREVIOUS_LAST_KEY = 'ppb:legacy-unsettled:last:v1';
 
@@ -89,7 +89,7 @@ class LegacyUnsettledCount
                             'code' => $game->display_code,
                             'at' => $game->recommended_at->toImmutable()->timezone('Asia/Taipei'),
                             'matchup' => $game->matchup_text ?: $game->away_team.' @ '.$game->home_team,
-                            'url' => route('ppb.games.show', ['game' => $game], false),
+                            'url' => route('ppb.games.index', ['game_id' => $game->id], false).'#ppb-game-'.$game->id,
                         ];
                     }
                 }

@@ -45,7 +45,7 @@
           <ul class="admin-unsettled-games" id="ppbUnsettledGames"></ul>
         </div>
       </div>
-      <script src="{{ asset('assets/ppb/ppb-unsettled.js') }}?v=20261126" defer></script>
+      <script src="{{ asset('assets/ppb/ppb-unsettled.js') }}?v=game-card-1" defer></script>
     @endif
     @if(auth('ppb')->check())
       <div id="adminProfileWrapper">
