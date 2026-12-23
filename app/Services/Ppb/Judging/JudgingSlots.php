@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Services\Ppb\Judging;
 
 use App\Models\PpbGame;
+use App\Services\Ppb\FixtureLookup;
+use App\Services\Ppb\GameMatchup;
 use App\Services\Ppb\GameStartTime;
 use App\Services\Ppb\LegacyUnsettledCount;
 use App\Services\Ppb\SchedulePickDisplay;
@@ -20,29 +22,62 @@ final class JudgingSlots
     {
         $now = CarbonImmutable::now('UTC');
 
-        return PpbGame::query()->join('ppb_sport_fixtures as f', 'f.id', '=', 'ppb_games.fixture_id')
-            ->whereBetween(DB::raw('COALESCE(ppb_games.starts_at, f.starts_at)'), [$now->subDays(14), $now->subHours(4)])
+        $window = [$now->subDays(14), $now->subHours(4)];
+        $ids = PpbGame::query()->join('ppb_sport_fixtures as f', 'f.id', '=', 'ppb_games.fixture_id')
+            ->whereBetween(DB::raw('COALESCE(ppb_games.starts_at, f.starts_at)'), $window)
             ->orderByRaw('COALESCE(ppb_games.starts_at, f.starts_at)')->pluck('ppb_games.id');
+
+        // Prefilter pairs in bulk. Resolve against ALL later fixtures so an expired
+        // first meeting cannot be silently replaced by a rematch in the window.
+        $pairs = [];
+        foreach (DB::table('ppb_sport_fixtures')->whereBetween('starts_at', $window)->get(['away_team', 'home_team']) as $row) {
+            $pairs[$row->away_team][$row->home_team] = true;
+        }
+        if (!$pairs) return $ids;
+
+        $manual = PpbGame::whereNull('fixture_id')->where('matchup_mode', 'manual')
+            ->where('status', '!=', 'cancelled')->where('recommended_at', '<', $window[1])
+            ->lazyById();
+        foreach ($manual as $game) {
+            ['away' => $away, 'home' => $home] = GameMatchup::resolve($game, null);
+            if (!isset($pairs[$away][$home])) continue;
+            $fixture = FixtureLookup::forJudging($game);
+            if ($fixture && CarbonImmutable::parse($fixture->starts_at, 'UTC')->betweenIncluded(...$window)) {
+                $ids->push($game->id);
+            }
+        }
+        return $ids->unique()->values();
     }
 
     public function snapshot(int $id, bool $lock = false): array
     {
         $game = PpbGame::find($id);
-        if (! $game) {
-            return [];
-        }
-        return $this->readSnapshot($lock ? app(GameStartTime::class)->lockGame($game) : $game, $lock);
+        return $game ? $this->readSnapshot($game, $lock) : [];
     }
 
     private function readSnapshot(PpbGame $game, bool $lock): array
     {
+        $clock = app(GameStartTime::class);
+        $manual = $game->fixture_id === null;
+        $fixture = $manual ? FixtureLookup::forJudging($game, $lock) : null;
+        if ($manual && !$fixture) return [];
+        if ($lock) {
+            // Lock candidates before the game, in the same order as official sync.
+            $locked = $clock->lockGame($game);
+            $identity = ['matchup_mode', 'matchup_text', 'league', 'away_team', 'home_team', 'recommended_at', 'starts_at'];
+            if ($manual) {
+                foreach ($identity as $field) {
+                    if ($locked->getRawOriginal($field) !== $game->getRawOriginal($field)) return [];
+                }
+            }
+            $game = $locked;
+        }
+        $fixture ??= $clock->fixture($game);
         $id = $game->id;
         if ($game->status === 'cancelled') {
             return [];
         }
         $now = CarbonImmutable::now('UTC');
-        $clock = app(GameStartTime::class);
-        $fixture = $clock->fixture($game);
         $start = $fixture ? $clock->actual($game, $fixture) : null;
         if (! $start || ! $start->betweenIncluded($now->subDays(14), $now->subHours(4))) {
             return [];
@@ -56,7 +91,8 @@ final class JudgingSlots
             ->whereRaw('COALESCE(g.starts_at, f.starts_at) >= ? AND COALESCE(g.starts_at, f.starts_at) < ?',
                 [$day->utc(), $day->addDay()->utc()])->exists();
         $context = [
-            'fixture' => $fixture->id, 'start' => $start->utc()->toDateTimeString(), 'duplicate' => $duplicate, 'number' => $game->lotteryNumber(),
+            'binding' => $game->fixture_id, 'fixture' => $fixture->id,
+            'start' => $start->utc()->toDateTimeString(), 'duplicate' => $duplicate, 'number' => $game->lotteryNumber(),
             'sport' => config('ppb_schedule.jbot_sport_map.leagues', [])[$fixture->league] ?? config('ppb_schedule.jbot_sport_map.sports', [])[$fixture->sport] ?? null,
             'league' => (string) $fixture->league, 'away' => (string) $fixture->away_team, 'home' => (string) $fixture->home_team,
             'play_type' => (int) $game->play_type, 'play_value' => $game->play_value,
@@ -104,11 +140,10 @@ final class JudgingSlots
     {
         // Same game lock as PickResultToggle. Network calls finish before entering here.
         $hint = PpbGame::find($gid);
-        if (!$hint || (int)$hint->fixture_id !== (int)($snapshot['context']['fixture'] ?? null)) return false;
+        if (!$hint || $hint->fixture_id !== $snapshot['context']['binding']) return false;
         try {
             $saved = DB::transaction(function () use ($gid, $assignment, $snapshot, $state, $hint) {
-                $game = app(GameStartTime::class)->lockGame($hint);
-                $current = $this->readSnapshot($game, true)[$assignment] ?? null;
+                $current = $this->readSnapshot($hint, true)[$assignment] ?? null;
                 if ($current !== $snapshot || $current['reason'] !== null || ! in_array($state, [1, 2], true)) {
                     return false;
                 }
