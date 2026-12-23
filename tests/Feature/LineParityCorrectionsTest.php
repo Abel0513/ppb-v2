@@ -106,8 +106,8 @@ class LineParityCorrectionsTest extends TestCase
         self::assertSame($before + 20, $after);
         self::assertSame($queries, $afterQueries);
         $list = collect($portal->picks(7, '2026-12', 'upload'))->keyBy('pick_id');
-        self::assertFalse($list[3]['locked']);
-        self::assertTrue($list[10]['locked']);
+        self::assertTrue($list[3]['editable']);
+        self::assertTrue($list[10]['editable']);
     }
 
     public function test_legacy_sentinel_opens_without_querying_attendance(): void

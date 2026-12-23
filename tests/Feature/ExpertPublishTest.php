@@ -176,17 +176,21 @@ class ExpertPublishTest extends TestCase
         self::assertSame(0,DB::table('ppb_evaluation_attendance')->count());self::assertSame(0,DB::table('ppb_substitutions')->count());Http::assertNothingSent();
     }
 
-    public function test_game_expert_processing_claim_preserves_existing_line_overwrite_protection():void
+    public function test_game_expert_processing_claim_survives_line_edit():void
     {
-        $this->businessDatabase();DB::table('ppb_game_expert_publications')->insert(['game_id'=>1,'wp_site'=>'https://csdatw.com','status'=>'processing']);$before=$this->businessSnapshot();
-        $this->sendManuscript(3)->assertConflict();self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
+        $this->businessDatabase();
+        DB::table('ppb_game_expert_publications')->insert(['game_id'=>1,'wp_site'=>'https://csdatw.com','status'=>'processing']);
+        $this->sendManuscript(3)->assertOk();
+        $this->assertDatabaseHas('ppb_submissions', ['assignment_id'=>3, 'analysis_text'=>'本人短文']);
+        self::assertSame('processing', DB::table('ppb_game_expert_publications')->sole()->status);
+        Http::assertNothingSent();
     }
-    public function test_expired_unknown_expert_releases_submission_without_reposting(): void
+    public function test_submissions_before_and_after_expert_expiry_do_not_repost(): void
     {
         $this->businessDatabase();
         DB::table('ppb_game_expert_publications')->insert(['game_id'=>1,'wp_site'=>'https://csdatw.com',
             'status'=>'processing','updated_at'=>now()->subMinutes(16)]);
-        $this->sendManuscript(3)->assertConflict();
+        $this->sendManuscript(3)->assertOk();
         $this->artisan('ppb:line-expire-processing')->expectsOutput('expired=1')->assertSuccessful();
         $this->sendManuscript(3)->assertOk();
         self::assertSame('uncertain', DB::table('ppb_game_expert_publications')->sole()->status);

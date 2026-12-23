@@ -13,30 +13,28 @@ use Illuminate\Support\Facades\DB;
 final class WorkbenchAutosave
 {
     /** D18 / ULF:716-753: current owner only, trim and overwrite both fields, including blanks. */
-    public function save(int $analyst, array $data): string
+    public function save(int $analyst, array $data, bool $workbench = false): string
     {
         $hint = PpbAssignment::findOrFail($data['pick_id']);
         abort_unless($hint->status === 'active' && (int) $hint->current_analyst_id === $analyst && in_array($hint->kind, ['pick', 'bonus'], true), 404);
         $hint->loadMissing('game');
         try {
-            [$assignment, $saved, $changed] = DB::transaction(function () use ($hint, $analyst, $data) {
+            [$assignment, $saved, $changed] = DB::transaction(function () use ($hint, $analyst, $data, $workbench) {
                 $game = app(GameStartTime::class)->lockGame($hint->game);
                 $a = PpbAssignment::whereKey($hint->id)->lockForUpdate()->firstOrFail();
-                // ULF:739-741 identity; D7 owner decision additionally applies the shared kickoff gate.
-                app(GameStartTime::class)->assertUploadOpen($game);
                 abort_unless($a->status === 'active' && (int) $a->current_analyst_id === $analyst && in_array($a->kind, ['pick', 'bonus'], true), 404);
                 abort_unless((int) $a->game_id === (int) $game->id, 409);
                 AssignmentEligibility::lock([$analyst]);
                 $portal = app(AnalystPortal::class);
-                $state = $portal->lockPublication($a, $game);
-                app(SubmissionDeadline::class)->assertOpen($a, $game, $analyst);
+                $state = $portal->lockManuscriptState($a);
                 $row = app(AssignmentManuscripts::class)->row($a, true);
                 if ($row) {
                     abort_unless((int) $row->game_id === (int) $game->id && $row->kind === $a->kind && (int) $row->submitted_analyst_id === $analyst, 409, 'LINE_SUBMISSION_CONFLICT');
                 }
-                abort_if($row?->status === 'scheduled', 409, 'LINE_PUBLICATION_IN_PROGRESS');
                 abort_unless(hash_equals($portal->version($a, $row, $game), $data['revision_token'] ?? ''), 409, 'LINE_REVISION_STALE');
-                abort_unless($portal->editable($a, $game, $row, 'short', autosave: true), 422);
+                if ($workbench) {
+                    app(AnalystWorkbench::class)->assertWritable($analyst, $game);
+                }
                 if ($row && $row->assignment_id === null) {
                     DB::table('ppb_submissions')->where('id', $row->id)->whereNull('assignment_id')->update(['assignment_id' => $a->id]);
                 }

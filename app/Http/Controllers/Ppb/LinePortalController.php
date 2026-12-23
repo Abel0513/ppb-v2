@@ -42,8 +42,8 @@ class LinePortalController extends Controller
         // ULF:219-224: eligible author types; retain V2 active/WP-author guards and id order.
         $authors=$canChooseAuthor?app(\App\Services\Ppb\Line\StandalonePosts::class)->authors():collect();
         $picks = !$standalone && in_array($page, ['schedule', 'upload', 'longtext'], true) ? $this->portal->picks((int) $analyst->id, $month, $page) : [];
-        if ($page === 'upload') $picks = array_values(array_filter($picks, fn ($p) => $p['editable'] || $p['locked']));
-        if ($page === 'longtext') $picks = array_values(array_filter($picks, fn ($p) => $p['is_long'] && ($p['editable'] || $p['locked'])));
+        if ($page === 'upload') $picks = array_values(array_filter($picks, fn ($p) => $p['editable']));
+        if ($page === 'longtext') $picks = array_values(array_filter($picks, fn ($p) => $p['is_long'] && $p['editable']));
         $videos = $page === 'schedule' ? $this->portal->videos((int) $analyst->id, $month) : [];
         $viewer = $this->viewerKey($analyst);
         return response()->view('ppb.line.portal', compact('viewer', 'page', 'month', 'label', 'picks', 'videos','standalone','canChooseAuthor','authors'));
@@ -91,7 +91,8 @@ class LinePortalController extends Controller
             abort_if(trim($data['recommend_pick']) === '', 422);
         }
         $this->portal->submit((int) $analyst->id, (int) $data['pick_id'], $kind, $text,
-            trim((string) ($data['recommend_pick'] ?? '')), $data['revision_token'], $data['request_id'], false, $rawFile ? (strtolower($request->file('file')->getClientOriginalExtension())==='txt' ? (string)file_get_contents($request->file('file')->getRealPath()) : $text) : $rawText, $rawFile);
+            trim((string) ($data['recommend_pick'] ?? '')), $data['revision_token'], $data['request_id'], false, $rawFile ? (strtolower($request->file('file')->getClientOriginalExtension())==='txt' ? (string)file_get_contents($request->file('file')->getRealPath()) : $text) : $rawText, $rawFile,
+            workbench: $request->routeIs('ppb.workbench.longtext'));
         try {
             app(\App\Services\Ppb\Line\LineManuscriptEffects::class)->run((int) $data['pick_id'], $kind);
         } catch (\Throwable $e) {
@@ -149,7 +150,8 @@ class LinePortalController extends Controller
         $data=$request->validate(['pick_id'=>['required','integer','min:1'],'revision_token'=>['required','string','regex:/^[a-f0-9]{64}$/D'],
             'recommend_pick'=>['present','nullable','string','max:3000'],'short_analysis'=>['present','nullable','string','max:60000'],
             'line_id'=>['prohibited'],'analyst_id'=>['prohibited'],'author_id'=>['prohibited']]);
-        $revision=app(\App\Services\Ppb\Line\WorkbenchAutosave::class)->save($request->attributes->get('ppb_line_analyst')->id,$data);
+        $revision=app(\App\Services\Ppb\Line\WorkbenchAutosave::class)->save($request->attributes->get('ppb_line_analyst')->id,$data,
+            workbench: $request->routeIs('ppb.workbench.autosave'));
         return response()->json(['saved'=>true,'revision_token'=>$revision]);
     }
 

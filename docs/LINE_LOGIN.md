@@ -88,12 +88,12 @@ LIFF 取 getAccessToken()，伺服器先 GET LINE `/oauth2/v2.1/verify` 核對 c
 
 | 原碼方法／規則 | V2 實作 |
 | --- | --- |
-| getAnalystData | LLF:173–179：本人 pick/bonus、is_substitute=0、推薦時間 ≥ server now−1h，沒有 24h 上限；開放及已完成代班均不列入 LIFF 短文清單。短文端點只接 pick/bonus；開賽後仍禁止。 |
-| uploadPick | 在上列時間窗內可覆寫 submitted／approved／退回稿；POST 在 game→assignment 鎖內重新驗時間／身分／版本。WP 的編號鎖不再充當禁止改稿的條件，原編號鎖不解除。 |
-| 開放代班／recordAbsence | 開放只看 open_substitute 或 legacy_is_substitute=1，不查出勤。私訊短文可列入本人已開放場次；LIFF 短文不列代班。代班投稿後改歸投稿人，短文／BONUS 由他人接手時才將原負責人的出勤改為 2，本人補交保留既有紀錄；同交易保留事件與原始版本。 |
+| getAnalystData | 依現行 AnalystPortal 的 LLF:53 註記，本人或開放代班的 pick/bonus。推薦時間從現在往前一小時至未來 24 小時，含兩端。自動儲存限本人。 |
+| uploadPick | 可覆寫 submitted／approved／退回稿。POST 在 game→assignment 鎖內重新驗身分與版本。WP 的編號鎖不再充當禁止改稿的條件，原編號鎖不解除。 |
+| 開放代班／recordAbsence | 開放只看 open_substitute 或 legacy_is_substitute=1，不查出勤。私訊短文可列入本人已開放場次；LIFF 短文可列入開放代班。代班投稿後改歸投稿人，短文／BONUS 由他人接手時才將原負責人的出勤改為 2，本人補交保留既有紀錄；同交易保留事件與原始版本。 |
 | getScheduleList | 本人、非開放，推薦時間 ≥ now−1h，未來無月份／24h 上限；已接的代班場次保留在代班者班表並標【代班】，修正舊站消失 BUG。 |
 | getVideoSchedule | **原碼實際是今天至本月底、只比對 guest1/2/3**；切換前第 2 批調整為台北今天起 31 天，跨月仍可查看本人來賓班表，不顯示本月已過日期或只任主持／剪輯的場次。 |
-| getLongTextSchedule／uploadLongText | 本人 long、推薦時間 ≥ now−1h，無未來上限、不列別人開放的 long；只接 long，送出重驗下限與開賽時間，更新同一已驗證的 WP post ID。 |
+| getLongTextSchedule／uploadLongText | 本人 long、推薦時間 ≥ now−1h，無未來上限、不列別人開放的 long；只接 long，送出不重驗時間，更新同一已驗證的 WP post ID。 |
 | checkShortTextWithGPT | 五項原 prompt；只存 typo／tone，任一欄不合規則整組改用 20／10，低分不擋稿。LIFF gpt-4o、私訊 gpt-5.4，timeout20；以正文 SHA 防止分數寫入較新的稿件。旗標預設關。 |
 | publishPost | 獨立預設關閉的 WP flag；沿原 clone-from-template 契約（20855、category117、tags145/151/119），伺服器作者欄位，原段落／標題／推薦樣式經轉義。只在 production realm 運行；首次建 V2 文章，重送帶同一已驗證的 target_post_id。 |
 | getAnalystStats | 這支方法**只回 analyst_id/name**，計算仍在未提供的 AdminSchedule::analyststatsLiff；V2 續用既有 EvaluationPerformance 本人摘要，不冒稱已完整還原另一支頁面。 |
@@ -381,7 +381,7 @@ realm 依 mode／Provider／Login channel／Messaging channel／destination 隔�
 | 短文場次 | 私訊本人 pick/bonus：recommended_at > now−1h 且 ≤ now+24h；開放 pick/bonus：只驗嚴格下限，無上限，不排除自己。長文不混入。 |
 | 長文場次 | 只含本人未開放的 long，recommended_at **> now−1h**，無上限；不列他人的開放長文。保留已審過的禁止自己接自己開放場次規則。 |
 | 選單／稿件 | 加密快取 600 秒，綁定本人／realm／policy，最多每頁 10 場及前後頁，不截掉其餘場次；分頁不延長原期限。選項是不透明隨機碼，不帶分析師／指派 ID。 |
-| 選單送出 | 重驗身分、版本、時間窗與開賽；選單600秒。同選項10秒去重；同場長文處理鎖120秒，成功或失敗即解除。 |
+| 選單送出 | 重驗身分與版本，不重驗推薦時間窗；選單600秒。同選項10秒去重；同場長文處理鎖120秒，成功或失敗即解除。 |
 | 寫稿／代班 | 沿用 V2 game→assignment→submission 鎖定、版本及事件流程；他人接手才改作者並記原人缺席，本人補交不改出勤；更新已核准稿仍標需重審。LIFF 的既有查詢／時間窗與戰績範圍不改。 |
 | 發布／通知 | 保留 PR #167 原文：長文先回「⏳ 分析文上傳中，請稍候...」，完成另推成功文字；只有 WP 回傳的安全網址才附加。test 模式不呼叫 WP／GPT。 |
 | test 模式 | 即使誤開效果 flags，仍不呼叫 WP／GPT。第5步允許三個傳訊旗標與 policy ready 皆成立時，只向與正式不同的數字測試 Messaging channel reply／push。檔案只從簽章所屬測試 OA 的固定 LINE content API 讀取；CI 全用 fake。 |
@@ -502,13 +502,11 @@ LINE 回覆／推播而不碰 WP／GPT。每案使用新 Http fake，避免吞 s
 - 補號與已發布 long 的 pending 狀態在同一交易保存，保留 WP ID；交易提交後才呼叫效果層。實際重發只在 production＋LINE enabled＋WP publish enabled＋policy ready 時進行。旗標關閉時僅留 pending，後續需在已授權流程觸發；不新增 Cron 或自動重送 uncertain。
 - 仍須在獲准開測後確認實際 clone-from-template 接收端採整篇取代、template 20855 的排版，以及 WP context=edit 的 raw／rendered 表示形式。本批僅使用 Http::fake，不曾連線寫入 WP／LINE／GPT；保留 PR #167 的所有回覆文字與取消流程。
 
-### 開賽後禁止分析師上傳（LINE／LIFF）
+### 分析師上傳與開賽時間（PR #282 依 Abel 最新要求取代 D7）
 
-- `GameStartTime` 從原發布流程抽出既有 PR163／164 的解析：賽事 `starts_at` 優先，再讀同一 `fixture_id` 綁定賽程的 `starts_at`；資料庫時間沿用 UTC 解析，轉 Asia/Taipei 與伺服器現在時間比較。恰好開賽（now >= start）就停止上傳。沒有兩項時間時不新增截止，沿用現行推薦時間窗，絕不依隊名／相近時間猜其他賽程。
-- LINE 私訊／LIFF 短文、長文與可接代班的列表均排除已開賽場次。LINE 的舊選單翻頁只重畫仍可用的原選項，不延長 600 秒期限、不新增選項或更新原 revision；舊選項直接點選仍經伺服器判定並明確回覆。
-- 送出時先驗證本人／代班權限，再檢查開賽；交易內取得目前賽事與指派鎖後再檢查，綁定賽程採 locking read，首次稿件／指派／缺勤寫入前重驗。拒絕文字為「此場比賽已開賽，無法上傳。」；LIFF JSON 422／HTML 表單錯誤，LINE 回文字；若長文進度回覆已送出而交易內才跨過開賽，另推播同一拒絕文字。
-- 開賽拒絕不進入效果層，不寫稿件、指派、缺勤、發布狀態或 WP；保留原有 webhook 收件／防重回條。推薦時間窗的現有上下界、10 分鐘選單、10 秒選項去重與長文 120 秒防重不變。已開賽時先回明確拒絕，避免被既有長文冷卻訊息掩蓋。
-- 班表歷史仍可查閱。沒有改 LINE 正式設定、旗標預設、migration gate、workflow、.env／IAM；沒有實際 LINE／WP 發送或部署。
+工作臺、LIFF 短文（含自動儲存）、長文、短文草稿及 LINE 私訊都不依賽事或綁定賽程的開賽時間判斷能否上傳。開賽時間缺漏、恰好開賽、已開賽或交易中跨過開賽時間，均不會單獨阻擋投稿。
+
+工作臺的範圍見 [工作臺分頁](WORKBENCH_LEGACY_PARITY.md)。LIFF 短文（含自動儲存）、長文與 LINE 私訊的清單及送出均不限制場次狀態。僅列出選項時使用各自的推薦時間窗，11:00、16:00 前後一律沿用一小時下限。送出時仍檢查有效指派及本人或代班資格。所有入口都允許曠職後、發布中、待核對或排程中改稿，保留既有考勤紀錄與發布請求。草稿只暫存，不觸發正式交稿或接手。上述為 V2 目前行為。本次未取得舊站原碼，既有舊碼行號尚待逐項覆核。
 
 ### 投稿入口補齊（000023，尚未部署）
 

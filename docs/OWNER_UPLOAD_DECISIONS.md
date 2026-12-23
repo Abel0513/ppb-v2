@@ -6,13 +6,13 @@
 
 | 決定 | 舊碼證據 | V2 實作 | 回歸測試 |
 |---|---|---|---|
-| D18 工作台列表 | ULF:198-423、204、209-211、257-264、291-311；DSH:807-890 | `/analyst` 與 `/liff/analyst` 共用 `AnalystWorkbench`／`line/home.blade.php`；本人有效指派的未取消賽事，不看有無稿。首頁推薦時間 ≥ 台北今天 00:00，依時間、類型、舊 game_id（V2 game_number）升冪取 10，不足時由最近歷史賽事補齊；其餘頁從剩下的班降冪分頁，再各頁依時間升冪顯示。每張卡列一般 1–5、BONUS、長文與其他保留長文槽 | `AnalystWorkbenchTest`：今天邊界／排序／10 筆／第 2、3 頁／無稿／其他人槽／舊班 |
-| D18 編輯與自動存 | DSH:807-875、1265-1303；ULF:716-753、739-741；長文 DSH:879-890、1189、1252 | 各頁本人的一般／BONUS 在可編輯期間為輸入框，每指派獨立 800ms。長文無自動存輸入框，開既有長文上傳視窗；其上傳規則不變。後端以 session 分析師 id 重驗本人及 V2 active 指派，只收 pick／bonus；鎖定賽事、指派、發布狀態與稿件，核對 revision_token，拒絕已排程稿件、發布中、缺少開賽時間或逾期的寫入，成功時更新稿件狀態，不評分、不記缺勤、不發 Expert／GPT。兩欄 PHP trim 後直接覆寫正式稿，空字串也寫 | `WorkbenchAutosaveTest`；`AnalystWorkbenchTest`；兩支 Node 假時鐘腳本執行實際前端程式 |
+| D18 工作台列表 | ULF:198-423、204、209-211、257-264、291-311；DSH:807-890 | `/analyst` 與 `/liff/analyst` 共用 `AnalystWorkbench`／`line/home.blade.php`；本人有效指派的賽事，不看有無稿。首頁推薦時間 ≥ 台北今天 00:00，依時間、類型、舊 game_id（V2 game_number）升冪取 10，不足時由最近歷史賽事補齊；其餘頁從剩下的班降冪分頁，再各頁依時間升冪顯示。每張卡列一般 1–5、BONUS、長文與其他保留長文槽 | `AnalystWorkbenchTest`：今天邊界／排序／10 筆／第 2、3 頁／無稿／其他人槽／舊班 |
+| D18 編輯與自動存 | DSH:807-875、1265-1303；ULF:716-753、739-741；長文 DSH:879-890、1189、1252 | 第 1 頁台北今日起的本人一般／BONUS為輸入框，每指派獨立 800ms。長文無自動存輸入框，開既有長文上傳視窗，同樣限首頁今日起本人場次。後端以 session 分析師 id 重驗本人及 V2 active 指派，只收 pick／bonus；鎖定賽事、指派、發布狀態與稿件，核對 revision_token，拒絕不在首頁今日起名單的寫入。曠職、批次截止與發布狀態不阻擋儲存。兩欄 PHP trim 後直接覆寫正式稿，空字串也寫 | `WorkbenchAutosaveTest`；`AnalystWorkbenchTest`；兩支 Node 假時鐘腳本執行實際前端程式 |
 | D18 顯示與舊草稿 | ULF:363-367；DSH:1265-1303 | 代班後綴 `( 代某某 )` 只顯示，不附加進 input 值；工作台與上傳頁用正式稿，不用舊 draft 預填。舊 draft API 保留；正式存檔刪本人的舊草稿，並回傳 revision；匯入稿保留來源身分證據；未掛指派時只沿用同場／種類／目前分析師唯一相符的舊稿，不重複新增，歧義拒絕；新正式稿進即時報表，archive 不改 | 原文預填／舊草稿不得蓋回／長文 POST 拒絕且零寫入／代班字尾不寫回／匯入身分與分數不變 |
 | D19 後台整份表單 | `shift_edit_modal.tpl:8,539`；ADM:1521-1546、1366-1469、1373-1380、1377-1378、1391-1395、1422-1425、1462-1468、1482-1485 | `games-form` 帶回 `recommend_pick1..5/b`、`short_analysis1..5/b`，原文預填、HTML 轉義、後端保留原空白／換行，不 trim。換人保留稿與指派 id，寫回表單兩欄；不動代班標記／評分／出勤。一般／BONUS 清空刪稿與槽；長文清空先 best-effort 刪 WP，再刪本地，不受 WP 結果阻擋。既有 Expert 仍 PUT 同一 id＋ACF | `LegacyAdminUiTest` 原文預填；`OwnerScheduleRemovalTest` 換人／清空／raw text／marker／score／WP 失敗／FK 拒絕／同編號明確清空不可誤判無變更 |
 | D20 刪賽事 | ADM:1722-1792、1754-1757；補位 :1771-1776 | 先核對仍受保護的 FK，交易外 best-effort 刪長文（不刪 Expert），再由 ScheduleManager 在 scope／版本鎖內刪稿、指派、本地依賴與賽事，寫 game.deleted，沿用同月同類型 compactAfter | `OwnerScheduleRemovalTest`：成功／ok=false／HTTP 500／連線例外／旗標關；Expert／出勤同交易刪除、稿件 FK／取消守門；同月同類型補位 |
 | D21 Expert 時刻 | TSK:44-65、319-339；業主已確認 BT cron | [寶塔計劃任務](BT_CRON.md)每天 11:00／16:00 Asia/Taipei 執行 ppb:expert-window-publish，指令須通過正式發布條件和專屬開關，後台重發仍檢查主開關 | `BtCronTest`、`ExpertWindowPublishTest` 驗證無 Laravel 排程、指令與後台的不同發布條件 |
-| D22 截稿考勤 | V2 四階段需求更新 | [寶塔計劃任務](BT_CRON.md) 截稿前 30 分鐘提醒，截稿後 15 分鐘記遲到，30 分鐘記曠職、鎖定及代班。排除取消與已開賽，保留手動豁免。 | `OwnerLateRecordTest`、`SubstituteTest`、`BtCronTest` |
+| D22 截稿考勤 | V2 四階段需求更新 | [寶塔計劃任務](BT_CRON.md) 截稿前 30 分鐘提醒，截稿後 15 分鐘記遲到，30 分鐘記曠職及安排代班，不鎖定投稿。排除取消與已開賽，保留手動豁免。 | `OwnerLateRecordTest`、`SubstituteTest`、`BtCronTest` |
 | 月評鑑即時讀取 | ADM:3059、3095-3121 | 不新增評鑑／平均／ratings 寫入。換人／清空／刪賽事後重新讀即時報表。保留的來源 archive 不能讓已刪稿復活：刪稿同交易寫 `manuscript.legacy_removed` 來源 ID 事件，報表讀時僅排除對應 legacy source；原 archive、評分殘列保留 | `OwnerEvaluationReadTest`：原生與匯入稿換人／清空／刪賽事、ratings 不變、無評鑑寫入、無 assignment 稿 FK、無效 JSON 與 native 同號不誤刪 |
 | P9 作者連結 | ULF:219；業主唯讀確認 3／5／35 唯一同名 | 000025 insert-only，3→3、5→5、35→35，source=exact_name_20261211；已有連結不覆寫；不改分析師或正式 LINE 綁定 | `AuthorPickerLinksMigrationTest`：冪等／既有連結保留／down 範圍 |
 
@@ -21,7 +21,7 @@
 - `node tests/Support/workbench-autosave-test.cjs`：實際上傳頁 JS，799/800ms、每指派獨立計時、兩欄同送、空值、儲存成功／失敗、正式稿與舊草稿衝突時只用正式稿。
 - `node tests/Support/workbench-dashboard-test.cjs`：實際工作台 JS，多張表單獨立計時、800ms、兩欄正式稿與狀態。
 
-全是假 DOM／時鐘／fetch，不連正式服務。長文使用現有上傳頁的 iframe 視窗，保留伺服器身分、開賽時間與檔案檢查；無新增舊站讀取或外部取稿。
+全是假 DOM／時鐘／fetch，不連正式服務。長文使用現有上傳頁的 iframe 視窗，保留伺服器身分與檔案檢查；無新增舊站讀取或外部取稿。
 
 ## 最終決定與仍保留的邊界
 
@@ -51,6 +51,6 @@ P9 是業主授權的 insert-only 資料 migration，走既有 gate；**migrate=
 ## D2／D7／#28 後續定案
 
 - D2：存稿後自動查 JBOT 補空號、管理員手動填號保留，詳見 OFFICIAL_SCHEDULE_SYNC.md。查詢與 WP 換號均不在稿件 DB transaction 內，失敗不影響上傳回覆。
-- D7：工作台自動存與其他上傳共用 GameStartTime::assertUploadOpen；包含實際時間優先、fixture 備援、now >= 開賽即拒絕，以及相同中文訊息。自動存檔另要求賽事本身有 starts_at。
+- D7 已由 Abel 在 PR #282 的要求取代。各上傳途徑不再依開賽時間限制投稿或暫存，工作臺也不依場次狀態限制編輯。詳見 [工作臺分頁](WORKBENCH_LEGACY_PARITY.md) 與 [LINE 上傳](LINE_LOGIN.md)。
 - #28：LineOperations::offer 不再以 WP 發布／鎖定、自己的稿件、單獨代班歷史或換人阻擋；只有已有代班上傳（代班紀錄對應已存稿人，或匯入完成代班標記 >1）阻擋。其餘 active／scheduled、權限、版本、重複切換守門不變；代班上傳仍改稿作者並記原負責人曠職。
 - 本輪不改任何 migration、PPB_AUTO_DEPLOY 或外部旗標預設值。

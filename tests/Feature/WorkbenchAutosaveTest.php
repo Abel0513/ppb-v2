@@ -22,10 +22,8 @@ class WorkbenchAutosaveTest extends TestCase
         foreach(['ppb_manuscript_drafts','ppb_evaluation_attendance','ppb_game_expert_publications','ppb_manuscript_versions'] as $table)self::assertSame(0,DB::table($table)->count(),$table);
         self::assertSame($beforeEvents,DB::table('ppb_schedule_events')->get()->toJson());Http::assertNothingSent();
         DB::table('ppb_games')->where('id',1)->update(['starts_at'=>now('UTC')]);
-        $before=$this->businessSnapshot();
-        $this->save()->assertUnprocessable()->assertJsonPath('errors.kickoff.0','此場比賽已開賽，無法上傳。');
-        self::assertSame($before,$this->businessSnapshot());
-        $this->sendManuscript(3)->assertUnprocessable()->assertJsonPath('errors.kickoff.0','此場比賽已開賽，無法上傳。');
+        $this->save(['short_analysis'=>null,'recommend_pick'=>'開賽後推薦'])->assertOk();
+        $this->assertDatabaseHas('ppb_submissions',['assignment_id'=>3,'recommend_pick'=>'開賽後推薦']);
     }
     public function test_d18_rejects_non_owner_inactive_forged_identity_and_missing_session():void
     {
@@ -88,11 +86,11 @@ class WorkbenchAutosaveTest extends TestCase
 
     public static function locks(): array
     {
-        return [['scheduled'],['wp'],['expert'],['gameExpert'],['expired'],['unknown'],['cancelled']];
+        return [['scheduled'],['wp'],['expert'],['gameExpert'],['expired']];
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('locks')]
-    public function test_autosave_cannot_overwrite_locked_or_historical_rows(string $lock): void
+    public function test_liff_autosave_ignores_publication_status_and_recommendation_window(string $lock): void
     {
         $this->businessDatabase();
         DB::table('ppb_games')->update(['starts_at'=>now('UTC')->addHours(2)]);
@@ -102,12 +100,10 @@ class WorkbenchAutosaveTest extends TestCase
             'expert'=>DB::table('ppb_expert_publications')->insert(['assignment_id'=>3,'wp_site'=>'synthetic','status'=>'processing','payload_sha256'=>str_repeat('a',64)]),
             'gameExpert'=>DB::table('ppb_game_expert_publications')->insert(['game_id'=>1,'wp_site'=>'synthetic','status'=>'processing']),
             'expired'=>DB::table('ppb_games')->update(['recommended_at'=>now('UTC')->subDays(2)]),
-            'unknown'=>DB::table('ppb_games')->update(['starts_at'=>null]),
-            'cancelled'=>DB::table('ppb_games')->update(['status'=>'cancelled']),
         };
-        $before=$this->businessSnapshot();
-        $this->save()->assertStatus(in_array($lock,['expired','unknown','cancelled'])?422:409)->assertJsonStructure(['message']);
-        self::assertSame($before,$this->businessSnapshot());
+        $this->save()->assertOk()->assertJsonPath('saved',true);
+        $this->assertDatabaseHas('ppb_submissions',['assignment_id'=>3,'recommend_pick'=>'推薦']);
+        if ($lock==='wp') $this->assertDatabaseHas('ppb_line_manuscript_states',['assignment_id'=>3,'wp_status'=>'processing']);
         Http::assertNothingSent();
     }
 

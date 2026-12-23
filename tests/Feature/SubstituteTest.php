@@ -76,7 +76,7 @@ class SubstituteTest extends TestCase
     }
 
     #[DataProvider('batches')]
-    public function test_taipei_stages_lock_and_publish(int $hour, string $kind): void
+    public function test_taipei_stages_record_absence_and_publish_without_locking_uploads(int $hour, string $kind): void
     {
         $this->batch($hour, $kind);
         $this->travel(-30)->minutes();
@@ -94,7 +94,6 @@ class SubstituteTest extends TestCase
         $this->assertDatabaseHas('ppb_evaluation_attendance', ['subject_id' => 7, 'attendance_status' => 1]);
         self::assertTrue($this->get('https://v2.csdatw.xyz/liff/upload')->assertOk()->viewData('picks')[0]['editable']);
         $this->travel(15)->minutes();
-        $this->sendManuscript(3)->assertStatus(423);
         $this->artisan('ppb:record-late')->expectsOutputToContain('ready=1 failed=0')->assertSuccessful();
         $expected[] = $prefix.'🆘已記曠職，請聯繫排班人員確認後續安排。';
         self::assertSame($expected, $this->messages());
@@ -103,13 +102,8 @@ class SubstituteTest extends TestCase
         self::assertSame($expected, $this->messages());
         self::assertCount(1, Http::recorded(fn ($r) => str_ends_with($r->url(), '/acf/v3/expert/321')));
         $this->travel(2)->minutes();
-        $this->get('https://v2.csdatw.xyz/liff/upload')->assertOk()->assertSee('上稿已鎖定')
-            ->assertSee('value="3" disabled', false)->assertSee('id="submit-button" disabled', false);
-        $this->sendManuscript(3)->assertStatus(423);
-        $this->sendMessageManuscript(3)->assertNotFound();
-        $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave', ['revision_token'=>$this->token(3),'pick_id' => 3, 'recommend_pick' => 'new', 'short_analysis' => 'new'])->assertStatus(423);
-        $this->postJson('https://v2.csdatw.xyz/liff/upload/draft', ['pick_id' => 3, 'revision_token' => $this->token(3), 'draft_seq' => 1, 'short_analysis' => 'new'])->assertStatus(423);
-        $this->assertDatabaseMissing('ppb_submissions', ['assignment_id' => 3]);
+        $this->get('https://v2.csdatw.xyz/liff/upload')->assertOk()->assertDontSee('上稿已鎖定')
+            ->assertSee('value="3"', false);
         $name = $kind === 'pick' ? '分析師1' : '分析師Bonus';
         $photo = $kind === 'pick' ? '分析師1照片' : '分析師bonus照片';
         Http::assertSent(fn ($r) => str_ends_with($r->url(), '/acf/v3/expert/321') && $r['fields'][$name] === '潔西' && $r['fields'][$photo] === '15950');
@@ -119,6 +113,13 @@ class SubstituteTest extends TestCase
         self::assertSame('123', $fields[$photo]);
         DB::table('ppb_analysts')->where('id', 18)->update(['wp_photo' => ' ']);
         self::assertSame('15950', app(ExpertPublisher::class)->payload(PpbGame::find(1))['fields'][$photo]);
+        $this->postJson('https://v2.csdatw.xyz/liff/upload/draft', ['pick_id'=>3, 'revision_token'=>$this->token(3), 'draft_seq'=>1, 'short_analysis'=>'草稿'])->assertOk();
+        $this->assertDatabaseHas('ppb_manuscript_drafts', ['assignment_id'=>3, 'body'=>'草稿']);
+        $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave', ['revision_token'=>$this->token(3),'pick_id'=>3,'recommend_pick'=>'主勝','short_analysis'=>'自動存'])->assertOk();
+        $this->sendManuscript(3)->assertOk();
+        $this->sendMessageManuscript(3, false, ['short_analysis'=>'私訊補稿'])->assertOk();
+        $this->assertDatabaseHas('ppb_submissions', ['assignment_id'=>3, 'analysis_text'=>'私訊補稿']);
+        $this->assertDatabaseHas('ppb_evaluation_attendance', ['subject_id'=>7, 'attendance_status'=>2, 'revision'=>2]);
     }
 
     private function missingInBothGroups(): void
@@ -161,7 +162,7 @@ class SubstituteTest extends TestCase
     }
 
     #[DataProvider('lineFailures')]
-    public function test_only_failed_group_retries_without_blocking_attendance_locks_substitute_or_wp(int $failed, ?int $status): void
+    public function test_only_failed_group_retries_without_blocking_attendance_substitute_or_wp(int $failed, ?int $status): void
     {
         $attempts = [0, 0];
         $this->batch(16, 'pick', function ($request) use (&$attempts, $failed, $status) {
@@ -180,7 +181,6 @@ class SubstituteTest extends TestCase
         foreach ([7, 8] as $id) {
             $this->assertDatabaseHas('ppb_evaluation_attendance', ['subject_id' => $id, 'attendance_status' => 2]);
         }
-        $this->sendManuscript(3)->assertStatus(423);
         self::assertTrue(Cache::has('ppb:prepared:1'));
         $this->artisan('ppb:record-late')->assertSuccessful();
         $this->artisan('ppb:record-late')->assertSuccessful();
@@ -301,7 +301,7 @@ class SubstituteTest extends TestCase
         self::assertCount(3, $this->messages());
         $this->assertDatabaseCount('ppb_evaluation_attendance', 1);
         self::assertSame(2, DB::table('ppb_schedule_events')->where('event', 'absence.recorded')->count());
-        $this->sendManuscript(1, true)->assertStatus(423);
+        $this->sendManuscript(1, true)->assertOk();
         self::assertTrue(Cache::has('ppb:prepared:1'));
     }
 

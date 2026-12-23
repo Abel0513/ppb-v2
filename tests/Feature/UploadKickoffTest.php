@@ -38,20 +38,21 @@ class UploadKickoffTest extends TestCase
         $cases=[];foreach([false,true]as$fixture)foreach([[3,false,false],[1,true,false],[3,false,true],[1,true,true]]as[$id,$long,$sub])$cases[]=[$id,$long,$sub,$fixture];return $cases;
     }
     #[DataProvider('liffOffers')]
-    public function test_liff_lists_and_uploads_before_start_but_hides_and_rejects_at_exact_start(int $id,bool $long,bool $sub,bool $fixture): void
+    public function test_liff_keeps_assignments_visible_and_editable_at_kickoff(int $id,bool $long,bool $sub,bool $fixture): void
     {
         $this->setupGame($fixture);if($sub)$this->substitute($id);
         $page=$long?'longtext':'upload';$portal=app(AnalystPortal::class);
         if($sub&&$long){self::assertFalse(collect($portal->picks(7,'2026-12',$page))->contains('pick_id',$id));$before=$this->snapshot();$this->sendManuscript($id,$long)->assertNotFound();self::assertSame($before,$this->snapshot());Http::assertNothingSent();return;}
         self::assertTrue(collect($portal->picks(7,'2026-12',$page))->contains('pick_id',$id));
         $this->get('https://v2.csdatw.xyz/liff/'.$page)->assertOk()->assertSee('A @ H');
-        $effects=Mockery::mock(LineManuscriptEffects::class);$effects->shouldReceive('run')->once()->with($id,$long?'long':'short')->andReturn(null);$this->app->instance(LineManuscriptEffects::class,$effects);
-        $this->sendManuscript($id,$long)->assertOk();$oldMenuToken=$this->token($id);$before=$this->snapshot();
-        $this->travel(60)->seconds(); // Taiwan 23:01:00: equality must be closed, not only strictly later.
-        self::assertSame([], $portal->picks(7,'2026-12',$page));
-        $this->get('https://v2.csdatw.xyz/liff/'.$page)->assertOk()->assertDontSee('A @ H');
-        $this->sendManuscript($id,$long,['revision_token'=>$oldMenuToken])->assertUnprocessable()->assertJsonPath('message',GameStartTime::CLOSED_MESSAGE)->assertJsonValidationErrors('kickoff');
-        self::assertSame($before,$this->snapshot());Http::assertNothingSent();
+        $effects=Mockery::mock(LineManuscriptEffects::class);$effects->shouldReceive('run')->twice()->with($id,$long?'long':'short')->andReturn(null);$this->app->instance(LineManuscriptEffects::class,$effects);
+        $this->sendManuscript($id,$long)->assertOk();$oldMenuToken=$this->token($id);
+        $this->travel(60)->seconds();
+        self::assertTrue(collect($portal->picks(7,'2026-12',$page))->contains('pick_id',$id));
+        $this->get('https://v2.csdatw.xyz/liff/'.$page)->assertOk()->assertSee('A @ H');
+        $this->sendManuscript($id,$long,['revision_token'=>$oldMenuToken, $long?'text':'short_analysis'=>'開賽後修改'])->assertOk();
+        $this->assertDatabaseHas('ppb_submissions',['assignment_id'=>$id,'analysis_text'=>'開賽後修改']);
+        Http::assertNothingSent();
     }
     private function setupBot(): void
     {
@@ -75,19 +76,88 @@ class UploadKickoffTest extends TestCase
     private function choice(): string {return end($this->messages->replies)['quickReply']['items'][0]['action']['data'];}
     public static function dmOffers(): array {return [[false,false,false],[true,false,false],[false,true,false],[false,false,true],[true,false,true],[false,true,true]];}
     #[DataProvider('dmOffers')]
-    public function test_line_old_quick_reply_is_rejected_after_kickoff_without_manuscript_or_wp_writes(bool $long,bool $sub,bool $fixture): void
+    public function test_line_prestart_quick_reply_and_new_menu_work_after_kickoff(bool $long,bool $sub,bool $fixture): void
     {
         $this->setupGame($fixture);if($sub)$this->substitute(3);$this->setupBot();
-        $effects=Mockery::mock(LineManuscriptEffects::class);$effects->shouldNotReceive('run');$this->app->instance(LineManuscriptEffects::class,$effects);
-        $this->sendBot($long);$choice=$this->choice();$before=$this->snapshot();
-        $this->travel(60)->seconds();$this->sendBot($long,$choice);
-        self::assertSame('SUBMISSION_REJECTED',DB::table('ppb_line_webhook_receipts')->orderByDesc('id')->value('result_code'));
-        self::assertContains(GameStartTime::CLOSED_MESSAGE,[...array_column($this->messages->replies,'text'),...$this->messages->pushes]);
-        self::assertSame($before,$this->snapshot());Http::assertNothingSent();
-        $this->sendBot($long);self::assertSame([],app(AnalystPortal::class)->messagePicks(7,$long?'long':'short'));
-        self::assertSame('目前沒有安排您的班次，請聯繫排班人員確認。',end($this->messages->replies)['text']);
-        self::assertArrayNotHasKey('quickReply',end($this->messages->replies));
+        $this->mock(LineManuscriptEffects::class)->shouldReceive('run')->once()->andReturn(null);
+        $this->sendBot($long);$choice=$this->choice();
+        $this->travel(61)->seconds();$this->sendBot($long,$choice);
+        self::assertSame('SAVED',DB::table('ppb_line_webhook_receipts')->orderByDesc('id')->value('result_code'));
+        $this->assertDatabaseHas('ppb_submissions',['assignment_id'=>$long?1:3,'submitted_analyst_id'=>7,'status'=>'submitted']);
+        if ($sub) $this->assertDatabaseHas('ppb_substitutions',['assignment_id'=>3,'to_analyst_id'=>7]);
+        $this->sendBot($long);
+        self::assertArrayHasKey('quickReply',end($this->messages->replies));
+        Http::assertNothingSent();
     }
+    public static function nonScheduledGames(): array
+    {
+        return [['completed'], ['cancelled']];
+    }
+
+    #[DataProvider('nonScheduledGames')]
+    public function test_liff_lists_and_saves_active_seats_regardless_of_game_status(string $status): void
+    {
+        $this->setupGame();
+        DB::table('ppb_games')->where('id', 1)->update(['status'=>$status, 'starts_at'=>now('UTC')->subHour()]);
+        $host = 'https://v2.csdatw.xyz/liff/';
+        foreach (['upload'=>3, 'longtext'=>1] as $page=>$id) {
+            $picks = $this->get($host.$page)->assertOk()->viewData('picks');
+            $seat = collect($picks)->sole('pick_id', $id);
+            self::assertTrue($seat['editable']);
+            if ($id === 3) self::assertTrue($seat['can_autosave']);
+        }
+        $this->sendManuscript(3)->assertOk();
+        $this->postJson($host.'upload/autosave', [
+            'pick_id'=>3, 'revision_token'=>$this->token(3), 'recommend_pick'=>'主勝', 'short_analysis'=>'短文修改',
+        ])->assertOk()->assertJsonPath('saved', true);
+        $this->sendManuscript(1, true, ['text'=>'長文修改'])->assertOk();
+        $this->assertDatabaseHas('ppb_submissions', ['assignment_id'=>3, 'analysis_text'=>'短文修改']);
+        $this->assertDatabaseHas('ppb_submissions', ['assignment_id'=>1, 'analysis_text'=>'長文修改']);
+        $this->assertDatabaseHas('ppb_games', ['id'=>1, 'status'=>$status]);
+        Http::assertNothingSent();
+    }
+
+    #[DataProvider('dmBefore')]
+    public function test_line_menu_and_submission_allow_completed_games(bool $long, bool $sub): void
+    {
+        $this->setupGame();
+        DB::table('ppb_games')->where('id', 1)->update(['status'=>'completed', 'starts_at'=>now('UTC')->subHour()]);
+        if ($sub) $this->substitute(3);
+        $this->setupBot();
+        $this->mock(LineManuscriptEffects::class)->shouldReceive('run')->once()->andReturn(null);
+        $this->sendBot($long);
+        self::assertArrayHasKey('quickReply', end($this->messages->replies));
+        $this->sendBot($long, $this->choice());
+        self::assertSame('SAVED', DB::table('ppb_line_webhook_receipts')->orderByDesc('id')->value('result_code'));
+        $this->assertDatabaseHas('ppb_submissions', ['assignment_id'=>$long ? 1 : 3, 'submitted_analyst_id'=>7, 'status'=>'submitted']);
+        if ($sub) $this->assertDatabaseHas('ppb_substitutions', ['assignment_id'=>3, 'to_analyst_id'=>7]);
+        $this->assertDatabaseHas('ppb_games', ['id'=>1, 'status'=>'completed']);
+        Http::assertNothingSent();
+    }
+
+    #[DataProvider('dmBefore')]
+    public function test_line_choice_survives_window_end_absence_and_publication(bool $long, bool $sub): void
+    {
+        $this->setupGame();
+        $id = $long ? 1 : 3;
+        DB::table('ppb_games')->update(['recommended_at'=>now('UTC')->subMinutes(59)]);
+        if ($sub) $this->substitute($id);
+        DB::table('ppb_schedule_events')->insert(['game_id'=>1, 'event'=>'absence.recorded',
+            'detail_json'=>json_encode(['assignment_id'=>$id, 'analyst_id'=>7])]);
+        DB::table('ppb_line_manuscript_states')->updateOrInsert(['assignment_id'=>$id], ['wp_status'=>'scheduled']);
+        $this->setupBot();
+        $this->mock(LineManuscriptEffects::class)->shouldReceive('run')->once()->andReturn(null);
+        $this->sendBot($long);
+        $choice = $this->choice();
+        $this->travel(61)->seconds();
+        self::assertSame([], app(AnalystPortal::class)->messagePicks(7, $long ? 'long' : 'short'));
+        $this->sendBot($long, $choice);
+        self::assertSame('SAVED', DB::table('ppb_line_webhook_receipts')->orderByDesc('id')->value('result_code'));
+        $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id'=>$id, 'wp_status'=>'scheduled']);
+        $this->assertDatabaseHas('ppb_submissions', ['assignment_id'=>$id, 'submitted_analyst_id'=>7, 'status'=>'submitted']);
+        Http::assertNothingSent();
+    }
+
     public static function dmBefore(): array {return [[false,false],[true,false],[false,true]];}
     #[DataProvider('dmBefore')]
     public function test_line_upload_before_kickoff_still_saves_including_open_short_substitute(bool $long,bool $sub): void
@@ -97,12 +167,6 @@ class UploadKickoffTest extends TestCase
         $this->sendBot($long);$this->sendBot($long,$this->choice());
         self::assertSame('SAVED',DB::table('ppb_line_webhook_receipts')->orderByDesc('id')->value('result_code'));
         self::assertSame(7,(int)DB::table('ppb_submissions')->where('assignment_id',$long?1:3)->value('submitted_analyst_id'));Http::assertNothingSent();
-        // Already submitted options are consumed. Open a fresh menu before kickoff.
-        $this->sendBot($long);$choice=$this->choice();
-        $before=$this->snapshot();$this->travel(60)->seconds();$this->sendBot($long,$choice);
-        self::assertSame(GameStartTime::CLOSED_MESSAGE,end($this->messages->replies)['text']);
-        self::assertSame($before,$this->snapshot()); // Kickoff rejection takes precedence over a long's existing 120-second cooldown.
-
     }
     public static function absentStarts(): array {return [[false,false],[true,false],[false,true],[true,true]];}
     #[DataProvider('absentStarts')]
@@ -124,35 +188,38 @@ class UploadKickoffTest extends TestCase
     }
     public static function raceChannels(): array {return [[false],[true]];}
     #[DataProvider('raceChannels')]
-    public function test_server_rechecks_time_after_game_lock_before_any_mutation(bool $dm): void
+    public function test_crossing_kickoff_under_game_lock_does_not_reject_upload(bool $dm): void
     {
         $this->setupGame(true);if($dm){$this->setupBot();$this->sendBot(true);$choice=$this->choice();}
-        $before=$this->snapshot();$fired=false;
-        $effects=Mockery::mock(LineManuscriptEffects::class);$effects->shouldNotReceive('run');$this->app->instance(LineManuscriptEffects::class,$effects);
+        $fired=false;
+        $effects=Mockery::mock(LineManuscriptEffects::class);$effects->shouldReceive('run')->once()->andReturn(null);$this->app->instance(LineManuscriptEffects::class,$effects);
         DB::listen(function($query)use(&$fired){if(!$fired && DB::transactionLevel()>0 && str_starts_with($query->sql,'select * from "ppb_games"')){$fired=true;$this->travel(60)->seconds();}});
-        if($dm){$this->sendBot(true,$choice);self::assertContains(GameStartTime::CLOSED_MESSAGE,$this->messages->pushes);}
-        else $this->sendManuscript(1,true)->assertUnprocessable()->assertJsonPath('message',GameStartTime::CLOSED_MESSAGE);
-        self::assertTrue($fired);self::assertSame($before,$this->snapshot());Http::assertNothingSent();
+        if($dm) $this->sendBot(true,$choice);
+        else $this->sendManuscript(1,true)->assertOk();
+        self::assertTrue($fired);
+        $this->assertDatabaseHas('ppb_submissions',['assignment_id'=>1,'status'=>'submitted']);
+        Http::assertNothingSent();
     }
-    public function test_non_json_liff_post_displays_clear_error_and_schedule_history_stays_visible(): void
+    public function test_non_json_liff_post_saves_at_kickoff_and_schedule_history_stays_visible(): void
     {
-        $this->setupGame();$token=$this->token(3);$this->travel(60)->seconds();$before=$this->snapshot();
+        $this->setupGame();$token=$this->token(3);$this->travel(60)->seconds();
         $this->from('https://v2.csdatw.xyz/liff/upload')->post('https://v2.csdatw.xyz/liff/upload',['pick_id'=>3,'revision_token'=>$token,'request_id'=>(string)\Illuminate\Support\Str::uuid(),'recommend_pick'=>'推','short_analysis'=>'文'])
-            ->assertRedirect('https://v2.csdatw.xyz/liff/upload')->assertSessionHasErrors(['kickoff'=>GameStartTime::CLOSED_MESSAGE]);
-        $this->withCookie(config('session.cookie'),session()->getId())->get('https://v2.csdatw.xyz/liff/upload')->assertOk()->assertSee(GameStartTime::CLOSED_MESSAGE);
-        self::assertTrue(collect(app(AnalystPortal::class)->picks(7,'2026-12','schedule'))->contains('pick_id',3));self::assertSame($before,$this->snapshot());Http::assertNothingSent();
+            ->assertRedirect('https://v2.csdatw.xyz/liff/upload')->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('ppb_submissions',['assignment_id'=>3,'analysis_text'=>'文']);
+        self::assertTrue(collect(app(AnalystPortal::class)->picks(7,'2026-12','schedule'))->contains('pick_id',3));Http::assertNothingSent();
     }
-    public function test_line_pagination_after_kickoff_hides_cached_choices_without_extending_menu_lifetime(): void
+    public function test_line_pagination_after_kickoff_keeps_cached_choices(): void
     {
         $this->setupGame();$this->setupBot();
         foreach(range(4,16) as $id)DB::table('ppb_assignments')->insert(['id'=>$id,'game_id'=>1,'current_analyst_id'=>7,'original_analyst_id'=>7,'kind'=>'pick','status'=>'active','slot_no'=>$id]);
         $this->sendBot(false);$oldChoice=$this->choice();
         $next=collect(end($this->messages->replies)['quickReply']['items'])->first(fn($item)=>$item['action']['label']==='下一頁')['action']['data'];
         $before=$this->snapshot();$this->travel(60)->seconds();$this->sendBot(false,$next);
-        self::assertArrayNotHasKey('quickReply',end($this->messages->replies));
-        self::assertSame('目前沒有安排您的班次，請聯繫排班人員確認。',end($this->messages->replies)['text']);
-        $this->sendBot(false,$oldChoice);self::assertSame(GameStartTime::CLOSED_MESSAGE,end($this->messages->replies)['text']);
-        self::assertSame($before,$this->snapshot());Http::assertNothingSent();
+        self::assertArrayHasKey('quickReply',end($this->messages->replies));
+        self::assertSame($before,$this->snapshot());
+        $this->sendBot(false,$oldChoice);
+        self::assertSame('SAVED',DB::table('ppb_line_webhook_receipts')->orderByDesc('id')->value('result_code'));
+        Http::assertNothingSent();
     }
     public function test_bound_fixture_without_time_is_not_a_reason_to_block_upload(): void
     {
@@ -162,7 +229,7 @@ class UploadKickoffTest extends TestCase
     }
 
 
-    public function test_workbench_and_liff_autosave_use_bound_fixture_until_kickoff(): void
+    public function test_bound_fixture_kickoff_does_not_close_liff_or_workbench(): void
     {
         $this->setupGame(true);
         $url = 'https://v2.csdatw.xyz/liff/upload';
@@ -174,9 +241,9 @@ class UploadKickoffTest extends TestCase
         ]);
         $save()->assertOk();
         $this->travel(60)->seconds();
-        $this->get('https://v2.csdatw.xyz/analyst')->assertOk()->assertDontSee('data-pick-id="3"', false);
-        $this->get($url)->assertOk()->assertDontSee('A @ H');
-        $save()->assertUnprocessable()->assertJsonValidationErrors('kickoff');
+        $this->get('https://v2.csdatw.xyz/analyst')->assertOk()->assertSee('data-pick-id="3"', false);
+        $this->get($url)->assertOk()->assertSee('A @ H');
+        $save()->assertOk()->assertJsonPath('saved',true);
         Http::assertNothingSent();
     }
 

@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="https://maxcdn.bootstrapcdn.com/font-awesome/4.7.0/css/font-awesome.min.css">
 <link rel="stylesheet" href="{{ asset('assets/ppb/workbench-legacy.css') }}?v=20261222a">
 </head>
-<body data-assigned-upload-url="{{ route('ppb.line.longtext') }}" data-standalone-upload="{{ route('ppb.line.longtext.standalone') }}">
+<body data-assigned-upload-url="{{ route('ppb.workbench.longtext') }}" data-standalone-upload="{{ route('ppb.line.longtext.standalone') }}">
 {{-- dashboard.tpl:723-770; POST logout retains V2 CSRF/session boundary. --}}
 <nav class="top-navbar">
     <div class="logo-section"><img src="{{ asset('Public/ui/images/LOGO3.png') }}" alt="Logo"><div class="logo-text"><div class="logo-title-zh">中華民國運動彩券發展協會</div><div class="logo-title-en">CHINESE SPORTS LOTTERY DEVELOPMENT ASSOCIATION</div></div></div>
@@ -29,14 +29,12 @@
     @if($slot&&$slot['analyst_id']===$analyst)
     @php $formId='pick_form_'.$slot['assignment_id'];$suffix=$slot['substitute_label']?($bonus?'('.$slot['substitute_label'].'代)':'( 代'.$slot['substitute_label'].' )'):''; @endphp
     <tr data-slot="{{ $key }}" data-assignment-id="{{ $slot['assignment_id'] }}"><td data-label="類型"><span class="type-badge {{ $long?'analysis':($bonus?'bonus':'') }}">{{ $long?'分析文':($bonus?'BONUS':'推薦＋短文') }}</span></td>
-    @if($slot['locked']??false)
-        <td colspan="2">已曠職，上稿已鎖定。</td>
-    @elseif($long)
+    @if($long)
         <td data-label="推薦投注">@if($slot['editable'])<button class="upload-btn" data-long-upload data-pick-id="{{ $slot['assignment_id'] }}" data-revision="{{ $slot['revision_token'] }}" data-matchup="{{ $game->matchup_text }}"><i class="fa fa-upload"></i> 上傳分析文</button>@else—@endif</td>
         <td data-label="分析短文">@if(preg_match('~^https?://~i',$slot['recommend']))<a class="analysis-link" href="{{ $slot['recommend'] }}" target="_blank" rel="noopener noreferrer">{{ $slot['recommend'] }}</a>@else—@endif</td>
     @elseif($slot['editable'])
         <td data-label="推薦投注"><input class="input-field" type="text" name="recommend_pick" form="{{ $formId }}" data-pick="{{ $slot['assignment_id'] }}" data-card="{{ $game->id }}" data-field="recommend_pick" value="{{ $slot['recommend'] }}">@if($suffix)<span class="substitute-note">{{ $suffix }}</span>@endif</td>
-        <td data-label="分析短文"><form data-workbench-autosave id="{{ $formId }}" data-revision="{{ $slot['revision_token'] }}" data-card="{{ $game->id }}" data-pick-id="{{ $slot['assignment_id'] }}" action="{{ route('ppb.line.upload.autosave') }}" method="post">@csrf<input class="input-field" type="text" name="short_analysis" data-pick="{{ $slot['assignment_id'] }}" data-card="{{ $game->id }}" data-field="short_analysis" value="{{ $slot['analysis'] }}"><span class="save-status" data-save-status aria-live="polite"></span></form></td>
+        <td data-label="分析短文"><form data-workbench-autosave id="{{ $formId }}" data-revision="{{ $slot['revision_token'] }}" data-card="{{ $game->id }}" data-pick-id="{{ $slot['assignment_id'] }}" action="{{ route('ppb.workbench.autosave') }}" method="post">@csrf<input class="input-field" type="text" name="short_analysis" data-pick="{{ $slot['assignment_id'] }}" data-card="{{ $game->id }}" data-field="short_analysis" value="{{ $slot['analysis'] }}"><span class="save-status" data-save-status aria-live="polite"></span></form></td>
     @else
         <td data-label="推薦投注"><input class="input-readonly" type="text" readonly value="{{ $slot['recommend'].$suffix }}"></td><td data-label="分析短文"><input class="input-readonly" type="text" readonly value="{{ $slot['analysis'] }}"></td>
     @endif

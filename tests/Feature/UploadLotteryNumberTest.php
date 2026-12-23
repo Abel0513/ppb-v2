@@ -93,12 +93,13 @@ class UploadLotteryNumberTest extends TestCase
         $this->mock(LongNumberSwap::class)->shouldNotReceive('change');
         $this->save('short')->assertOk();self::assertNull(PpbGame::find(1)->lotteryNumber());
     }
-    public function test_d7_workbench_uses_fixture_kickoff_fallback_and_writes_nothing_when_closed():void
+    public function test_autosave_after_fixture_start_still_uses_the_number_filler():void
     {
         $this->prepare();DB::table('ppb_games')->where('id',1)->update(['starts_at'=>null]);
-        DB::table('ppb_sport_fixtures')->where('id',1)->update(['starts_at'=>now('UTC')]);$before=$this->businessSnapshot();
-        $this->save('autosave')->assertUnprocessable()->assertJsonPath('errors.kickoff.0','此場比賽已開賽，無法上傳。');
-        self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
+        DB::table('ppb_sport_fixtures')->where('id',1)->update(['starts_at'=>now('UTC')]);
+        Http::fake(fn()=>Http::response(['data'=>[$this->match(['time'=>now('Asia/Taipei')->toDateTimeString()])]]));
+        $this->save('autosave')->assertOk();
+        self::assertSame('335',PpbGame::find(1)->lotteryNumber());Http::assertSentCount(1);
     }
     public function test_d2_only_timestamp_qualified_matches_count_towards_uniqueness():void
     {

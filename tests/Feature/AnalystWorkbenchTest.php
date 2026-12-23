@@ -34,11 +34,13 @@ class AnalystWorkbenchTest extends TestCase
         $first=app(AnalystWorkbench::class)->page(7,1);self::assertSame(range(1,10),$first['cards']->pluck('game.id')->all());
         $second=app(AnalystWorkbench::class)->page(7,2);self::assertSame([14,13,12,11],$second['cards']->pluck('game.id')->all());self::assertSame(2,$second['pages']);
         $this->get('https://v2.csdatw.xyz/liff/analyst?page=1')->assertOk()->assertSee('<form data-workbench-autosave',false);
-        $this->get('https://v2.csdatw.xyz/liff/analyst?page=2')->assertOk()->assertSee('id="pick_form_11"',false)
-            ->assertSee('data-long-upload data-pick-id="15"',false)->assertSee('data-revision="'.$this->token(11).'"',false)
+        $this->get('https://v2.csdatw.xyz/liff/analyst?page=2')->assertOk()->assertDontSee('id="pick_form_11"',false)
+            ->assertDontSee('data-long-upload data-pick-id="15"',false)->assertDontSee('data-revision="'.$this->token(11).'"',false)
             ->assertDontSee('id="pick_form_12"',false)->assertSee('data-assignment-id="12"',false);
-        $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',['revision_token'=>$this->token(12),'pick_id'=>12,'recommend_pick'=>'過去班','short_analysis'=>'過期'])->assertUnprocessable();
-        $this->assertDatabaseMissing('ppb_submissions',['assignment_id'=>12]);
+        $this->postJson('https://v2.csdatw.xyz/analyst/autosave',['revision_token'=>$this->token(12),'pick_id'=>12,'recommend_pick'=>'過去班','short_analysis'=>'過期'])->assertUnprocessable();
+        $this->postJson('https://v2.csdatw.xyz/analyst/autosave',['revision_token'=>$this->token(11),'pick_id'=>11,'recommend_pick'=>'主勝','short_analysis'=>'第二頁'])->assertUnprocessable();
+        $this->postJson('https://v2.csdatw.xyz/analyst/longtext',['revision_token'=>$this->token(15),'pick_id'=>15,'text'=>'第二頁','request_id'=>(string)\Illuminate\Support\Str::uuid()])->assertUnprocessable();
+        $this->assertDatabaseCount('ppb_submissions',0);
         Http::assertNothingSent();
     }
     public function test_substitute_suffix_is_display_only_and_never_part_of_editable_or_saved_values():void
@@ -46,10 +48,10 @@ class AnalystWorkbenchTest extends TestCase
         $this->prepare();DB::table('ppb_assignments')->where('id',3)->update(['original_analyst_id'=>8]);DB::table('ppb_submissions')->where('id',3)->update(['recommend_pick'=>'推薦原文','analysis_text'=>'短文原文']);
         $page=$this->get('https://v2.csdatw.xyz/liff/analyst')->assertOk();$page->assertSee('( 代Synthetic 8 )')->assertSee('value="推薦原文"',false)->assertDontSee('value="推薦原文( 代',false);
         DB::table('ppb_games')->update(['starts_at'=>now('UTC')]);
-        $this->get('https://v2.csdatw.xyz/analyst')->assertOk()->assertDontSee('data-workbench-autosave')->assertDontSee('data-long-upload data-pick-id',false);
+        $this->get('https://v2.csdatw.xyz/analyst')->assertOk()->assertSee('data-workbench-autosave')->assertSee('data-long-upload data-pick-id',false);
         $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',['revision_token'=>$this->token(3),'pick_id'=>3,'recommend_pick'=>'推薦原文!','short_analysis'=>'短文原文'])
-            ->assertUnprocessable()->assertJsonPath('errors.kickoff.0','此場比賽已開賽，無法上傳。');
-        self::assertSame('推薦原文',DB::table('ppb_submissions')->where('id',3)->value('recommend_pick'));
+            ->assertOk();
+        self::assertSame('推薦原文!',DB::table('ppb_submissions')->where('id',3)->value('recommend_pick'));
         DB::table('ppb_games')->where('id',1)->update(['starts_at'=>now('UTC')->addHour()]);
         $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',['revision_token'=>$this->token(3),'pick_id'=>3,'recommend_pick'=>'推薦原文!','short_analysis'=>'短文原文'])->assertOk();
         self::assertSame('推薦原文!',DB::table('ppb_submissions')->where('id',3)->value('recommend_pick'));Http::assertNothingSent();
@@ -148,7 +150,7 @@ class AnalystWorkbenchTest extends TestCase
     }
 
 
-    public function test_history_only_and_empty_lists_clamp_and_ignore_cancelled_assignments_and_games(): void
+    public function test_workbench_filters_by_active_assignment_not_game_status(): void
     {
         $this->prepare();
         DB::table('ppb_games')->update(['recommended_at'=>now('UTC')->subDays(3),'starts_at'=>null]);
@@ -159,7 +161,7 @@ class AnalystWorkbenchTest extends TestCase
                 ->assertDontSee('data-workbench-autosave')->assertDontSee('?p=2');
         }
         DB::table('ppb_games')->update(['status'=>'cancelled']);
-        $this->get('https://v2.csdatw.xyz/analyst?p=9')->assertOk()->assertSee('共 0 筆 / 第 1 頁')->assertDontSee('data-game-id');
+        $this->get('https://v2.csdatw.xyz/analyst?p=9')->assertOk()->assertSee('共 1 筆 / 第 1 頁')->assertSee('data-game-id');
         DB::table('ppb_games')->update(['status'=>'scheduled']);
         DB::table('ppb_assignments')->update(['status'=>'cancelled']);
         self::assertSame(0,app(AnalystWorkbench::class)->page(7,1)['total']);

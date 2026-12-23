@@ -24,9 +24,11 @@ Route::middleware([PpbLineEnabled::class])->group(function () {
             Route::post('/liff/upload/draft',[LinePortalController::class,'draft'])->withoutMiddleware('throttle:ppb-line-portal')->middleware('throttle:ppb-line-draft')->name('ppb.line.upload.draft');
             Route::post('/liff/upload', [LinePortalController::class, 'submit'])->defaults('kind', 'short')->name('ppb.line.upload');
             Route::post('/liff/longtext', [LinePortalController::class, 'submit'])->defaults('kind', 'long')->middleware(\App\Http\Middleware\PpbLongUploadResponse::class)->name('ppb.line.longtext');
+            Route::post('/analyst/longtext', [LinePortalController::class, 'submit'])->defaults('kind', 'long')->middleware(\App\Http\Middleware\PpbLongUploadResponse::class)->name('ppb.workbench.longtext');
             Route::get('/liff/longtext/content/{assignment}', [LinePortalController::class, 'content'])->whereNumber('assignment')->name('ppb.line.content');
         });
     });
 });
 
 Route::post('/liff/upload/autosave',[LinePortalController::class,'autosave'])->middleware([\App\Http\Middleware\PpbAutosaveResponse::class, PpbLineEnabled::class, PpbLineAnalyst::class])->middleware('throttle:ppb-line-draft')->name('ppb.line.upload.autosave');
+Route::post('/analyst/autosave',[LinePortalController::class,'autosave'])->middleware([\App\Http\Middleware\PpbAutosaveResponse::class, PpbLineEnabled::class, PpbLineAnalyst::class])->middleware('throttle:ppb-line-draft')->name('ppb.workbench.autosave');
