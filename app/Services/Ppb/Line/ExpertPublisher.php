@@ -230,7 +230,16 @@ class ExpertPublisher
             if(!$p){$items[]=['name'=>'','photo'=>'','recommend'=>'','recommend_pick'=>'','short_analysis'=>'','is_empty'=>true,'index'=>$i];continue;}
             $rec=$recs['analyst'.($i+1)]??['recommend'=>'','recommend_pick'=>''];
             if (isset($p->generatedLabel)) {
-                $items[]=['name'=>$subName,'photo'=>$subPhoto,'recommend'=>$p->generatedLabel,'recommend_pick'=>$p->recommend_pick,'short_analysis'=>$p->analysis_text,'is_empty'=>false,'index'=>$i];
+                // WPF:404-413 compares displayed names in assignment ID order, before sorting.
+                $appearedNames = array_column(array_filter($items, fn ($item) => !$item['is_empty']), 'name');
+                $name = $subName;
+                $photo = $subPhoto;
+                if (!empty($name) && in_array($name, $appearedNames)) {
+                    $name = '潔西';
+                    $photo = '15950';
+                }
+                $seen[] = $name;
+                $items[]=['name'=>$name,'photo'=>$photo,'recommend'=>$p->generatedLabel,'recommend_pick'=>$p->recommend_pick,'short_analysis'=>$p->analysis_text,'is_empty'=>false,'index'=>$i];
                 continue;
             }
             $profile=PpbAnalyst::find($p->current_analyst_id);
@@ -245,7 +254,7 @@ class ExpertPublisher
                 $profile=PpbAnalyst::find($native)??$profile;
             }
             $name=(string)($profile?->name??'');$photo=(string)($profile?->wp_photo??'');$originalName=$name;
-            // WPF:404-413: track pre-replacement names in id order, before sorting.
+            // Preserve V2 human-seat comparisons: original human names plus displayed generated names.
             if($name!==''&&in_array($name,$seen,true)){$name='潔西';$photo='15950';}
             if($originalName!=='')$seen[]=$originalName;
             $items[]=['name'=>$name,'photo'=>$photo,'recommend'=>$rec['recommend']??'','recommend_pick'=>(string)($rec['recommend_pick']??''),'short_analysis'=>(string)$p->analysis_text,'is_empty'=>false,'index'=>$i];
