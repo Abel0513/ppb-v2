@@ -73,6 +73,7 @@
 
 /* PPB UI6 2026-11-04 | Zero-layout-shift gap insertion; retain every old card dimension. */
 .ppb-shift-page .ppb-shift-card{position:relative}
+.ppb-shift-page .ppb-shift-card:target{scroll-margin-top:64px}
 .ppb-shift-page .ppb-shift-insert{position:absolute;z-index:5;top:-14px;left:50%;transform:translateX(-50%);display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-width:95px;height:24px;padding:0 8px;border:1px solid #d6deec;border-radius:999px;background:#fff;color:#586985;font-size:11px;line-height:1;white-space:nowrap;cursor:pointer;opacity:.23;transition:opacity .12s,background-color .12s;box-shadow:0 1px 3px rgba(26,42,68,.06)}
 .ppb-shift-page .ppb-shift-card:hover .ppb-shift-insert,.ppb-shift-page .ppb-shift-insert:hover,.ppb-shift-page .ppb-shift-insert:focus-visible{opacity:1;background:#f4f7fc;color:#304d84;outline-offset:2px}
 @media(max-width:640px){.ppb-shift-page .ppb-shift-insert{opacity:.65;top:-13px;min-width:82px;height:26px;font-size:10px}}
