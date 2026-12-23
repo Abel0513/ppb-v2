@@ -3,6 +3,7 @@
 namespace App\Services\Ppb\Substitute;
 
 use App\Models\PpbGame;
+use App\Services\Ppb\GameMatchup;
 use App\Services\Ppb\GameStartTime;
 use App\Services\Ppb\Line\ExpertRecommendConsensus;
 use Illuminate\Support\Facades\Cache;
@@ -11,30 +12,22 @@ final class Drafts
 {
     public function __construct(private GameStartTime $clock) {}
 
-    public function supports(PpbGame $game): bool
-    {
-        $fixture = $this->clock->fixture($game);
-        return $fixture && in_array($this->sport($fixture), ['NBA', 'BSK', 'FTB'], true);
-    }
-
-    private function sport(object $f): ?string
-    {
-        return config('ppb_schedule.jbot_sport_map.leagues', [])[$f->league] ?? config('ppb_schedule.jbot_sport_map.sports', [])[$f->sport] ?? null;
-    }
-
     public function context(PpbGame $game): ?array
     {
+        if ($game->status !== 'scheduled') {
+            return null;
+        }
         $f = $this->clock->fixture($game);
         $start = $this->clock->actual($game, $f);
-        if (! $f || ! $start || $game->status !== 'scheduled') {
-            return null;
-        }
-        $sport = $this->sport($f);
-        $away = trim($f->away_team);
-        $home = trim($f->home_team);
-        if (! in_array($sport, ['NBA', 'BSK', 'FTB'], true) || ! $away || ! $home || $away === $home) {
-            return null;
-        }
+        ['league' => $league, 'away' => $away, 'home' => $home] = GameMatchup::resolve($game, $f);
+        $map = config('ppb_schedule.jbot_sport_map');
+        $sport = $map['leagues'][$league] ?? $map['sports'][$f?->sport ?? ''] ?? $map['sports'][$game->sport] ?? null;
+        $sportLabel = match ($sport) {
+            'NBA', 'BSK' => '籃球',
+            'MLB', 'CPB', 'NPB', 'KBO', 'BSE' => '棒球',
+            'LOL', 'CST' => '電競',
+            default => array_search($sport, $map['sports'], true) ?: '運動賽事',
+        };
         $awayShort = $this->short($away);
         $homeShort = $this->short($home);
         if (str_contains($awayShort, $homeShort) || str_contains($homeShort, $awayShort)) {
@@ -44,8 +37,8 @@ final class Drafts
 
         $line = ExpertRecommendConsensus::halfWidth(trim((string) $game->play_value));
 
-        return compact('sport', 'away', 'home', 'awayShort', 'homeShort', 'start') + [
-            'number' => (string) $game->lotteryNumber(), 'fixture' => $f->id, 'league' => $f->league,
+        return compact('sport', 'sportLabel', 'league', 'away', 'home', 'awayShort', 'homeShort', 'start') + [
+            'number' => (string) $game->lotteryNumber(), 'fixture' => $f?->id, 'matchup' => (string) $game->matchup_text,
             'type' => $game->play_type, 'line' => is_numeric($line) ? (float) $line : null, 'raw' => $game->play_value, 'market' => $game->market_type];
     }
 
@@ -73,7 +66,7 @@ final class Drafts
 
     public function key(PpbGame $game, array $g, object $p): string
     {
-        return 'ppb:substitute:v86:'.$game->id.':'.$p->id.':'.hash('sha256', json_encode([$g, $game->recommended_at, $p->kind, $p->current_analyst_id, $p->original_analyst_id, $p->submission_id], JSON_THROW_ON_ERROR));
+        return 'ppb:substitute:v87:'.$game->id.':'.$p->id.':'.hash('sha256', json_encode([$g, $game->recommended_at, $p->kind, $p->current_analyst_id, $p->original_analyst_id, $p->submission_id], JSON_THROW_ON_ERROR));
     }
 
     public function read(string $key): ?array

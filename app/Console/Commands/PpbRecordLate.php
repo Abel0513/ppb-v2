@@ -124,10 +124,6 @@ class PpbRecordLate extends Command
             }
             try {
                 $game = PpbGame::findOrFail($gameId);
-                if (!app(\App\Services\Ppb\Substitute\Drafts::class)->supports($game)) {
-                    $this->info("賽事 $gameId 不適用 GPT 代稿，保留曠職通知。");
-                    continue;
-                }
                 if (Cache::get($claim) !== $slots
                     || !app(\App\Services\Ppb\Substitute\Drafts::class)->overlay($game, $publisher->picks($game), $slots)) {
                     if ($this->call('ppb:substitute', ['--game' => (string) $gameId, '--only' => $slots]) !== self::SUCCESS

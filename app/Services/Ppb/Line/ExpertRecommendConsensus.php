@@ -35,9 +35,16 @@ final class ExpertRecommendConsensus
         return [trim(end($parts)), trim(preg_replace('/.*\s/', '', trim($parts[0])))];
     }
 
+    public static function teamsFor(array $game): array
+    {
+        return isset($game['home'], $game['away'])
+            ? [$game['home'], $game['away']]
+            : self::teams((string) $game['matchup']);
+    }
+
     /**
      * Side of one GPT answer, decided ONLY by recommend being exactly an allowed value for the play type:
-     * 讓分: 主隊|客隊; 不讓分: 主隊|客隊|和局; 大小分: 大分|小分.
+     * 讓分: 主隊|客隊|和局; 不讓分: 主隊|客隊|和局; 大小分: 大分|小分.
      * Returns home|away|draw|over|under, or null for anything else (特殊玩法, empty, line-only, unknown text).
      * recommend_pick is never used to guess a side.
      */
@@ -49,14 +56,14 @@ final class ExpertRecommendConsensus
         if ($pt === 3) return ['大分' => 'over', '小分' => 'under'][$r] ?? null;
         if ($r === '主隊') return 'home';
         if ($r === '客隊') return 'away';
-        if ($r === '和局' && $pt === 2) return 'draw';
+        if ($r === '和局' && in_array($pt, [1, 2], true)) return 'draw';
         return null;
     }
 
     /** Canonical [recommend, recommend_pick] for a side, using the existing V2/legacy format strings. */
     public static function format(array $game, string $side, string $input): array
     {
-        [$home, $away] = self::teams((string)$game['matchup']);
+        [$home, $away] = self::teamsFor($game);
         $pv = self::halfWidth(trim((string)($game['play_value'] ?? '')));
         $pt = (int)$game['play_type'];
         switch ($side) {
@@ -76,7 +83,7 @@ final class ExpertRecommendConsensus
      * @param array $data decoded GPT JSON
      * @return array same shape as $data with normalized analysts and PHP-computed majority
      */
-    public static function apply(array $game, array $inputs, array $data): array
+    public static function apply(array $game, array $inputs, array $data, bool $failed = false): array
     {
         $pt = (int)$game['play_type'];
         $sides = []; $votes = []; $anyInput = false;
@@ -85,10 +92,14 @@ final class ExpertRecommendConsensus
             $assigned = array_key_exists($i, $inputs);
             $input = $assigned ? trim((string)$inputs[$i]) : '';
             if (!$assigned) continue;                  // D17: payload ignores GPT for unassigned slots
+            if ($input === '' && $failed) continue; // Preserve D15 for assigned seats on API failure.
             if ($input === '') { $data[$k] = ['recommend' => '', 'recommend_pick' => '']; continue; } // empty submission
             $anyInput = true;
             $rec = $data[$k] ?? null;
-            $side = self::side($game, $rec);
+            // An explicit analyst pick outranks a missing or contradictory model classification.
+            $draw = in_array($pt, [1, 2], true)
+                && preg_match('/^(?:推)?(?:不?讓分)?和局$/u', preg_replace('/[\s\p{P}\p{So}\x{FE0F}]+/u', '', $input));
+            $side = $draw ? 'draw' : self::side($game, $rec);
             if ($pt === 4) { $sides[$i] = 'special'; continue; }
             if ($side === null) {
                 // Non-empty input whose GPT recommend is not an allowed value: 特殊玩法, not counted.

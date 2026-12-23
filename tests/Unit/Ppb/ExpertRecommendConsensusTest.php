@@ -121,6 +121,24 @@ class ExpertRecommendConsensusTest extends TestCase
         self::assertSame('推 總分大小 231.5 大分', $out['majority']);
     }
 
+    public function test_handicap_and_moneyline_draws_are_counted_once_even_when_model_disagrees(): void
+    {
+        foreach ([1, 2] as $type) {
+            $game = $this->game($type, '-1', 2);
+            $out = C::apply($game, ['和局', '⚽ 推 不讓分：和局！', '主勝', '客勝'], $this->gpt(['S','H','H','A']));
+            foreach (['analyst1', 'analyst2'] as $key) {
+                self::assertSame(['recommend'=>'和局','recommend_pick'=>'推 不讓分 和局'], $out[$key]);
+            }
+            self::assertSame('推 不讓分 和局', $out['majority']);
+            $tie = C::apply($game, ['推和局', '不讓分和局', '主勝', '客勝', '客勝'], $this->gpt(['S','S','H','A','A']));
+            self::assertSame(C::SPLIT, $tie['majority']);
+            $model = C::apply($game, ['平手收場', '不看好和局'], $this->gpt(['D','S']));
+            self::assertSame('和局', $model['analyst1']['recommend']);
+            self::assertSame(C::SPECIAL, $model['analyst2']['recommend']);
+        }
+        self::assertSame(C::SPECIAL, C::apply($this->game(3, '3'), ['和局'], $this->gpt(['D']))['majority']);
+    }
+
     public function test_parser_accepts_only_exact_allowed_recommend_values(): void
     {
         $g = $this->game(1, '-3.5');
@@ -131,7 +149,7 @@ class ExpertRecommendConsensusTest extends TestCase
         self::assertNull(C::side($g, ['recommend'=>'主', 'recommend_pick'=>'']));
         self::assertNull(C::side($g, ['recommend'=>'客', 'recommend_pick'=>'']));
         self::assertNull(C::side($g, ['recommend'=>'', 'recommend_pick'=>'推 讓分 湖人+3.5']));
-        self::assertNull(C::side($g, ['recommend'=>'和局', 'recommend_pick'=>'']));   // 和局 not allowed for 讓分
+        self::assertSame('draw', C::side($g, ['recommend'=>'和局', 'recommend_pick'=>'']));
         self::assertNull(C::side($g, ['recommend'=>'??', 'recommend_pick'=>'??']));
         self::assertNull(C::side($g, 'garbage'));
         self::assertNull(C::side($g, ['recommend'=>'', 'recommend_pick'=>'']));
