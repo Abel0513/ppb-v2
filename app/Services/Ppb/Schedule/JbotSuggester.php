@@ -40,18 +40,18 @@ class JbotSuggester
         ];
         $reference = $start ?? $game->recommended_at?->toImmutable();
         if (!$reference) return $this->result('no_match');
-        return $this->lookup($matchup, $reference, '', true, $waitForInterval, dateOnly: $start === null);
+        return $this->lookup($matchup, $reference, '', true, $waitForInterval, afterRecommendation: $start === null);
     }
 
-    private function lookup(object $f, CarbonImmutable $reference, string $current, bool $requireTime, bool $waitForInterval, bool $dateOnly = false): array
+    private function lookup(object $f, CarbonImmutable $reference, string $current, bool $requireTime, bool $waitForInterval, bool $afterRecommendation = false): array
     {
         $sport=config('ppb_schedule.jbot_sport_map.leagues',[])[$f->league??'']??config('ppb_schedule.jbot_sport_map.sports',[])[$f->sport]??null;
         if(!in_array($sport,self::CODES,true))return $this->result('unmapped_sport');
         try{
             $start=$reference->tz('Asia/Taipei');$date=$start->format('Y-m-d');
             $response=$this->query($sport,$date,$waitForInterval);if($response['status']!=='data'&&$response['status']!=='empty')return $this->result($response['status']);
-            $matched=$this->match($response['rows'],$f,$start,$sport,$current,$requireTime,$dateOnly);
-            if ($dateOnly) return $matched;
+            $matched=$this->match($response['rows'],$f,$start,$sport,$current,$requireTime,$afterRecommendation);
+            if ($afterRecommendation) return $matched;
             if(in_array($matched['status'],['empty','no_match'],true)&&$start->hour<6){
                 $response=$this->query($sport,$start->subDay()->format('Y-m-d'), true);if(!in_array($response['status'],['data','empty'],true))return $this->result($response['status']);
                 return $this->match($response['rows'],$f,$start,$sport,$current,$requireTime);
@@ -113,7 +113,7 @@ class JbotSuggester
             }finally{$quota->release();}
         }finally{$lock->release();}
     }
-    private function match(array $rows,object $f,CarbonImmutable $start,string $sport,string $current,bool $requireTime=false,bool $dateOnly=false):array
+    private function match(array $rows,object $f,CarbonImmutable $start,string $sport,string $current,bool $requireTime=false,bool $afterRecommendation=false):array
     {
         if(!$rows)return $this->result('empty');$matches=[];
         foreach($rows as$r){
@@ -125,12 +125,12 @@ class JbotSuggester
                 try{$parsed=CarbonImmutable::parse($time,'Asia/Taipei');}catch(\Throwable $e){}
             }
             if($requireTime&&!$parsed)continue;
-            // SnapshotImporter joins recommended_time and game_time by Taipei date, not clock time.
-            if ($dateOnly) {
+            // With no local kickoff, only consider later games in the returned odds feed.
+            if ($afterRecommendation) {
                 // A time without a date would implicitly use the server's current day.
                 $parts = date_parse($time);
                 if (!$parsed || !$parts['year'] || !$parts['month'] || !$parts['day'] || $parts['warning_count']
-                    || !$parsed->tz('Asia/Taipei')->isSameDay($start)) continue;
+                    || $parsed->lte($start)) continue;
             } elseif ($parsed && abs($parsed->timestamp - $start->timestamp) > max(0, (int) config('ppb_schedule.jbot_match_window_minutes', 15)) * 60) {
                 continue;
             }

@@ -45,7 +45,7 @@ return new class extends Migration {
             $counts = array_fill_keys(self::TABLES, ['inserted' => 0, 'updated' => 0, 'skipped' => 0]);
             $this->lockScheduleScopes($snapshot['games']);
             [$mapping, $nativeNames] = $this->analystMapping($snapshot['analysts']);
-            $fixtureIds = $this->importFixtures($snapshot['fixtures'], $counts['ppb_sport_fixtures']);
+            $fixturesByTeam = $this->importFixtures($snapshot['fixtures'], $counts['ppb_sport_fixtures']);
 
             $picks = collect($snapshot['picks'])->groupBy('game_id');
             $analystNames = array_column($snapshot['analysts'], 'name', 'id');
@@ -56,9 +56,9 @@ return new class extends Migration {
             foreach ($snapshot['games'] as $game) {
                 $games[$game['id']] = true;
                 $gamePicks = $picks->get($game['id'], collect());
-                $fixtureKey = substr($game['recommended_time'], 0, 10).'|'.$game['matchup'];
+                $fixture = \App\Services\Ppb\FixtureLookup::forImport($fixturesByTeam, $game, $this->utc($game['recommended_time']));
                 try {
-                    $gameId = $this->importGame($game, $gamePicks, $fixtureIds[$fixtureKey] ?? null,
+                    $gameId = $this->importGame($game, $gamePicks, $fixture,
                         $mapping, $existingIds->get($game['id'], collect()), $counts['ppb_games']);
                 } catch (RuntimeException $conflict) {
                     $this->skipOrFail($conflict, 'games', $counts['ppb_games']);
@@ -388,16 +388,15 @@ return new class extends Migration {
                 $this->skipOrFail($conflict, 'fixtures', $count);
                 continue;
             }
-            $matchup = trim($fixture['league'].' '.$fixture['away'].'@'.$fixture['home']);
             $values = [
                 'sport' => $fixture['sport'], 'league' => $fixture['league'],
                 'away_team' => $fixture['away'], 'home_team' => $fixture['home'],
                 'matchup_text' => $fixture['away'].'@'.$fixture['home'], 'starts_at' => $this->utc($fixture['game_time']),
             ];
             $id = $this->save('ppb_sport_fixtures', $key, $old, $values, $count);
-            $byMatch[substr($fixture['game_time'], 0, 10).'|'.$matchup][] = (object) (['id' => $id] + $values);
+            $byMatch[trim($fixture['away'])][trim($fixture['home'])][] = (object) (['id' => $id] + $values);
         }
-        return array_map(fn ($rows) => count($rows) === 1 ? $rows[0] : null, $byMatch);
+        return $byMatch;
     }
 
     private function importVideo(array $source, array $names, array $nativeNames, array $legacyByNative, array &$count): void

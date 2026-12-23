@@ -167,7 +167,8 @@ class LongNumberSwap
             if ($base['game_id'] !== $hint->id || $base['assignment_id'] !== (int) $state->assignment_id || $this->doc->number($base['number']) !== $oldNormalized) {
                 throw new LongNumberException('SWAP_NUMBER_MISMATCH');
             }
-            $prepared = $this->publisher->prepare($base, $number);
+            $gameTime = app(\App\Services\Ppb\GameStartTime::class)->articleTime($hint);
+            $prepared = $this->publisher->prepare($base, $number, $gameTime);
             $before = $prepared['before'];
             if ($prepared['noop']) {
                 $base['post'] = $prepared['before'];

@@ -279,10 +279,8 @@ class LineManuscriptEffects
     private function payload(array $job): array
     {
         $game = $job['game']; $name = $job['analyst']->display_name ?: $job['analyst']->name;
-        // ID binding only: never select a different fixture by team names or nearest time.
         $times = app(GameStartTime::class);
         $fixture = $times->fixture($game);
-        $start = $times->actual($game, $fixture) ?? $game->recommended_at;
         // WPF:888-895: use the bound fixture, otherwise the legacy matchup split.
         $parts=explode('@',(string)$game->matchup_text);$home=trim(end($parts));$away=trim(preg_replace('/.*\s/','',trim($parts[0])));
         if($fixture){$away=(string)$fixture->away_team;$home=(string)$fixture->home_team;}
@@ -292,7 +290,7 @@ class LineManuscriptEffects
         $formatted = $formatter->format($job['render_text'] ?? $original, $name,
             // WPF:898-902 / LLF:739-743: exact three-line header and thin-space entities.
             '運彩編號'.($game->lotteryNumber() ?? '8888').'｜&thinsp;'.$matchup,
-            $start->tz('Asia/Taipei')->format('n月j日 H:i'));
+            $times->articleTime($game, $fixture));
         $payload = ['template_id' => 20855, 'post_type' => 'post', 'post_status' => 'publish',
             'post_author' => (int) $job['analyst']->author_id, 'categories' => [117], 'tags' => [145, 151, 119],
             'post_title' => trim(preg_replace('/\s+/u', ' ', preg_replace('/<\/?[A-Za-z][A-Za-z0-9:-]*(?:\s[^<>]*?)?\s*\/?>/u', '', $formatted['title']))), 'replacements' => ['{{content}}' => $formatted['content']]];

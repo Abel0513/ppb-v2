@@ -159,11 +159,38 @@ class UploadLotteryNumberTest extends TestCase
         self::assertNull(PpbGame::find(1)->starts_at);
     }
 
+    public function test_cross_day_upload_uses_resolved_kickoff_and_rejects_same_pair_outside_window(): void
+    {
+        $row = $this->manualGame();
+        DB::table('ppb_sport_fixtures')->insert([
+            'id'=>926, 'league'=>'美國職籃', 'sport'=>'籃球', 'away_team'=>$row['away'],
+            'home_team'=>$row['home'], 'starts_at'=>'2026-12-24 01:00:00',
+        ]);
+        Http::fake(fn () => Http::response(['data'=>[
+            ['id'=>'123','time'=>'2026-12-24 09:15:01'] + $row,
+            ['time'=>'2026-12-24 09:00:00'] + $row,
+        ]]));
+        $this->save('autosave')->assertOk();
+        Http::assertSent(fn ($r) => $r['date'] === '2026-12-24');
+        $game = PpbGame::findOrFail(1);
+        self::assertSame('364', $game->lotteryNumber());
+        self::assertSame('2026-12-24 09:00', app(\App\Services\Ppb\Substitute\Drafts::class)->context($game)['start']->format('Y-m-d H:i'));
+        self::assertNull($game->fixture_id);
+    }
+
+    public function test_no_local_kickoff_accepts_a_unique_later_row_even_across_midnight(): void
+    {
+        $row = $this->manualGame();
+        Http::fake(fn () => Http::response(['data'=>[['time'=>'2026-12-24 09:00:00'] + $row]]));
+        self::assertTrue(app(UploadLotteryNumber::class)->fill(1));
+        self::assertSame('364', PpbGame::find(1)->lotteryNumber());
+    }
+
     public static function manualMisses(): array
     {
         return [
             ['empty','EMPTY'], ['unrelated','NO_MATCH'], ['two','AMBIGUOUS'],
-            ['next_day','NO_MATCH'], ['known_start','NO_MATCH'], ['missing_time','NO_MATCH'], ['clock_only','NO_MATCH'],
+            ['before_recommendation','NO_MATCH'], ['known_start','NO_MATCH'], ['missing_time','NO_MATCH'], ['clock_only','NO_MATCH'],
         ];
     }
 
@@ -177,7 +204,7 @@ class UploadLotteryNumberTest extends TestCase
         $rows = match ($case) {
             'empty'=>[], 'unrelated'=>[['home'=>'其他隊'] + $row],
             'two'=>[$row, ['id'=>'365', 'time'=>'2026-12-23 22:00:00'] + $row],
-            'next_day'=>[['time'=>'2026-12-23T16:01:00Z'] + $row],
+            'before_recommendation'=>[['time'=>'2026-12-23T07:59:00Z'] + $row],
             'missing_time'=>[['time'=>null] + $row],
             'clock_only'=>[['time'=>'21:00:00'] + $row],
             'known_start'=>[$row],

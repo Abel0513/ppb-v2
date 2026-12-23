@@ -110,7 +110,8 @@ class LongNumberSync
             } else {
                 $id = $source['post_id'];
             }
-            $prepared = $this->publisher->prepareCurrent($id, (int) $author->author_id, $source['link'], $game->lotteryNumber(), $number);
+            $gameTime = app(\App\Services\Ppb\GameStartTime::class)->articleTime($game);
+            $prepared = $this->publisher->prepareCurrent($id, (int) $author->author_id, $source['link'], $game->lotteryNumber(), $number, $gameTime);
             if (! $prepared['noop']) {
                 $backup = $this->publisher->backup($prepared);
             }

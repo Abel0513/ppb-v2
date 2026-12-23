@@ -56,6 +56,33 @@ class LongNumberSwapTest extends TestCase
         }
     }
 
+    public function test_scheduled_fill_after_recommendation_uses_tomorrow_and_corrects_published_header(): void
+    {
+        $this->prepare(false);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-23 10:00:00', 'UTC'));
+        DB::statement('CREATE TABLE ppb_sport_fixtures (id INT, starts_at DATETIME, league TEXT, away_team TEXT, home_team TEXT)');
+        foreach (['fixture_id INT','matchup_mode TEXT','league TEXT','sport TEXT'] as $column) {
+            DB::statement('ALTER TABLE ppb_games ADD COLUMN '.$column);
+        }
+        DB::table('ppb_games')->update(['league'=>'美國職籃', 'matchup_mode'=>'manual', 'away_team'=>'多倫多暴龍',
+            'home_team'=>'曼斐斯灰熊', 'recommended_at'=>'2026-12-23 08:00:00', 'matchup_text'=>'美國職籃 多倫多暴龍@曼斐斯灰熊']);
+        DB::table('ppb_sport_fixtures')->insert(['id'=>926, 'league'=>'美國職籃', 'away_team'=>'多倫多暴龍',
+            'home_team'=>'曼斐斯灰熊', 'starts_at'=>'2026-12-24 01:00:00']);
+        $content = str_replace('A@H</div>', '多倫多暴龍@曼斐斯灰熊</div><div>賽事時間：12月23日 16:00</div>', FakeLongNumberWp::CONTENT);
+        $tree = json_decode($this->wp->p['meta']['_elementor_data'], true);
+        $tree[1]['elements'][1]['settings']['editor'] = '<article>'.$content.'</article>';
+        $this->wp->setTree($tree);
+        app(LongNumberSwap::class)->remember(PpbGame::find(1), 1, $this->wp->p, $content, $this->wp->p['title']['raw']);
+        config(['ppb_schedule.jbot_enabled'=>true, 'ppb_schedule.jbot_token'=>'synthetic-only']);
+        Http::fake(fn () => Http::response(['data'=>[['id'=>364, 'away'=>'多倫多暴龍', 'home'=>'曼斐斯灰熊', 'time'=>'2026-12-24 09:00:00']]]));
+        $this->artisan('ppb:backfill-lottery-numbers')->expectsOutput('掃描 1 場，補號 1 場，略過／未開盤 0 場。')->assertSuccessful();
+        Http::assertSent(fn ($r) => $r['date'] === '2026-12-24' && $r['sport'] === 'NBA');
+        self::assertSame('364', PpbGame::find(1)->lotteryNumber());
+        self::assertNull(PpbGame::find(1)->fixture_id);
+        self::assertStringContainsString('運彩編號364｜', $this->wp->p['content']['rendered']);
+        self::assertStringContainsString('賽事時間：12月24日 09:00', $this->wp->p['content']['rendered']);
+    }
+
     private function remember(): void
     {
         app(LongNumberSwap::class)->remember(PpbGame::findOrFail(1), 1, $this->wp->p, FakeLongNumberWp::CONTENT, $this->wp->p['title']['raw']);

@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\PpbGame;
+use App\Services\Ppb\GameStartTime;
 use App\Services\Ppb\Schedule\UploadLotteryNumber;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
@@ -15,18 +16,34 @@ class BackfillLotteryNumbers extends Command
     public function handle(UploadLotteryNumber $numbers): int
     {
         $now = now('UTC');
-        // Use the recommendation for selection only when no actual start is available.
+        $end = $now->copy()->addHours(48);
+        // Include older recommendations if the matching kickoff can still be ahead.
         $time = 'COALESCE(ppb_games.starts_at, f.starts_at, ppb_games.recommended_at)';
         $games = PpbGame::query()->select('ppb_games.*')
             ->leftJoin('ppb_sport_fixtures as f', 'f.id', '=', 'ppb_games.fixture_id')
             ->where('ppb_games.status', 'scheduled')
             ->where(fn ($q) => $q->whereNotNull('ppb_games.fixture_id')->orWhere('ppb_games.matchup_mode', 'manual'))
-            ->whereRaw("$time > ? AND $time <= ?", [$now, $now->copy()->addHours(48)])
+            ->where(function ($query) use ($time, $now, $end) {
+                $query->whereRaw("$time > ? AND $time <= ?", [$now, $end])
+                    ->orWhere(function ($q) use ($now, $end) {
+                        $q->whereNull('ppb_games.starts_at')->whereNull('f.starts_at')
+                            ->where('ppb_games.recommended_at', '<=', $now)
+                            ->whereExists(function ($fixtures) use ($now, $end) {
+                                $fixtures->selectRaw('1')->from('ppb_sport_fixtures as candidate')
+                                    ->where('candidate.starts_at', '>', $now)->where('candidate.starts_at', '<=', $end)
+                                    ->where(fn ($teams) => $teams->whereColumn('candidate.away_team', 'ppb_games.away_team')
+                                        ->orWhereNull('ppb_games.away_team')->orWhereIn('ppb_games.away_team', ['', '—'])
+                                        ->orWhereColumn('ppb_games.home_team', 'ppb_games.away_team'));
+                            });
+                    });
+            })
             ->lazyById(200, 'ppb_games.id', 'id');
 
         $scanned = $filled = 0;
         foreach ($games as $game) {
             if (!in_array(trim((string) $game->lotteryNumber()), ['', '8888'], true)) continue;
+            $reference = app(GameStartTime::class)->actual($game) ?? $game->recommended_at;
+            if (!$reference || $reference->lte($now) || $reference->gt($end)) continue;
             $scanned++;
             if ($numbers->fill($game->id, scheduled: true)) {
                 $filled++;

@@ -100,7 +100,7 @@ final class SnapshotImporter
                 throw new RuntimeException('V2_ATTENDANCE_PROFILE_MISSING');
             }
             $this->lineNames($snapshot, $mapping, $counts);
-            $fixtureIds = $this->importFixtures($snapshot['fixtures'], $counts['ppb_sport_fixtures']);
+            $fixturesByTeam = $this->importFixtures($snapshot['fixtures'], $counts['ppb_sport_fixtures']);
 
             $pickTimes = $this->full ? array_column($snapshot['scores'], 'recommended_time', 'id') : [];
             $picks = collect($snapshot['picks'])->groupBy('game_id');
@@ -118,9 +118,9 @@ final class SnapshotImporter
                     ++$counts['ppb_games']['skipped'];
                     continue;
                 }
-                $fixtureKey = substr($game['recommended_time'], 0, 10).'|'.$game['matchup'];
+                $fixture = \App\Services\Ppb\FixtureLookup::forImport($fixturesByTeam, $game, $this->utc($game['recommended_time']));
                 try {
-                    $gameId = $this->importGame($game, $gamePicks, $fixtureIds[$fixtureKey] ?? null,
+                    $gameId = $this->importGame($game, $gamePicks, $fixture,
                         $mapping, $existingIds->get($game['id'], collect()), $counts['ppb_games']);
                 } catch (RuntimeException $conflict) {
                     $this->skipOrFail($conflict, 'games', $counts['ppb_games']);
@@ -614,7 +614,6 @@ final class SnapshotImporter
                 $this->skipOrFail($conflict, 'fixtures', $count);
                 continue;
             }
-            $matchup = trim($fixture['league'].' '.$fixture['away'].'@'.$fixture['home']);
             $values = [
                 'sport' => $fixture['sport'], 'league' => $fixture['league'],
                 'away_team' => $fixture['away'], 'home_team' => $fixture['home'],
@@ -627,9 +626,9 @@ final class SnapshotImporter
                 continue;
             }
             $id = $this->save('ppb_sport_fixtures', $key, $old, $values, $count);
-            $byMatch[substr($fixture['game_time'], 0, 10).'|'.$matchup][] = (object) (['id' => $id] + $values);
+            $byMatch[trim($fixture['away'])][trim($fixture['home'])][] = (object) (['id' => $id] + $values);
         }
-        return array_map(fn ($rows) => count($rows) === 1 ? $rows[0] : null, $byMatch);
+        return $byMatch;
     }
 
     private function importVideo(array $source, array $names, array $nativeNames, array $legacyByNative, array &$count): void

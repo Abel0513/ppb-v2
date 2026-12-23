@@ -447,7 +447,7 @@ class LineWebhookTest extends TestCase
             DB::statement('ALTER TABLE ppb_games ADD COLUMN league TEXT');
             DB::table('ppb_games')->where('id',1)->update([
                 'fixture_id'=>null, 'starts_at'=>null, 'league'=>'美國職籃', 'matchup_mode'=>'manual',
-                'recommended_at'=>now('UTC')->addHours(2),
+                'recommended_at'=>now('UTC')->addHour(),
             ]);
         }
         config(['ppb_schedule.jbot_enabled'=>true,'ppb_schedule.jbot_token'=>'synthetic-test-only']);

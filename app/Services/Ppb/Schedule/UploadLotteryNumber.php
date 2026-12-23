@@ -32,12 +32,14 @@ class UploadLotteryNumber
             if (!is_string($suggestion['time'] ?? null) || trim($suggestion['time']) === '') return $this->skip($gameId, 'MISSING_TIME');
             $time = CarbonImmutable::parse($suggestion['time'], 'Asia/Taipei');
             if ($start && abs($start->timestamp - $time->timestamp) > 900) return $this->skip($gameId, 'OUTSIDE_WINDOW');
+            if (!$start && $scheduled && $time->gt(now()->addHours(48))) return $this->skip($gameId, 'OUTSIDE_WINDOW');
             if (!$start && $scheduled && $time->lte(now())) return $this->skip($gameId, 'ALREADY_STARTED');
             $number=$suggestion['id'];
             if(!is_string($number)||!preg_match('/^[0-9]{1,10}$/D',$number)||in_array($number,['0','8888'],true))return $this->skip($gameId, 'INVALID_NUMBER');
             // Re-read after HTTP. The manager/swap checks this original version under its existing locks.
             $game=PpbGame::findOrFail($gameId);
             if(!in_array(trim((string)$game->lotteryNumber()),['','8888'],true))return false;
+            if ($manual && app(GameStartTime::class)->actual($game)?->timestamp !== $start?->timestamp) return $this->skip($gameId, 'TIME_CHANGED');
             if ($scheduled && app(GameStartTime::class)->hasStarted($game)) return false;
             ScheduleVersion::assert($version,ScheduleVersion::game($game));
             if($game->hasVerifiedWp()){

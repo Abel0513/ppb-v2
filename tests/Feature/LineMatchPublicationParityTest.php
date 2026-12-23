@@ -39,6 +39,23 @@ class LineMatchPublicationParityTest extends TestCase
         self::assertStringContainsString('賽事時間：1月2日 10:00',$content);self::assertStringContainsString('BoundAway&thinsp;@&thinsp;BoundHome',$content);self::assertStringNotContainsString('StoredAway',$content);
         self::assertSame($before,[DB::table('ppb_games')->get()->toJson(),DB::table('ppb_sport_fixtures')->get()->toJson()]);Http::assertNothingSent();
     }
+    public function test_first_publication_prefers_full_matchup_then_earliest_later_pair_across_dates(): void
+    {
+        $this->fixtures();
+        DB::statement('ALTER TABLE ppb_sport_fixtures ADD COLUMN league TEXT');
+        DB::table('ppb_games')->update(['fixture_id'=>null, 'recommended_at'=>'2026-12-23 08:00:00',
+            'away_team'=>'金州勇士', 'home_team'=>'洛杉磯快艇', 'matchup_text'=>'美國職籃 金州勇士@洛杉磯快艇']);
+        foreach (['2026-12-23 08:00:00', '2026-12-23 09:00:00', '2026-12-25 03:30:00', '2026-12-24 03:30:00'] as $i=>$time) {
+            DB::table('ppb_sport_fixtures')->insert(['starts_at'=>$time, 'away_team'=>'金州勇士', 'home_team'=>'洛杉磯快艇',
+                'league'=>$i === 1 ? '其他' : '美國職籃']);
+        }
+        self::assertStringContainsString('賽事時間：12月24日 11:30', $this->payload('原稿')['replacements']['{{content}}']);
+        DB::table('ppb_sport_fixtures')->where('league','美國職籃')->delete();
+        self::assertStringContainsString('賽事時間：12月23日 17:00', $this->payload('原稿')['replacements']['{{content}}']);
+        DB::table('ppb_sport_fixtures')->delete();
+        self::assertStringContainsString('賽事時間：12月23日 16:00', $this->payload('原稿')['replacements']['{{content}}']);
+    }
+
     public static function fallbacks(): array
     {
         return [

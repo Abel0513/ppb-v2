@@ -39,6 +39,21 @@ class AutoJudgeTest extends TestCase
         $this->artisan('ppb:auto-judge')->assertSuccessful();
     }
 
+    public function test_bound_cross_day_game_uses_kickoff_day_for_scores_and_skips_unbound_game(): void
+    {
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-24 06:00:00', 'UTC'));
+        DB::table('ppb_games')->update(['recommended_at'=>'2026-12-23 08:00:00', 'fixture_id'=>null,
+            'away_team'=>'里茲聯', 'home_team'=>'利物浦']);
+        DB::table('ppb_sport_fixtures')->update(['starts_at'=>'2026-12-24 01:00:00']);
+        Http::fake(fn () => Http::response([$this->row()]));
+        $this->check();
+        Http::assertNothingSent();
+        DB::table('ppb_games')->update(['fixture_id'=>1]);
+        $this->check();
+        Http::assertSent(fn ($r) => $r['date'] === '2026-12-24');
+        $this->assertDatabaseHas('ppb_pick_results', ['source_id'=>3, 'result_state'=>1]);
+    }
+
     public function test_direct_command_checks_fixture_window_and_final_only(): void
     {
         Http::fakeSequence()->push([['status' => 'Live'] + $this->row()])->push([$this->row()]);

@@ -1,5 +1,11 @@
 # 後台賽事編號與已發布長文同步
 
+## 長文賽事時間
+
+首次發布和既有文章改號都使用 GameStartTime::articleTime。依序採用賽事時間、綁定賽程時間、推薦後同客主隊的賽程時間（完整對戰名稱優先，同順位取最近）。三者皆無才顯示推薦時間。顯示採台北時區，與 WordPress 文章發布日期分開。
+
+LongNumberSync 與 LongNumberSwap 只更新編號及緊鄰的標準「賽事時間」標頭數字，保留原 JSON 編碼、正文及其他欄位的既有處理。沒有此標頭的舊版文章不插入新段落。經 republishAfterNumberChange 重發時也會重新組合標頭。部署本身不改寫既有文章，已填好編號的文章不會觸發補號。
+
 ## 啟用範圍
 
 業主 2026-12-14 決定採規格 §1-5(2)：後台修改已發布長文的賽事編號，固定走 `LongNumberSync`，不依賴 LINE 登入、長文上傳、`long_number_swap_enabled` 或 `LinePolicy`。仍須 `mode=production`、`wp_site=https://csdatw.com` 與既有 WP 帳號／應用程式密碼；測試只用 fake，禁止未攔截的請求。沒有修改任何環境設定或旗標預設值。
