@@ -71,7 +71,7 @@ su -s /bin/sh ppb-v2 -c 'cd /www/wwwroot/ppbaos.com && /www/server/php/84/bin/ph
 
 ## 5. 自動判勝負
 
-每小時整點（`0 * * * *`）。依[判定規則](AUTO_JUDGE.md)處理開賽後 4 至 24 小時的未結算推薦。摘要按推薦筆數統計，共用同一場比分也分別計算。無待判、未完賽或無符合賽事均正常略過。若需查比分的推薦全部遇到 JBOT 服務、設定或額度異常，指令回傳非零。
+每小時整點（`0 * * * *`）。依[判定規則](AUTO_JUDGE.md)處理開賽後 4 小時至 14 天（含兩端）的未結算推薦。摘要按推薦筆數統計，共用同一場比分也分別計算。無待判、未完賽或無符合賽事均正常略過。若需查比分的推薦全部遇到 JBOT 服務、設定或額度異常，指令回傳非零。
 
 ```sh
 su -s /bin/sh ppb-v2 -c 'cd /www/wwwroot/ppbaos.com && /www/server/php/84/bin/php artisan ppb:auto-judge'

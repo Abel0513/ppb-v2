@@ -21,7 +21,7 @@ final class JudgingSlots
         $now = CarbonImmutable::now('UTC');
 
         return PpbGame::query()->join('ppb_sport_fixtures as f', 'f.id', '=', 'ppb_games.fixture_id')
-            ->whereBetween(DB::raw('COALESCE(ppb_games.starts_at, f.starts_at)'), [$now->subHours(24), $now->subHours(4)])
+            ->whereBetween(DB::raw('COALESCE(ppb_games.starts_at, f.starts_at)'), [$now->subDays(14), $now->subHours(4)])
             ->orderByRaw('COALESCE(ppb_games.starts_at, f.starts_at)')->pluck('ppb_games.id');
     }
 
@@ -44,7 +44,7 @@ final class JudgingSlots
         $clock = app(GameStartTime::class);
         $fixture = $clock->fixture($game);
         $start = $fixture ? $clock->actual($game, $fixture) : null;
-        if (! $start || ! $start->betweenIncluded($now->subHours(24), $now->subHours(4))) {
+        if (! $start || ! $start->betweenIncluded($now->subDays(14), $now->subHours(4))) {
             return [];
         }
         // A single unnumbered JBOT row cannot identify one game of a local doubleheader.

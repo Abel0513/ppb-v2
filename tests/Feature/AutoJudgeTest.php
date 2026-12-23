@@ -71,16 +71,52 @@ class AutoJudgeTest extends TestCase
         Http::assertSentCount(2);
     }
 
-    public function test_at_24_hours_last_check_and_afterwards_no_call(): void
+    public static function judgingWindow(): array
     {
-        Http::fake(['*' => Http::response([['status' => 'Live'] + $this->row()])]);
-        $this->travel(20)->hours();
+        return [
+            'too early' => [3, true, null, false],
+            'four hours inclusive' => [4, true, null, true],
+            'five hours' => [5, true, null, true],
+            'five days' => [5 * 24, true, null, true],
+            'thirteen days' => [13 * 24, true, null, true],
+            'fourteen days inclusive' => [14 * 24, true, null, true],
+            'one second too old' => [14 * 24, true, null, false, 1],
+            'existing loss' => [5 * 24, true, 2, false],
+            'manual reset' => [5 * 24, true, 0, false],
+            'unbound with explicit start' => [5 * 24, false, null, false],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('judgingWindow')]
+    public function test_command_window_for_imported_pick_with_only_archived_recommendation(
+        int $hours, bool $bound, ?int $existing, bool $settles, int $seconds = 0
+    ): void {
+        $start = now('UTC')->subHours($hours)->subSeconds($seconds);
+        DB::table('ppb_sport_fixtures')->update(['starts_at' => $start]);
+        DB::table('ppb_games')->update([
+            'recommended_at' => $start->copy()->subHours(2),
+            'fixture_id' => $bound ? 1 : null, 'starts_at' => $bound ? null : $start,
+        ]);
+        DB::table('ppb_submissions')->where('id', 3)->update([
+            'status' => 'legacy_imported', 'legacy_source_pick_id' => 99, 'recommend_pick' => null,
+            'content_body' => json_encode(['_ppb_legacy_pick_v1' => true]),
+        ]);
+        DB::table('ppb_legacy_pick_contents')->insert([
+            'game_id' => 1, 'source_pick_id' => 99, 'kind' => 'pick', 'legacy_analyst_id' => 72,
+            'recommend_pick' => '推 不讓分 利物浦', 'legacy_is_win' => 0,
+        ]);
+        $key = ['game_id' => 1, 'source_type' => 'legacy', 'source_id' => 99];
+        if ($existing !== null) {
+            DB::table('ppb_pick_results')->insert($key + ['result_state' => $existing]);
+        }
+        Http::fake(['*' => Http::response([$this->row()])]);
         $this->check();
-        Http::assertSentCount(1);
-        $this->travel(1)->seconds();
-        $this->check();
-        Http::assertSentCount(1);
-        $this->assertDatabaseCount('ppb_pick_results', 0);
+        Http::assertSentCount($settles ? 1 : 0);
+        if ($settles || $existing !== null) {
+            $this->assertDatabaseHas('ppb_pick_results', $key + ['result_state' => $existing ?? 1]);
+        } else {
+            $this->assertDatabaseCount('ppb_pick_results', 0);
+        }
     }
 
     public function test_manual_edit_during_lookup_wins(): void
@@ -261,7 +297,7 @@ class AutoJudgeTest extends TestCase
     public function test_override_inside_window_even_when_fixture_expired(): void
     {
         DB::table('ppb_games')->update(['starts_at'=>'2026-12-31 10:00:00']);
-        DB::table('ppb_sport_fixtures')->update(['starts_at'=>'2026-12-28 10:00:00']);
+        DB::table('ppb_sport_fixtures')->update(['starts_at'=>'2026-12-15 10:00:00']);
         Http::fakeSequence()->push([$this->row()]);
         $this->check();
         $this->assertDatabaseHas('ppb_pick_results', ['source_id'=>3,'result_state'=>1]);
