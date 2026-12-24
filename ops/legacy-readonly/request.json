@@ -1,40 +1,46 @@
 [
   {
     "operation": "search",
-    "query": "lottery",
-    "limit": 20
+    "query": "blob3rd.sportslottery.com.tw",
+    "limit": 10
   },
   {
     "operation": "search",
-    "query": "台彩",
-    "limit": 15
+    "query": "apidata/Pre",
+    "limit": 10
+  },
+  {
+    "operation": "source",
+    "path": "Application/WordPress/Controller/WordPressApiController.class.php",
+    "offset": 1204,
+    "limit": 68
+  },
+  {
+    "operation": "source",
+    "path": "Application/WordPress/Controller/WordPressApiController.class.php",
+    "offset": 1272,
+    "limit": 85
+  },
+  {
+    "operation": "source",
+    "path": "Application/Admin/Controller/AdminScheduleController.class.php",
+    "offset": 1295,
+    "limit": 28
+  },
+  {
+    "operation": "source",
+    "path": "Application/Line/Controller/ImpliedProbabilityController.class.php",
+    "offset": 142,
+    "limit": 60
   },
   {
     "operation": "search",
-    "query": "運彩編號",
-    "limit": 15
+    "query": "lottery_no",
+    "limit": 30
   },
   {
     "operation": "search",
-    "query": "sportslottery",
-    "limit": 15
-  },
-  {
-    "operation": "search",
-    "query": "sportsbot",
-    "limit": 15
-  },
-  {
-    "operation": "search",
-    "query": "getLottery",
-    "limit": 15
-  },
-  {
-    "operation": "search",
-    "query": "sport_schedule",
-    "limit": 15
-  },
-  {
-    "operation": "db_permissions"
+    "query": "blob.sportslottery.com.tw",
+    "limit": 10
   }
 ]
