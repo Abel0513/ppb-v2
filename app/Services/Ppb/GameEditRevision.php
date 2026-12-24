@@ -33,6 +33,7 @@ final class GameEditRevision
             'lottery_no' => $game->lotteryNumber(),
             'notes' => is_array($notes) ? ($notes['notes'] ?? '') : $game->notes,
             'bonus_id' => '', 'long_id' => '',
+            '_matchup' => [$game->matchup_mode, $game->fixture_id, $game->league, $game->away_team, $game->home_team, $game->matchup_text],
         ];
         foreach (range(1, 5) as $n) $fields['short.'.$n] = '';
         $active = $selected === null ? $game->assignments()->where('status', 'active')->pluck('id')->all() : [];
@@ -130,6 +131,16 @@ final class GameEditRevision
             } else {
                 Arr::set($input, $key, $value);
             }
+        }
+        // Changing mode replaces values represented by different controls on the form.
+        // Protect those same logical columns too (e.g. play_value vs manual_play).
+        $dependencies = [];
+        if (isset($changed['play_type'])) $dependencies = [...$dependencies, 'play_type', 'play_value', 'manual_play', 'special_play', 'market_type'];
+        if (array_intersect(['play_value', 'manual_play', 'special_play'], array_keys($changed))) $dependencies[] = 'play_type';
+        if (isset($changed['matchup_mode']) || isset($changed['fixture_id'])) $dependencies = [...$dependencies, '_matchup', 'starts_local'];
+        if (isset($changed['manual_league']) || isset($changed['manual_matchup'])) $dependencies = [...$dependencies, 'matchup_mode', 'fixture_id'];
+        foreach (array_unique($dependencies) as $key) {
+            abort_unless(hash_equals($baseline['fields'][$key], $this->fingerprint($key, $current[$key])), 409, '排班資料已變更，請重新讀取後操作。');
         }
         // A content edit must not silently move to a replacement author/seat.
         foreach (['1', '2', '3', '4', '5', 'b'] as $n) {

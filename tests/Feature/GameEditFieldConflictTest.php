@@ -199,4 +199,25 @@ class GameEditFieldConflictTest extends TestCase
         self::assertSame('New body while rendering', DB::table('ppb_submissions')->value('analysis_text'));
     }
 
+    public function test_play_mode_switch_cannot_overwrite_concurrent_edit_to_same_logical_value(): void
+    {
+        $g = $this->prepare();
+        $g->update(['play_type'=>1, 'play_value'=>'2.5', 'market_type'=>1]);
+        $first = $this->form($g); $second = $this->form($g);
+        $this->save($g, array_replace($first,['play_value'=>'3.5']))->assertSessionHasNoErrors()->assertRedirect();
+        $this->save($g, array_replace($second,['play_type'=>5,'manual_play'=>'Manual replacement']))->assertConflict();
+        self::assertSame('3.5', $g->fresh()->play_value);
+        self::assertSame(1, $g->fresh()->play_type);
+    }
+
+    public function test_switching_matchup_mode_conflicts_with_concurrent_manual_matchup_change(): void
+    {
+        $g = $this->prepare(); $data = $this->form($g);
+        $g->update(['away_team'=>'New away', 'matchup_text'=>'Fixture league New away@Home']);
+        // Detect the true conflict before consulting any requested new fixture or sending HTTP.
+        $this->save($g, array_replace($data,['matchup_mode'=>'fixture','fixture_id'=>999]))->assertConflict();
+        self::assertSame('New away', $g->fresh()->away_team);
+        Http::assertNothingSent();
+    }
+
 }
