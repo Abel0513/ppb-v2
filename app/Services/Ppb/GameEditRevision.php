@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\Crypt;
 /** A signed, field-level baseline for the game edit form; never a permission grant. */
 final class GameEditRevision
 {
-    public function fields(PpbGame $game): array
+    public function fields(PpbGame $game, ?array $selected = null, ?array $slotContent = null): array
     {
         $manual = $game->matchup_mode === 'manual';
         $notes = json_decode((string) $game->notes, true);
@@ -35,15 +35,21 @@ final class GameEditRevision
             'bonus_id' => '', 'long_id' => '',
         ];
         foreach (range(1, 5) as $n) $fields['short.'.$n] = '';
-        $active = $game->assignments()->where('status', 'active')->pluck('id')->all();
-        foreach (app(AssignmentManuscripts::class)->forGame($game->id) as $key => $slot) {
+        $active = $selected === null ? $game->assignments()->where('status', 'active')->pluck('id')->all() : [];
+        $slotContent ??= app(AssignmentManuscripts::class)->forGame($game->id);
+        foreach ($slotContent as $key => $slot) {
             [$kind, $n] = explode(':', $key);
             $field = $kind === 'pick' ? 'short.'.$n : $kind.'_id';
-            if (in_array($slot['assignment_id'], $active, true)) $fields[$field] = $slot['analyst_id'];
+            if ($selected === null && in_array($slot['assignment_id'], $active, true)) $fields[$field] = $slot['analyst_id'];
             if ($kind === 'long') continue;
             $suffix = $kind === 'bonus' ? 'b' : $n;
             $fields['recommend_pick'.$suffix] = $slot['recommend'];
             $fields['short_analysis'.$suffix] = $slot['analysis'];
+        }
+        if ($selected !== null) {
+            foreach (range(1, 5) as $n) $fields['short.'.$n] = $selected['short'][$n] ?? '';
+            $fields['bonus_id'] = $selected['bonus'] ?? '';
+            $fields['long_id'] = $selected['long'] ?? '';
         }
         foreach (['1', '2', '3', '4', '5', 'b'] as $n) {
             $fields += ['recommend_pick'.$n => '', 'short_analysis'.$n => ''];
@@ -60,10 +66,10 @@ final class GameEditRevision
         return hash('sha256', json_encode($value, JSON_THROW_ON_ERROR));
     }
 
-    public function token(PpbGame $game, string $revision): string
+    public function token(PpbGame $game, string $revision, ?array $selected = null, ?array $slotContent = null): string
     {
         $hashes = [];
-        foreach ($this->fields($game) as $key => $value) $hashes[$key] = $this->fingerprint($key, $value);
+        foreach ($this->fields($game, $selected, $slotContent) as $key => $value) $hashes[$key] = $this->fingerprint($key, $value);
         return Crypt::encryptString(json_encode(['game' => $game->id, 'revision' => $revision, 'fields' => $hashes], JSON_THROW_ON_ERROR));
     }
 

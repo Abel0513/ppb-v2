@@ -183,4 +183,20 @@ class GameEditFieldConflictTest extends TestCase
         self::assertSame("Original\n\nparagraph", DB::table('ppb_submissions')->value('analysis_text'));
     }
 
+    public function test_baseline_describes_rendered_prefill_even_if_autosave_runs_during_get(): void
+    {
+        $g = $this->prepare(); $updated = false;
+        \Illuminate\Support\Facades\View::composer('ppb.games-form', function () use ($g, &$updated) {
+            if ($updated) return;
+            $updated = true;
+            // Controller has already captured slotContent; the page must sign that prefill,
+            // not query a newer manuscript and mistakenly treat the older displayed text as an edit.
+            $this->autosave($g, 'New body while rendering');
+        });
+        $data = $this->form($g);
+        self::assertSame("Original\n\nparagraph", $data['short_analysis1']);
+        $this->save($g, array_replace($data,['manual_play'=>'Admin play']))->assertSessionHasNoErrors()->assertRedirect();
+        self::assertSame('New body while rendering', DB::table('ppb_submissions')->value('analysis_text'));
+    }
+
 }

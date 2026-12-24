@@ -4,7 +4,7 @@
 
 ## 本次修正
 
-`/admin/games/{id}/edit`（含 modal）產生經 Laravel Crypt 驗證的 `edit_baseline`，內容只有 game ID、原 revision 與各表單欄位的 SHA-256，不包含原稿全文。不能由瀏覽器任意改寫、挪用到其他賽事或配上其他 revision。
+`/admin/games/{id}/edit`（含 modal）產生經 Laravel Crypt 驗證的 `edit_baseline`，內容只有 game ID、原 revision 與各表單欄位的 SHA-256，不包含原稿全文。不能由瀏覽器任意改寫、挪用到其他賽事或配上其他 revision。基線使用與畫面完全相同的 selected／slotContent 預填快照；即使 GET 渲染期間發生自動存稿，也不能重新查新稿後把畫面舊值誤認為使用者編輯。
 
 PUT 時在既有 fixture → scope → game → assignments → offer/manuscript 的鎖定邊界內，比較三方：開窗值、本次表單值、目前值。只有本次實際修改的欄位又被其他寫入者改過，才回 409。未改欄位沿用目前值；未改的推薦／短文不送進改稿器。時間戳不參與欄位比對，notes 的其他 JSON metadata 也不參與。台彩編號是獨立欄位：未改就保留背景補號；管理員確實改編號時，仍防止覆蓋另一位寫入者的新編號。
 

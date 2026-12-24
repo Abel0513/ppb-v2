@@ -71,7 +71,7 @@
 @if($isEdit)
 @php $editRevision = old('revision_token', \App\Services\Ppb\ScheduleVersion::game($game)); @endphp
 <input type="hidden" name="revision_token" value="{{ $editRevision }}">
-<input type="hidden" name="edit_baseline" value="{{ old('edit_baseline', app(\App\Services\Ppb\GameEditRevision::class)->token($game, $editRevision)) }}">
+<input type="hidden" name="edit_baseline" value="{{ old('edit_baseline', app(\App\Services\Ppb\GameEditRevision::class)->token($game, $editRevision, $selected, $slotContent)) }}">
 @endif
 <div class="ppb-sched-grid ppb-old-fields">
 @if($isEdit)
