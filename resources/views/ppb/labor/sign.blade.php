@@ -1,0 +1,11 @@
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive"><meta name="referrer" content="no-referrer"><meta name="csrf-token" content="{{ csrf_token() }}">
+<title>勞報簽名</title>@include('ppb.partials.favicon')
+<style>body{margin:0;background:#f5f7fa;font-family:system-ui,sans-serif;color:#172033}main{max-width:640px;margin:auto;padding:20px 14px;box-sizing:border-box}section{background:#fff;border-radius:12px;padding:18px;box-shadow:0 2px 10px #0001}h1{font-size:24px}canvas{display:block;width:100%;height:auto;aspect-ratio:3/1;border:2px solid #64748b;border-radius:8px;touch-action:none;box-sizing:border-box;background:#fff}label{display:block;margin-bottom:8px;font-weight:600}button{min-height:48px;padding:10px 20px;font-size:17px;margin:12px 8px 0 0;border-radius:8px;border:1px solid #475569;background:#fff}button[type=submit]{background:#3454c5;color:#fff}button:disabled{opacity:.6}a{display:inline-block;margin-bottom:15px}p{line-height:1.7}#laborMessage{white-space:pre-line}*[hidden]{display:none!important}</style>
+<script src="{{ asset('assets/ppb/labor-sign.js') }}?v=1" defer></script></head><body>
+<main><section><h1>勞報簽名</h1><p id="laborMessage" role="status" aria-live="polite">正在確認簽名連結…</p>
+<form id="laborForm" hidden><p>本次只需簽名，其他欄位不填寫。請用手指、觸控筆或滑鼠，在下方手寫您的簽名。</p>
+<a href="{{ route('ppb.labor-sign.document') }}" target="_blank" rel="noopener noreferrer">查看空白勞報 PDF</a>
+<label for="laborCanvas">手寫簽名區</label><canvas id="laborCanvas" width="900" height="300" aria-label="手寫簽名區">請使用支援觸控或滑鼠的瀏覽器完成簽名。</canvas>
+<button id="laborClear" type="button">清除重簽</button><button id="laborSubmit" type="submit">確認並送出簽名</button>
+</form></section></main></body></html>

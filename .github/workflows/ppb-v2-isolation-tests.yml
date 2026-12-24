@@ -43,6 +43,8 @@ jobs:
           name: reviewed-ui-source-management
           path: ${{ runner.temp }}/ui-source-management.zip
           retention-days: 14
+      - name: Install test-only PDF comparison tools (not production dependencies)
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends poppler-utils
       - name: Install locked dependencies without application scripts or plugins
         run: composer install --prefer-dist --no-interaction --no-progress --no-scripts --no-plugins
       - name: Laravel routes and feature regressions without a database
