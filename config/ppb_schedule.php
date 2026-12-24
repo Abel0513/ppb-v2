@@ -13,4 +13,7 @@ return [
     'jbot_sport_map'=>['leagues'=>['美國職籃'=>'NBA','美國職棒'=>'MLB','美國大聯盟'=>'MLB','中華職棒'=>'CPB','日本職棒'=>'NPB','韓國職棒'=>'KBO','英雄聯盟'=>'LOL','絕對武力'=>'CST'],
         'sports'=>['足球'=>'FTB','冰球'=>'ICE','網球'=>'TNS','排球'=>'VLB','羽球'=>'BAD','桌球'=>'TBT','籃球'=>'BSK','棒球'=>'BSE']],
     'jbot_team_aliases'=>[],
+    // Backup lottery-number lookup (Taiwan lookup API). Empty URL or token disables it.
+    'lottery_backup_url'=>env('PPB_LOTTERY_BACKUP_URL',''),
+    'lottery_backup_token'=>env('PPB_LOTTERY_BACKUP_TOKEN',''),
 ];
