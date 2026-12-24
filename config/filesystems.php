@@ -30,6 +30,15 @@ return [
 
     'disks' => [
 
+        'labor_private' => [
+            'driver' => 'local',
+            'root' => storage_path('app/private/labor'),
+            'serve' => false,
+            'visibility' => 'private',
+            'directory_visibility' => 'private',
+            'throw' => true,
+        ],
+
         'local' => [
             'driver' => 'local',
             'root' => storage_path('app/private'),

@@ -1,0 +1,52 @@
+# 勞報手機簽名：第一階段
+
+## 範圍與權限
+
+- 從 main dba06ef 開發；獨立新頁 `/admin/labor-reports`，側欄「系統設定 → 勞報簽名」。沒有修改 `/admin/rating/salary` 或薪資頁版面。
+- 新功能的權限集中於 `LaborAccess::allowed()`：啟用中的帳號、實際具 `owner` 角色。導航及所有後台操作共用該判斷，沒有用管理權限代替 owner。
+- 選擇分析師只用來關聯簽名紀錄及查詢目前 LINE 綁定，不填進 PDF。尚未簽名的同一分析師會沿用現有申請；已簽名後另建申請會保留先前紀錄。
+- 只做空白範本、LINE 簽名連結、手寫簽名、狀態及私人下載。沒有身分證影本、薪資計算／薪資 PDF、欄位填寫、排程、WP 或 GPT。
+
+## 範本與 PDF
+
+- 原始附件原封不動放在非公開 `resources/ppb/private/labor-reward-template.pdf`。
+- SHA-256：`ebdf2c96ca18a0b8e2a343ede8fb3f8f4a5854a10db63cb1d0d7e188e908a7bd`。
+- 此附件原本就含 2025 年、金額 0、部分預印勾選；本輪不填也不擦除它們。「空白勞報」是附件逐位元組複本。
+- 新依賴 FPDI 2.6.12、FPDF 1.8.2；沒有更新其他鎖定套件版本。PHP 8.4 CLI 已實測，可用 PHP/zlib 產生透明 PNG，不需要 GD、中文字型安裝或外部 PDF 執行器。
+- 直接匯入原 PDF 頁面及字型，不重新排版。只在第 1 頁左上原點 `(132mm,181mm)`、寬 `42mm`、高 `14mm` 疊圖，位於「所得人：」與「（親簽）」之間。`LaborPdf` 集中保存位置常數。
+- PHPUnit 用 pdftotext 比對全部文字完全相同；以 1200px raster 比對，簽名矩形外每個像素相同、簽名區有新增筆跡。Poppler 只用於開發／測試，正式產生 PDF 不依賴它。
+
+## 私人儲存、token 與手機頁
+
+- 專用 `labor_private` local disk：`storage/app/private/labor`，private visibility，`serve=false`。範本、透明簽名 PNG、已簽 PDF 都在這裡；沒有 public URL／public storage symlink。
+- token 為 random_bytes(32) 的 64 位 hex，資料表只存 SHA-256。LINE 發送文字不存進資料表。
+- 實際連結為自有 HTTPS 網域 `/labor-sign#<token>`。選用 fragment 而非 URL path，讓 HTTP request/access log/Referer 不帶 token。前端立即移除 fragment，再用有 CSRF 保護的 POST `/labor-sign/open` 換取 session 內的 report ID／token hash；不需要後台登入。
+- 有效期 7 天。每次開啟、讀範本、送簽都核對資料表的 hash、發送確認、有效期、尚未簽名。開啟時輪換 session ID，勞報回應使用 Secure session cookie 設定。
+- 簽名頁不顯示分析師姓名或其他填寫欄位。握有連結的人可以簽名；本輪沒有額外 LINE 登入或身分證驗證，轉傳連結仍代表轉交這項權限。
+- POST `/labor-sign/submit` 只收限量、限座標的筆跡；不接受任意圖片或檔案。伺服器產生固定 900×300 透明 PNG，疊圖並保存 SHA-256。
+- transaction + row lock 保護一次性提交；簽完不提供修改路由，原 token 與其他 session 的舊 grant 都不能再簽。失敗時不標成已簽名；可確認未提交的暫存檔會清掉。若 commit 結果不明，保留私有檔案供核對，避免誤刪已完成 PDF。
+- 無快取、noindex/nofollow/noarchive、no-referrer、nosniff；新 token／筆跡不 flash。只有 owner 的下載路由能取得已簽名 PDF；分析師 session 僅能在未簽前讀空白範本。
+
+## LINE 與狀態
+
+- 沿用 `LineMessaging` 的 enabled、webhook_enabled、messaging_send_enabled、policy ready、test／production channel pin；未改既有開關預設或正式設定。
+- 新 `pushPrivateLink` 走同一發送閘門，發送錯誤只記 action/status，不記可能回顯連結的 response body。
+- test 模式只使用該 realm 的獨立測試綁定＋可還原的加密 contact；再次以 LineBindings.resolve 核對。取不到時拒絕，不回退至正式 analyst.line_id。
+- production 模式只讀現有正式綁定，不修改綁定。
+- 狀態：未發送 → 已發送未簽 → 已簽名。發送失敗維持未發送，不保留有效 token。發送期間用短期 claim 防重；未確認的 claim 兩分鐘後可人工重試，沒有自動重送。
+- owner 重新發送會輪換 token（有確認提示），舊連結／舊 session 失效；同 revision 重複按發送會被拒。已簽名的申請不可重新發送。
+
+## Schema 與回復
+
+- 新 create-only migration `2026_12_25_000033_create_ppb_labor_reports.php`，只新增 V2 的 `ppb_labor_reports`，不改／回填既有表或舊資料。
+- `resources/ppb/release.json` 維持 migrate=false；沒有執行正式 migration。部署前需要另外走既有 migration 閘門，未建立表時 owner 頁顯示尚未就緒。
+- down() 僅允許空表；有紀錄會拒絕。回復程式可 revert PR；已有簽名／私人檔案時應保留並先備份，不自動刪除。
+- 簽名及 PDF 沒有自動清除工作；本輪沒有新增 cron 或調整備份／部署設定。
+
+## 已執行的驗證
+
+- `LaborSignatureTest`：owner、非 owner／停用／未登入、原檔 hash、產生空白、test LINE 綁定與各發送閘門、資料表僅 hash、偽造／過期／未授權 token、CSRF、空白／超量筆跡、匿名簽名、同連結與舊 session 重送、已簽下載、失敗清理、token 輪換、claim 重試、空表 rollback／非空拒絕及 PDF 像素／文字比對。
+- `tests/Support/labor-sign-ui-test.cjs`：實際 JS 在 Node 執行，測觸控座標、清除、空白阻擋、送出、重複提交、無效 token 與失敗可重試；由 PHPUnit 呼叫。
+- `tests/Support/labor-sign-mobile.py`：實際 Chromium，390×844 及 1280×900，真實 touch events、清除、空白阻擋、送出、成功後停用、無橫向溢出、fragment 移除。使用實際 Blade HTML／JS，所有瀏覽器請求均在測試內攔截，沒有連正式系統。可用既有 Playwright/Chromium，傳入渲染 HTML 路徑重跑。
+- 相關 LINE／owner/sidebar suites 一起回歸；全套最終結果及 CI 連結記在 PR。
+- 沒有發給任何正式分析師；沒有實際測試 OA 憑證，因此 LINE API 為 Http::fake。也沒有宣稱已在實體手機或正式環境完成驗收。

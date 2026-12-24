@@ -33,6 +33,13 @@ class LineMessaging
         return $this->send('push', ['to'=>$user,'messages'=>[['type'=>'text','text'=>$text]]]);
     }
 
+    /** Bearer links must never be echoed through LINE error bodies into application logs. */
+    public function pushPrivateLink(string $user, string $text): bool
+    {
+        if (!$this->maySend()) return false;
+        return $this->send('push', ['to'=>$user,'messages'=>[['type'=>'text','text'=>$text]]], true);
+    }
+
     public static function isGroupId(string $id): bool
     {
         return preg_match('/^C[0-9a-f]{32}$/D', $id) === 1;
@@ -48,7 +55,7 @@ class LineMessaging
         return $this->send('push', ['to' => $group, 'messages' => [['type' => 'text', 'text' => $text]]]);
     }
 
-    private function send(string $action, array $body): bool
+    private function send(string $action, array $body, bool $private = false): bool
     {
         $token = (string) config('ppb_line.messaging_api_token');
         if ($token === '') {
@@ -65,6 +72,11 @@ class LineMessaging
         $reply = $action === 'reply' ? $response->json() : null;
         if ($response->successful() && empty($reply['error']) && empty($reply['errorCode'])
             && empty($reply['error_code']) && empty($reply['errors'])) return true;
+
+        if ($private) {
+            Log::error('LINE 私人連結發送未獲受理', ['action'=>$action, 'status'=>$response->status()]);
+            return false;
+        }
 
         // LINE can echo invalid fields. Keep the response, masking credentials and destinations.
         $private = array_filter([$token, $body['replyToken'] ?? null, $body['to'] ?? null, $body['messages'][0]['text'] ?? null]);

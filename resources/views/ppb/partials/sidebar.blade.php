@@ -78,6 +78,9 @@
         <span class="admin-menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg></span><span>系統設定</span><span class="admin-menu-group-arrow">›</span>
       </button>
       <div class="admin-submenu">
+        @if(app(\App\Services\Ppb\Labor\LaborAccess::class)->allowed($ppbUser))
+        <a class="admin-submenu-item {{ request()->routeIs('ppb.labor.*') ? 'active' : '' }}" href="{{ route('ppb.labor.index') }}">勞報簽名</a>
+        @endif
         @if($ppbIsOwner)
         <a class="admin-submenu-item {{ request()->routeIs('ppb.accounts.*') ? 'active' : '' }}" href="{{ route('ppb.accounts.index') }}">帳號管理</a>
         <a class="admin-submenu-item {{ request()->routeIs('ppb.roles.*') ? 'active' : '' }}" href="{{ route('ppb.roles.index') }}">角色與權限</a>

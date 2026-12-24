@@ -49,12 +49,27 @@ Route::post('/admin/login', [AdminController::class, 'login'])
     ->middleware([PpbRequireSecureHost::class, 'throttle:6,1'])
     ->name('ppb.login');
 
+// Public bearer-link exchange: no backend login, same-origin CSRF and private response headers.
+Route::prefix('labor-sign')->middleware([PpbRequireSecureHost::class])->group(function () {
+    Route::get('/', [\App\Http\Controllers\Ppb\LaborSignController::class, 'show'])->name('ppb.labor-sign.show');
+    Route::post('/open', [\App\Http\Controllers\Ppb\LaborSignController::class, 'open'])->middleware('throttle:30,1')->name('ppb.labor-sign.open');
+    Route::get('/document', [\App\Http\Controllers\Ppb\LaborSignController::class, 'document'])->name('ppb.labor-sign.document');
+    Route::post('/submit', [\App\Http\Controllers\Ppb\LaborSignController::class, 'submit'])->middleware('throttle:10,1')->name('ppb.labor-sign.submit');
+});
+
 Route::prefix('admin')->middleware([
     PpbRequireSecureHost::class,
     'auth:ppb',
     PpbEnsureActive::class,
 ])->group(function () {
     Route::get('/', [AdminController::class, 'dashboard'])->name('ppb.dashboard');
+    Route::prefix('labor-reports')->middleware([\App\Http\Middleware\PpbLaborOwner::class])->group(function () {
+        Route::get('/', [\App\Http\Controllers\Ppb\LaborController::class, 'index'])->name('ppb.labor.index');
+        Route::post('/', [\App\Http\Controllers\Ppb\LaborController::class, 'create'])->middleware('throttle:20,1')->name('ppb.labor.create');
+        Route::post('/{report}/send', [\App\Http\Controllers\Ppb\LaborController::class, 'send'])->whereNumber('report')->middleware('throttle:10,1')->name('ppb.labor.send');
+        Route::get('/{report}/download', [\App\Http\Controllers\Ppb\LaborController::class, 'download'])->whereNumber('report')->name('ppb.labor.download');
+    });
+
     // A2 account and permission administration; all endpoints inherit HTTPS + auth middleware.
     Route::get('/accounts', [AccountController::class, 'index'])->middleware(PpbCan::class.':accounts.view')->name('ppb.accounts.index');
     Route::get('/accounts/create', [AccountController::class, 'create'])->middleware(PpbCan::class.':accounts.manage')->name('ppb.accounts.create');
