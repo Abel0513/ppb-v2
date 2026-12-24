@@ -243,4 +243,17 @@ class LaborSignatureTest extends TestCase
         $this->expectException(\RuntimeException::class); $this->expectExceptionMessage('PPB_LABOR_REQUIRES_PRIVATE_BACKUP_BEFORE_ROLLBACK'); $migration->down();
     }
 
+    public function test_corrupted_private_template_is_not_signed_or_silently_replaced(): void
+    {
+        $this->setupLabor(); $r=$this->createReport(); $token=$this->sendReport($r);
+        Storage::disk('labor_private')->put($r->blank_path,'tampered');
+        $this->post(self::URL,['analyst_id'=>7])->assertStatus(503);
+        self::assertSame('tampered',Storage::disk('labor_private')->get($r->blank_path));
+        $this->openLink($token)->assertOk();
+        $this->get('https://v2.csdatw.xyz/labor-sign/document')->assertStatus(503);
+        $this->postJson('https://v2.csdatw.xyz/labor-sign/submit',['strokes'=>$this->strokes()])->assertStatus(503);
+        self::assertNull(DB::table('ppb_labor_reports')->value('signed_at'));
+        self::assertCount(1,Storage::disk('labor_private')->allFiles());
+    }
+
 }

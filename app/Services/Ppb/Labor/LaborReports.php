@@ -20,7 +20,9 @@ class LaborReports
     public function create(int $analyst, int $owner): int
     {
         $bytes=$this->pdf->template(); $path='templates/'.LaborPdf::SHA.'.pdf';
-        $this->put($path,$bytes);
+        if ($this->disk()->exists($path)) {
+            if (!hash_equals(LaborPdf::SHA,hash('sha256',$this->disk()->get($path)))) throw new \RuntimeException('LABOR_TEMPLATE_INVALID');
+        } else $this->put($path,$bytes);
         return DB::transaction(function () use ($analyst,$owner,$path) {
             $a=PpbAnalyst::whereKey($analyst)->lockForUpdate()->first();
             abort_unless($a && $a->status==='active',422,'請選擇啟用中的分析師。');
