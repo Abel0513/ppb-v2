@@ -220,4 +220,19 @@ class GameEditFieldConflictTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_json_rebase_does_not_mutate_original_intent_before_transaction_retry(): void
+    {
+        $g = $this->prepare(); $data = $this->form($g);
+        $this->travel(2)->seconds(); $g->touch();
+        $request = \Illuminate\Http\Request::create('/admin/games/'.$g->id, 'PUT', [], [], [],
+            ['CONTENT_TYPE'=>'application/json'], json_encode(array_replace($data,['manual_play'=>'Admin play'])));
+        $original = $request->all();
+        $revisions = app(GameEditRevision::class);
+        $first = $revisions->merge($request, $g->fresh());
+        self::assertSame($original, $request->all());
+        $second = $revisions->merge($request, $g->fresh());
+        self::assertSame($first->all(), $second->all());
+        self::assertSame('Admin play', $second->input('manual_play'));
+    }
+
 }

@@ -150,7 +150,10 @@ final class GameEditRevision
         }
         $input['revision_token'] = ScheduleVersion::game($game);
         $merged = $request->duplicate();
-        $merged->replace($input);
+        // Symfony clones form bags, but Laravel's decoded JSON bag is otherwise shared.
+        // Keep the original intent intact across transaction retries.
+        if ($request->isJson()) $merged->setJson(new \Symfony\Component\HttpFoundation\InputBag($input));
+        else $merged->replace($input);
         $merged->attributes->set('game_edit_changed', $changed);
         return $merged;
     }
