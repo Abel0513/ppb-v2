@@ -131,4 +131,6 @@ su -s /bin/sh ppb-v2 -c 'cd /www/wwwroot/ppbaos.com && /www/server/php/84/bin/ph
 
 掃描狀態為 scheduled、台彩編號空白或 8888 的綁定賽程與手動對戰。未來 48 小時（不含現在，含第 48 小時）先看賽事開賽時間，再看綁定賽程開賽時間，兩者皆缺則用[推薦後的對戰賽程](OFFICIAL_SCHEDULE_SYNC.md)找開賽時間。推薦時間已過但跨日賽程仍在未來 48 小時內也會掃描。查不到開賽時間時才用推薦時間篩選手動對戰，JBOT 回傳的開賽時間也必須在此範圍內。沿用上傳補號的 WP 保護與發布流程，已發布長文同步編號時一併重算賽事時間。
 
+備用查詢（運彩編號）：JBOT 這一步之後仍沒有編號時，只有在該場排班推薦時間（`ppb_games.recommended_at`，不是開賽時間）前 30 分鐘起，才會呼叫備用查詢接口 `GET {PPB_LOTTERY_BACKUP_URL}/lottery-numbers`（標頭 `Authorization: Bearer {PPB_LOTTERY_BACKUP_TOKEN}`）。推薦時間前 30 分鐘之前不會呼叫。`PPB_LOTTERY_BACKUP_URL` 或 `PPB_LOTTERY_BACKUP_TOKEN` 任一為空即停用備用查詢。網址與通行碼只放在正式環境設定，不寫進程式。隊名正規化後完全相同、且開賽時間在 15 分鐘內才套用；只找到唯一編號才寫入，寫入沿用原本補號流程與 WP 保護。分析師上傳與 `ppb:backfill-lottery-numbers` 都走同一個判斷。
+
 共用 JBOT 球種與日期快取（有資料至少 10 分鐘）、8–9 秒間隔及每日 300 次額度。未開盤時保留原值，下次重查。查 ppb_schedule_events 的 line.jbot_fill_skipped，依 game_id、created_at 和 detail_json.code 區分未開盤（JBOT_FILL_EMPTY）、無符合（JBOT_FILL_NO_MATCH）或多場符合（JBOT_FILL_AMBIGUOUS）。成功補號記錄 `ppb.lottery_number_filled` 和賽事 ID。執行摘要列出掃描、補號及略過場數。
