@@ -1,0 +1,36 @@
+# 修改賽事：欄位衝突修正與唯讀排查
+
+基準 main：`dba06efc6e60e1ed8c1da8864aa2b4793abff9aa`。本報告是程式碼與隔離測試結果，不是正式站重測。
+
+## 本次修正
+
+`/admin/games/{id}/edit`（含 modal）產生經 Laravel Crypt 驗證的 `edit_baseline`，內容只有 game ID、原 revision 與各表單欄位的 SHA-256，不包含原稿全文。不能由瀏覽器任意改寫、挪用到其他賽事或配上其他 revision。
+
+PUT 時在既有 fixture → scope → game → assignments → offer/manuscript 的鎖定邊界內，比較三方：開窗值、本次表單值、目前值。只有本次實際修改的欄位又被其他寫入者改過，才回 409。未改欄位沿用目前值；未改的推薦／短文不送進改稿器。時間戳不參與欄位比對，notes 的其他 JSON metadata 也不參與。台彩編號是獨立欄位：未改就保留背景補號；管理員確實改編號時，仍防止覆蓋另一位寫入者的新編號。
+
+換行按瀏覽器 input/textarea 的傳輸方式比較。未修改的隱藏開賽時間保留原精度，不能因分鐘精度的預填而重寫。稿件欄位若被修改，還要確認目前槽位作者沒換人，避免誤寫另一位分析師的稿。
+
+一般儲存持鎖到交易完成；WP/Expert 副作用仍在 commit 之後。長文換號只在短交易內完成開窗資料合併，然後離開交易，沿用原本遠端 claim／重查／補償流程，不把 HTTP 放入 DB transaction。
+
+舊版已開啟而沒有 `edit_baseline` 的表單／舊 API 呼叫者仍走原本嚴格 revision 檢查，必須重新開窗才能使用新合併方式。不能在沒有可信開窗欄位資料時猜使用者改了什麼。
+
+## 相關操作排查（只報告，本 PR 未修改）
+
+以下是原碼可直接推導的觸發條件；沒有在正式資料上操作。是否放寬各操作的安全檢查，留待業主決定。
+
+| 頁面／操作 | 觸發條件與程式位置 | 是否造成未寫入 |
+|---|---|---|
+| 賽事詳情／班表的刪除 | `ScheduleManager::delete`（`ScheduleManager.php:410–416`）仍用整場 `ScheduleVersion::game`；`ScheduleVersion.php:41–57` 包含稿件 updated_at、notes、game updated_at。工作台無內容變更的自動存稿、背景補號、時間戳更新都可能使已開頁面的刪除 token 過期。 | 是，409，交易回滾，刪除與 WP 刪文不執行。涉及刪稿與補位，本次不放寬。 |
+| 賽事詳情新增排班的後端入口 | `AssignmentController::store`（`:38–48`）以整場版本檢查；同樣受其他席位自動存稿、補號或 game touch 影響。 | 是，409，不新增指派。屬額外排班操作，不改。 |
+| 後台短文／BONUS 稿件編輯、核稿 | `ManuscriptController::revision`（`:68–81`）包含整筆稿與指派 updated_at，`:155–156` 與 `:234–235` 核對。分析師內容不變而自動存稿仍更新 submitted_at/updated_at（`WorkbenchAutosave.php:41–45`），會使開啟中的改稿／核稿 token 失效。 | 是，409，不寫稿／不核稿；其他席位或純 game.notes 補號不在此 revision 中，不會單獨觸發。 |
+| 後台開放／取消開放代班、核對並重設 | `LineOperations::versionWithState`（`:65–67`）對整筆 manuscript state（含 updated_at、分數與 WP 狀態）取 hash；`:85`、`:180`、`:235` 仍檢查此 token。背景評分、同內容自動存稿的 syncState、發布／逾時狀態更新，都可能使按鈕 token 失效，即使 open_substitute 未變。 | 是，409；本次不改這些操作的發布／代班安全條件。 |
+| 修改賽事中的已發布長文換號：送出之後的遠端 I/O 期間 | 開窗到按儲存的背景更新已由本次合併處理；但 `LongNumberSync.php:122,179` 在 WP 讀寫／claim 期間仍核對整場版本。期間另一席位自動存稿／game touch 仍可能封鎖換號，即使編號本身沒動。 | 是，既有 catch 轉驗證錯誤（422／表單錯誤），本機賽事不儲存；若已嘗試遠端寫入則走既有還原／uncertain。沒有把這個跨系統協調器改成忽略版本。 |
+| 修改賽事或後台稿件：背景發布變成 processing/uncertain | `ScheduleManager.php` 的 `unresolvedWp` 檢查、`ManuscriptController.php:46–54` 是業務守門，而不是本次誤判。 | 是，422／表單錯誤；保留既有發布待查守門，不自行放寬。 |
+
+出缺勤、月評鑑、影音端點的 revision 主要保護各自的列，不使用本場 notes／稿件的整場 hash；本次沒有發現它們會僅因賽事背景補號或其他席位自動存稿而誤擋的程式依據。這不代表已對正式站所有並發情境實測。
+
+## 驗證範圍
+
+- `GameEditFieldConflictTest`：真實表單與真實 WorkbenchAutosave（SQLite 記憶體）驗證時間戳、背景補號、稿件合併、同欄位衝突、不同欄位合併、偽造基線、作者更換、代班狀態、隱藏時間精度。
+- `LongNumberSyncLegacyParityTest::test_field_baseline_rebases_before_number_sync_without_remote_http_in_transaction`：舊開窗版本在另一席位只更新時間後，換號仍成功；Http::fake 驗證遠端呼叫始終在交易外。
+- 未修改上述排查項目的程式，也未改 schema、旗標、release.json、部署、正式資料或外部設定。

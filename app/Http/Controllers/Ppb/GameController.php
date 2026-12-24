@@ -604,6 +604,7 @@ class GameController extends Controller
             'has_long_article'=>$hasLong,'notes'=>$this->scheduleNotes($v, $game),
         ];
         if($game&&!$game->assignments()->where('kind','long')->exists()&&Schema::hasTable('ppb_legacy_pick_contents')&&DB::table('ppb_legacy_pick_contents')->where('game_id',$game->id)->where('kind','long')->exists())$slots['_preserve_legacy_long']=true;
+        if ($game) $fields = app(\App\Services\Ppb\GameEditRevision::class)->preserveUnedited($request, $game, $fields);
         return [$fields,$slots,$v];
     }
     private function scheduleNotes(array $data, ?PpbGame $game): ?string
@@ -695,7 +696,27 @@ class GameController extends Controller
     public function update(Request $request, PpbGame $game, ScheduleManager $manager): RedirectResponse|Response
     {
         try {
-            return $this->saveUpdate($request, $game, $manager);
+            if (!$request->has('edit_baseline')) {
+                // Pre-rollout forms/API callers have no trusted field baseline: retain strict checking.
+                return $this->saveUpdate($request, $game, $manager);
+            }
+            $request->validate(['edit_baseline' => ['required', 'string', 'max:20000'], 'revision_token' => ['required', 'regex:/^[a-f0-9]{64}$/D']]);
+            $result = DB::transaction(function () use ($request, $game, $manager) {
+                $this->lockChosenFixture($request);
+                $manager->scope((string) $game->month_key, (int) $game->game_type);
+                $current = PpbGame::whereKey($game->id)->lockForUpdate()->firstOrFail();
+                $children = $current->assignments()->orderBy('id')->lockForUpdate()->get();
+                // Same ordering as ScheduleManager. Include manuscript/offer locking reads before rebasing.
+                ScheduleVersion::game($current, $children, lock: true);
+                $merged = app(\App\Services\Ppb\GameEditRevision::class)->merge($request, $current);
+                $sync = app(\App\Services\Ppb\Line\LongNumberSync::class);
+                if ($merged->has('lottery_no') && $merged->input('lottery_no') !== $current->lotteryNumber() && $sync->hasPublication($current)) {
+                    // Remote synchronization must keep its claim/recheck protocol outside DB transactions.
+                    return [$merged, $current];
+                }
+                return $this->saveUpdate($merged, $current, $manager);
+            }, 3);
+            return is_array($result) ? $this->saveUpdate($result[0], $result[1], $manager) : $result;
         } catch (HttpExceptionInterface $e) {
             if ($e->getStatusCode() !== 409 || $request->query('modal') !== '1' || $request->expectsJson()) {
                 throw $e;
