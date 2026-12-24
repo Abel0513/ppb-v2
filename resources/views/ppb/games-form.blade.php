@@ -69,9 +69,17 @@
 @if($wpHeld)<p class="notice">賽事編號仍依發布狀態與補號規則檢查；其他欄位可編輯，WP 狀態待查時暫停變更。</p>@endif
 <form method="post" action="{{ $isEdit ? route('ppb.games.update',[$game,'modal'=>request()->query('modal')==='1' ? '1' : null]) : route('ppb.games.store') }}" id="ppbScheduleForm">@csrf @if($isEdit)@method('PUT')@endif
 @if($isEdit)
-@php $editRevision = old('revision_token', \App\Services\Ppb\ScheduleVersion::game($game)); @endphp
+@php
+ $editRevision = old('revision_token', \App\Services\Ppb\ScheduleVersion::game($game));
+ // A validation retry must retain the original baseline, including its absence on pre-rollout forms.
+ // Never sign current values beside old input/revision: that would authorize stale fields as new edits.
+ $editBaseline = session()->hasOldInput() ? old('edit_baseline')
+     : app(\App\Services\Ppb\GameEditRevision::class)->token($game, $editRevision, $selected, $slotContent);
+@endphp
 <input type="hidden" name="revision_token" value="{{ $editRevision }}">
-<input type="hidden" name="edit_baseline" value="{{ old('edit_baseline', app(\App\Services\Ppb\GameEditRevision::class)->token($game, $editRevision, $selected, $slotContent)) }}">
+@if(is_string($editBaseline) && $editBaseline !== '')
+<input type="hidden" name="edit_baseline" value="{{ $editBaseline }}">
+@endif
 @endif
 <div class="ppb-sched-grid ppb-old-fields">
 @if($isEdit)

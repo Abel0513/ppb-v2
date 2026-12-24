@@ -51,9 +51,9 @@ class GameEditFieldConflictTest extends TestCase
     }
 
     /** Submit the real rendered browser form, including its trusted baseline and disabled controls. */
-    private function form(PpbGame $game): array
+    private function form(PpbGame $game, string $query = '?modal=1', bool $expectBaseline = true): array
     {
-        $html = $this->get(self::HOST.'/admin/games/'.$game->id.'/edit?modal=1')->assertOk()->getContent();
+        $html = $this->get(self::HOST.'/admin/games/'.$game->id.'/edit'.$query)->assertOk()->getContent();
         $dom = new \DOMDocument;
         @$dom->loadHTML('<?xml encoding="UTF-8">'.$html);
         $x = new \DOMXPath($dom); $pairs = [];
@@ -67,7 +67,8 @@ class GameEditFieldConflictTest extends TestCase
             $pairs[] = urlencode($field->getAttribute('name')).'='.urlencode($value);
         }
         parse_str(implode('&', $pairs), $data);
-        self::assertNotEmpty($data['edit_baseline']);
+        if ($expectBaseline) self::assertNotEmpty($data['edit_baseline']);
+        else self::assertArrayNotHasKey('edit_baseline', $data);
         return $data;
     }
 
@@ -233,6 +234,93 @@ class GameEditFieldConflictTest extends TestCase
         $second = $revisions->merge($request, $g->fresh());
         self::assertSame($first->all(), $second->all());
         self::assertSame('Admin play', $second->input('manual_play'));
+    }
+
+    public static function legacyValidationRetries(): array
+    {
+        return [['', 'number'], ['?modal=1', 'number'], ['', 'manuscript'], ['?modal=1', 'manuscript']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('legacyValidationRetries')]
+    public function test_legacy_validation_retry_never_mints_a_baseline_or_overwrites_background_values(string $query, string $background): void
+    {
+        $g = $this->prepare(); $data = $this->form($g, $query);
+        unset($data['edit_baseline']); // Actual pre-deployment form has only the old revision.
+        $url = self::HOST.'/admin/games/'.$g->id;
+        $data['reviewer_analyst_id'] = '';
+        $data['manual_play'] = 'Admin retry';
+        $this->from($url.'/edit'.$query)->put($url.$query, $data)->assertRedirect($url.'/edit'.$query)
+            ->assertSessionHasErrors('reviewer_analyst_id');
+        if ($background === 'number') app(ScheduleManager::class)->fillUnpublishedLotteryNumber($g, '804', ScheduleVersion::game($g));
+        else $this->autosave($g, 'Analyst saved after validation');
+
+        $retry = $this->form($g, $query, false);
+        self::assertSame($data['revision_token'], $retry['revision_token']);
+        $retry['reviewer_analyst_id'] = 21;
+        $this->put($url.$query, $retry)->assertConflict();
+        self::assertSame('Original play', $g->fresh()->play_value);
+        self::assertSame($background === 'number' ? '804' : null, $g->fresh()->lotteryNumber());
+        self::assertSame($background === 'manuscript' ? 'Analyst saved after validation' : "Original\n\nparagraph", DB::table('ppb_submissions')->value('analysis_text'));
+        Http::assertNothingSent();
+    }
+
+    public static function editPageKinds(): array { return [[''], ['?modal=1']]; }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('editPageKinds')]
+    public function test_new_form_keeps_original_baseline_after_validation_and_merges_background_changes(string $query): void
+    {
+        $g = $this->prepare(); $data = $this->form($g, $query);
+        $url = self::HOST.'/admin/games/'.$g->id;
+        $data['reviewer_analyst_id'] = ''; $data['manual_play'] = 'Admin retry';
+        $this->from($url.'/edit'.$query)->put($url.$query, $data)->assertRedirect()->assertSessionHasErrors('reviewer_analyst_id');
+        app(ScheduleManager::class)->fillUnpublishedLotteryNumber($g, '804', ScheduleVersion::game($g));
+        $this->autosave($g, 'New analyst body');
+        $retry = $this->form($g, $query);
+        self::assertSame($data['edit_baseline'], $retry['edit_baseline']);
+        self::assertSame($data['revision_token'], $retry['revision_token']);
+        $retry['reviewer_analyst_id'] = 21;
+        $this->put($url.$query, $retry)->assertSessionHasNoErrors()->assertRedirect();
+        self::assertSame('Admin retry', $g->fresh()->play_value);
+        self::assertSame('804', $g->fresh()->lotteryNumber());
+        self::assertSame('New analyst body', DB::table('ppb_submissions')->value('analysis_text'));
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('editPageKinds')]
+    public function test_legacy_form_validation_retry_without_concurrent_change_still_saves(string $query): void
+    {
+        $g = $this->prepare(); $data = $this->form($g, $query); unset($data['edit_baseline']);
+        $url = self::HOST.'/admin/games/'.$g->id;
+        $data['reviewer_analyst_id'] = ''; $data['manual_play'] = 'Legacy retry';
+        $this->from($url.'/edit'.$query)->put($url.$query, $data)->assertRedirect()->assertSessionHasErrors('reviewer_analyst_id');
+        $retry = $this->form($g, $query, false); $retry['reviewer_analyst_id'] = 21;
+        $this->put($url.$query, $retry)->assertSessionHasNoErrors()->assertRedirect();
+        self::assertSame('Legacy retry', $g->fresh()->play_value);
+    }
+
+    public function test_play_and_matchup_mode_switches_without_conflicts_save_and_preserve_number_and_body(): void
+    {
+        $g = $this->prepare(); $data = $this->form($g);
+        app(ScheduleManager::class)->fillUnpublishedLotteryNumber($g, '804', ScheduleVersion::game($g));
+        $this->fixture(1, ['starts_at'=>'2026-12-15 06:30:00']);
+        $fixture = DB::table('ppb_sport_fixtures')->where('id',1)->sole();
+        $data = array_replace($data, ['matchup_mode'=>'fixture', 'fixture_id'=>1,
+            'fixture_stamp'=>\App\Services\Ppb\Schedule\FixtureIdentity::stamp($fixture),
+            'play_type'=>1, 'play_value'=>'2.5', 'market_type'=>1]);
+        $this->save($g, $data)->assertSessionHasNoErrors()->assertRedirect();
+        self::assertSame('fixture', $g->fresh()->matchup_mode);
+        self::assertSame(1, $g->fresh()->fixture_id);
+        self::assertSame('2.5', $g->fresh()->play_value);
+        self::assertSame('804', $g->fresh()->lotteryNumber());
+        self::assertSame("Original\n\nparagraph", DB::table('ppb_submissions')->value('analysis_text'));
+        $data = $this->form($g);
+        $this->save($g, array_replace($data, ['matchup_mode'=>'manual','fixture_id'=>'',
+            'manual_league'=>'Manual league','manual_matchup'=>'Away@Home',
+            'play_type'=>5,'manual_play'=>'Manual play']))->assertSessionHasNoErrors()->assertRedirect();
+        self::assertSame('manual', $g->fresh()->matchup_mode);
+        self::assertNull($g->fresh()->fixture_id);
+        self::assertSame('Manual play', $g->fresh()->play_value);
+        self::assertSame('804', $g->fresh()->lotteryNumber());
+        Http::assertNothingSent();
     }
 
 }

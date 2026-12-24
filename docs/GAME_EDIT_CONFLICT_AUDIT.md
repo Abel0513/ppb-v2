@@ -14,6 +14,23 @@ PUT 時在既有 fixture → scope → game → assignments → offer/manuscript
 
 舊版已開啟而沒有 `edit_baseline` 的表單／舊 API 呼叫者仍走原本嚴格 revision 檢查，必須重新開窗才能使用新合併方式。不能在沒有可信開窗欄位資料時猜使用者改了什麼。
 
+## 審查修正：部署前舊表單的驗證重試
+
+驗證失敗重顯時，若 session 有舊輸入，只沿用那份舊輸入的 `edit_baseline`；若舊表單原本沒有基線，就完全不輸出該 hidden input，繼續走原有嚴格 revision 檢查。只有沒有舊輸入的全新編輯頁才產生基線，不能把目前資料的基線配上舊 revision／舊欄位。
+
+隔離 HTTP／真實 Blade 表單回歸已執行：
+
+| 情境 | 測試 | 結果 |
+|---|---|---|
+| 舊表單無基線，核稿人空白退回 302；背景補號 804；修正核稿人再送 | `test_legacy_validation_retry_never_mints_a_baseline_or_overwrites_background_values` 的 number 案例 | 獨立頁、modal 都沒有補出基線，409 且保留 804 |
+| 同上，背景改為分析師真實自動存新稿 | 同方法的 manuscript 案例 | 獨立頁、modal 都 409，新稿保留 |
+| 舊表單驗證失敗後，沒有任何並發變動再存 | `test_legacy_form_validation_retry_without_concurrent_change_still_saves` | 獨立頁、modal 都可走原嚴格檢查成功儲存 |
+| 新表單驗證失敗後，同時有背景補號與新稿 | `test_new_form_keeps_original_baseline_after_validation_and_merges_background_changes` | 獨立頁、modal 沿用原基線，成功合併且保留新編號／稿件 |
+| 玩法與對戰模式無衝突切換 | `test_play_and_matchup_mode_switches_without_conflicts_save_and_preserve_number_and_body` | manual→fixture→manual、玩法切換成功，保留背景編號及稿件 |
+| 開窗後自動存稿、同欄位衝突、未改欄位、模式切換衝突與 JSON retry | 同一測試類既有 14 案例與相關賽事／長文同步 suites | 相關 118 tests / 1,285 assertions 通過 |
+
+修正前先執行舊表單重試測試：6 個案例因頁面錯誤補發基線而失敗；修正後再跑上述回歸。這不是正式站操作，沒有寫正式資料或呼叫正式 WP／LINE。
+
 ## 相關操作排查（只報告，本 PR 未修改）
 
 以下是原碼可直接推導的觸發條件；沒有在正式資料上操作。是否放寬各操作的安全檢查，留待業主決定。
