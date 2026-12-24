@@ -21,11 +21,12 @@ PUT 時在既有 fixture → scope → game → assignments → offer/manuscript
 | 頁面／操作 | 觸發條件與程式位置 | 是否造成未寫入 |
 |---|---|---|
 | 賽事詳情／班表的刪除 | `ScheduleManager::delete`（`ScheduleManager.php:410–416`）仍用整場 `ScheduleVersion::game`；`ScheduleVersion.php:41–57` 包含稿件 updated_at、notes、game updated_at。工作台無內容變更的自動存稿、背景補號、時間戳更新都可能使已開頁面的刪除 token 過期。 | 是，409，交易回滾，刪除與 WP 刪文不執行。涉及刪稿與補位，本次不放寬。 |
-| 賽事詳情新增排班的後端入口 | `AssignmentController::store`（`:38–48`）以整場版本檢查；同樣受其他席位自動存稿、補號或 game touch 影響。 | 是，409，不新增指派。屬額外排班操作，不改。 |
-| 後台短文／BONUS 稿件編輯、核稿 | `ManuscriptController::revision`（`:68–81`）包含整筆稿與指派 updated_at，`:155–156` 與 `:234–235` 核對。分析師內容不變而自動存稿仍更新 submitted_at/updated_at（`WorkbenchAutosave.php:41–45`），會使開啟中的改稿／核稿 token 失效。 | 是，409，不寫稿／不核稿；其他席位或純 game.notes 補號不在此 revision 中，不會單獨觸發。 |
-| 後台開放／取消開放代班、核對並重設 | `LineOperations::versionWithState`（`:65–67`）對整筆 manuscript state（含 updated_at、分數與 WP 狀態）取 hash；`:85`、`:180`、`:235` 仍檢查此 token。背景評分、同內容自動存稿的 syncState、發布／逾時狀態更新，都可能使按鈕 token 失效，即使 open_substitute 未變。 | 是，409；本次不改這些操作的發布／代班安全條件。 |
+| 後台 `/admin/manuscripts/{type}/{id}` 的短文／BONUS 編輯、核稿 | `ManuscriptController::revision`（`:68–81`）包含整筆稿與指派 updated_at，`:155–156` 與 `:234–235` 核對。分析師內容不變而自動存稿仍更新 submitted_at/updated_at（`WorkbenchAutosave.php:41–45`），會使開啟中的改稿／核稿 token 失效。 | 是，409，不寫稿／不核稿；其他席位或純 game.notes 補號不在此 revision 中，不會單獨觸發。 |
+| `/admin/games`、`/admin/games/{id}` 的開放／取消代班、核對並重設 | `LineOperations::versionWithState`（`:65–67`）對整筆 manuscript state（含 updated_at、分數與 WP 狀態）取 hash；`:85`、`:180`、`:235` 仍檢查此 token。背景評分、同內容自動存稿的 syncState、發布／逾時狀態更新，都可能使按鈕 token 失效，即使 open_substitute 未變。 | 是，409；本次不改這些操作的發布／代班安全條件。 |
 | 修改賽事中的已發布長文換號：送出之後的遠端 I/O 期間 | 開窗到按儲存的背景更新已由本次合併處理；但 `LongNumberSync.php:122,179` 在 WP 讀寫／claim 期間仍核對整場版本。期間另一席位自動存稿／game touch 仍可能封鎖換號，即使編號本身沒動。 | 是，既有 catch 轉驗證錯誤（422／表單錯誤），本機賽事不儲存；若已嘗試遠端寫入則走既有還原／uncertain。沒有把這個跨系統協調器改成忽略版本。 |
 | 修改賽事或後台稿件：背景發布變成 processing/uncertain | `ScheduleManager.php` 的 `unresolvedWp` 檢查、`ManuscriptController.php:46–54` 是業務守門，而不是本次誤判。 | 是，422／表單錯誤；保留既有發布待查守門，不自行放寬。 |
+
+`AssignmentController::store`（:38–48）也保留整場版本比較，但 `routes/ppb_admin.php` 沒有註冊此方法的路由，不能將它報成目前可操作頁面的拒寫問題。本次不改這個保留方法。
 
 出缺勤、月評鑑、影音端點的 revision 主要保護各自的列，不使用本場 notes／稿件的整場 hash；本次沒有發現它們會僅因賽事背景補號或其他席位自動存稿而誤擋的程式依據。這不代表已對正式站所有並發情境實測。
 
