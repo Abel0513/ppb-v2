@@ -1,0 +1,41 @@
+{
+    "source": "Owner-supplied November PDFs; isolated SQLite :memory:; no production access or LINE delivery",
+    "checks": [
+        {
+            "analyst": "元",
+            "salary_month": "2026-11",
+            "first_id": 1,
+            "second_id": 1,
+            "third_id": 1,
+            "record_count": 1,
+            "sent_document_and_grant_preserved": true,
+            "unsent_updated_same_id": null
+        },
+        {
+            "analyst": "子乃花",
+            "salary_month": "2026-11",
+            "first_id": 2,
+            "second_id": 2,
+            "third_id": 2,
+            "record_count": 1,
+            "sent_document_and_grant_preserved": null,
+            "unsent_updated_same_id": true
+        }
+    ],
+    "views": {
+        "2026-11": {
+            "selected_month": "2026-11",
+            "salary_rows": 2,
+            "visible_months": [
+                "2026-11"
+            ],
+            "signature_rows": 1
+        },
+        "2026-10": {
+            "selected_month": "2026-10",
+            "salary_rows": 0,
+            "visible_months": [],
+            "signature_rows": 1
+        }
+    }
+}

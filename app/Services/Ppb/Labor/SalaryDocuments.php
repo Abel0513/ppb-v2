@@ -10,23 +10,54 @@ class SalaryDocuments
     public function disk() { return Storage::disk('labor_private'); }
     public function create(int $analyst,int $owner,?string $month=null): int
     {
+        $month ??= app(SalaryRewardData::class)->previousMonth();
+        $existing=$this->forMonth($analyst,$month);
+        if ($existing && !$this->refreshable($existing)) return (int)$existing->id;
+        // Build/render outside the transaction; the final check below wins over this preflight.
         $snapshot=app(SalaryRewardData::class)->build($analyst,$month);
+        abort_unless($snapshot['month']===$month,503,'報酬單資料月份無法核對。');
         $pdf=app(SalaryRewardPdf::class)->render($snapshot['data']);
-        $path='salary/'.Str::uuid().'.pdf';
-        abort_unless($this->disk()->put($path,$pdf,['visibility'=>'private']),503,'報酬單無法儲存。');
+        $path='salary/'.Str::uuid().'.pdf'; $stored=false;
         $name=app(SalaryRewardTemplate::class)->safeFileName($snapshot['data']['analyst_name']);
-        // Each regeneration is immutable history. No existing signatures/PDFs are overwritten.
-        try { return DB::table('ppb_salary_documents')->insertGetId(['analyst_id'=>$analyst,'salary_month'=>$snapshot['month'],
-            'created_by_account_id'=>$owner,'pdf_path'=>$path,'pdf_sha256'=>hash('sha256',$pdf),
-            'filename'=>$name.'-'.$snapshot['data']['salary_month'].'-勞務報酬.pdf',
-            'snapshot_json'=>json_encode($snapshot,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),
-            'revision'=>1,'send_status'=>'not_sent','created_at'=>now(),'updated_at'=>now()]);
+        try { return DB::transaction(function()use($analyst,$owner,$month,$snapshot,$pdf,$path,$name,&$stored){
+            // A stable parent lock also serializes first creation when no document row exists.
+            abort_unless(DB::table('ppb_analysts')->where('id',$analyst)->lockForUpdate()->first(),404);
+            $existing=$this->forMonth($analyst,$month,true);
+            if ($existing && !$this->refreshable($existing)) return (int)$existing->id;
+            $stored=true;
+            abort_unless($this->disk()->put($path,$pdf,['visibility'=>'private']),503,'報酬單無法儲存。');
+            $values=['pdf_path'=>$path,'pdf_sha256'=>hash('sha256',$pdf),
+                'filename'=>$name.'-'.$snapshot['data']['salary_month'].'-勞務報酬.pdf',
+                'snapshot_json'=>json_encode($snapshot,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),
+                'revision'=>$existing?(int)$existing->revision+1:1,'updated_at'=>now()];
+            if ($existing) {
+                DB::table('ppb_salary_documents')->where('id',$existing->id)->update($values);
+                return (int)$existing->id;
+            }
+            return DB::table('ppb_salary_documents')->insertGetId($values+['analyst_id'=>$analyst,'salary_month'=>$month,
+                'created_by_account_id'=>$owner,'send_status'=>'not_sent','created_at'=>now()]);
+        },3);
         } catch(\Throwable $e) {
             // Keep the file if commit acknowledgement is uncertain; never delete a recorded PDF.
-            try { if(!DB::table('ppb_salary_documents')->where('pdf_path',$path)->exists())$this->disk()->delete($path); }
-            catch(\Throwable) { /* Private orphan can be reconciled after storage/DB recovery. */ }
+            if ($stored) {
+                try { if(!DB::table('ppb_salary_documents')->where('pdf_path',$path)->exists())$this->disk()->delete($path); }
+                catch(\Throwable) { /* Private orphan can be reconciled after storage/DB recovery. */ }
+            }
             throw $e;
         }
+    }
+    private function forMonth(int $analyst,string $month,bool $lock=false): ?object
+    {
+        $rows=DB::table('ppb_salary_documents')->where('analyst_id',$analyst)->where('salary_month',$month)
+            ->orderBy('id')->when($lock,fn($q)=>$q->lockForUpdate())->limit(2)->get();
+        abort_if($rows->count()>1,409,'同月份報酬單已有多筆紀錄，請核對後再產生。');
+        return $rows->first();
+    }
+    private function refreshable(object $row): bool
+    {
+        // Processing/unconfirmed delivery may have reached LINE: do not replace its document.
+        return $row->send_status==='not_sent' && !$row->sent_at && !$row->token_hash && !$row->expires_at
+            && !$row->send_request_id && !$row->send_started_at;
     }
     public function row(int $id): object
     {

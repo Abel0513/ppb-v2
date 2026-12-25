@@ -10,16 +10,20 @@ use Illuminate\Validation\ValidationException;
 
 class LaborController
 {
-    public function index()
+    public function index(Request $request)
     {
         abort_unless(\Illuminate\Support\Facades\Schema::hasTable('ppb_labor_reports'),503,'勞報簽名資料表尚未建立，請依既有 migration 閘門處理。');
+        $previousMonth=app(\App\Services\Ppb\Labor\SalaryRewardData::class)->previousMonth();
+        $salaryMonth=$request->validate(['salary_month'=>['nullable','date_format:Y-m']])['salary_month']??$previousMonth;
         $analysts=PpbAnalyst::where('status','active')->orderBy('id')->get(['id','name','display_name']);
         $reports=DB::table('ppb_labor_reports as r')->join('ppb_analysts as a','a.id','=','r.analyst_id')
-            ->orderByDesc('r.id')->select(['r.id','r.analyst_id','r.revision','r.sent_at','r.signed_at','r.signed_path','r.created_at','r.expires_at','r.send_started_at','a.name','a.display_name'])->paginate(20);
+            ->orderByDesc('r.id')->select(['r.id','r.analyst_id','r.revision','r.sent_at','r.signed_at','r.signed_path','r.created_at','r.expires_at','r.send_started_at','a.name','a.display_name'])->paginate(20)->appends($request->only('salary_month','salary_page'));
         $salaryReady=\Illuminate\Support\Facades\Schema::hasTable('ppb_salary_documents');
+        $salaryMonths=($salaryReady?DB::table('ppb_salary_documents')->distinct()->pluck('salary_month'):collect())
+            ->push($previousMonth)->push($salaryMonth)->unique()->sortDesc()->values();
         $salaryDocuments=$salaryReady?DB::table('ppb_salary_documents as d')->join('ppb_analysts as a','a.id','=','d.analyst_id')
-            ->orderByDesc('d.id')->select(['d.id','d.salary_month','d.created_at','d.send_status','d.sent_at','d.expires_at','d.revision','a.name','a.display_name'])->paginate(20,['*'],'salary_page'):null;
-        return view('ppb.labor.index',compact('analysts','reports','salaryReady','salaryDocuments'));
+            ->where('d.salary_month',$salaryMonth)->orderByDesc('d.id')->select(['d.id','d.salary_month','d.created_at','d.send_status','d.sent_at','d.expires_at','d.revision','a.name','a.display_name'])->paginate(20,['*'],'salary_page')->appends(['salary_month'=>$salaryMonth]+$request->only('page')):null;
+        return view('ppb.labor.index',compact('analysts','reports','salaryReady','salaryDocuments','salaryMonth','salaryMonths'));
     }
     public function create(Request $request,LaborReports $reports)
     {

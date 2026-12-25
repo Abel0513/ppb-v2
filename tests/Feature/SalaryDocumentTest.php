@@ -20,11 +20,20 @@ class SalaryDocumentTest extends TestCase
         (require database_path('migrations/2026_12_25_000033_create_ppb_labor_reports.php'))->up();
         (require database_path('migrations/2026_12_25_000034_create_ppb_salary_documents.php'))->up();
         $this->travelTo(CarbonImmutable::parse('2026-12-25 12:00:00','Asia/Taipei'));
+        DB::table('ppb_analysts')->where('id',7)->update(['name'=>'元','display_name'=>null]);
+        DB::table('ppb_analysts')->where('id',8)->update(['name'=>'子乃花','display_name'=>null]);
         config(['app.debug'=>false,'ppb_line.enabled'=>true,'ppb_line.webhook_enabled'=>true,'ppb_line.messaging_send_enabled'=>true,'ppb_line.messaging_api_token'=>'synthetic']);
         $this->contact();app(LineBindings::class)->bindTestForOwner(7,'U'.str_repeat('d',32));
         DB::table('ppb_analysts')->where('id',7)->update(['line_id'=>'PRODUCTION_ID_UNTOUCHED']);
         Http::preventStrayRequests();Http::fake(['https://api.line.me/v2/bot/message/push'=>Http::response([],200)]);
-        $data=Mockery::mock(SalaryRewardData::class)->makePartial();$data->shouldReceive('build')->andReturn($this->snapshot());$data->shouldReceive('notice')->andReturn($this->snapshot()['notice']);$this->app->instance(SalaryRewardData::class,$data);
+        $data=Mockery::mock(SalaryRewardData::class)->makePartial();
+        $data->shouldReceive('build')->andReturnUsing(function($id,$month=null){
+            $snapshot=$this->snapshot();$snapshot['month']=$month??(new SalaryRewardData)->previousMonth();
+            $snapshot['data']['analyst_name']=DB::table('ppb_analysts')->where('id',$id)->value('name');
+            $snapshot['data']['salary_month']=CarbonImmutable::createFromFormat('!Y-m',$snapshot['month'])->format('n月份');
+            return $snapshot;
+        });
+        $data->shouldReceive('notice')->andReturn($this->snapshot()['notice']);$this->app->instance(SalaryRewardData::class,$data);
     }
     private function snapshot(): array
     {
@@ -33,7 +42,7 @@ class SalaryDocumentTest extends TestCase
         $details['long']['rows']=[['gameNo'=>'G1','gameDate'=>'11/01','matchup'=>'League A@B','pay'=>400]];
         $details['video']['rows']=[['date'=>'11/22','week'=>'第三周','pay'=>400]];
         $details['absence']['rows']=[['date'=>'11/03','gameNo'=>'3','matchup'=>'League A@B','type'=>'遲到','deductAmount'=>-50]];
-        return ['month'=>'2026-11','data'=>app(SalaryRewardTemplate::class)->data('Synthetic analyst','2026-11',$details),
+        return ['month'=>'2026-11','data'=>app(SalaryRewardTemplate::class)->data('元','2026-11',$details),
             'notice'=>['score'=>72,'next_level_text'=>'S','change_text'=>'升級']];
     }
     private function createDocument(): object
@@ -50,10 +59,10 @@ class SalaryDocumentTest extends TestCase
         $url=$message['contents']['footer']['contents'][0]['action']['uri'];
         self::assertSame(1,preg_match('~^https://v2\.csdatw\.xyz/labor-salary#([a-f0-9]{64})$~',$url,$m));return $m[1];
     }
-    public function test_generate_previous_month_pdf_private_history_preview_and_download_without_line(): void
+    public function test_generate_previous_month_pdf_private_refresh_preview_and_download_without_line(): void
     {
         $this->setupSalary();$r=$this->createDocument();
-        self::assertSame('2026-11',$r->salary_month);self::assertSame('Synthetic_analyst-11月份-勞務報酬.pdf',$r->filename);
+        self::assertSame('2026-11',$r->salary_month);self::assertSame('元-11月份-勞務報酬.pdf',$r->filename);
         self::assertSame('private',Storage::disk('labor_private')->getVisibility($r->pdf_path));
         self::assertStringStartsWith('%PDF-',Storage::disk('labor_private')->get($r->pdf_path));
         $page=$this->get(self::ADMIN)->assertOk()->assertSee('產生上月勞務報酬單')->assertSee('預覽')->assertSee('產生簽名用空白勞報');
@@ -63,7 +72,7 @@ class SalaryDocumentTest extends TestCase
         self::assertSame(2,$x->query('//div[contains(@class,"labor-batch-actions")]//button[contains(@class,"action")]')->length);
         $this->get(self::ADMIN.'/salary/'.$r->id.'/preview')->assertOk()->assertHeader('X-Frame-Options','SAMEORIGIN')->assertHeader('Content-Type','application/pdf');
         $this->get(self::ADMIN.'/salary/'.$r->id.'/download')->assertOk()->assertHeader('Content-Type','application/pdf');
-        $next=$this->createDocument();self::assertNotSame($r->pdf_path,$next->pdf_path);self::assertSame(2,DB::table('ppb_salary_documents')->count());
+        $next=$this->createDocument();self::assertSame($r->id,$next->id);self::assertNotSame($r->pdf_path,$next->pdf_path);self::assertSame(1,DB::table('ppb_salary_documents')->count());
         self::assertSame(0,DB::table('ppb_labor_reports')->count());Http::assertNothingSent();
         $this->post(self::ADMIN,['analyst_id'=>7])->assertRedirect();self::assertSame(1,DB::table('ppb_labor_reports')->count());
     }
@@ -74,7 +83,7 @@ class SalaryDocumentTest extends TestCase
         self::assertStringNotContainsString($token,json_encode($stored));
         self::assertSame('sent',$stored->send_status);self::assertSame('PRODUCTION_ID_UNTOUCHED',DB::table('ppb_analysts')->where('id',7)->value('line_id'));
         Auth::guard('ppb')->logout();
-        $this->get('https://v2.csdatw.xyz/labor-salary')->assertOk()->assertDontSee('Synthetic analyst')->assertDontSee('salaryLinkPreview',false)->assertDontSee('laborPdfDialog',false)->assertDontSee('data-labor-preview',false)->assertDontSee('正在確認文件連結')->assertSee('id="salaryLinkError" hidden',false);
+        $this->get('https://v2.csdatw.xyz/labor-salary')->assertOk()->assertDontSee('元')->assertDontSee('salaryLinkPreview',false)->assertDontSee('laborPdfDialog',false)->assertDontSee('data-labor-preview',false)->assertDontSee('正在確認文件連結')->assertSee('id="salaryLinkError" hidden',false);
         $this->get('https://v2.csdatw.xyz/labor-salary/document')->assertNotFound();
         $this->postJson('https://v2.csdatw.xyz/labor-salary/open',['document_token'=>$token])->assertOk();
         $document=$this->get('https://v2.csdatw.xyz/labor-salary/document')->assertOk()->assertHeader('X-Frame-Options','SAMEORIGIN')->assertHeader('X-Robots-Tag','noindex, nofollow, noarchive');
@@ -130,8 +139,8 @@ class SalaryDocumentTest extends TestCase
         $snapshot=$this->snapshot();$html=app(SalaryRewardTemplate::class)->render($snapshot['data']);
         foreach(['一、短文分析','二、長文分析','三、影音費','四、遲到 / 曠職','五、總合計','850','-50','font-size: 11px','width: 48%'] as $text)self::assertStringContainsString($text,$html);
         $snapshot['data']['analyst_name']='<script>x</script>';self::assertStringContainsString('&lt;script&gt;x&lt;/script&gt;',app(SalaryRewardTemplate::class)->render($snapshot['data']));
-        $card=app(SalaryRewardCard::class)->message('Synthetic','2026-11',$snapshot['notice'],'https://v2.csdatw.xyz/labor-salary#synthetic');
-        self::assertSame('📄 Synthetic-11月份分析費用',$card['contents']['body']['contents'][0]['text']);
+        $card=app(SalaryRewardCard::class)->message('元','2026-11',$snapshot['notice'],'https://v2.csdatw.xyz/labor-salary#synthetic');
+        self::assertSame('📄 元-11月份分析費用',$card['contents']['body']['contents'][0]['text']);
         $text=$card['contents']['body']['contents'][3]['text'];
         self::assertSame("各位夥伴您好：\n本月薪資明細已發送，請您確認。\n\n本月(2026年11月)CSDA分析師評鑑分數為：72分\n12月份將 升級 為 S級\n\n若對內容有任何疑問或需要更正、釋疑的地方，請於 12 月 30 日（含當日）前提出。\n逾期恕不再受理，感謝您的配合。\n\n— 中華民國運動彩券發展協會 敬上",$text);
     }
@@ -204,7 +213,7 @@ class SalaryDocumentTest extends TestCase
             '2026-12-24 16:01:00+00:00'=>'12 月 30 日', // Friday in Taipei.
         ] as $now=>$date) {
             $this->travelTo(CarbonImmutable::parse($now));
-            $card=app(SalaryRewardCard::class)->message('Synthetic','2026-11',$this->snapshot()['notice'],'https://example.invalid/document');
+            $card=app(SalaryRewardCard::class)->message('元','2026-11',$this->snapshot()['notice'],'https://example.invalid/document');
             self::assertStringContainsString('請於 '.$date.'（含當日）前提出。',$card['contents']['body']['contents'][3]['text']);
         }
     }
@@ -224,6 +233,127 @@ class SalaryDocumentTest extends TestCase
         $template=app(SalaryRewardTemplate::class);
         foreach(['0'=>'0',''=>'salary',' A B '=>'A_B','A/B'=>'A-B'] as $name=>$expected)
             self::assertSame($expected,$template->safeFileName((string)$name));
+    }
+
+    public function test_unsent_regeneration_updates_the_same_id_snapshot_and_pdf_without_losing_creation_metadata(): void
+    {
+        $this->setupSalary();$r=$this->createDocument();$old=Storage::disk('labor_private')->get($r->pdf_path);
+        $snapshot=$this->snapshot();$snapshot['data']['sections'][0]['rows'][0]['base_fee']=777;
+        $data=Mockery::mock(SalaryRewardData::class)->makePartial();$data->shouldReceive('build')->once()->with(7,'2026-11')->andReturn($snapshot);$this->app->instance(SalaryRewardData::class,$data);
+        $this->travel(1)->minutes();$after=$this->createDocument();
+        self::assertSame($r->id,$after->id);self::assertSame(1,DB::table('ppb_salary_documents')->count());
+        self::assertSame($r->created_at,$after->created_at);self::assertSame($r->created_by_account_id,$after->created_by_account_id);
+        self::assertSame((int)$r->revision+1,(int)$after->revision);self::assertNotSame($r->pdf_sha256,$after->pdf_sha256);
+        self::assertSame(777,json_decode($after->snapshot_json,true)['data']['sections'][0]['rows'][0]['base_fee']);
+        self::assertSame($old,Storage::disk('labor_private')->get($r->pdf_path));Http::assertNothingSent();
+    }
+    public function test_sent_document_and_its_existing_link_survive_single_and_batch_generation(): void
+    {
+        $this->setupSalary();$r=$this->createDocument();$token=$this->sendDocument($r);
+        $before=DB::table('ppb_salary_documents')->where('id',$r->id)->first();$files=Storage::disk('labor_private')->allFiles();
+        $this->postJson('https://v2.csdatw.xyz/labor-salary/open',['document_token'=>$token])->assertOk();
+        DB::table('ppb_analysts')->where('id',8)->update(['user_type'=>3]);
+        $data=Mockery::mock(SalaryRewardData::class)->makePartial();$data->shouldNotReceive('build');$this->app->instance(SalaryRewardData::class,$data);
+        $this->createDocument();$this->from(self::ADMIN)->post(self::ADMIN.'/salary/create-all',['confirmed'=>1])->assertRedirect(self::ADMIN);
+        self::assertEquals($before,DB::table('ppb_salary_documents')->where('id',$r->id)->first());
+        self::assertSame(1,DB::table('ppb_salary_documents')->count());self::assertSame($files,Storage::disk('labor_private')->allFiles());
+        $this->get('https://v2.csdatw.xyz/labor-salary/document')->assertOk();
+        $this->postJson('https://v2.csdatw.xyz/labor-salary/open',['document_token'=>$token])->assertOk();Http::assertSentCount(1);
+    }
+    public function test_processing_or_unconfirmed_documents_are_preserved_without_regeneration(): void
+    {
+        $this->setupSalary();$r=$this->createDocument();
+        $data=Mockery::mock(SalaryRewardData::class)->makePartial();$data->shouldNotReceive('build');$this->app->instance(SalaryRewardData::class,$data);
+        foreach(['processing','unconfirmed'] as $status){
+            DB::table('ppb_salary_documents')->where('id',$r->id)->update(['send_status'=>$status]);
+            $before=DB::table('ppb_salary_documents')->where('id',$r->id)->first();$this->createDocument();
+            self::assertEquals($before,DB::table('ppb_salary_documents')->where('id',$r->id)->first());
+        }
+        self::assertSame(1,DB::table('ppb_salary_documents')->count());Http::assertNothingSent();
+    }
+    public function test_generation_rechecks_delivery_after_rendering_before_replacing_the_pdf(): void
+    {
+        $this->setupSalary();$r=$this->createDocument();$pdf=app(SalaryRewardPdf::class);$afterSend=null;
+        $mock=Mockery::mock(SalaryRewardPdf::class);$mock->shouldReceive('render')->once()->andReturnUsing(function($data)use($r,$pdf,&$afterSend){
+            // Simulate another writer claiming/sending while generation is rendering outside its transaction.
+            DB::table('ppb_salary_documents')->where('id',$r->id)->update(['send_status'=>'sent','sent_at'=>now(),'token_hash'=>hash('sha256','synthetic-claim'),'expires_at'=>now()->addDays(7),'revision'=>2]);
+            $afterSend=DB::table('ppb_salary_documents')->where('id',$r->id)->first();return $pdf->render($data);
+        });$this->app->instance(SalaryRewardPdf::class,$mock);
+        $beforeFiles=Storage::disk('labor_private')->allFiles();$this->createDocument();
+        self::assertEquals($afterSend,DB::table('ppb_salary_documents')->where('id',$r->id)->first());
+        self::assertSame($beforeFiles,Storage::disk('labor_private')->allFiles());self::assertSame(1,DB::table('ppb_salary_documents')->count());Http::assertNothingSent();
+    }
+    public function test_batch_generation_twice_still_leaves_one_document_per_analyst_month(): void
+    {
+        $this->setupSalary();DB::table('ppb_analysts')->whereIn('id',[7,8])->update(['user_type'=>0]);
+        $this->from(self::ADMIN)->post(self::ADMIN.'/salary/create-all',['confirmed'=>1])->assertRedirect(self::ADMIN);
+        $ids=DB::table('ppb_salary_documents')->orderBy('analyst_id')->pluck('id')->all();
+        $this->from(self::ADMIN)->post(self::ADMIN.'/salary/create-all',['confirmed'=>1])->assertRedirect(self::ADMIN);
+        self::assertSame($ids,DB::table('ppb_salary_documents')->orderBy('analyst_id')->pluck('id')->all());self::assertCount(2,$ids);
+        self::assertSame([1,1],DB::table('ppb_salary_documents')->selectRaw('COUNT(*) AS n')->groupBy('analyst_id','salary_month')->get()->pluck('n')->all());
+        self::assertSame(0,DB::table('ppb_labor_reports')->count());Http::assertNothingSent();
+    }
+    public function test_month_filter_defaults_to_previous_month_and_keeps_signature_records_and_pagination_independent(): void
+    {
+        $this->setupSalary();$docs=app(SalaryDocuments::class);
+        $nov=$docs->create(7,71,'2026-11');$oct=$docs->create(7,71,'2026-10');$docs->create(8,71,'2026-11');
+        $this->post(self::ADMIN,['analyst_id'=>7])->assertRedirect();$signature=DB::table('ppb_labor_reports')->first();
+        $page=$this->get(self::ADMIN)->assertOk();self::assertSame('2026-11',$page->viewData('salaryMonth'));
+        self::assertSame(['2026-11'],$page->viewData('salaryDocuments')->pluck('salary_month')->unique()->values()->all());
+        self::assertSame(2,$page->viewData('salaryDocuments')->total());self::assertSame(['2026-11','2026-10'],$page->viewData('salaryMonths')->all());
+        $past=$this->get(self::ADMIN.'?salary_month=2026-10')->assertOk();self::assertSame([$oct],$past->viewData('salaryDocuments')->pluck('id')->all());
+        self::assertSame([(int)$signature->id],$past->viewData('reports')->pluck('id')->map(fn($id)=>(int)$id)->all());
+        self::assertStringContainsString('salary_month=2026-10',$past->viewData('salaryDocuments')->url(2));
+        self::assertStringContainsString('salary_month=2026-10',$past->viewData('reports')->url(2));
+        $empty=$this->get(self::ADMIN.'?salary_month=2026-09')->assertOk()->assertSee('尚未產生勞務報酬單。');
+        self::assertSame(0,$empty->viewData('salaryDocuments')->total());self::assertSame(1,$empty->viewData('reports')->total());
+        $state=$this->get(self::ADMIN.'?salary_month=2026-10&page=2&salary_page=2')->assertOk();
+        self::assertSame(2,$state->viewData('reports')->currentPage());self::assertSame(2,$state->viewData('salaryDocuments')->currentPage());
+        parse_str(parse_url($state->viewData('reports')->url(1),PHP_URL_QUERY),$reportQuery);
+        parse_str(parse_url($state->viewData('salaryDocuments')->url(1),PHP_URL_QUERY),$salaryQuery);
+        self::assertSame('2',$reportQuery['salary_page']);self::assertSame('2',$salaryQuery['page']);
+        self::assertSame('2026-10',$salaryQuery['salary_month']);
+        $this->getJson(self::ADMIN.'?salary_month=2026-13')->assertUnprocessable();Http::assertNothingSent();
+    }
+    public function test_batch_send_uses_existing_document_and_only_creates_missing_document(): void
+    {
+        $this->setupSalary();DB::table('ppb_analysts')->whereIn('id',[7,8])->update(['user_type'=>0]);
+        $r=$this->createDocument();$built=[];$data=Mockery::mock(SalaryRewardData::class)->makePartial();
+        $data->shouldReceive('build')->andReturnUsing(function($id,$month)use(&$built){$built[]=$id;$s=$this->snapshot();$s['data']['analyst_name']='子乃花';return $s;});
+        $data->shouldReceive('notice')->andReturn($this->snapshot()['notice']);$this->app->instance(SalaryRewardData::class,$data);
+        DB::table('ppb_line_bindings')->where('analyst_id',8)->delete();
+        $this->contact(2,'e');app(LineBindings::class)->bindTestForOwner(8,'U'.str_repeat('e',32));
+        $this->from(self::ADMIN)->post(self::ADMIN.'/salary/send-all',['confirmed'=>1])->assertRedirect(self::ADMIN);
+        self::assertSame([8],$built);self::assertSame(2,DB::table('ppb_salary_documents')->count());
+        self::assertSame((int)$r->id,(int)DB::table('ppb_salary_documents')->where('analyst_id',7)->value('id'));
+        self::assertSame(2,DB::table('ppb_salary_documents')->where('send_status','sent')->count());Http::assertSentCount(2);
+    }
+    public function test_first_creation_rechecks_a_document_created_by_another_writer_during_render(): void
+    {
+        $this->setupSalary();$pdf=app(SalaryRewardPdf::class);$first=null;$entered=false;
+        $mock=Mockery::mock(SalaryRewardPdf::class);$mock->shouldReceive('render')->twice()->andReturnUsing(function($data)use($pdf,&$entered,&$first){
+            self::assertSame(0,DB::transactionLevel());
+            if(!$entered){$entered=true;$first=app(SalaryDocuments::class)->create(7,71,'2026-11');}
+            return $pdf->render($data);
+        });$this->app->instance(SalaryRewardPdf::class,$mock);
+        $id=app(SalaryDocuments::class)->create(7,71,'2026-11');
+        self::assertSame($first,$id);self::assertSame(1,DB::table('ppb_salary_documents')->count());
+        self::assertSame(2,(int)DB::table('ppb_salary_documents')->value('revision'));Http::assertNothingSent();
+    }
+    public function test_failed_pdf_regeneration_does_not_damage_the_existing_unsent_document(): void
+    {
+        $this->setupSalary();$r=$this->createDocument();$files=Storage::disk('labor_private')->allFiles();
+        $pdf=Mockery::mock(SalaryRewardPdf::class);$pdf->shouldReceive('render')->once()->andThrow(new \RuntimeException('synthetic render failure'));$this->app->instance(SalaryRewardPdf::class,$pdf);
+        $this->post(self::ADMIN.'/salary',['analyst_id'=>7])->assertStatus(503);
+        self::assertEquals($r,DB::table('ppb_salary_documents')->where('id',$r->id)->first());
+        self::assertSame($files,Storage::disk('labor_private')->allFiles());self::assertSame(1,DB::table('ppb_salary_documents')->count());Http::assertNothingSent();
+    }
+    public function test_existing_duplicates_are_not_cleaned_or_arbitrarily_overwritten_by_generation(): void
+    {
+        $this->setupSalary();$r=$this->createDocument();$duplicate=(array)$r;unset($duplicate['id']);
+        DB::table('ppb_salary_documents')->insert($duplicate);$before=DB::table('ppb_salary_documents')->orderBy('id')->get()->all();
+        $this->post(self::ADMIN.'/salary',['analyst_id'=>7])->assertConflict();
+        self::assertEquals($before,DB::table('ppb_salary_documents')->orderBy('id')->get()->all());Http::assertNothingSent();
     }
 
 }
