@@ -28,7 +28,7 @@ with sync_playwright() as p:
         assert sorted(section.locator('tbody tr td:first-child').all_inner_texts())==sorted(['元','子乃花'])
         signatures=page.locator('section[aria-labelledby="laborSignatureTitle"] tbody').inner_text()
         page.screenshot(path=str(output/'salary-month-2026-11.png'),full_page=True)
-        page.locator('#salaryMonth').select_option('2026-11');page.get_by_role('button',name='查看',exact=True).click()
+        page.locator('#salaryMonth').select_option('2026-11');section.get_by_role('button',name='查看',exact=True).click()
         assert parse_qs(urlparse(page.url).query)['salary_month']==['2026-11']
         page.goto('https://v2.csdatw.xyz/admin/labor-reports?salary_month=2026-10')
         assert page.locator('#salaryMonth').input_value()=='2026-10'
