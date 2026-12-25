@@ -46,7 +46,7 @@ final class LongTextFormatter
         $title=$originalTitle!==null?$originalTitle:$this->getTitle($text);
         if($title!==null){$lines=explode("\n",str_replace("\r",'',$text));array_shift($lines);$text=implode("\n",$lines);}
         $content=$withGameHeader?$this->gameInfoCSS($gameInfo).$this->gameInfoCSS('賽事時間：'.$gameTime).$this->gameInfoCSS('文／'.$name):'';
-        $content.=$this->longTextAnalysis($text).$this->signInfoCSS(' '.$name.' 中華民國運動彩券發展協會');
+        $content.=$this->longTextAnalysis($text,$name).$this->signInfoCSS(' '.$name.' 中華民國運動彩券發展協會');
         return ['title'=>$title??'運彩分析解盤','content'=>$content,'dropped'=>[],'flags'=>[],'stripped_tags'=>0];
     }
     private function signInfoCSS($signInfo) {
@@ -85,10 +85,12 @@ final class LongTextFormatter
         return null;
     }
 
-    private function longTextAnalysis($text) {
+    private function longTextAnalysis($text, string $name) {
         $rText     = '';
         $firstFlag = true;
         $rFlag     = false;
+        // A known analyst byline is metadata; similar-looking prose/aliases are retained.
+        $byline = '/^文／\s*'.preg_quote(trim($name),'/').'\s*$/u';
 
         $s     = str_replace("\r", '', (string)$text);
         $lines = explode("\n", $s);
@@ -99,14 +101,15 @@ final class LongTextFormatter
             // 過濾署名行（分析師名稱~中華民國運動彩券發展協會）
 
 
+            // Only line-start metadata labels, never arbitrary 賽/時/間, 編號 or @ in prose.
             // D16 (owner): retain LLF:769 without u, including its byte-wise ▍/─ filtering.
             if (preg_match('/^[—－]/', $trimmed)) {
                 continue;
-            } elseif (preg_match('/賽.*時.*間/u', $line) && $i < 5) {
+            } elseif (preg_match('/^賽事時間\s*[：:]/u', $trimmed) && $i < 5) {
                 continue;
             } if (preg_match('/~中華民國運動彩券發展協會/u', $line)) {
                 continue;
-            } elseif (preg_match('/(?:文／|編號|@)/u', $line) && $i < 5) {
+            } elseif ((preg_match($byline, $trimmed) || preg_match('/^運彩編號\s*[：:]?\s*(?:[0-9]+|—-)(?:\s*[｜|]|\s*$)/u', $trimmed)) && $i < 5) {
                 continue;
             } elseif (preg_match('/本場推薦/u', $line) && $i > 5) {
                 $rFlag  = true;
