@@ -56,7 +56,7 @@ class SalaryDocumentTest extends TestCase
         self::assertSame('2026-11',$r->salary_month);self::assertSame('Synthetic_analyst-11月份-勞務報酬.pdf',$r->filename);
         self::assertSame('private',Storage::disk('labor_private')->getVisibility($r->pdf_path));
         self::assertStringStartsWith('%PDF-',Storage::disk('labor_private')->get($r->pdf_path));
-        $this->get(self::ADMIN)->assertOk()->assertSee('產生上月勞務報酬單')->assertSee('預覽勞務報酬單')->assertSee('產生簽名用空白勞報');
+        $this->get(self::ADMIN)->assertOk()->assertSee('產生上月勞務報酬單')->assertSee('預覽')->assertSee('產生簽名用空白勞報');
         $this->get(self::ADMIN.'/salary/'.$r->id.'/preview')->assertOk()->assertHeader('X-Frame-Options','SAMEORIGIN')->assertHeader('Content-Type','application/pdf');
         $this->get(self::ADMIN.'/salary/'.$r->id.'/download')->assertOk()->assertHeader('Content-Type','application/pdf');
         $next=$this->createDocument();self::assertNotSame($r->pdf_path,$next->pdf_path);self::assertSame(2,DB::table('ppb_salary_documents')->count());
@@ -70,10 +70,11 @@ class SalaryDocumentTest extends TestCase
         self::assertStringNotContainsString($token,json_encode($stored));
         self::assertSame('sent',$stored->send_status);self::assertSame('PRODUCTION_ID_UNTOUCHED',DB::table('ppb_analysts')->where('id',7)->value('line_id'));
         Auth::guard('ppb')->logout();
-        $this->get('https://v2.csdatw.xyz/labor-salary')->assertOk()->assertDontSee('Synthetic analyst');
+        $this->get('https://v2.csdatw.xyz/labor-salary')->assertOk()->assertDontSee('Synthetic analyst')->assertDontSee('salaryLinkPreview',false)->assertDontSee('laborPdfDialog',false)->assertDontSee('data-labor-preview',false);
         $this->get('https://v2.csdatw.xyz/labor-salary/document')->assertNotFound();
         $this->postJson('https://v2.csdatw.xyz/labor-salary/open',['document_token'=>$token])->assertOk();
-        $this->get('https://v2.csdatw.xyz/labor-salary/document')->assertOk()->assertHeader('X-Frame-Options','SAMEORIGIN')->assertHeader('X-Robots-Tag','noindex, nofollow, noarchive');
+        $document=$this->get('https://v2.csdatw.xyz/labor-salary/document')->assertOk()->assertHeader('X-Frame-Options','SAMEORIGIN')->assertHeader('X-Robots-Tag','noindex, nofollow, noarchive');
+        self::assertStringStartsWith('inline;',$document->headers->get('Content-Disposition'));
         $this->staff();$new=$this->sendDocument($stored);self::assertNotSame($token,$new);
         $this->get('https://v2.csdatw.xyz/labor-salary/document')->assertNotFound();
         $this->postJson('https://v2.csdatw.xyz/labor-salary/open',['document_token'=>$token])->assertNotFound();

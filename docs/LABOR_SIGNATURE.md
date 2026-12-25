@@ -2,7 +2,7 @@
 
 ## 範圍與權限
 
-- 從 main dba06ef 開發；獨立新頁 `/admin/labor-reports`，側欄「薪資評級 → 勞報簽名」。沒有修改 `/admin/rating/salary` 或薪資頁版面。
+- 從 main dba06ef 開發；獨立新頁 `/admin/labor-reports`，側欄「薪資評級 → 勞報管理」。沒有修改 `/admin/rating/salary` 或薪資頁版面。
 - 新功能的權限集中於 `LaborAccess::allowed()`：啟用中的帳號、實際具 `owner` 角色。導航及所有後台操作共用該判斷，沒有用管理權限代替 owner。
 - 選擇分析師只用來關聯簽名紀錄及查詢目前 LINE 綁定，不填進 PDF。尚未簽名的同一分析師會沿用現有申請；已簽名後另建申請會保留先前紀錄。
 - 簽名子功能包含空白範本、LINE 簽名連結、手寫簽名、狀態及私人下載。後續新增的勞務報酬單另見 [LABOR_REWARD_PDF.md](LABOR_REWARD_PDF.md)；沒有身分證影本、簽名表其他欄位填寫、排程、WP 或 GPT。
@@ -34,7 +34,7 @@
 - test 模式只使用該 realm 的獨立測試綁定＋可還原的加密 contact；再次以 LineBindings.resolve 核對。取不到時拒絕，不回退至正式 analyst.line_id。
 - production 模式只讀現有正式綁定，不修改綁定。
 - 狀態：未發送 → 已發送未簽 → 已簽名。發送失敗維持未發送，不保留有效 token。發送期間用短期 claim 防重；未確認的 claim 兩分鐘後可人工重試，沒有自動重送。
-- owner 重新發送會輪換 token（有確認提示），舊連結／舊 session 失效；同 revision 重複按發送會被拒。已簽名的申請不可重新發送。
+- owner 重新發送會輪換 token（有確認提示），舊連結／舊 session 失效；同 revision 重複按發送會被拒。已簽名項目也可重新發送：已簽 PDF／筆跡及簽名時間保留，另開一輪；若已有同一分析師的未簽申請則沿用並換發 token。舊連結及舊 session 失效。已簽父列與待簽列在同一交易內更新 revision，過期的表單及發送中的申請仍拒絕重送。
 
 ## Schema 與回復
 
@@ -59,3 +59,9 @@
 - 空白／已簽勞報可在 dialog 內預覽；下載動作不變。新增 owner-only preview 路由，與下載共用 hash 核對及私有檔案來源。簽名頁沿用原 session 授權讀取文件，也改用同一預覽視窗。
 - PDF 預覽回應僅允許 SAMEORIGIN／frame-ancestors self；其他勞報回應保持 DENY／frame-ancestors none。no-store、noindex、no-referrer 等標頭保留。
 - 上月「勞務報酬單」產製與受控 LINE 卡片已依後續提供的 controller／兩份 PDF 在同一 PR 加入，與簽名表分開；完整依據、migration、資料限制與6頁影像核對記在 [LABOR_REWARD_PDF.md](LABOR_REWARD_PDF.md)。沒有對正式分析師發送。
+
+## 勞報管理頁調整（main 600db772 後續）
+
+後台與側欄名稱改為「勞報管理」，簽署區塊為「勞報簽署紀錄」；路由與 LaborAccess 權限不變。控制項直接共用帳號列表的 `.admin-user-edit-button`（34px、12px 字、0/13px padding），沒有新增配色或重設其他頁樣式；原15px／12px間距保留。單一文件使用「預覽／下載」，同列有空白及已簽文件則使用「預覽空白／下載空白／預覽簽名／下載簽名」。
+
+已簽列的 LINE 按鈕會提示保留已簽文件並另開一輪，不清除或覆寫舊簽名。未發送、已發送未簽、已簽都能發送；仍受既有發送閘門與收件人核對，沒有增加公開檔案或實際測試發送。

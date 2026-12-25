@@ -47,7 +47,14 @@ with sync_playwright() as p:
                 return route.fulfill(status=204, body='')
             page.route('**/*', handle)
             page.goto('https://v2.csdatw.xyz/admin/labor-reports')
+            assert page.locator('main h1').inner_text() == '勞報管理'
+            assert page.title().startswith('勞報管理')
             assert page.locator('.labor-create-row label').inner_text() == '分析師'
+            for control in page.locator('.labor-create-row select, .labor-create-row button, .labor-actions button').all():
+                assert control.evaluate('(e)=>getComputedStyle(e).fontSize')=='12px'
+                assert control.evaluate('(e)=>getComputedStyle(e).paddingLeft')=='13px'
+                assert control.bounding_box()['height']==34
+            assert page.locator('.labor-create-row select').bounding_box()['width']<320
             assert page.locator('.labor-create-row select').input_value() == ''
             assert page.locator('.labor-create-row button').nth(0).inner_text() == '產生上月勞務報酬單'
             assert page.locator('.labor-create-row button').nth(1).inner_text() == '產生簽名用空白勞報'
@@ -59,7 +66,7 @@ with sync_playwright() as p:
             assert page.locator('.labor-actions').evaluate('(e)=>getComputedStyle(e).gap') == '12px'
             links = page.locator('.labor-actions a')
             assert links.count() == 4
-            assert page.locator('.labor-actions form').count() == 0
+            assert page.locator('.labor-actions form').count() == 1
             for i in range(4):
                 a = links.nth(i).bounding_box()
                 for j in range(i+1, 4):
@@ -85,20 +92,20 @@ with sync_playwright() as p:
             page.wait_for_function("!document.getElementById('laborPdfFrame').hasAttribute('src')")
             if salary_admin:
                 page.goto('https://v2.csdatw.xyz/admin/labor-reports/salary-page')
-                page.get_by_role('link',name='預覽勞務報酬單',exact=True).click()
+                for control in page.locator('.labor-create-row select, .labor-create-row button, .labor-actions button').all():
+                    assert control.bounding_box()['height']==34
+                page.get_by_role('link',name='預覽',exact=True).click()
                 assert page.locator('dialog').evaluate('(e)=>e.open')
                 assert '/salary/1/preview' in page.locator('iframe').get_attribute('src')
                 page.locator('#laborPdfClose').click()
                 page.wait_for_function("!document.getElementById('laborPdfFrame').hasAttribute('src')")
                 page.goto('https://v2.csdatw.xyz/labor-salary#'+'a'*64)
-                page.locator('#salaryLinkPreview').wait_for(state='visible')
+                page.wait_for_url('**/labor-salary/document')
                 assert page.evaluate('location.hash')==''
-                page.locator('#salaryLinkPreview').click()
-                assert page.locator('dialog').evaluate('(e)=>e.open')
-                assert page.locator('iframe').get_attribute('src').endswith('/labor-salary/document')
-                page.locator('#laborPdfClose').click()
+                assert '/labor-salary/document' in requests
+                assert requests.count('/labor-salary/open')==1
             assert not any('/send' in path or '/submit' in path for path in requests)
-            print(json.dumps({'width': width, 'result': 'PASS spacing, admin blank/signed preview, signer preview, close/Escape, no delivery'}, ensure_ascii=False))
+            print(json.dumps({'width': width, 'result': 'PASS management title, compact 34px controls, spacing, short links, admin/signature dialog previews, direct salary PDF navigation, no delivery'}, ensure_ascii=False))
             context.close()
     finally:
         browser.close()
