@@ -62,7 +62,7 @@
         <a class="admin-submenu-item {{ request()->routeIs('ppb.rating.change*') ? 'active' : '' }}" href="{{ route('ppb.rating.change') }}">分析師評級異動</a>
         @endif
         @if($ppbCanLabor)
-        <a class="admin-submenu-item {{ request()->routeIs('ppb.labor.*') ? 'active' : '' }}" href="{{ route('ppb.labor.index') }}">勞報簽名</a>
+        <a class="admin-submenu-item {{ request()->routeIs('ppb.labor.*') ? 'active' : '' }}" href="{{ route('ppb.labor.index') }}">勞報管理</a>
         @endif
       </div>
     </div>

@@ -1,7 +1,6 @@
 (() => {
     'use strict';
     const message = document.getElementById('salaryLinkMessage');
-    const link = document.getElementById('salaryLinkPreview');
     let token = location.hash.slice(1);
     history.replaceState(null, '', location.pathname);
     if (!/^[a-f0-9]{64}$/.test(token)) {
@@ -15,11 +14,12 @@
                 body:JSON.stringify({document_token:token})});
             token = '';
             if (!res.ok) throw new Error('文件連結無效或已過期，請聯繫管理員。');
-            link.hidden = false;
-            message.textContent = '文件連結已確認，請點擊預覽。';
-        } catch (error) {
+            const result = await res.json();
+            if (result.ok !== true) throw new Error('文件連結無效或已過期，請聯繫管理員。');
+            location.replace('/labor-salary/document');
+        } catch {
             token = '';
-            message.textContent = error.message;
+            message.textContent = '文件連結無效、已過期或暫時無法開啟，請聯繫管理員。';
         }
     })();
 })();

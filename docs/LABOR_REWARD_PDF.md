@@ -28,7 +28,7 @@
 - 單人產生依舊碼931–960只要求既有分析師；批次名單才套用 user_type 0/1。使用已驗證 legacy/native 對應，不拿兩邊主鍵互相推測。
 - 原表單的主按鈕改為「產生上月勞務報酬單」，使用新的 salary POST；另保留「產生簽名用空白勞報」按鈕，走原 create 路由。原空白、簽名、下載、LINE 簽名連結沒有拆除。
 - 報酬單與簽名紀錄分開列出；單人／批次產生與單人／批次發送是分開的 POST，批次與發送有確認提示，仍有 CSRF／throttle／revision／短期發送 claim。批次各筆獨立處理，不因一筆失敗中止其他分析師；沒有新增排程。
-- 新 PDF 與既有空白／已簽 PDF 都有同頁 dialog 預覽。原下載仍可用。成功且已授權的 PDF（含200／206分段載入）可被同站 iframe 載入；其他勞報回應維持禁止嵌入。沒有把任何 PDF 放進 public。
+- 後台的新 PDF 與既有空白／已簽 PDF 都有同頁 dialog 預覽，連結縮為「預覽／下載」（同列兩種文件時加「空白／簽名」）。原下載仍可用。成功且已授權的 PDF（含200／206分段載入）可被同站 iframe 載入；其他勞報回應維持禁止嵌入。沒有把任何 PDF 放進 public。
 - 新表尚未經既有 migration gate 建立時，新產製按鈕停用並提示資料表未就緒；既有簽名仍能使用。
 
 ## 私人資料與卡片連結
@@ -57,3 +57,12 @@
 - PHPUnit 使用合成資料驗證程式／權限／公式來源及 Http::fake 的卡片發送；另以真實附件做上述版面驗收。Chromium 390px/1280px 預覽與間距測試攔截所有請求，沒有真實 LINE 發送。
 - 本輪未讀正式 V2 資料庫，故不宣稱已核對目前正式站每一筆薪資。正式產製使用 V2 本機匯入／原生資料；切換前歷史資料缺漏會使數字與舊站不同。缺少 legacy_pick_game_code 時沿用已核准 V2 明細的目前顯示碼，不推造舊儲存值；這種資料限制不等於已核對舊編號。人工豁免及V2歸屬規則仍沿用現有薪資資料流程。
 - 未使用實體手機或正式 LINE 發送驗收；未呼叫舊產製／發送網址，未寫入正式／舊資料庫。
+
+
+## LINE 卡片單次點擊直接開啟 PDF
+
+業主提供的舊 controller:187 直接組出 `Public/uploads/salary_pdf/<filename>` 靜態 URL，footer 的 URI 按鈕直接指向該 PDF（:276–280），不是檔案附件；程式內沒有看到此靜態 URL 的 token 或額外驗證。V2 不將私人文件改成公開網址。
+
+既有 `/labor-salary#token` 連結保持相容：入口程式立即移除 fragment、自動以 CSRF POST 換受控 session，驗證成功即 `location.replace('/labor-salary/document')`。因此只有點 LINE 卡片一次，無需再點預覽；瀏覽器直接接收 protected inline PDF。入口不再有預覽按鈕或 dialog，錯誤／過期連結停在錯誤訊息，不會導向文件。後台預覽視窗不變。
+
+新的前端版本參數為 v=2。只有授權流程自動化，token 雜湊、七天期限、換發撤銷舊 grant、私人儲存及 PDF hash 驗證都沒有放寬。沒有修改 route、LINE 設定、migration gate、nginx 或 workflow。
