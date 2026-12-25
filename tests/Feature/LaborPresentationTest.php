@@ -81,4 +81,47 @@ class LaborPresentationTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_all_status_messages_render_unchanged_only_inside_the_deferred_dialog(): void
+    {
+        $this->report();
+        foreach ([
+            '空白勞報已產生，其他欄位未填寫。',
+            '簽名連結已透過 LINE 發送。',
+            '未發送：LINE 開關或發送設定未就緒，或發送未獲確認。',
+            '上個月勞務報酬單已產生。',
+            '批次產生完成：成功 2，失敗 1。未發送 LINE。',
+            '報酬單卡片已發送。',
+            '未發送或發送未獲確認，請核對 LINE 設定及狀態。',
+            '批次發送完成：成功 2，未確認／失敗 1。請核對狀態，不會自動重送。',
+            '<img src=x onerror=alert(1)>',
+        ] as $message) {
+            $response=$this->withSession(['status'=>$message])->get(self::URL)->assertOk()->assertDontSee('<p role="status">',false);
+            $dom=new \DOMDocument;@$dom->loadHTML('<?xml encoding="UTF-8">'.$response->getContent());$x=new \DOMXPath($dom);
+            self::assertSame(1,$x->query('//dialog[@id="laborStatusDialog"][@aria-labelledby="laborStatusTitle"][@aria-describedby="laborStatusMessage"]')->length);
+            self::assertSame($message,$x->query('//dialog/p[@id="laborStatusMessage"]')->item(0)->textContent);
+            self::assertSame(0,$x->query('//dialog[@id="laborStatusDialog"]//img')->length);
+            self::assertSame(1,$x->query('//dialog//button[@id="laborStatusClose"][@type="button"]')->length);
+            self::assertSame(1,$x->query('//script[contains(@src,"/assets/ppb/labor-status.js")][@defer]')->length);
+        }
+        Http::assertNothingSent();
+    }
+    public function test_status_is_flashed_once_and_validation_errors_still_use_the_existing_error_block(): void
+    {
+        $this->report();
+        $this->get(self::URL)->assertOk()->assertSee('laborStatusDialog')->assertSee('空白勞報已產生，其他欄位未填寫。');
+        $this->get(self::URL)->assertOk()->assertDontSee('id="laborStatusDialog"',false)->assertDontSee('labor-status.js');
+        // Preserve the existing $errors view contract; do not change redirect/middleware handling.
+        $errors=(new \Illuminate\Support\ViewErrorBag)->put('default',new \Illuminate\Support\MessageBag(['analyst_id'=>'請選擇分析師。']));
+        $data=$this->get(self::URL)->original->getData();
+        $this->view('ppb.labor.index',$data+['errors'=>$errors])->assertSee('<div class="error">請選擇分析師。</div>',false);
+        session()->put('status','報酬單卡片已發送。');
+        $this->view('ppb.labor.index',$data+['errors'=>$errors])->assertSee('<div class="error">請選擇分析師。</div>',false)->assertSee('id="laborStatusDialog"',false);
+        Http::assertNothingSent();
+    }
+    public function test_status_dialog_javascript_opens_and_closes_without_alert_or_requests(): void
+    {
+        $process=new \Symfony\Component\Process\Process(['node',base_path('tests/Support/labor-status-ui-test.cjs')],base_path());
+        $process->run();self::assertTrue($process->isSuccessful(),$process->getOutput().$process->getErrorOutput());
+    }
+
 }

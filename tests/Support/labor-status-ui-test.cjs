@@ -1,0 +1,13 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const source = fs.readFileSync('public/assets/ppb/labor-status.js', 'utf8');
+const listeners = {};
+const dialog = {open:false, shows:0, showModal(){this.open=true;this.shows++;}, close(){this.open=false;}};
+const close = {addEventListener:(name, fn)=>{listeners[name]=fn;}};
+const context = {document:{getElementById:id=>id==='laborStatusDialog'?dialog:close},alert:()=>{throw new Error('Native alert is not allowed');}};
+vm.runInNewContext(source,context);
+assert.equal(dialog.open,true);assert.equal(dialog.shows,1);
+listeners.click();assert.equal(dialog.open,false);assert.equal(dialog.shows,1);
+vm.runInNewContext(source,{document:{getElementById:()=>null}});
+console.log('PASS labor status dialog: opens on deferred load, close button works, no native alert or requests, no-op without flash markup');
