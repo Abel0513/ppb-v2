@@ -254,4 +254,22 @@ class LongPostFormatTest extends TestCase
         Http::assertNothingSent();self::assertSame('pending',$this->state()->wp_status);self::assertCount(0,$this->payloads);
     }
 
+    public function test_synthetic_header_word_regression_survives_storage_render_and_fake_publication(): void
+    {
+        $this->businessDatabase();
+        $paragraph=str_repeat('先談談湖人這端，前場比賽與上場時間構成人工回歸探針。',8);
+        $text="運彩分析解盤》12/31 A @ H By作者\n第一小標\n".str_repeat('第一段內文。',25)."\n第二小標\n".$paragraph."\n第三小標\n".str_repeat('第三段內文。',25)."\n本場推薦：人工推薦";
+        $this->sendManuscript(1,true,['text'=>$text])->assertOk();
+        self::assertSame($text,DB::table('ppb_submissions')->where('assignment_id',1)->value('analysis_text'));
+        $this->production();$this->wp();app(LineManuscriptEffects::class)->run(1,'long');
+        self::assertSame('published',$this->state()->wp_status);self::assertCount(1,$this->payloads);
+        self::assertStringContainsString(e($paragraph),$this->payloads[0]['replacements']['{{content}}']);
+        self::assertStringContainsString('第三段內文',$this->payloads[0]['replacements']['{{content}}']);
+        self::assertStringContainsString('本場推薦',$this->payloads[0]['replacements']['{{content}}']);
+        $version=app(\App\Services\Ppb\Line\ManuscriptArchive::class)->latest('assignment',1);
+        self::assertSame($text,$version->raw_text);
+        self::assertStringContainsString(e($paragraph),$version->render_html);
+        self::assertStringContainsString(e($paragraph),$version->published_html);
+    }
+
 }
