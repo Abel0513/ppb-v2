@@ -26,9 +26,10 @@ class LaborReports
         return DB::transaction(function () use ($analyst,$owner,$path) {
             $a=PpbAnalyst::whereKey($analyst)->lockForUpdate()->first();
             abort_unless($a && $a->status==='active',422,'請選擇啟用中的分析師。');
-            // Explicit creation reuses an outstanding request; resending always uses its clicked row.
-            $old=DB::table('ppb_labor_reports')->where('analyst_id',$analyst)->whereNull('signed_at')->orderByDesc('id')->lockForUpdate()->first();
-            if ($old) return (int)$old->id;
+            // One record per analyst, including completed signatures. Creation never resets it.
+            $rows=DB::table('ppb_labor_reports')->where('analyst_id',$analyst)->orderBy('id')->lockForUpdate()->limit(2)->get();
+            abort_if($rows->count()>1,409,'此分析師已有多筆簽署紀錄，請核對後再產生。');
+            if ($old=$rows->first()) return (int)$old->id;
             return DB::table('ppb_labor_reports')->insertGetId(['analyst_id'=>$analyst,'created_by_account_id'=>$owner,
                 'blank_path'=>$path,'template_sha256'=>LaborPdf::SHA,'revision'=>1,'created_at'=>now(),'updated_at'=>now()]);
         },3);

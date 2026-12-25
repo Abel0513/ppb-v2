@@ -14,6 +14,8 @@ class LaborSignatureTest extends TestCase
     private function setupLabor(): void
     {
         $this->database(); $this->staff(); Storage::fake('labor_private');
+        DB::table('ppb_analysts')->where('id',7)->update(['name'=>'元','display_name'=>null]);
+        DB::table('ppb_analysts')->where('id',8)->update(['name'=>'子乃花','display_name'=>null]);
         (require database_path('migrations/2026_12_25_000033_create_ppb_labor_reports.php'))->up();
         config(['app.debug'=>false,'ppb_line.enabled'=>true,'ppb_line.webhook_enabled'=>true,'ppb_line.messaging_send_enabled'=>true,'ppb_line.messaging_api_token'=>'synthetic']);
         $contact=$this->contact();
@@ -287,7 +289,11 @@ class LaborSignatureTest extends TestCase
         $this->setupLabor();$r=$this->createReport();$old=$this->sendReport($r);$this->openLink($old)->assertOk();
         $this->postJson('https://v2.csdatw.xyz/labor-sign/submit',['strokes'=>$this->strokes()])->assertOk();
         $signed=DB::table('ppb_labor_reports')->where('id',$r->id)->first();
-        $pending=$this->createReport();$pendingToken=$this->sendReport($pending);
+        // Historical duplicate fixture only; create() must no longer create this second row.
+        $duplicate=(array)$signed;unset($duplicate['id']);
+        foreach(['signed_at','signed_path','signature_path','signed_sha256','signature_sha256','token_hash','expires_at','sent_at'] as $field)$duplicate[$field]=null;
+        $pendingId=DB::table('ppb_labor_reports')->insertGetId($duplicate);
+        $pending=DB::table('ppb_labor_reports')->where('id',$pendingId)->first();$pendingToken=$this->sendReport($pending);
         $pendingBefore=DB::table('ppb_labor_reports')->where('id',$pending->id)->first();
         $new=$this->sendReport($signed);self::assertSame(2,DB::table('ppb_labor_reports')->count());
         self::assertEquals($pendingBefore,DB::table('ppb_labor_reports')->where('id',$pending->id)->first());
@@ -324,4 +330,21 @@ class LaborSignatureTest extends TestCase
         self::assertNull($after->sent_at);self::assertNull($after->token_hash);
         self::assertSame($signed->signed_sha256,hash('sha256',Storage::disk('labor_private')->get($after->signed_path)));
     }
+    public function test_generating_again_after_signing_reuses_the_same_record_and_preserves_signature_files(): void
+    {
+        $this->setupLabor();$r=$this->createReport();$token=$this->sendReport($r);$this->openLink($token)->assertOk();
+        $this->postJson('https://v2.csdatw.xyz/labor-sign/submit',['strokes'=>$this->strokes()])->assertOk();
+        $signed=DB::table('ppb_labor_reports')->where('id',$r->id)->first();$disk=Storage::disk('labor_private');
+        $pdf=$disk->get($signed->signed_path);$png=$disk->get($signed->signature_path);$files=$disk->allFiles();
+        $this->staff();$again=$this->createReport();
+        self::assertSame($r->id,$again->id);self::assertEquals($signed,$again);self::assertSame(1,DB::table('ppb_labor_reports')->count());
+        self::assertSame($pdf,$disk->get($again->signed_path));self::assertSame($png,$disk->get($again->signature_path));
+        self::assertSame($files,$disk->allFiles());
+        $this->get(self::URL.'/'.$r->id.'/preview')->assertOk();$this->get(self::URL.'/'.$r->id.'/download')->assertOk();
+        $this->travel(40)->days();$later=$this->createReport();self::assertEquals($signed,$later);
+        $page=$this->get(self::URL)->assertOk()->assertSee('已簽名')->assertSee('元');
+        self::assertSame(\Carbon\CarbonImmutable::parse($signed->created_at,'UTC')->tz('Asia/Taipei')->format('Y-m'),$page->viewData('signatureMonth'));
+        self::assertSame(1,$page->viewData('reports')->total());Http::assertSentCount(1);
+    }
+
 }

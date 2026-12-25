@@ -14,16 +14,25 @@ class LaborController
     {
         abort_unless(\Illuminate\Support\Facades\Schema::hasTable('ppb_labor_reports'),503,'勞報簽名資料表尚未建立，請依既有 migration 閘門處理。');
         $previousMonth=app(\App\Services\Ppb\Labor\SalaryRewardData::class)->previousMonth();
-        $salaryMonth=$request->validate(['salary_month'=>['nullable','date_format:Y-m']])['salary_month']??$previousMonth;
+        $input=$request->validate(['salary_month'=>['nullable','date_format:Y-m'],'signature_month'=>['nullable','date_format:Y-m']]);
+        $salaryMonth=$input['salary_month']??$previousMonth;
+        $currentSignatureMonth=\Carbon\CarbonImmutable::now('Asia/Taipei')->format('Y-m');
+        $signatureMonths=DB::table('ppb_labor_reports')->whereNotNull('created_at')->distinct()->pluck('created_at')
+            ->map(fn($at)=>\Carbon\CarbonImmutable::parse($at,'UTC')->tz('Asia/Taipei')->format('Y-m'))->unique()->sortDesc()->values();
+        $defaultSignatureMonth=$signatureMonths->contains($currentSignatureMonth)?$currentSignatureMonth:($signatureMonths->first()??$currentSignatureMonth);
+        $signatureMonth=$input['signature_month']??$defaultSignatureMonth;
+        $signatureMonths=$signatureMonths->push($currentSignatureMonth)->push($signatureMonth)->unique()->sortDesc()->values();
+        $signatureStart=\Carbon\CarbonImmutable::createFromFormat('!Y-m',$signatureMonth,'Asia/Taipei');
         $analysts=PpbAnalyst::where('status','active')->orderBy('id')->get(['id','name','display_name']);
         $reports=DB::table('ppb_labor_reports as r')->join('ppb_analysts as a','a.id','=','r.analyst_id')
-            ->orderByDesc('r.id')->select(['r.id','r.analyst_id','r.revision','r.sent_at','r.signed_at','r.signed_path','r.created_at','r.expires_at','r.send_started_at','a.name','a.display_name'])->paginate(20)->appends($request->only('salary_month','salary_page'));
+            ->where('r.created_at','>=',$signatureStart->utc()->toDateTimeString())->where('r.created_at','<',$signatureStart->addMonth()->utc()->toDateTimeString())
+            ->orderByDesc('r.id')->select(['r.id','r.analyst_id','r.revision','r.sent_at','r.signed_at','r.signed_path','r.created_at','r.expires_at','r.send_started_at','a.name','a.display_name'])->paginate(20)->appends(['signature_month'=>$signatureMonth,'salary_month'=>$salaryMonth]+$request->only('salary_page'));
         $salaryReady=\Illuminate\Support\Facades\Schema::hasTable('ppb_salary_documents');
         $salaryMonths=($salaryReady?DB::table('ppb_salary_documents')->distinct()->pluck('salary_month'):collect())
             ->push($previousMonth)->push($salaryMonth)->unique()->sortDesc()->values();
         $salaryDocuments=$salaryReady?DB::table('ppb_salary_documents as d')->join('ppb_analysts as a','a.id','=','d.analyst_id')
-            ->where('d.salary_month',$salaryMonth)->orderByDesc('d.id')->select(['d.id','d.salary_month','d.created_at','d.send_status','d.sent_at','d.expires_at','d.revision','a.name','a.display_name'])->paginate(20,['*'],'salary_page')->appends(['salary_month'=>$salaryMonth]+$request->only('page')):null;
-        return view('ppb.labor.index',compact('analysts','reports','salaryReady','salaryDocuments','salaryMonth','salaryMonths'));
+            ->where('d.salary_month',$salaryMonth)->orderByDesc('d.id')->select(['d.id','d.salary_month','d.created_at','d.send_status','d.sent_at','d.expires_at','d.revision','a.name','a.display_name'])->paginate(20,['*'],'salary_page')->appends(['salary_month'=>$salaryMonth,'signature_month'=>$signatureMonth]+$request->only('page')):null;
+        return view('ppb.labor.index',compact('analysts','reports','salaryReady','salaryDocuments','salaryMonth','salaryMonths','signatureMonth','signatureMonths'));
     }
     public function create(Request $request,LaborReports $reports)
     {

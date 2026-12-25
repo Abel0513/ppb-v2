@@ -1,0 +1,45 @@
+{
+    "source": "Isolated SQLite :memory:, real names from supplied PDFs; synthetic pen strokes, not real analyst signatures; no production access, no LINE delivery; ids are local fixtures",
+    "regeneration": {
+        "analyst": "元",
+        "first_id": 1,
+        "second_id": 1,
+        "third_id": 1,
+        "record_count": 1,
+        "row_unchanged": true,
+        "signed_pdf_unchanged": true,
+        "signature_png_unchanged": true,
+        "signed_pdf_sha256_before": "cb94239ed80a44ca6d41e42074af381b3a39d13f67a5137241b5edd2f0a87eb6",
+        "signed_pdf_sha256_after": "cb94239ed80a44ca6d41e42074af381b3a39d13f67a5137241b5edd2f0a87eb6",
+        "signature_png_sha256_before": "bee077914a5106e62c405ccc5cd17963d4e874483d93a24fdc7e5a2069f15a04",
+        "signature_png_sha256_after": "bee077914a5106e62c405ccc5cd17963d4e874483d93a24fdc7e5a2069f15a04",
+        "signed_at_retained": true
+    },
+    "views": {
+        "default": {
+            "signature_month": "2026-12",
+            "signature_rows": 2,
+            "visible_signature_months": [
+                "2026-12"
+            ],
+            "salary_month": "2026-11",
+            "salary_rows": 2
+        },
+        "2026-11": {
+            "signature_month": "2026-11",
+            "signature_rows": 0,
+            "visible_signature_months": [],
+            "salary_month": "2026-11",
+            "salary_rows": 2
+        },
+        "january-fallback": {
+            "signature_month": "2026-12",
+            "signature_rows": 2,
+            "visible_signature_months": [
+                "2026-12"
+            ],
+            "salary_month": "2026-12",
+            "salary_rows": 0
+        }
+    }
+}

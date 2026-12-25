@@ -9,6 +9,7 @@
 @foreach($salaryMonths as $month)<option value="{{ $month }}" @selected($month === $salaryMonth)>{{ $month }}</option>@endforeach
 </select>
 <input type="hidden" name="page" value="{{ $reports->currentPage() }}">
+<input type="hidden" name="signature_month" value="{{ $signatureMonth }}">
 <button type="submit" class="link">查看</button>
 </form>
 <div class="labor-actions labor-batch-actions">
