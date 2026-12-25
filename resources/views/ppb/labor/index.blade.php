@@ -16,10 +16,13 @@
 <h1 class="heading">勞報簽名</h1>
 @if(session('status'))<p role="status">{{ session('status') }}</p>@endif
 @if($errors->any())<div class="error">{{ $errors->first() }}</div>@endif
-<form class="card labor-create-row" method="post" action="{{ route('ppb.labor.create') }}">@csrf
+<form class="card labor-create-row" method="post" action="{{ route('ppb.labor.salary.create') }}">@csrf
 <label for="laborAnalyst">分析師</label><select id="laborAnalyst" name="analyst_id" class="field" required><option value="">請選擇分析師</option>
 @foreach($analysts as $a)<option value="{{ $a->id }}">{{ $a->display_name ?: $a->name }}</option>@endforeach</select>
-<button class="action" type="submit">產生空白勞報</button></form>
+<button class="action" type="submit" @disabled(!($salaryReady ?? false))>產生上月勞務報酬單</button>
+<button class="action" type="submit" formaction="{{ route('ppb.labor.create') }}">產生簽名用空白勞報</button></form>
+@include('ppb.labor.salary-documents')
+<h2>勞報簽名</h2>
 <div class="card" style="margin-top:18px;overflow:auto"><table class="data-table"><thead><tr><th>分析師</th><th>建立時間</th><th>簽名狀態</th><th>操作</th></tr></thead><tbody>
 @forelse($reports as $r)<tr><td>{{ $r->display_name ?: $r->name }}</td><td>{{ \Carbon\CarbonImmutable::parse($r->created_at)->tz('Asia/Taipei')->format('Y-m-d H:i') }}</td>
 <td>{{ $r->signed_at ? '已簽名' : ($r->sent_at ? '已發送未簽' : '未發送') }}

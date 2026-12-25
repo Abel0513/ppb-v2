@@ -16,7 +16,10 @@ class LaborController
         $analysts=PpbAnalyst::where('status','active')->orderBy('id')->get(['id','name','display_name']);
         $reports=DB::table('ppb_labor_reports as r')->join('ppb_analysts as a','a.id','=','r.analyst_id')
             ->orderByDesc('r.id')->select(['r.id','r.analyst_id','r.revision','r.sent_at','r.signed_at','r.created_at','r.expires_at','r.send_started_at','a.name','a.display_name'])->paginate(20);
-        return view('ppb.labor.index',compact('analysts','reports'));
+        $salaryReady=\Illuminate\Support\Facades\Schema::hasTable('ppb_salary_documents');
+        $salaryDocuments=$salaryReady?DB::table('ppb_salary_documents as d')->join('ppb_analysts as a','a.id','=','d.analyst_id')
+            ->orderByDesc('d.id')->select(['d.id','d.salary_month','d.created_at','d.send_status','d.sent_at','d.expires_at','d.revision','a.name','a.display_name'])->paginate(20,['*'],'salary_page'):null;
+        return view('ppb.labor.index',compact('analysts','reports','salaryReady','salaryDocuments'));
     }
     public function create(Request $request,LaborReports $reports)
     {

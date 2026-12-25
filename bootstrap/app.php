@@ -20,7 +20,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->trimStrings(except: [...$rawFields,fn (Request $request) => $request->is('analyst/longtext', 'analyst/autosave', 'liff/longtext', 'liff/longtext/standalone', 'liff/upload', 'liff/upload/draft', 'liff/upload/autosave', 'admin/manuscripts/assignments/*/save')]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        $exceptions->dontFlash(['sign_token','strokes','line_id','line_name','id_token','access_token','refresh_token','code','state','challenge','code_verifier','client_secret']);
+        $exceptions->dontFlash(['document_token','sign_token','strokes','line_id','line_name','id_token','access_token','refresh_token','code','state','challenge','code_verifier','client_secret']);
         // attendanceRecordDelete ADM:604–643: old AJAX messages, retaining HTTP status/guards.
         $exceptions->render(function (\Throwable $error, Request $request) {
             if (!$request->is('admin/schedule/attendance/delete') || (!$request->expectsJson()&&!$request->ajax())) return null;

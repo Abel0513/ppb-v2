@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright
 
 admin, sign = [pathlib.Path(p).read_text() for p in sys.argv[1:3]]
+salary_admin, salary_link = [pathlib.Path(p).read_text() for p in sys.argv[3:5]] if len(sys.argv)>4 else (None,None)
 public = pathlib.Path('public').resolve()
 pdf = pathlib.Path('resources/ppb/private/labor-reward-template.pdf').read_bytes()
 with sync_playwright() as p:
@@ -19,14 +20,22 @@ with sync_playwright() as p:
             requests = []
             def handle(route):
                 req = route.request
-                assert req.method == 'GET', 'preview must not submit/send anything'
                 path = urlparse(req.url).path
+                if req.method != 'GET':
+                    assert path == '/labor-salary/open'
                 requests.append(path)
+                if path == '/labor-salary/open':
+                    assert req.post_data_json['document_token']=='a'*64
+                    return route.fulfill(status=200,content_type='application/json',body='{"ok":true}')
+                if path == '/admin/labor-reports/salary-page':
+                    return route.fulfill(status=200,content_type='text/html',body=salary_admin)
+                if path == '/labor-salary':
+                    return route.fulfill(status=200,content_type='text/html',body=salary_link)
                 if path == '/admin/labor-reports':
                     return route.fulfill(status=200, content_type='text/html', body=admin)
                 if path == '/labor-sign':
                     return route.fulfill(status=200, content_type='text/html', body=sign)
-                if path.endswith('/preview') or path == '/labor-sign/document':
+                if path.endswith('/preview') or path in ['/labor-sign/document','/labor-salary/document']:
                     return route.fulfill(status=200, content_type='application/pdf', body=pdf,
                                          headers={'Content-Disposition': 'inline', 'X-Frame-Options': 'SAMEORIGIN'})
                 # Avoid the signature-page POST/open flow: this test only exercises PDF preview.
@@ -40,10 +49,11 @@ with sync_playwright() as p:
             page.goto('https://v2.csdatw.xyz/admin/labor-reports')
             assert page.locator('.labor-create-row label').inner_text() == '分析師'
             assert page.locator('.labor-create-row select').input_value() == ''
-            assert page.locator('.labor-create-row button').inner_text() == '產生空白勞報'
+            assert page.locator('.labor-create-row button').nth(0).inner_text() == '產生上月勞務報酬單'
+            assert page.locator('.labor-create-row button').nth(1).inner_text() == '產生簽名用空白勞報'
             gap = page.locator('.labor-create-row').evaluate('(e)=>getComputedStyle(e).gap')
             assert gap == '15px'
-            boxes = [page.locator('.labor-create-row ' + selector).bounding_box() for selector in ['label', 'select', 'button']]
+            boxes = [page.locator('.labor-create-row ' + selector).first.bounding_box() for selector in ['label', 'select', 'button']]
             for a, b in zip(boxes, boxes[1:]):
                 assert b['x'] >= a['x']+a['width']+14 or b['y'] >= a['y']+a['height']+14
             assert page.locator('.labor-actions').evaluate('(e)=>getComputedStyle(e).gap') == '12px'
@@ -73,6 +83,20 @@ with sync_playwright() as p:
             page.keyboard.press('Escape')
             assert not page.locator('dialog').evaluate('(e)=>e.open')
             page.wait_for_function("!document.getElementById('laborPdfFrame').hasAttribute('src')")
+            if salary_admin:
+                page.goto('https://v2.csdatw.xyz/admin/labor-reports/salary-page')
+                page.get_by_role('link',name='預覽勞務報酬單',exact=True).click()
+                assert page.locator('dialog').evaluate('(e)=>e.open')
+                assert '/salary/1/preview' in page.locator('iframe').get_attribute('src')
+                page.locator('#laborPdfClose').click()
+                page.wait_for_function("!document.getElementById('laborPdfFrame').hasAttribute('src')")
+                page.goto('https://v2.csdatw.xyz/labor-salary#'+'a'*64)
+                page.locator('#salaryLinkPreview').wait_for(state='visible')
+                assert page.evaluate('location.hash')==''
+                page.locator('#salaryLinkPreview').click()
+                assert page.locator('dialog').evaluate('(e)=>e.open')
+                assert page.locator('iframe').get_attribute('src').endswith('/labor-salary/document')
+                page.locator('#laborPdfClose').click()
             assert not any('/send' in path or '/submit' in path for path in requests)
             print(json.dumps({'width': width, 'result': 'PASS spacing, admin blank/signed preview, signer preview, close/Escape, no delivery'}, ensure_ascii=False))
             context.close()

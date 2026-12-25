@@ -28,7 +28,8 @@ class LaborPresentationTest extends TestCase
         $dom=new \DOMDocument; @$dom->loadHTML('<?xml encoding="UTF-8">'.$response->getContent()); $x=new \DOMXPath($dom);
         self::assertSame(1,$x->query('//form[contains(@class,"labor-create-row")][@method="post"]/label[@for="laborAnalyst"]')->length);
         self::assertSame(1,$x->query('//form[contains(@class,"labor-create-row")]/select[@name="analyst_id"]')->length);
-        self::assertSame(1,$x->query('//form[contains(@class,"labor-create-row")]/button[@type="submit"]')->length);
+        self::assertSame(2,$x->query('//form[contains(@class,"labor-create-row")]/button[@type="submit"]')->length);
+        self::assertSame(1,$x->query('//form[contains(@class,"labor-create-row")]/button[@formaction]')->length);
         self::assertSame(2,$x->query('//div[@class="labor-actions"]/a[contains(@href,"/download")]')->length);
         self::assertSame(2,$x->query('//div[@class="labor-actions"]/a[@data-labor-preview]')->length);
         self::assertSame(1,$x->query('//dialog[@id="laborPdfDialog"]/iframe[@title="PDF 預覽"]')->length);

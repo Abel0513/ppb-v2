@@ -50,6 +50,12 @@ Route::post('/admin/login', [AdminController::class, 'login'])
     ->name('ppb.login');
 
 // Public bearer-link exchange: no backend login, same-origin CSRF and private response headers.
+Route::prefix('labor-salary')->middleware([PpbRequireSecureHost::class])->group(function () {
+    Route::get('/', [\App\Http\Controllers\Ppb\SalaryDocumentController::class, 'show'])->name('ppb.labor-salary.show');
+    Route::post('/open', [\App\Http\Controllers\Ppb\SalaryDocumentController::class, 'open'])->middleware('throttle:30,1')->name('ppb.labor-salary.open');
+    Route::get('/document', [\App\Http\Controllers\Ppb\SalaryDocumentController::class, 'document'])->name('ppb.labor-salary.document');
+});
+
 Route::prefix('labor-sign')->middleware([PpbRequireSecureHost::class])->group(function () {
     Route::get('/', [\App\Http\Controllers\Ppb\LaborSignController::class, 'show'])->name('ppb.labor-sign.show');
     Route::post('/open', [\App\Http\Controllers\Ppb\LaborSignController::class, 'open'])->middleware('throttle:30,1')->name('ppb.labor-sign.open');
@@ -64,6 +70,12 @@ Route::prefix('admin')->middleware([
 ])->group(function () {
     Route::get('/', [AdminController::class, 'dashboard'])->name('ppb.dashboard');
     Route::prefix('labor-reports')->middleware([\App\Http\Middleware\PpbLaborOwner::class])->group(function () {
+        Route::post('/salary', [\App\Http\Controllers\Ppb\SalaryDocumentController::class, 'create'])->middleware('throttle:20,1,salary-create')->name('ppb.labor.salary.create');
+        Route::post('/salary/create-all', [\App\Http\Controllers\Ppb\SalaryDocumentController::class, 'createAll'])->middleware('throttle:2,1,salary-create-all')->name('ppb.labor.salary.create-all');
+        Route::post('/salary/send-all', [\App\Http\Controllers\Ppb\SalaryDocumentController::class, 'sendAll'])->middleware('throttle:2,1,salary-send-all')->name('ppb.labor.salary.send-all');
+        Route::post('/salary/{document}/send', [\App\Http\Controllers\Ppb\SalaryDocumentController::class, 'send'])->whereNumber('document')->middleware('throttle:10,1,salary-send')->name('ppb.labor.salary.send');
+        Route::get('/salary/{document}/preview', [\App\Http\Controllers\Ppb\SalaryDocumentController::class, 'preview'])->whereNumber('document')->name('ppb.labor.salary.preview');
+        Route::get('/salary/{document}/download', [\App\Http\Controllers\Ppb\SalaryDocumentController::class, 'download'])->whereNumber('document')->name('ppb.labor.salary.download');
         Route::get('/', [\App\Http\Controllers\Ppb\LaborController::class, 'index'])->name('ppb.labor.index');
         Route::post('/', [\App\Http\Controllers\Ppb\LaborController::class, 'create'])->middleware('throttle:20,1')->name('ppb.labor.create');
         Route::post('/{report}/send', [\App\Http\Controllers\Ppb\LaborController::class, 'send'])->whereNumber('report')->middleware('throttle:10,1')->name('ppb.labor.send');

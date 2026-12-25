@@ -2426,4 +2426,33 @@ class LegacyAdminUiTest extends TestCase
         DB::table('ppb_games')->update(['wp_locked_at'=>now()]);
         $this->get($url)->assertOk()->assertDontSee('data-offer-url="',false);
     }
+    public function test_salary_reward_pdf_uses_existing_local_pay_selection_and_all_rate_details_without_legacy_calls():void
+    {
+        $this->seedArchive();
+        $this->travelTo(CarbonImmutable::parse('2026-12-25 12:00:00','Asia/Taipei'));
+        $subjects=app(EvaluationSubjects::class);$subject=$subjects->get('legacy',4);
+        $snapshot=app(\App\Services\Ppb\Labor\SalaryRewardData::class)->build((int)$subject['native_id']);
+        self::assertSame('2026-11',$snapshot['month']);
+        $report=app(EvaluationService::class)->loadLocal($subject,'2026-11',null,true);
+        $sections=$snapshot['data']['sections'];
+        self::assertSame($report['current']['salary']['short'],array_sum(array_column($sections[0]['rows'],'base_fee'))+array_sum(array_column($sections[0]['rows'],'win_bonus')));
+        self::assertSame($report['current']['salary']['long'],array_sum(array_column($sections[1]['rows'],'long_fee')));
+        self::assertSame($report['current']['salary']['video'],array_sum(array_column($sections[2]['rows'],'video_fee')));
+        self::assertSame($report['current']['salary']['late']+$report['current']['salary']['absent'],array_sum(array_column($sections[3]['rows'],'deduct_fee')));
+        self::assertSame((int)$report['current']['rating']['total_score'],$snapshot['notice']['score']);
+        self::assertSame(0,DB::table('ppb_evaluation_events')->count());
+    }
+
+    public function test_reward_pdf_long_fee_counts_an_assigned_native_long_slot_even_before_upload_source_has_no_content_filter():void
+    {
+        $this->seedArchive();$this->travelTo(CarbonImmutable::parse('2026-12-25 12:00:00','Asia/Taipei'));
+        DB::table('ppb_assignments')->insert(['id'=>99,'game_id'=>15,'kind'=>'long','slot_no'=>1,'status'=>'active','original_analyst_id'=>11,'current_analyst_id'=>11]);
+        $snapshot=app(\App\Services\Ppb\Labor\SalaryRewardData::class)->build(11);
+        self::assertCount(1,$snapshot['data']['sections'][1]['rows']);
+        self::assertSame(400,$snapshot['data']['sections'][1]['rows'][0]['long_fee']);
+        // Existing salary page is outside this change; the PDF alone follows the supplied controller.
+        $subject=app(EvaluationSubjects::class)->get('legacy',4);
+        self::assertSame(0,app(EvaluationService::class)->loadLocal($subject,'2026-11')['current']['salary']['long']);
+    }
+
 }
