@@ -1,7 +1,7 @@
 <?php
 namespace App\Services\Ppb\Labor;
 use Carbon\CarbonImmutable;
-/** LaborRewardPdfController:215–290; only pdfUrl changes to a controlled link. */
+/** Legacy card copy; controlled PDF link and owner-decided send-date deadline. */
 final class SalaryRewardCard
 {
     public function message(string $name,string $month,array $notice,string $pdfUrl): array
@@ -9,7 +9,13 @@ final class SalaryRewardCard
         $date=CarbonImmutable::createFromFormat('!Y-m',$month,'Asia/Taipei');
         $analyst=['analyst_name'=>$name]; $monthText=$date->format('n月份');
         $salaryMonthTitle=$date->format('Y年n月'); $nextMonthTitle=$date->addMonth()->format('n月份');
-        $deadlineText=$date->addMonth()->format('m 月 14 日');
+        // Owner decision: three weekdays after this delivery date, excluding today.
+        $deadline=CarbonImmutable::now('Asia/Taipei')->startOfDay();
+        for ($days=0;$days<3;) {
+            $deadline=$deadline->addDay();
+            if (!$deadline->isWeekend()) $days++;
+        }
+        $deadlineText=$deadline->format('m 月 d 日');
         $score=$notice['score']; $level=$notice['next_level_text']; $changeText=$notice['change_text'];
         $text = "各位夥伴您好：\n";
         $text .= "本月薪資明細已發送，請您確認。\n\n";

@@ -16,7 +16,7 @@
 | 1292–1352 | 月內來賓影音每班400，重複來賓同班只計一次 | 現有 EvaluationService 的本機影音輸入與 RatingPayDetails |
 | 1357–1427 | 依時間/id排序，遲到-50，首次曠職-100、後續-200；出勤場次用純數字 | 現有 RatingPayDetails 與 LegacyRatingCalculator::attendanceDeductions |
 | 36–131、133–322 | 產生與發送分開；僅發送上月；批次發送可先補產生文件；Flex 卡片、文件按鈕 | SalaryDocumentController::send/sendAll、SalaryRewardCard、LineMessaging::pushPrivateFlex |
-| 324–440、476–715 | 分數、月評級、升降文字、月份／14日期限、通知正文（發送時重算） | 沿用 EvaluationService 本機評分／月評級來源；SalaryRewardCard 複製卡片與通知文字 |
+| 324–440、476–715 | 分數、月評級、升降文字、月份／14日期限、通知正文（發送時重算） | 沿用 EvaluationService 本機評分／月評級來源；SalaryRewardCard 複製卡片與通知文字；提出期限後依業主決定改為發送後三個工作日 |
 
 費率維持：C兩路20/15、三路25/10；B兩路25/25、三路30/20；A兩路50/50、三路70/30；S兩路60/60、三路70/50。BONUS 只給勝場加給。全部欄位與小計由該月份 V2 本機資料產生；不以附件總數填入正式資料，也不為湊金額灌資料。
 
@@ -65,4 +65,11 @@
 
 既有 `/labor-salary#token` 連結保持相容：入口程式立即移除 fragment、自動以 CSRF POST 換受控 session，驗證成功即 `location.replace('/labor-salary/document')`。因此只有點 LINE 卡片一次，無需再點預覽；瀏覽器直接接收 protected inline PDF。入口不再有預覽按鈕或 dialog，錯誤／過期連結停在錯誤訊息，不會導向文件。後台預覽視窗不變。
 
-新的前端版本參數為 v=2。只有授權流程自動化，token 雜湊、七天期限、換發撤銷舊 grant、私人儲存及 PDF hash 驗證都沒有放寬。沒有修改 route、LINE 設定、migration gate、nginx 或 workflow。
+新的前端版本參數為 v=3。只有授權流程自動化，token 雜湊、七天期限、換發撤銷舊 grant、私人儲存及 PDF hash 驗證都沒有放寬。沒有修改 route、LINE 設定、migration gate、nginx 或 workflow。
+
+
+## 隱藏授權過程與提出期限（業主追加）
+
+有效卡片連結背景完成既有授權交換，入口不再顯示標題或「正在確認文件連結…」畫面；只有失敗時才顯示錯誤區。無效／過期／網路失敗可見錯誤，未啟用 JS 也顯示說明；仍使用私人檔案與受控 session，不改成公開 PDF。
+
+卡片「（含當日）前提出」日期以每次發送當下 Asia/Taipei 日期為準，隔日起數三個工作日，只排除週六、週日。未加入國定假日／補班資料。例如週五12/25發送，期限12/30；12/28重發則12/31。與報酬單月份無關，其他正文逐字保留；PDF內容及連結七天有效期不受影響。這是業主指定、刻意不同於舊 controller 的下月14日。

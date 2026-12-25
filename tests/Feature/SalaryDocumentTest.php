@@ -70,7 +70,7 @@ class SalaryDocumentTest extends TestCase
         self::assertStringNotContainsString($token,json_encode($stored));
         self::assertSame('sent',$stored->send_status);self::assertSame('PRODUCTION_ID_UNTOUCHED',DB::table('ppb_analysts')->where('id',7)->value('line_id'));
         Auth::guard('ppb')->logout();
-        $this->get('https://v2.csdatw.xyz/labor-salary')->assertOk()->assertDontSee('Synthetic analyst')->assertDontSee('salaryLinkPreview',false)->assertDontSee('laborPdfDialog',false)->assertDontSee('data-labor-preview',false);
+        $this->get('https://v2.csdatw.xyz/labor-salary')->assertOk()->assertDontSee('Synthetic analyst')->assertDontSee('salaryLinkPreview',false)->assertDontSee('laborPdfDialog',false)->assertDontSee('data-labor-preview',false)->assertDontSee('正在確認文件連結')->assertSee('id="salaryLinkError" hidden',false);
         $this->get('https://v2.csdatw.xyz/labor-salary/document')->assertNotFound();
         $this->postJson('https://v2.csdatw.xyz/labor-salary/open',['document_token'=>$token])->assertOk();
         $document=$this->get('https://v2.csdatw.xyz/labor-salary/document')->assertOk()->assertHeader('X-Frame-Options','SAMEORIGIN')->assertHeader('X-Robots-Tag','noindex, nofollow, noarchive');
@@ -122,13 +122,14 @@ class SalaryDocumentTest extends TestCase
     }
     public function test_card_copy_and_template_sections_money_escaping_match_source(): void
     {
+        $this->travelTo(CarbonImmutable::parse('2026-12-25 12:00:00','Asia/Taipei'));
         $snapshot=$this->snapshot();$html=app(SalaryRewardTemplate::class)->render($snapshot['data']);
         foreach(['一、短文分析','二、長文分析','三、影音費','四、遲到 / 曠職','五、總合計','850','-50','font-size: 11px','width: 48%'] as $text)self::assertStringContainsString($text,$html);
         $snapshot['data']['analyst_name']='<script>x</script>';self::assertStringContainsString('&lt;script&gt;x&lt;/script&gt;',app(SalaryRewardTemplate::class)->render($snapshot['data']));
         $card=app(SalaryRewardCard::class)->message('Synthetic','2026-11',$snapshot['notice'],'https://v2.csdatw.xyz/labor-salary#synthetic');
         self::assertSame('📄 Synthetic-11月份分析費用',$card['contents']['body']['contents'][0]['text']);
         $text=$card['contents']['body']['contents'][3]['text'];
-        self::assertSame("各位夥伴您好：\n本月薪資明細已發送，請您確認。\n\n本月(2026年11月)CSDA分析師評鑑分數為：72分\n12月份將 升級 為 S級\n\n若對內容有任何疑問或需要更正、釋疑的地方，請於 12 月 14 日（含當日）前提出。\n逾期恕不再受理，感謝您的配合。\n\n— 中華民國運動彩券發展協會 敬上",$text);
+        self::assertSame("各位夥伴您好：\n本月薪資明細已發送，請您確認。\n\n本月(2026年11月)CSDA分析師評鑑分數為：72分\n12月份將 升級 為 S級\n\n若對內容有任何疑問或需要更正、釋疑的地方，請於 12 月 30 日（含當日）前提出。\n逾期恕不再受理，感謝您的配合。\n\n— 中華民國運動彩券發展協會 敬上",$text);
     }
     public function test_salary_link_javascript_runs_and_invalid_tokens_are_not_flashed(): void
     {
@@ -184,6 +185,34 @@ class SalaryDocumentTest extends TestCase
         self::assertStringContainsString('80分',$body['messages'][0]['contents']['body']['contents'][3]['text']);
         self::assertSame($sha,DB::table('ppb_salary_documents')->value('pdf_sha256'));
         self::assertSame($sha,hash('sha256',Storage::disk('labor_private')->get($r->pdf_path)));
+    }
+
+    public function test_card_deadline_counts_three_weekdays_after_the_taipei_send_date(): void
+    {
+        foreach ([
+            '2026-12-21 12:00:00+08:00'=>'12 月 24 日', // Monday; sending day excluded.
+            '2026-12-23 12:00:00+08:00'=>'12 月 28 日',
+            '2026-12-24 12:00:00+08:00'=>'12 月 29 日',
+            '2026-12-25 12:00:00+08:00'=>'12 月 30 日',
+            '2026-12-26 12:00:00+08:00'=>'12 月 30 日',
+            '2026-12-27 12:00:00+08:00'=>'12 月 30 日',
+            '2026-12-31 12:00:00+08:00'=>'01 月 05 日', // No holiday calendar.
+            '2026-12-24 16:01:00+00:00'=>'12 月 30 日', // Friday in Taipei.
+        ] as $now=>$date) {
+            $this->travelTo(CarbonImmutable::parse($now));
+            $card=app(SalaryRewardCard::class)->message('Synthetic','2026-11',$this->snapshot()['notice'],'https://example.invalid/document');
+            self::assertStringContainsString('請於 '.$date.'（含當日）前提出。',$card['contents']['body']['contents'][3]['text']);
+        }
+    }
+    public function test_salary_resend_recomputes_deadline_without_changing_the_pdf(): void
+    {
+        $this->setupSalary();$r=$this->createDocument();$this->sendDocument($r);
+        self::assertStringContainsString('12 月 30 日（含當日）',Http::recorded()->last()[0]->data()['messages'][0]['contents']['body']['contents'][3]['text']);
+        $this->travelTo(CarbonImmutable::parse('2026-12-28 12:00:00','Asia/Taipei'));
+        $this->sendDocument(DB::table('ppb_salary_documents')->where('id',$r->id)->first());
+        self::assertStringContainsString('12 月 31 日（含當日）',Http::recorded()->last()[0]->data()['messages'][0]['contents']['body']['contents'][3]['text']);
+        self::assertSame($r->pdf_sha256,DB::table('ppb_salary_documents')->value('pdf_sha256'));
+        self::assertSame(1,DB::table('ppb_salary_documents')->count());Http::assertSentCount(2);
     }
 
     public function test_filename_sanitizer_is_the_literal_source_rule_and_keeps_a_zero_name(): void

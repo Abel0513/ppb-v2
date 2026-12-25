@@ -1,10 +1,12 @@
 (() => {
     'use strict';
     const message = document.getElementById('salaryLinkMessage');
+    const errorPanel = document.getElementById('salaryLinkError');
+    const fail = text => { message.textContent = text; errorPanel.hidden = false; };
     let token = location.hash.slice(1);
     history.replaceState(null, '', location.pathname);
     if (!/^[a-f0-9]{64}$/.test(token)) {
-        message.textContent = '文件連結無效，請從 LINE 訊息中的連結重新開啟。';
+        fail('文件連結無效，請從 LINE 訊息中的連結重新開啟。');
         return;
     }
     (async () => {
@@ -19,7 +21,7 @@
             location.replace('/labor-salary/document');
         } catch {
             token = '';
-            message.textContent = '文件連結無效、已過期或暫時無法開啟，請聯繫管理員。';
+            fail('文件連結無效、已過期或暫時無法開啟，請聯繫管理員。');
         }
     })();
 })();
