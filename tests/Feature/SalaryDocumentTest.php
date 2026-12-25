@@ -56,7 +56,11 @@ class SalaryDocumentTest extends TestCase
         self::assertSame('2026-11',$r->salary_month);self::assertSame('Synthetic_analyst-11月份-勞務報酬.pdf',$r->filename);
         self::assertSame('private',Storage::disk('labor_private')->getVisibility($r->pdf_path));
         self::assertStringStartsWith('%PDF-',Storage::disk('labor_private')->get($r->pdf_path));
-        $this->get(self::ADMIN)->assertOk()->assertSee('產生上月勞務報酬單')->assertSee('預覽')->assertSee('產生簽名用空白勞報');
+        $page=$this->get(self::ADMIN)->assertOk()->assertSee('產生上月勞務報酬單')->assertSee('預覽')->assertSee('產生簽名用空白勞報');
+        $dom=new \DOMDocument;@$dom->loadHTML('<?xml encoding="UTF-8">'.$page->getContent());$x=new \DOMXPath($dom);
+        self::assertSame(3,$x->query('//section[@aria-labelledby="laborSalaryTitle"]//tbody//*[self::a or self::button][@class="link"]')->length);
+        self::assertSame(0,$x->query('//section[@aria-labelledby="laborSalaryTitle"]//tbody//button[contains(@class,"action")]')->length);
+        self::assertSame(2,$x->query('//div[contains(@class,"labor-batch-actions")]//button[contains(@class,"action")]')->length);
         $this->get(self::ADMIN.'/salary/'.$r->id.'/preview')->assertOk()->assertHeader('X-Frame-Options','SAMEORIGIN')->assertHeader('Content-Type','application/pdf');
         $this->get(self::ADMIN.'/salary/'.$r->id.'/download')->assertOk()->assertHeader('Content-Type','application/pdf');
         $next=$this->createDocument();self::assertNotSame($r->pdf_path,$next->pdf_path);self::assertSame(2,DB::table('ppb_salary_documents')->count());

@@ -36,6 +36,9 @@ class LaborPresentationTest extends TestCase
         self::assertSame(['預覽空白','下載空白','預覽簽名','下載簽名'],array_map(fn($a)=>trim($a->textContent),iterator_to_array($x->query('//div[@class="labor-actions"]/a'))));
         self::assertSame(1,$x->query('//dialog[@id="laborPdfDialog"]/iframe[@title="PDF 預覽"]')->length);
         self::assertSame(1,$x->query('//div[@class="labor-actions"]//form')->length);
+        self::assertSame(5,$x->query('//div[@class="labor-actions"]//*[self::a or self::button][@class="link"]')->length);
+        self::assertSame(0,$x->query('//tbody//button[contains(@class,"action")]')->length);
+        self::assertSame(1,$x->query('//section[@aria-labelledby="laborSignatureTitle"]/h2[@class="card-title"]')->length);
         Http::assertNothingSent();
     }
     public function test_preview_is_owner_only_inline_hash_checked_and_same_origin_only(): void
