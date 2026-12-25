@@ -185,4 +185,11 @@ class SalaryDocumentTest extends TestCase
         self::assertSame($sha,hash('sha256',Storage::disk('labor_private')->get($r->pdf_path)));
     }
 
+    public function test_filename_sanitizer_is_the_literal_source_rule_and_keeps_a_zero_name(): void
+    {
+        $template=app(SalaryRewardTemplate::class);
+        foreach(['0'=>'0',''=>'salary',' A B '=>'A_B','A/B'=>'A-B'] as $name=>$expected)
+            self::assertSame($expected,$template->safeFileName((string)$name));
+    }
+
 }

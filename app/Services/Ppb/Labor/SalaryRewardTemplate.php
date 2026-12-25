@@ -578,7 +578,7 @@ final class SalaryRewardTemplate
         return date('n月份', $ts);
     }
 
-    private function safeFileName($name)
+    public function safeFileName($name)
     {
         $name = trim((string)$name);
 

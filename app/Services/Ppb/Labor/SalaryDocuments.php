@@ -14,9 +14,7 @@ class SalaryDocuments
         $pdf=app(SalaryRewardPdf::class)->render($snapshot['data']);
         $path='salary/'.Str::uuid().'.pdf';
         abort_unless($this->disk()->put($path,$pdf,['visibility'=>'private']),503,'報酬單無法儲存。');
-        $name=trim($snapshot['data']['analyst_name']);
-        $name=preg_replace('/[\/\\\\:*?"<>|]+/u','-',$name);
-        $name=preg_replace('/\s+/u','_',$name)?:'salary';
+        $name=app(SalaryRewardTemplate::class)->safeFileName($snapshot['data']['analyst_name']);
         // Each regeneration is immutable history. No existing signatures/PDFs are overwritten.
         try { return DB::table('ppb_salary_documents')->insertGetId(['analyst_id'=>$analyst,'salary_month'=>$snapshot['month'],
             'created_by_account_id'=>$owner,'pdf_path'=>$path,'pdf_sha256'=>hash('sha256',$pdf),
