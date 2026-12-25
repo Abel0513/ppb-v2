@@ -2,10 +2,10 @@
 
 ## 範圍與權限
 
-- 從 main dba06ef 開發；獨立新頁 `/admin/labor-reports`，側欄「系統設定 → 勞報簽名」。沒有修改 `/admin/rating/salary` 或薪資頁版面。
+- 從 main dba06ef 開發；獨立新頁 `/admin/labor-reports`，側欄「薪資評級 → 勞報簽名」。沒有修改 `/admin/rating/salary` 或薪資頁版面。
 - 新功能的權限集中於 `LaborAccess::allowed()`：啟用中的帳號、實際具 `owner` 角色。導航及所有後台操作共用該判斷，沒有用管理權限代替 owner。
 - 選擇分析師只用來關聯簽名紀錄及查詢目前 LINE 綁定，不填進 PDF。尚未簽名的同一分析師會沿用現有申請；已簽名後另建申請會保留先前紀錄。
-- 只做空白範本、LINE 簽名連結、手寫簽名、狀態及私人下載。沒有身分證影本、薪資計算／薪資 PDF、欄位填寫、排程、WP 或 GPT。
+- 簽名子功能包含空白範本、LINE 簽名連結、手寫簽名、狀態及私人下載。後續新增的勞務報酬單另見 [LABOR_REWARD_PDF.md](LABOR_REWARD_PDF.md)；沒有身分證影本、簽名表其他欄位填寫、排程、WP 或 GPT。
 
 ## 範本與 PDF
 
@@ -50,3 +50,12 @@
 - `tests/Support/labor-sign-mobile.py`：實際 Chromium，390×844 及 1280×900，真實 touch events、清除、空白阻擋、送出、成功後停用、無橫向溢出、fragment 移除。使用實際 Blade HTML／JS，所有瀏覽器請求均在測試內攔截，沒有連正式系統。可用既有 Playwright/Chromium，傳入渲染 HTML 路徑重跑。
 - 相關 LINE／owner/sidebar suites 一起回歸；全套最終結果及 CI 連結記在 PR。
 - 沒有發給任何正式分析師；沒有實際測試 OA 憑證，因此 LINE API 為 Http::fake。也沒有宣稱已在實體手機或正式環境完成驗收。
+
+
+## 2026-12-25 後續調整與待核對項目
+
+- 側欄「勞報簽名」移到「薪資評級」最後；麵包屑同分組。LaborAccess 仍是唯一 owner 判斷。owner 沒有 evaluations.view 時只顯示勞報連結，其他薪資連結仍受原權限控制。
+- 移除 owner 頁上方「第一階段只測試簽名…」整段，不替換其他測試說明。表單用既有後台 toolbar 的 15px 間距；操作列用 12px 間距且可換行。
+- 空白／已簽勞報可在 dialog 內預覽；下載動作不變。新增 owner-only preview 路由，與下載共用 hash 核對及私有檔案來源。簽名頁沿用原 session 授權讀取文件，也改用同一預覽視窗。
+- PDF 預覽回應僅允許 SAMEORIGIN／frame-ancestors self；其他勞報回應保持 DENY／frame-ancestors none。no-store、noindex、no-referrer 等標頭保留。
+- 上月「勞務報酬單」產製與受控 LINE 卡片已依後續提供的 controller／兩份 PDF 在同一 PR 加入，與簽名表分開；完整依據、migration、資料限制與6頁影像核對記在 [LABOR_REWARD_PDF.md](LABOR_REWARD_PDF.md)。沒有對正式分析師發送。

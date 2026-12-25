@@ -40,6 +40,12 @@ class LineMessaging
         return $this->send('push', ['to'=>$user,'messages'=>[['type'=>'text','text'=>$text]]], true);
     }
 
+    public function pushPrivateFlex(string $user, array $message): bool
+    {
+        if (!$this->maySend()) return false;
+        return $this->send('push', ['to'=>$user,'messages'=>[$message]], true);
+    }
+
     public static function isGroupId(string $id): bool
     {
         return preg_match('/^C[0-9a-f]{32}$/D', $id) === 1;

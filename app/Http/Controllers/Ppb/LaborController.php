@@ -16,7 +16,10 @@ class LaborController
         $analysts=PpbAnalyst::where('status','active')->orderBy('id')->get(['id','name','display_name']);
         $reports=DB::table('ppb_labor_reports as r')->join('ppb_analysts as a','a.id','=','r.analyst_id')
             ->orderByDesc('r.id')->select(['r.id','r.analyst_id','r.revision','r.sent_at','r.signed_at','r.created_at','r.expires_at','r.send_started_at','a.name','a.display_name'])->paginate(20);
-        return view('ppb.labor.index',compact('analysts','reports'));
+        $salaryReady=\Illuminate\Support\Facades\Schema::hasTable('ppb_salary_documents');
+        $salaryDocuments=$salaryReady?DB::table('ppb_salary_documents as d')->join('ppb_analysts as a','a.id','=','d.analyst_id')
+            ->orderByDesc('d.id')->select(['d.id','d.salary_month','d.created_at','d.send_status','d.sent_at','d.expires_at','d.revision','a.name','a.display_name'])->paginate(20,['*'],'salary_page'):null;
+        return view('ppb.labor.index',compact('analysts','reports','salaryReady','salaryDocuments'));
     }
     public function create(Request $request,LaborReports $reports)
     {
@@ -36,6 +39,14 @@ class LaborController
     }
     public function download(Request $request,int $report,LaborReports $reports)
     {
+        return $this->document($request,$report,$reports,false);
+    }
+    public function preview(Request $request,int $report,LaborReports $reports)
+    {
+        return $this->document($request,$report,$reports,true);
+    }
+    private function document(Request $request,int $report,LaborReports $reports,bool $inline)
+    {
         $kind=$request->validate(['kind'=>['nullable','in:blank,signed']])['kind']??'signed';
         $row=DB::table('ppb_labor_reports')->where('id',$report)->first(); abort_unless($row,404);
         $path=$kind==='blank'?$row->blank_path:$row->signed_path;
@@ -43,6 +54,7 @@ class LaborController
         abort_unless($path && $sha,404);
         try { abort_unless(hash_equals($sha,hash('sha256',$reports->disk()->get($path))),503); }
         catch (\Throwable) { abort(503,'檔案暫時無法核對。'); }
+        if ($inline) return response()->file($reports->disk()->path($path),['Content-Type'=>'application/pdf','Content-Disposition'=>'inline; filename="labor-report-'.$row->id.'.pdf"']);
         return response()->download($reports->disk()->path($path),'labor-report-'.$row->id.'.pdf',['Content-Type'=>'application/pdf']);
     }
 }

@@ -1,0 +1,77 @@
+<?php
+namespace App\Http\Controllers\Ppb;
+
+use App\Models\PpbAnalyst;
+use App\Services\Ppb\Labor\{SalaryDocuments,SalaryRewardData};
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\{DB,Schema};
+
+class SalaryDocumentController
+{
+    private function ready(): void
+    {
+        abort_unless(Schema::hasTable('ppb_salary_documents'),503,'報酬單資料表尚未建立，請依既有 migration 閘門處理。');
+    }
+    public function create(Request $request,SalaryDocuments $documents)
+    {
+        $this->ready(); $input=$request->validate(['analyst_id'=>['required','integer','min:1']]);
+        try { $documents->create((int)$input['analyst_id'],(int)$request->user('ppb')->id); }
+        catch(\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e){throw $e;}
+        catch(\Throwable){abort(503,'報酬單無法產生，請確認薪資資料與 PDF 執行環境已就緒。');}
+        return redirect()->route('ppb.labor.index')->with('status','上個月勞務報酬單已產生。');
+    }
+    public function createAll(Request $request,SalaryDocuments $documents)
+    {
+        $this->ready(); $request->validate(['confirmed'=>['required','accepted']]);
+        $month=app(SalaryRewardData::class)->previousMonth(); $ok=$failed=0;
+        foreach(PpbAnalyst::whereIn('user_type',[0,1])->orderBy('sort_id')->orderBy('id')->pluck('id') as $id) {
+            try{$documents->create((int)$id,(int)$request->user('ppb')->id,$month); $ok++;}catch(\Throwable){$failed++;}
+        }
+        return redirect()->route('ppb.labor.index')->with('status',"批次產生完成：成功 {$ok}，失敗 {$failed}。未發送 LINE。");
+    }
+    public function send(Request $request,int $document,SalaryDocuments $documents)
+    {
+        $this->ready(); $input=$request->validate(['revision'=>['required','integer','min:1']]);
+        try{$sent=$documents->send($document,(int)$input['revision']);}
+        catch(\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e){throw $e;}
+        catch(\Throwable){abort(503,'發送結果未確認，請重新整理查詢。');}
+        return redirect()->route('ppb.labor.index')->with('status',$sent?'報酬單卡片已發送。':'未發送或發送未獲確認，請核對 LINE 設定及狀態。');
+    }
+    public function sendAll(Request $request,SalaryDocuments $documents)
+    {
+        $this->ready(); $request->validate(['confirmed'=>['required','accepted']]);
+        $month=app(SalaryRewardData::class)->previousMonth(); $ok=$failed=0;
+        foreach(PpbAnalyst::whereIn('user_type',[0,1])->orderBy('sort_id')->orderBy('id')->pluck('id') as $id){
+            try{
+                $r=DB::table('ppb_salary_documents')->where('analyst_id',$id)->where('salary_month',$month)->orderByDesc('id')->first();
+                if(!$r){$document=$documents->create((int)$id,(int)$request->user('ppb')->id,$month);$r=$documents->row($document);}
+                if($documents->send((int)$r->id,(int)$r->revision))$ok++;else $failed++;
+            }catch(\Throwable){$failed++;}
+        }
+        return redirect()->route('ppb.labor.index')->with('status',"批次發送完成：成功 {$ok}，未確認／失敗 {$failed}。請核對狀態，不會自動重送。");
+    }
+    public function preview(Request $request,int $document,SalaryDocuments $documents)
+    {
+        $this->ready(); $r=$documents->row($document);
+        return response()->file($documents->file($r),['Content-Type'=>'application/pdf','Content-Disposition'=>'inline; filename="salary-document-'.$r->id.'.pdf"']);
+    }
+    public function download(Request $request,int $document,SalaryDocuments $documents)
+    {
+        $this->ready();$r=$documents->row($document);
+        return response()->download($documents->file($r),$r->filename,['Content-Type'=>'application/pdf']);
+    }
+    public function show() { return view('ppb.labor.salary-link'); }
+    public function open(Request $request,SalaryDocuments $documents)
+    {
+        $request->session()->forget('ppb_salary_grant');
+        $input=$request->validate(['document_token'=>['required','string','regex:/^[a-f0-9]{64}$/D']]);
+        $this->ready();$grant=$documents->open($input['document_token']);
+        $request->session()->migrate(true);$request->session()->put('ppb_salary_grant',$grant);
+        return response()->json(['ok'=>true]);
+    }
+    public function document(Request $request,SalaryDocuments $documents)
+    {
+        $this->ready();$r=$documents->authorized($request->session()->get('ppb_salary_grant',[]));
+        return response()->file($documents->file($r),['Content-Type'=>'application/pdf','Content-Disposition'=>'inline; filename="salary-document.pdf"']);
+    }
+}
