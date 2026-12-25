@@ -25,7 +25,6 @@
 <div class="admin-layout">@include('ppb.partials.sidebar')<div class="admin-main">@include('ppb.partials.topbar')
 <main class="admin-content"><div class="admin-content-inner labor-management">
 <h1 class="heading">勞報管理</h1>
-@if(session('status'))<p role="status">{{ session('status') }}</p>@endif
 @if($errors->any())<div class="error">{{ $errors->first() }}</div>@endif
 <form class="card labor-create-row" method="post" action="{{ route('ppb.labor.salary.create') }}">@csrf
 <label for="laborAnalyst">分析師</label><select id="laborAnalyst" name="analyst_id" class="admin-user-edit-button" required><option value="">請選擇分析師</option>
@@ -46,5 +45,6 @@
 @empty<tr><td colspan="4">尚未產生勞報。</td></tr>@endforelse
 </tbody></table></div>@include('ppb.legacy-admin.pager',['paginator'=>$reports])</section>
 @include('ppb.labor.preview')
+@include('ppb.labor.status-dialog')
 </div></main></div></div>
 @endsection
