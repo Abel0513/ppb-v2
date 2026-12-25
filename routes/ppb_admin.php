@@ -67,6 +67,7 @@ Route::prefix('admin')->middleware([
         Route::get('/', [\App\Http\Controllers\Ppb\LaborController::class, 'index'])->name('ppb.labor.index');
         Route::post('/', [\App\Http\Controllers\Ppb\LaborController::class, 'create'])->middleware('throttle:20,1')->name('ppb.labor.create');
         Route::post('/{report}/send', [\App\Http\Controllers\Ppb\LaborController::class, 'send'])->whereNumber('report')->middleware('throttle:10,1')->name('ppb.labor.send');
+        Route::get('/{report}/preview', [\App\Http\Controllers\Ppb\LaborController::class, 'preview'])->whereNumber('report')->name('ppb.labor.preview');
         Route::get('/{report}/download', [\App\Http\Controllers\Ppb\LaborController::class, 'download'])->whereNumber('report')->name('ppb.labor.download');
     });
 

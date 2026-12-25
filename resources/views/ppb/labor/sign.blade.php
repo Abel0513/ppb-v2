@@ -5,7 +5,7 @@
 <script src="{{ asset('assets/ppb/labor-sign.js') }}?v=1" defer></script></head><body>
 <main><section><h1>勞報簽名</h1><p id="laborMessage" role="status" aria-live="polite">正在確認簽名連結…</p>
 <form id="laborForm" hidden><p>本次只需簽名，其他欄位不填寫。請用手指、觸控筆或滑鼠，在下方手寫您的簽名。</p>
-<a href="{{ route('ppb.labor-sign.document') }}" target="_blank" rel="noopener noreferrer">查看空白勞報 PDF</a>
+<a data-labor-preview href="{{ route('ppb.labor-sign.document') }}">查看空白勞報 PDF</a>
 <label for="laborCanvas">手寫簽名區</label><canvas id="laborCanvas" width="900" height="300" aria-label="手寫簽名區">請使用支援觸控或滑鼠的瀏覽器完成簽名。</canvas>
 <button id="laborClear" type="button">清除重簽</button><button id="laborSubmit" type="submit">確認並送出簽名</button>
-</form></section></main></body></html>
+</form></section></main>@include('ppb.labor.preview')</body></html>

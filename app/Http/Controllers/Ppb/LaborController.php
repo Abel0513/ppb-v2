@@ -36,6 +36,14 @@ class LaborController
     }
     public function download(Request $request,int $report,LaborReports $reports)
     {
+        return $this->document($request,$report,$reports,false);
+    }
+    public function preview(Request $request,int $report,LaborReports $reports)
+    {
+        return $this->document($request,$report,$reports,true);
+    }
+    private function document(Request $request,int $report,LaborReports $reports,bool $inline)
+    {
         $kind=$request->validate(['kind'=>['nullable','in:blank,signed']])['kind']??'signed';
         $row=DB::table('ppb_labor_reports')->where('id',$report)->first(); abort_unless($row,404);
         $path=$kind==='blank'?$row->blank_path:$row->signed_path;
@@ -43,6 +51,7 @@ class LaborController
         abort_unless($path && $sha,404);
         try { abort_unless(hash_equals($sha,hash('sha256',$reports->disk()->get($path))),503); }
         catch (\Throwable) { abort(503,'檔案暫時無法核對。'); }
+        if ($inline) return response()->file($reports->disk()->path($path),['Content-Type'=>'application/pdf','Content-Disposition'=>'inline; filename="labor-report-'.$row->id.'.pdf"']);
         return response()->download($reports->disk()->path($path),'labor-report-'.$row->id.'.pdf',['Content-Type'=>'application/pdf']);
     }
 }

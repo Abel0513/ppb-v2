@@ -2,7 +2,7 @@
 
 ## 範圍與權限
 
-- 從 main dba06ef 開發；獨立新頁 `/admin/labor-reports`，側欄「系統設定 → 勞報簽名」。沒有修改 `/admin/rating/salary` 或薪資頁版面。
+- 從 main dba06ef 開發；獨立新頁 `/admin/labor-reports`，側欄「薪資評級 → 勞報簽名」。沒有修改 `/admin/rating/salary` 或薪資頁版面。
 - 新功能的權限集中於 `LaborAccess::allowed()`：啟用中的帳號、實際具 `owner` 角色。導航及所有後台操作共用該判斷，沒有用管理權限代替 owner。
 - 選擇分析師只用來關聯簽名紀錄及查詢目前 LINE 綁定，不填進 PDF。尚未簽名的同一分析師會沿用現有申請；已簽名後另建申請會保留先前紀錄。
 - 只做空白範本、LINE 簽名連結、手寫簽名、狀態及私人下載。沒有身分證影本、薪資計算／薪資 PDF、欄位填寫、排程、WP 或 GPT。
@@ -50,3 +50,14 @@
 - `tests/Support/labor-sign-mobile.py`：實際 Chromium，390×844 及 1280×900，真實 touch events、清除、空白阻擋、送出、成功後停用、無橫向溢出、fragment 移除。使用實際 Blade HTML／JS，所有瀏覽器請求均在測試內攔截，沒有連正式系統。可用既有 Playwright/Chromium，傳入渲染 HTML 路徑重跑。
 - 相關 LINE／owner/sidebar suites 一起回歸；全套最終結果及 CI 連結記在 PR。
 - 沒有發給任何正式分析師；沒有實際測試 OA 憑證，因此 LINE API 為 Http::fake。也沒有宣稱已在實體手機或正式環境完成驗收。
+
+
+## 2026-12-25 後續調整與待核對項目
+
+- 側欄「勞報簽名」移到「薪資評級」最後；麵包屑同分組。LaborAccess 仍是唯一 owner 判斷。owner 沒有 evaluations.view 時只顯示勞報連結，其他薪資連結仍受原權限控制。
+- 移除 owner 頁上方「第一階段只測試簽名…」整段，不替換其他測試說明。表單用既有後台 toolbar 的 15px 間距；操作列用 12px 間距且可換行。
+- 空白／已簽勞報可在 dialog 內預覽；下載動作不變。新增 owner-only preview 路由，與下載共用 hash 核對及私有檔案來源。簽名頁沿用原 session 授權讀取文件，也改用同一預覽視窗。
+- PDF 預覽回應僅允許 SAMEORIGIN／frame-ancestors self；其他勞報回應保持 DENY／frame-ancestors none。no-store、noindex、no-referrer 等標頭保留。
+- **尚未完成：舊系統上月勞務報酬單的產生及 LINE PDF 卡片發送。** 這份報酬單和本文件所述的空白簽名範本是不同文件；現有「產生空白勞報」入口保留簽名用途，未冒稱已產生薪資報酬單，也未更換金額公式。
+- 缺少可核對的 `Application/WordPress/Controller/LaborRewardPdfController.class.php` 原文（含 renderSalaryPdfHtml／savePdf／saveAllPdf／sendSalaryPdfCard／sendAllSalaryPdfCards）及既有上月 PDF。repo 只有舊盤點記載，沒有模板、算法或卡片正文；本環境沒有舊主機登入／SSM 能力。現有唯讀 workflow 只讀 main 的固定 request.json，無法讀取本分支的新請求；本輪不改 main、不改 .github、不呼叫舊產製／發送網址。
+- 因此未做真實分析師舊 PDF 的版面／金額驗收；瀏覽器與 PHPUnit 使用合成資料，只驗證既有勞報呈現、預覽與權限。沒有對正式 LINE 或任何分析師發送訊息，沒有生產 DB 寫入或部署。取得上述唯讀證據後，應在同一 PR 繼續完成報酬單及受控 LINE 連結，而不是自行推算舊格式。

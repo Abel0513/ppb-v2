@@ -48,7 +48,7 @@ class SidebarNavigationTest extends TestCase {
   $sections=[
    '首頁'=>['ppb.dashboard','ppb.games.index','ppb.games.show','ppb.games.edit'],
    '排班管理'=>['ppb.schedule.overview','ppb.schedule.articles','ppb.schedule.videos','ppb.schedule.attendance','ppb.analyst-list','ppb.performance','ppb.performance.summary','ppb.evaluations.show'],
-   '薪資評級'=>['ppb.rating.index','ppb.rating.salary','ppb.rating.change'],
+   '薪資評級'=>['ppb.rating.index','ppb.rating.salary','ppb.rating.change','ppb.labor.index','ppb.labor.create','ppb.labor.send','ppb.labor.download','ppb.labor.preview'],
    '系統設定'=>['ppb.analysts.index','ppb.analysts.create','ppb.analysts.edit','ppb.accounts.index','ppb.roles.edit'],
    '稿件管理'=>['ppb.manuscripts.index','ppb.manuscripts.show'],
   ];
@@ -62,7 +62,7 @@ class SidebarNavigationTest extends TestCase {
   [$x,$html]=$this->sidebar();$groups=[];
   foreach($x->query('//nav/*[self::a or self::div]') as $item)$groups[]=$item->nodeName==='a'?trim($item->lastElementChild->textContent):trim($x->query('./button/span[not(@class)]',$item)->item(0)->textContent);
   self::assertSame(['首頁','排班管理','分析師頁面','薪資評級','分析師工作台','系統設定'],$groups);
-  $expected=[['首頁','/admin/games'],['賽事排班總覽','/admin/schedule/overview'],['分析文排班總覽','/admin/schedule/articles'],['影音排班','/admin/schedule/videos'],['出缺勤紀錄表','/admin/schedule/attendance'],['分析師列表','/admin/analyst-list'],['戰績排行榜','/admin/performance'],['分析師輪值表','/analysts/rotation'],['戰績排行榜','/analysts/performance'],['薪資/評級異動','/admin/rating/index'],['分析師薪資','/admin/rating/salary'],['分析師評級異動','/admin/rating/change'],['分析師工作台','https://liff.line.me/synthetic-workbench'],['勞報簽名','/admin/labor-reports'],['帳號管理','/admin/accounts'],['角色與權限','/admin/roles'],['分析師管理','/admin/analysts']];
+  $expected=[['首頁','/admin/games'],['賽事排班總覽','/admin/schedule/overview'],['分析文排班總覽','/admin/schedule/articles'],['影音排班','/admin/schedule/videos'],['出缺勤紀錄表','/admin/schedule/attendance'],['分析師列表','/admin/analyst-list'],['戰績排行榜','/admin/performance'],['分析師輪值表','/analysts/rotation'],['戰績排行榜','/analysts/performance'],['薪資/評級異動','/admin/rating/index'],['分析師薪資','/admin/rating/salary'],['分析師評級異動','/admin/rating/change'],['勞報簽名','/admin/labor-reports'],['分析師工作台','https://liff.line.me/synthetic-workbench'],['帳號管理','/admin/accounts'],['角色與權限','/admin/roles'],['分析師管理','/admin/analysts']];
   $actual=[];foreach($x->query('//nav//a') as $a){$href=$a->getAttribute('href');$actual[]=[trim($a->textContent),str_starts_with($href,'https://liff.line.me/')?$href:parse_url($href,PHP_URL_PATH)];}
   self::assertSame($expected,$actual);$tabs=$x->query('//nav//a[@target="_blank"]');self::assertSame(1,$tabs->length);self::assertSame('分析師工作台',trim($tabs->item(0)->textContent));self::assertSame('noopener noreferrer',$tabs->item(0)->getAttribute('rel'));
   self::assertSame(0,$x->query('//nav//a[contains(@href,"/admin/games/readonly") or contains(@href,"/admin/csda/users")]')->length);
@@ -72,11 +72,11 @@ class SidebarNavigationTest extends TestCase {
   self::assertSame('App\\Http\\Controllers\\Ppb\\PublicAnalystController@rotation',Route::getRoutes()->getByName('ppb.public.rotation')->getActionName());
  }
  public function test_system_submenu_respects_owner_and_schedule_permissions():void {
-  foreach([[[],false,true,[]],[['schedules.view'],false,true,['首頁','排班管理','分析師頁面','分析師工作台','系統設定']],[['evaluations.view'],false,true,['薪資評級']],[['accounts.view','accounts.manage'],false,true,[]],[[],true,true,['系統設定']],[[],true,false,[]]] as [$permissions,$owner,$active,$expected]){
+  foreach([[[],false,true,[]],[['schedules.view'],false,true,['首頁','排班管理','分析師頁面','分析師工作台','系統設定']],[['evaluations.view'],false,true,['薪資評級']],[['accounts.view','accounts.manage'],false,true,[]],[[],true,true,['薪資評級','系統設定']],[[],true,false,[]]] as [$permissions,$owner,$active,$expected]){
    [$x]=$this->sidebar($permissions,$owner,$active);$labels=[];
    foreach($x->query('//nav/*[self::a or self::div]') as $item)$labels[]=$item->nodeName==='a'?trim($item->lastElementChild->textContent):trim($x->query('./button/span[not(@class)]',$item)->item(0)->textContent);
    self::assertSame($expected,$labels);
-   $settings = $owner && $active ? ['勞報簽名','帳號管理','角色與權限'] : [];
+   $settings = $owner && $active ? ['帳號管理','角色與權限'] : [];
    if (in_array('schedules.view', $permissions, true)) $settings[] = '分析師管理';
    self::assertSame($settings, $this->text($x->query('//div[@data-admin-menu-group="system"]/div[@class="admin-submenu"]/a')));
   }
@@ -88,4 +88,15 @@ class SidebarNavigationTest extends TestCase {
  public function test_active_links_follow_the_current_named_route(string $route,array $expected):void {
   [$x]=$this->sidebar(route:$route);self::assertSame($expected,$this->text($x->query('//nav//a[contains(concat(" ",normalize-space(@class)," ")," active ")]')));
  }
+ public function test_labor_link_has_independent_owner_visibility_inside_rating_and_nowhere_in_system():void {
+  $salary=['薪資/評級異動','分析師薪資','分析師評級異動'];
+  foreach([[['evaluations.view'],true,true,[...$salary,'勞報簽名']],[[],true,true,['勞報簽名']],[['evaluations.view'],false,true,$salary],[[],false,true,[]],[[],true,false,[]]] as [$permissions,$owner,$active,$expected]) {
+   [$x]=$this->sidebar($permissions,$owner,$active,'ppb.labor.index');
+   self::assertSame($expected,$this->text($x->query('//div[@data-admin-menu-group="rating"]//a')));
+   self::assertSame(0,$x->query('//div[@data-admin-menu-group="system"]//a[contains(@href,"/admin/labor-reports")]')->length);
+   self::assertSame($owner&&$active?1:0,$x->query('//nav//a[contains(@href,"/admin/labor-reports")]')->length);
+   if($owner&&$active)self::assertStringContainsString('<span>管理後台</span><span>薪資評級</span>',view('ppb.partials.topbar')->render());
+  }
+ }
+
 }

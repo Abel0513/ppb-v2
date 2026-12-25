@@ -3,6 +3,7 @@
     $ppbUser = auth('ppb')->user();
     $ppbCanSchedules = $ppbUser?->hasPpbPermission('schedules.view');
     $ppbCanEvaluate = $ppbUser?->hasPpbPermission('evaluations.view');
+    $ppbCanLabor = app(\App\Services\Ppb\Labor\LaborAccess::class)->allowed($ppbUser);
     // Only a real active owner role may see accounts and roles; permissions alone are insufficient.
     $ppbIsOwner = $ppbUser && $ppbUser->is_active
         && $ppbUser->roles()->where('ppb_roles.code', 'owner')->exists();
@@ -49,15 +50,20 @@
       </div>
     </div>
     @endif
-    @if($ppbCanEvaluate)
+    @if($ppbCanEvaluate || $ppbCanLabor)
     <div class="admin-menu-group" data-admin-menu-group="rating">
       <button class="admin-menu-group-title" type="button" data-admin-menu-group-toggle="1" aria-expanded="true">
         <span class="admin-menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7h6m-6 5h6m-6 5h4"/></svg></span><span>薪資評級</span><span class="admin-menu-group-arrow">›</span>
       </button>
       <div class="admin-submenu">
+        @if($ppbCanEvaluate)
         <a class="admin-submenu-item {{ request()->routeIs('ppb.rating.index*') ? 'active' : '' }}" href="{{ route('ppb.rating.index') }}">薪資/評級異動</a>
         <a class="admin-submenu-item {{ request()->routeIs('ppb.rating.salary*') ? 'active' : '' }}" href="{{ route('ppb.rating.salary') }}">分析師薪資</a>
         <a class="admin-submenu-item {{ request()->routeIs('ppb.rating.change*') ? 'active' : '' }}" href="{{ route('ppb.rating.change') }}">分析師評級異動</a>
+        @endif
+        @if($ppbCanLabor)
+        <a class="admin-submenu-item {{ request()->routeIs('ppb.labor.*') ? 'active' : '' }}" href="{{ route('ppb.labor.index') }}">勞報簽名</a>
+        @endif
       </div>
     </div>
     @endif
@@ -78,9 +84,6 @@
         <span class="admin-menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg></span><span>系統設定</span><span class="admin-menu-group-arrow">›</span>
       </button>
       <div class="admin-submenu">
-        @if(app(\App\Services\Ppb\Labor\LaborAccess::class)->allowed($ppbUser))
-        <a class="admin-submenu-item {{ request()->routeIs('ppb.labor.*') ? 'active' : '' }}" href="{{ route('ppb.labor.index') }}">勞報簽名</a>
-        @endif
         @if($ppbIsOwner)
         <a class="admin-submenu-item {{ request()->routeIs('ppb.accounts.*') ? 'active' : '' }}" href="{{ route('ppb.accounts.index') }}">帳號管理</a>
         <a class="admin-submenu-item {{ request()->routeIs('ppb.roles.*') ? 'active' : '' }}" href="{{ route('ppb.roles.index') }}">角色與權限</a>

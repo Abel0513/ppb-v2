@@ -19,7 +19,11 @@ final class PpbLaborPrivate
         $response->headers->set('X-Robots-Tag', 'noindex, nofollow, noarchive');
         $response->headers->set('Referrer-Policy', 'no-referrer');
         $response->headers->set('X-Content-Type-Options', 'nosniff');
-        $response->headers->set('X-Frame-Options', 'DENY');
+        // Only authorized PDF responses may be embedded by our own preview dialog.
+        $pdfPreview=$request->routeIs('ppb.labor.preview','ppb.labor-sign.document')
+            && $response->getStatusCode()===200 && $response->headers->get('Content-Type')==='application/pdf';
+        $response->headers->set('X-Frame-Options', $pdfPreview?'SAMEORIGIN':'DENY');
+        $response->headers->set('Content-Security-Policy', "frame-ancestors ".($pdfPreview?"'self'":"'none'"));
         return $response;
     }
 }
