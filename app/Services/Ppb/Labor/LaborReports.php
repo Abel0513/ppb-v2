@@ -26,14 +26,14 @@ class LaborReports
         return DB::transaction(function () use ($analyst,$owner,$path) {
             $a=PpbAnalyst::whereKey($analyst)->lockForUpdate()->first();
             abort_unless($a && $a->status==='active',422,'請選擇啟用中的分析師。');
-            // One outstanding request per analyst; signing history is never replaced/deleted.
+            // Explicit creation reuses an outstanding request; resending always uses its clicked row.
             $old=DB::table('ppb_labor_reports')->where('analyst_id',$analyst)->whereNull('signed_at')->orderByDesc('id')->lockForUpdate()->first();
             if ($old) return (int)$old->id;
             return DB::table('ppb_labor_reports')->insertGetId(['analyst_id'=>$analyst,'created_by_account_id'=>$owner,
                 'blank_path'=>$path,'template_sha256'=>LaborPdf::SHA,'revision'=>1,'created_at'=>now(),'updated_at'=>now()]);
         },3);
     }
-    public function send(int $id, int $revision, ?int $owner=null): bool
+    public function send(int $id, int $revision): bool
     {
         $row=DB::table('ppb_labor_reports')->where('id',$id)->first(); abort_unless($row,404);
         $user=app(LaborRecipient::class)->forAnalyst((int)$row->analyst_id);
@@ -41,41 +41,27 @@ class LaborReports
         abort_unless(is_array($base) && ($base['scheme']??'')==='https' && !empty($base['host'])
             && !isset($base['user']) && !isset($base['pass']) && !isset($base['query']) && !isset($base['fragment']),422,'簽名網址必須使用自有 HTTPS 網域。');
         $token=bin2hex(random_bytes(32)); $request=(string)Str::uuid();
-        $sendId=DB::transaction(function () use ($id,$revision,$token,$request,$row,$owner) {
-            // Same lock order as create(): analyst first, then request rows. At most one
-            // outstanding round is reused. A completed signature is immutable history.
+        DB::transaction(function () use ($id,$revision,$token,$request,$row) {
+            // Resend always rotates the clicked row, never creates/reuses another row.
+            // Keep the analyst-first lock order shared with create().
             DB::table('ppb_analysts')->where('id',$row->analyst_id)->lockForUpdate()->first();
             $r=DB::table('ppb_labor_reports')->where('id',$id)->lockForUpdate()->first(); abort_unless($r,404);
             abort_unless((int)$r->revision===$revision,409,'簽名狀態已變更，請重新整理。');
-            $target=$r;
-            if ($r->signed_at) {
-                $target=DB::table('ppb_labor_reports')->where('analyst_id',$r->analyst_id)->whereNull('signed_at')
-                    ->orderByDesc('id')->lockForUpdate()->first();
-                if (!$target) {
-                    $next=DB::table('ppb_labor_reports')->insertGetId(['analyst_id'=>$r->analyst_id,
-                        'created_by_account_id'=>$owner??$r->created_by_account_id,'blank_path'=>$r->blank_path,
-                        'template_sha256'=>$r->template_sha256,'revision'=>1,'created_at'=>now(),'updated_at'=>now()]);
-                    $target=DB::table('ppb_labor_reports')->where('id',$next)->first();
-                }
-            }
-            abort_if($target->send_started_at && CarbonImmutable::parse($target->send_started_at)->gt(now()->subMinutes(2)),409,'正在發送，請稍候再查詢。');
-            if ($r->signed_at) {
-                DB::table('ppb_labor_reports')->where('id',$id)->update(['revision'=>$revision+1,
-                    'token_hash'=>null,'expires_at'=>null,'updated_at'=>now()]);
-            }
-            DB::table('ppb_labor_reports')->where('id',$target->id)->update(['token_hash'=>hash('sha256',$token),
+            abort_if($r->send_started_at && CarbonImmutable::parse($r->send_started_at)->gt(now()->subMinutes(2)),409,'正在發送，請稍候再查詢。');
+            DB::table('ppb_labor_reports')->where('id',$id)->update(['token_hash'=>hash('sha256',$token),
                 'expires_at'=>now()->addDays(self::LINK_DAYS),'sent_at'=>null,'send_request_id'=>$request,
-                'send_started_at'=>now(),'revision'=>$target->revision+1,'updated_at'=>now()]);
-            return (int)$target->id;
+                'send_started_at'=>now(),'revision'=>$revision+1,'updated_at'=>now()]);
         },3);
         // Fragment is never sent in HTTP URLs/access logs. Exchange via a CSRF-protected POST.
         $url=rtrim((string)config('app.url'),'/').'/labor-sign#'.$token;
         $ok=false;
         try { $ok=app(LineMessaging::class)->pushPrivateLink($user,"請使用手機完成勞報簽名（其他欄位保持空白）。連結七天內有效，簽名完成後即失效。\n".$url); }
         finally {
-            DB::table('ppb_labor_reports')->where('id',$sendId)->where('send_request_id',$request)->whereNull('signed_at')->update([
+            DB::table('ppb_labor_reports')->where('id',$id)->where('send_request_id',$request)->update([
                 'sent_at'=>$ok?now():null,'token_hash'=>$ok?hash('sha256',$token):null,'expires_at'=>$ok?now()->addDays(self::LINK_DAYS):null,
-                'send_request_id'=>null,'send_started_at'=>null,'updated_at'=>now()]);
+                'send_request_id'=>null,'send_started_at'=>null,'updated_at'=>now(),
+                // Only confirmed delivery reopens signing; retain the previous private PDF/PNG.
+                ...($ok?['signed_at'=>null]:[])]);
         }
         return $ok;
     }

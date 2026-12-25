@@ -18,6 +18,7 @@ with sync_playwright() as p:
             context = browser.new_context(viewport={'width': width, 'height': 900}, service_workers='block')
             page = context.new_page()
             requests = []
+            salary_error = False
             def handle(route):
                 req = route.request
                 path = urlparse(req.url).path
@@ -26,7 +27,7 @@ with sync_playwright() as p:
                 requests.append(path)
                 if path == '/labor-salary/open':
                     assert req.post_data_json['document_token']=='a'*64
-                    return route.fulfill(status=200,content_type='application/json',body='{"ok":true}')
+                    return route.fulfill(status=410 if salary_error else 200,content_type='application/json',body='{"ok":false}' if salary_error else '{"ok":true}')
                 if path == '/admin/labor-reports/salary-page':
                     return route.fulfill(status=200,content_type='text/html',body=salary_admin)
                 if path == '/labor-salary':
@@ -54,6 +55,10 @@ with sync_playwright() as p:
                 assert control.evaluate('(e)=>getComputedStyle(e).fontSize')=='12px'
                 assert control.evaluate('(e)=>getComputedStyle(e).paddingLeft')=='13px'
                 assert control.bounding_box()['height']==34
+            for button in page.locator('.labor-create-row button, .labor-actions button').all():
+                assert button.evaluate('(e)=>getComputedStyle(e).color')=='rgb(255, 255, 255)'
+                assert button.evaluate('(e)=>getComputedStyle(e).backgroundImage')=='linear-gradient(135deg, rgb(56, 82, 170), rgb(47, 67, 145))'
+            assert page.locator('.labor-create-row select').evaluate('(e)=>getComputedStyle(e).backgroundColor')=='rgb(255, 255, 255)'
             assert page.locator('.labor-create-row select').bounding_box()['width']<320
             assert page.locator('.labor-create-row select').input_value() == ''
             assert page.locator('.labor-create-row button').nth(0).inner_text() == '產生上月勞務報酬單'
@@ -94,6 +99,9 @@ with sync_playwright() as p:
                 page.goto('https://v2.csdatw.xyz/admin/labor-reports/salary-page')
                 for control in page.locator('.labor-create-row select, .labor-create-row button, .labor-actions button').all():
                     assert control.bounding_box()['height']==34
+                for button in page.locator('.labor-create-row button, .labor-actions button').all():
+                    assert button.evaluate('(e)=>getComputedStyle(e).color')=='rgb(255, 255, 255)'
+                    assert button.evaluate('(e)=>getComputedStyle(e).backgroundImage')=='linear-gradient(135deg, rgb(56, 82, 170), rgb(47, 67, 145))'
                 page.get_by_role('link',name='預覽',exact=True).click()
                 assert page.locator('dialog').evaluate('(e)=>e.open')
                 assert '/salary/1/preview' in page.locator('iframe').get_attribute('src')
@@ -104,8 +112,17 @@ with sync_playwright() as p:
                 assert page.evaluate('location.hash')==''
                 assert '/labor-salary/document' in requests
                 assert requests.count('/labor-salary/open')==1
+                salary_error = True
+                page.goto('https://v2.csdatw.xyz/labor-salary#'+'a'*64)
+                page.locator('#salaryLinkError').wait_for(state='visible')
+                assert '已過期' in page.locator('#salaryLinkMessage').inner_text()
+                assert page.url.endswith('/labor-salary')
+                assert page.get_by_text('正在確認文件連結…').count()==0
+                page.goto('https://v2.csdatw.xyz/labor-salary#invalid')
+                page.locator('#salaryLinkError').wait_for(state='visible')
+                assert '無效' in page.locator('#salaryLinkMessage').inner_text()
             assert not any('/send' in path or '/submit' in path for path in requests)
-            print(json.dumps({'width': width, 'result': 'PASS management title, compact 34px controls, spacing, short links, admin/signature dialog previews, direct salary PDF navigation, no delivery'}, ensure_ascii=False))
+            print(json.dumps({'width': width, 'result': 'PASS management title, blue/white compact 34px controls, spacing, short links, admin/signature dialog previews, direct salary PDF navigation without confirmation UI, visible invalid/expired errors, no delivery'}, ensure_ascii=False))
             context.close()
     finally:
         browser.close()

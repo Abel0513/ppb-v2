@@ -24,7 +24,7 @@ class LaborPresentationTest extends TestCase
         $disk->put('signed.pdf',app(LaborPdf::class)->template());
         DB::table('ppb_labor_reports')->where('id',$r->id)->update(['signed_path'=>'signed.pdf','signed_sha256'=>LaborPdf::SHA,'signed_at'=>now()]);
         $response=$this->get(self::URL)->assertOk()->assertDontSee('第一階段只測試簽名')
-            ->assertSee('勞報管理')->assertDontSee('勞保管理')->assertSee('勞報簽署紀錄')->assertSee('admin-user-edit-button',false)->assertDontSee('class="action"',false)
+            ->assertSee('勞報管理')->assertDontSee('勞保管理')->assertSee('勞報簽署紀錄')->assertSee('admin-user-edit-button',false)->assertSee('class="action"',false)
             ->assertSee('gap:15px',false)->assertSee('gap:12px',false);
         $dom=new \DOMDocument; @$dom->loadHTML('<?xml encoding="UTF-8">'.$response->getContent()); $x=new \DOMXPath($dom);
         self::assertSame(1,$x->query('//form[contains(@class,"labor-create-row")][@method="post"]/label[@for="laborAnalyst"]')->length);

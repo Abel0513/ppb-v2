@@ -15,7 +15,7 @@ class LaborController
         abort_unless(\Illuminate\Support\Facades\Schema::hasTable('ppb_labor_reports'),503,'勞報簽名資料表尚未建立，請依既有 migration 閘門處理。');
         $analysts=PpbAnalyst::where('status','active')->orderBy('id')->get(['id','name','display_name']);
         $reports=DB::table('ppb_labor_reports as r')->join('ppb_analysts as a','a.id','=','r.analyst_id')
-            ->orderByDesc('r.id')->select(['r.id','r.analyst_id','r.revision','r.sent_at','r.signed_at','r.created_at','r.expires_at','r.send_started_at','a.name','a.display_name'])->paginate(20);
+            ->orderByDesc('r.id')->select(['r.id','r.analyst_id','r.revision','r.sent_at','r.signed_at','r.signed_path','r.created_at','r.expires_at','r.send_started_at','a.name','a.display_name'])->paginate(20);
         $salaryReady=\Illuminate\Support\Facades\Schema::hasTable('ppb_salary_documents');
         $salaryDocuments=$salaryReady?DB::table('ppb_salary_documents as d')->join('ppb_analysts as a','a.id','=','d.analyst_id')
             ->orderByDesc('d.id')->select(['d.id','d.salary_month','d.created_at','d.send_status','d.sent_at','d.expires_at','d.revision','a.name','a.display_name'])->paginate(20,['*'],'salary_page'):null;
@@ -32,7 +32,7 @@ class LaborController
     public function send(Request $request,int $report,LaborReports $reports)
     {
         $data=$request->validate(['revision'=>['required','integer','min:1']]);
-        try { $sent=$reports->send($report,(int)$data['revision'],(int)$request->user('ppb')->id); }
+        try { $sent=$reports->send($report,(int)$data['revision']); }
         catch (HttpExceptionInterface|ValidationException $e) { throw $e; }
         catch (\Throwable) { abort(503,'發送結果未確認，請重新整理後再查詢；未記錄私人連結。'); }
         return redirect()->route('ppb.labor.index')->with('status',$sent?'簽名連結已透過 LINE 發送。':'未發送：LINE 開關或發送設定未就緒，或發送未獲確認。');

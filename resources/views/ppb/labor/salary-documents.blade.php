@@ -3,8 +3,8 @@
 <p>報酬單資料表尚未建立，請依既有 migration 閘門處理。</p>
 @else
 <div class="labor-actions" style="margin:16px 0">
-<form method="post" action="{{ route('ppb.labor.salary.create-all') }}" onsubmit="return confirm('只產生上個月報酬單，不發送 LINE。確定為所有分析師產生？')">@csrf<input type="hidden" name="confirmed" value="1"><button class="admin-user-edit-button">全部產生上月報酬單</button></form>
-<form method="post" action="{{ route('ppb.labor.salary.send-all') }}" onsubmit="return confirm('將透過目前設定的 LINE 頻道，發送上個月報酬單卡片給所有分析師；沒有文件時會先產生。確定發送？')">@csrf<input type="hidden" name="confirmed" value="1"><button class="admin-user-edit-button">LINE 批次發送上月報酬單</button></form>
+<form method="post" action="{{ route('ppb.labor.salary.create-all') }}" onsubmit="return confirm('只產生上個月報酬單，不發送 LINE。確定為所有分析師產生？')">@csrf<input type="hidden" name="confirmed" value="1"><button class="action">全部產生上月報酬單</button></form>
+<form method="post" action="{{ route('ppb.labor.salary.send-all') }}" onsubmit="return confirm('將透過目前設定的 LINE 頻道，發送上個月報酬單卡片給所有分析師；沒有文件時會先產生。確定發送？')">@csrf<input type="hidden" name="confirmed" value="1"><button class="action">LINE 批次發送上月報酬單</button></form>
 </div>
 <div class="card" style="overflow:auto"><table class="data-table"><thead><tr><th>分析師</th><th>月份</th><th>建立時間</th><th>發送狀態</th><th>操作</th></tr></thead><tbody>
 @forelse($salaryDocuments as $d)
@@ -15,7 +15,7 @@
 <a data-labor-preview href="{{ route('ppb.labor.salary.preview',$d->id) }}">預覽</a>
 <a href="{{ route('ppb.labor.salary.download',$d->id) }}">下載</a>
 @if($d->salary_month === app(\App\Services\Ppb\Labor\SalaryRewardData::class)->previousMonth())
-<form method="post" action="{{ route('ppb.labor.salary.send',$d->id) }}" onsubmit="return confirm('透過目前設定的 LINE 頻道發送這份報酬單卡片；重新發送會讓舊連結失效。確定繼續？')">@csrf<input type="hidden" name="revision" value="{{ $d->revision }}"><button class="admin-user-edit-button">LINE 發送報酬單卡片</button></form>
+<form method="post" action="{{ route('ppb.labor.salary.send',$d->id) }}" onsubmit="return confirm('透過目前設定的 LINE 頻道發送這份報酬單卡片；重新發送會讓舊連結失效。確定繼續？')">@csrf<input type="hidden" name="revision" value="{{ $d->revision }}"><button class="action">LINE 發送報酬單卡片</button></form>
 @endif
 </div></td></tr>
 @empty<tr><td colspan="5">尚未產生勞務報酬單。</td></tr>@endforelse
