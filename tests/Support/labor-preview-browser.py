@@ -10,6 +10,31 @@ admin, sign = [pathlib.Path(p).read_text() for p in sys.argv[1:3]]
 salary_admin, salary_link = [pathlib.Path(p).read_text() for p in sys.argv[3:5]] if len(sys.argv)>4 else (None,None)
 public = pathlib.Path('public').resolve()
 pdf = pathlib.Path('resources/ppb/private/labor-reward-template.pdf').read_bytes()
+def assert_labor_actions(page):
+    select=page.locator('.labor-create-row select')
+    assert select.bounding_box()['height']==34
+    assert select.evaluate('(e)=>getComputedStyle(e).fontSize')=='12px'
+    assert select.evaluate('(e)=>getComputedStyle(e).paddingLeft')=='13px'
+    assert select.evaluate('(e)=>getComputedStyle(e).backgroundColor')=='rgb(255, 255, 255)'
+    for button in page.locator('.labor-create-row .action, .labor-batch-actions .action').all():
+        assert button.bounding_box()['height']==38
+        assert button.evaluate('(e)=>getComputedStyle(e).fontSize')=='13px'
+        assert button.evaluate('(e)=>getComputedStyle(e).borderRadius')=='10px'
+        if 'labor-secondary' in button.get_attribute('class'):
+            assert button.evaluate('(e)=>getComputedStyle(e).color')=='rgb(47, 67, 145)'
+            assert button.evaluate('(e)=>getComputedStyle(e).backgroundColor')=='rgb(237, 240, 251)'
+        else:
+            assert button.evaluate('(e)=>getComputedStyle(e).color')=='rgb(255, 255, 255)'
+            assert button.evaluate('(e)=>getComputedStyle(e).backgroundImage')=='linear-gradient(135deg, rgb(56, 82, 170), rgb(47, 67, 145))'
+    for row in page.locator('.labor-section tbody tr').all():
+        for control in row.locator('a, button').all():
+            assert control.get_attribute('class')=='link'
+            assert control.evaluate('(e)=>getComputedStyle(e).color')=='rgb(47, 67, 145)'
+        for button in row.locator('button').all():
+            assert button.evaluate('(e)=>getComputedStyle(e).backgroundColor')=='rgba(0, 0, 0, 0)'
+            assert button.evaluate('(e)=>getComputedStyle(e).borderWidth')=='0px'
+            assert button.evaluate('(e)=>getComputedStyle(e).padding')=='0px'
+
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path='/usr/bin/chromium', headless=True,
                                 args=['--no-sandbox', '--disable-dev-shm-usage'])
@@ -51,14 +76,7 @@ with sync_playwright() as p:
             assert page.locator('main h1').inner_text() == '勞報管理'
             assert page.title().startswith('勞報管理')
             assert page.locator('.labor-create-row label').inner_text() == '分析師'
-            for control in page.locator('.labor-create-row select, .labor-create-row button, .labor-actions button').all():
-                assert control.evaluate('(e)=>getComputedStyle(e).fontSize')=='12px'
-                assert control.evaluate('(e)=>getComputedStyle(e).paddingLeft')=='13px'
-                assert control.bounding_box()['height']==34
-            for button in page.locator('.labor-create-row button, .labor-actions button').all():
-                assert button.evaluate('(e)=>getComputedStyle(e).color')=='rgb(255, 255, 255)'
-                assert button.evaluate('(e)=>getComputedStyle(e).backgroundImage')=='linear-gradient(135deg, rgb(56, 82, 170), rgb(47, 67, 145))'
-            assert page.locator('.labor-create-row select').evaluate('(e)=>getComputedStyle(e).backgroundColor')=='rgb(255, 255, 255)'
+            assert_labor_actions(page)
             assert page.locator('.labor-create-row select').bounding_box()['width']<320
             assert page.locator('.labor-create-row select').input_value() == ''
             assert page.locator('.labor-create-row button').nth(0).inner_text() == '產生上月勞務報酬單'
@@ -97,11 +115,7 @@ with sync_playwright() as p:
             page.wait_for_function("!document.getElementById('laborPdfFrame').hasAttribute('src')")
             if salary_admin:
                 page.goto('https://v2.csdatw.xyz/admin/labor-reports/salary-page')
-                for control in page.locator('.labor-create-row select, .labor-create-row button, .labor-actions button').all():
-                    assert control.bounding_box()['height']==34
-                for button in page.locator('.labor-create-row button, .labor-actions button').all():
-                    assert button.evaluate('(e)=>getComputedStyle(e).color')=='rgb(255, 255, 255)'
-                    assert button.evaluate('(e)=>getComputedStyle(e).backgroundImage')=='linear-gradient(135deg, rgb(56, 82, 170), rgb(47, 67, 145))'
+                assert_labor_actions(page)
                 page.get_by_role('link',name='預覽',exact=True).click()
                 assert page.locator('dialog').evaluate('(e)=>e.open')
                 assert '/salary/1/preview' in page.locator('iframe').get_attribute('src')
@@ -122,7 +136,7 @@ with sync_playwright() as p:
                 page.locator('#salaryLinkError').wait_for(state='visible')
                 assert '無效' in page.locator('#salaryLinkMessage').inner_text()
             assert not any('/send' in path or '/submit' in path for path in requests)
-            print(json.dumps({'width': width, 'result': 'PASS management title, blue/white compact 34px controls, spacing, short links, admin/signature dialog previews, direct salary PDF navigation without confirmation UI, visible invalid/expired errors, no delivery'}, ensure_ascii=False))
+            print(json.dumps({'width': width, 'result': 'PASS management title, 38px primary/secondary controls, unchanged 34px select, unified inline links, spacing, short links, admin/signature dialog previews, direct salary PDF navigation without confirmation UI, visible invalid/expired errors, no delivery'}, ensure_ascii=False))
             context.close()
     finally:
         browser.close()
