@@ -66,4 +66,14 @@ class LaborPresentationTest extends TestCase
         $this->get(self::URL.'/'.$r->id.'/preview')->assertStatus(503);
         Http::assertNothingSent();
     }
+    public function test_authorized_pdf_byte_ranges_remain_embeddable_for_browser_preview(): void
+    {
+        $r=$this->report();
+        $this->withHeader('Range','bytes=0-31')->get(self::URL.'/'.$r->id.'/preview?kind=blank')
+            ->assertStatus(206)->assertHeader('X-Frame-Options','SAMEORIGIN')->assertHeader('Content-Security-Policy',"frame-ancestors 'self'");
+        $this->staff(owner:false);
+        $this->withHeader('Range','bytes=0-31')->get(self::URL.'/'.$r->id.'/preview?kind=blank')->assertForbidden()->assertHeader('X-Frame-Options','DENY');
+        Http::assertNothingSent();
+    }
+
 }

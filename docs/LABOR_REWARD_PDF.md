@@ -25,9 +25,10 @@
 ## 頁面與權限
 
 - `/admin/labor-reports` 仍只由 LaborAccess 的 active owner 判斷；側欄在薪資評級最後。沒有 evaluations.view 的 owner 只看到勞報連結，其他薪資項目不放寬。
+- 單人產生依舊碼931–960只要求既有分析師；批次名單才套用 user_type 0/1。使用已驗證 legacy/native 對應，不拿兩邊主鍵互相推測。
 - 原表單的主按鈕改為「產生上月勞務報酬單」，使用新的 salary POST；另保留「產生簽名用空白勞報」按鈕，走原 create 路由。原空白、簽名、下載、LINE 簽名連結沒有拆除。
 - 報酬單與簽名紀錄分開列出；單人／批次產生與單人／批次發送是分開的 POST，批次與發送有確認提示，仍有 CSRF／throttle／revision／短期發送 claim。批次各筆獨立處理，不因一筆失敗中止其他分析師；沒有新增排程。
-- 新 PDF 與既有空白／已簽 PDF 都有同頁 dialog 預覽。原下載仍可用。成功且已授權的 PDF 可被同站 iframe 載入；其他勞報回應維持禁止嵌入。沒有把任何 PDF 放進 public。
+- 新 PDF 與既有空白／已簽 PDF 都有同頁 dialog 預覽。原下載仍可用。成功且已授權的 PDF（含200／206分段載入）可被同站 iframe 載入；其他勞報回應維持禁止嵌入。沒有把任何 PDF 放進 public。
 - 新表尚未經既有 migration gate 建立時，新產製按鈕停用並提示資料表未就緒；既有簽名仍能使用。
 
 ## 私人資料與卡片連結

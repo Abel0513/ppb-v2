@@ -17,8 +17,7 @@ class SalaryRewardData
     public function build(int $id,?string $month=null): array
     {
         $analyst=PpbAnalyst::findOrFail($id);
-        $month ??= $this->previousMonth(); $subjects=app(EvaluationSubjects::class);
-        $identity=$subjects->forNative($id); $subject=$subjects->get($identity['type'],$identity['id']);
+        $month ??= $this->previousMonth(); $subject=$this->subject($analyst);
         // Local imported/native records only: never call legacy generation, DB writes or LINE here.
         $report=app(EvaluationService::class)->loadLocal($subject,$month,null,true);
         // LaborRewardPdfController:1236–1285 counts every long pick, without a content/result test.
@@ -54,9 +53,17 @@ class SalaryRewardData
     public function notice(int $id,string $month): array
     {
         // Source computes notice at send time, even if the PDF was generated earlier.
-        $analyst=PpbAnalyst::findOrFail($id);$subjects=app(EvaluationSubjects::class);
-        $identity=$subjects->forNative($id);$subject=$subjects->get($identity['type'],$identity['id']);
+        $analyst=PpbAnalyst::findOrFail($id);$subject=$this->subject($analyst);
         return $this->noticeFromReport(app(EvaluationService::class)->loadLocal($subject,$month),$analyst);
+    }
+    private function subject(PpbAnalyst $analyst): array
+    {
+        // Source buildDataFromDatabase:947–960 only requires an existing profile.
+        // user_type IN(0,1) applies to batch operations, not a single generation.
+        // Keep the verified legacy/native identity mapping; never equate their PKs.
+        return app(EvaluationSubjects::class)->forNative((int)$analyst->id)+[
+            'native_id'=>(int)$analyst->id,'label'=>$analyst->name,
+            'rating_level'=>$analyst->rating_level,'analyst_level'=>$analyst->analyst_level];
     }
     private function noticeFromReport(array $report,PpbAnalyst $analyst): array
     {

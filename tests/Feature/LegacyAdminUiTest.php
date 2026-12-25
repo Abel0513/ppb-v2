@@ -2455,4 +2455,14 @@ class LegacyAdminUiTest extends TestCase
         self::assertSame(0,app(EvaluationService::class)->loadLocal($subject,'2026-11')['current']['salary']['long']);
     }
 
+    public function test_single_reward_document_accepts_an_existing_profile_outside_the_batch_roster_as_in_source():void
+    {
+        PpbAnalyst::unguarded(fn()=>PpbAnalyst::create(['id'=>7,'name'=>'Synthetic profile','user_type'=>2,'status'=>'active']));
+        $this->travelTo(CarbonImmutable::parse('2026-12-25 12:00:00','Asia/Taipei'));
+        $snapshot=app(\App\Services\Ppb\Labor\SalaryRewardData::class)->build(7);
+        self::assertSame('2026-11',$snapshot['month']);
+        foreach($snapshot['data']['sections'] as $section)self::assertSame([],$section['rows']);
+        self::assertSame(60,$snapshot['notice']['score']);
+    }
+
 }

@@ -21,7 +21,7 @@ final class PpbLaborPrivate
         $response->headers->set('X-Content-Type-Options', 'nosniff');
         // Only authorized PDF responses may be embedded by our own preview dialog.
         $pdfPreview=$request->routeIs('ppb.labor.preview','ppb.labor-sign.document','ppb.labor.salary.preview','ppb.labor-salary.document')
-            && $response->getStatusCode()===200 && $response->headers->get('Content-Type')==='application/pdf';
+            && in_array($response->getStatusCode(),[200,206],true) && $response->headers->get('Content-Type')==='application/pdf';
         $response->headers->set('X-Frame-Options', $pdfPreview?'SAMEORIGIN':'DENY');
         $response->headers->set('Content-Security-Policy', "frame-ancestors ".($pdfPreview?"'self'":"'none'"));
         return $response;
