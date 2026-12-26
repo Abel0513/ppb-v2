@@ -12,16 +12,13 @@
 .line-admin .search-row.ppb-list-filters>label>.field{min-width:0}
 .line-admin .data-table{min-width:1150px}
 .line-admin .data-table td:not(:last-child){white-space:nowrap}
-/* Reserve readable action space; only names may wrap. Scope this to the overview table. */
-#analystBindingTable{min-width:860px;table-layout:fixed}
-#analystBindingTable th:nth-child(1){width:64px}
-#analystBindingTable th:nth-child(3){width:110px}
-#analystBindingTable th:nth-child(4){width:76px}
-#analystBindingTable th:nth-child(5){width:62px}
-#analystBindingTable th:nth-child(7){width:100px}
-#analystBindingTable th:nth-child(8){width:244px}
+/* Keep actions content-sized; share the remaining width across the other seven columns. */
+#analystBindingTable{width:100%;min-width:856px;table-layout:fixed}
+#analystBindingTable th:nth-child(8){width:232px;text-align:left}
+#analystBindingTable th:not(:last-child),#analystBindingTable td:not(:last-child){padding-left:12px;padding-right:12px}
+#analystBindingTable td:nth-child(3){white-space:normal}
 #analystBindingTable td:nth-child(2),#analystBindingTable td:nth-child(6),#analystBindingTable th:nth-child(6){white-space:normal;overflow-wrap:anywhere}
-#analystBindingTable .line-actions{flex-wrap:wrap;white-space:normal}
+#analystBindingTable .line-actions{flex-wrap:wrap;white-space:normal;justify-content:flex-start}
 #analystBindingTable .line-actions .action{flex-shrink:0;white-space:nowrap}
 .line-admin section .data-table td:last-child{min-width:300px}
 .line-admin .line-actions{display:flex;align-items:center;gap:8px;white-space:nowrap}
@@ -29,7 +26,7 @@
 .line-admin dialog{width:min(400px,85vw);box-sizing:border-box;border:0;border-radius:12px;padding:24px}
 .line-admin dialog::backdrop{background:rgba(15,23,42,.45)}
 .line-admin dialog .field{display:block;width:100%;margin-top:8px}
-.line-admin dialog .line-actions{justify-content:flex-end;margin-top:20px}
+.line-admin dialog .line-actions{justify-content:flex-start;margin-top:20px}
 .line-admin .data-table form{display:grid;gap:8px;max-width:330px;margin:8px 0}
 .line-admin .data-table label{display:block}
 .line-admin .data-table .field{display:block;width:100%;box-sizing:border-box}

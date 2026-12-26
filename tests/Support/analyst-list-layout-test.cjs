@@ -8,7 +8,7 @@ if(evidence)fs.mkdirSync(evidence,{recursive:true});
     const editHtml=fs.readFileSync(path.join(dir,'analyst-list-edit.html'),'utf8');
     const savedHtml=fs.readFileSync(path.join(dir,'analyst-list-saved.html'),'utf8');
     const origin='https://v2.csdatw.xyz',start=origin+'/admin/analysts?filter=all&page=1';const results=[];
-    for(const [width,height] of [[1440,900],[1366,768],[1280,720],[420,800]]){
+    for(const [width,height] of [[1440,900],[1366,768],[1280,720],[1920,1080],[2511,1440],[2560,1440],[420,800]]){
         const page=await browser.newPage({viewport:{width,height}});let updated=false,writes=0;
         await page.route('**/*',async route=>{
             const request=route.request(),url=new URL(request.url());
@@ -30,13 +30,20 @@ if(evidence)fs.mkdirSync(evidence,{recursive:true});
         const overview=await page.locator('#analystBindingTable').evaluate(table=>{
             const box=el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height};};
             const scroll=table.parentElement;
-            const rows=Array.from(table.tBodies[0].rows).map(row=>({id:row.cells[0].textContent.trim(),buttons:Array.from(row.cells[row.cells.length-1].querySelectorAll('button')).map(b=>({text:b.textContent.trim(),...box(b)}))}));
-            return {headers:Array.from(table.tHead.rows[0].cells).map(c=>c.textContent.trim()),scrollLeft:scroll.scrollLeft,scrollWidth:scroll.scrollWidth,clientWidth:scroll.clientWidth,bounds:box(scroll),rows};
+            const textBox=el=>{const range=document.createRange();range.selectNodeContents(el);return range.getBoundingClientRect();};
+            const rows=Array.from(table.tBodies[0].rows).map(row=>({id:row.cells[0].textContent.trim(),nameWidth:box(row.cells[1]).width,lineNameWidth:box(row.cells[5]).width, nameGap:textBox(row.cells[2]).left-textBox(row.cells[1]).right,lineGap:textBox(row.cells[6]).left-textBox(row.cells[5]).right,actionBounds:box(row.cells[7]),bindingTextRight:textBox(row.cells[6]).right,otherGaps:Array.from({length:6},(_,i)=>textBox(row.cells[i+1]).left-textBox(row.cells[i]).right),buttons:Array.from(row.cells[row.cells.length-1].querySelectorAll('button')).map(b=>({text:b.textContent.trim(),...box(b)}))}));
+            return {headers:Array.from(table.tHead.rows[0].cells).map(c=>c.textContent.trim()),scrollLeft:scroll.scrollLeft,scrollWidth:scroll.scrollWidth,clientWidth:scroll.clientWidth,bounds:box(scroll),table:box(table),columns:Array.from(table.tHead.rows[0].cells).map(c=>box(c).width),rows};
         });
         assert.deepEqual(overview.headers,['ID','姓名','身份','狀態','編輯','LINE 顯示名稱','綁定狀態','操作']);
         const bound=overview.rows.find(row=>row.id==='#8');assert.deepEqual(bound.buttons.map(b=>b.text),['換綁','解除綁定','勞報資料']);
         assert.equal(overview.scrollLeft,0);
         if(width>=1280){
+            assert(Math.abs(overview.table.width-overview.clientWidth)<=1,`${width} table must fill the card`);
+            assert(Math.abs(overview.columns[7]-232)<=1,`${width} actions must stay content-sized`);
+            overview.columns.slice(0,7).forEach((column,i)=>assert(Math.abs(column-(overview.table.width-232)/7)<=1,`${width} column ${i+1} must share remaining width`));
+            assert(Math.abs(bound.buttons[0].x-(bound.actionBounds.x+16))<=1,`${width} actions must start at the left padding`);
+            const bindingGap=bound.buttons[0].x-bound.bindingTextRight;
+            assert(bindingGap<=Math.max(...bound.otherGaps)+8,`${width} binding-to-action gap must not be an outlier`);
             assert(overview.scrollWidth<=overview.clientWidth+1,`${width} overview requires horizontal scrolling`);
             for(const b of bound.buttons){assert(b.x>=overview.bounds.x&&b.right<=overview.bounds.right+.1,`${width} ${b.text} is clipped before interaction`);}
             for(let i=1;i<bound.buttons.length;i++){
