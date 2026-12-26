@@ -84,12 +84,15 @@ class LaborSignatureMonthTest extends TestCase
         self::assertSame('2026-11',$x->query('//form[select[@id="salaryMonth"]]/input[@name="signature_month"]')->item(0)->getAttribute('value'));
         self::assertSame('2',$x->query('//form[select[@id="salaryMonth"]]/input[@name="page"]')->item(0)->getAttribute('value'));Http::assertNothingSent();
     }
-    public function test_existing_pending_record_is_unchanged_and_historical_duplicates_are_not_cleaned(): void
+    public function test_pending_refresh_preserves_month_and_historical_duplicates_are_not_cleaned(): void
     {
         $this->setupMonths();$id=$this->signature(7,'2026-11-20 02:00:00');
         DB::table('ppb_labor_reports')->where('id',$id)->update(['sent_at'=>now(),'token_hash'=>str_repeat('a',64),'expires_at'=>now()->addDays(7)]);
         $before=DB::table('ppb_labor_reports')->where('id',$id)->first();
-        self::assertSame($id,app(LaborReports::class)->create(7,99));self::assertEquals($before,DB::table('ppb_labor_reports')->where('id',$id)->first());
+        self::assertSame($id,app(LaborReports::class)->create(7,99));
+        $after=DB::table('ppb_labor_reports')->where('id',$id)->first();
+        self::assertSame($before->created_at,$after->created_at);self::assertSame($before->revision+1,$after->revision);
+        self::assertNull($after->token_hash);self::assertNull($after->sent_at);
         $duplicate=(array)$before;unset($duplicate['id']);$duplicate['token_hash']=null;DB::table('ppb_labor_reports')->insert($duplicate);
         $rows=DB::table('ppb_labor_reports')->orderBy('id')->get()->all();
         $this->post(self::URL,['analyst_id'=>7])->assertConflict();self::assertEquals($rows,DB::table('ppb_labor_reports')->orderBy('id')->get()->all());Http::assertNothingSent();

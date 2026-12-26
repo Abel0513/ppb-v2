@@ -28,20 +28,32 @@ class LaborReports
         try { return DB::transaction(function () use ($analyst,$owner,&$createdPath) {
             $a=PpbAnalyst::whereKey($analyst)->lockForUpdate()->first();
             abort_unless($a && $a->status==='active',422,'請選擇啟用中的分析師。');
-            // One record per analyst, including completed signatures. Creation never resets it.
+            // One row per analyst. Only currently unsigned documents may be refreshed.
             $rows=DB::table('ppb_labor_reports')->where('analyst_id',$analyst)->orderBy('id')->lockForUpdate()->limit(2)->get();
             abort_if($rows->count()>1,409,'此分析師已有多筆簽署紀錄，請核對後再產生。');
-            if ($old=$rows->first()) {
+            $old=$rows->first();
+            if ($old && $old->signed_at) return ['id'=>(int)$old->id,'created'=>false,'updated'=>false,'link_invalidated'=>false,'missing'=>[]];
+            if ($old) {
+                // A send has an external phase after its claim. Do not race its finalizer.
+                abort_if($old->send_request_id || $old->send_started_at,409,'簽名連結正在發送或結果尚未確認，請確認發送狀態後再更新。');
                 if (!hash_equals($old->template_sha256,hash('sha256',$this->disk()->get($old->blank_path)))) throw new \RuntimeException('LABOR_TEMPLATE_INVALID');
-                return ['id'=>(int)$old->id,'created'=>false,'missing'=>[]];
             }
             $snapshot=app(LaborReportDefaults::class)->capture($analyst);
             $bytes=$this->pdf->withDefaults($snapshot); $sha=hash('sha256',$bytes);
             $path=$createdPath='reports/'.Str::uuid().'.pdf';
             $this->put($path,$bytes);
+            if ($old) {
+                DB::table('ppb_labor_reports')->where('id',$old->id)->update([
+                    'blank_path'=>$path,'template_sha256'=>$sha,'revision'=>$old->revision+1,
+                    'token_hash'=>null,'expires_at'=>null,'sent_at'=>null,'updated_at'=>now(),
+                ]);
+                // Keep created_at and all retained signed PDF/PNG paths and hashes intact.
+                return ['id'=>(int)$old->id,'created'=>false,'updated'=>true,
+                    'link_invalidated'=>is_string($old->token_hash)&&$old->token_hash!=='','missing'=>$snapshot['missing']];
+            }
             $id=DB::table('ppb_labor_reports')->insertGetId(['analyst_id'=>$analyst,'created_by_account_id'=>$owner,
                 'blank_path'=>$path,'template_sha256'=>$sha,'revision'=>1,'created_at'=>\Carbon\CarbonImmutable::now('Asia/Taipei')->subMonthNoOverflow()->utc(),'updated_at'=>now()]);
-            return ['id'=>(int)$id,'created'=>true,'missing'=>$snapshot['missing']];
+            return ['id'=>(int)$id,'created'=>true,'updated'=>false,'link_invalidated'=>false,'missing'=>$snapshot['missing']];
         },1); } catch (\Throwable $e) {
             if ($createdPath) {
                 try { if (!DB::table('ppb_labor_reports')->where('blank_path',$createdPath)->exists()) $this->disk()->delete($createdPath); }

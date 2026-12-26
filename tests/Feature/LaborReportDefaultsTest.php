@@ -93,7 +93,7 @@ class LaborReportDefaultsTest extends TestCase
         DB::table('ppb_labor_reports')->where('id',$id)->update(['signed_at'=>now(),'signed_path'=>'retained.pdf','signature_path'=>'retained.png']);
         $before=DB::table('ppb_labor_reports')->sole();$bytes=Storage::disk('labor_private')->get($before->blank_path);
         $this->profile(7,$this->fields(['name'=>'已改姓名','phone'=>'']));
-        $this->post(self::URL,['analyst_id'=>7])->assertRedirect()->assertSessionHas('status','已沿用既有簽署紀錄，未重新導入勞報資料。');
+        $this->post(self::URL,['analyst_id'=>7])->assertRedirect()->assertSessionHas('status','此筆勞報已簽署，沒有更新。');
         self::assertSame(1,DB::table('ppb_labor_reports')->count());self::assertEquals($before,DB::table('ppb_labor_reports')->sole());
         self::assertSame($bytes,Storage::disk('labor_private')->get($before->blank_path));Http::assertNothingSent();
     }
@@ -115,4 +115,63 @@ class LaborReportDefaultsTest extends TestCase
         $this->post(self::URL,['analyst_id'=>7])->assertForbidden();$this->get(self::URL.'/'.$id.'/preview?kind=blank')->assertForbidden();
         $this->get(self::URL.'/'.$id.'/download?kind=blank')->assertForbidden();self::assertSame(1,DB::table('ppb_labor_reports')->count());Http::assertNothingSent();
     }
+    public function test_unsigned_refresh_is_explicit_same_row_and_uses_latest_fields_and_images(): void
+    {
+        $this->setupDefaults();$this->profile(7,$this->fields(['front'=>$this->image('front.png',220,20,20),'back'=>$this->image('back.png',20,20,220)]));
+        $id=app(LaborReports::class)->create(7,71);$before=DB::table('ppb_labor_reports')->sole();$disk=Storage::disk('labor_private');$old=$disk->get($before->blank_path);
+        $this->profile(7,$this->fields(['name'=>'元新資料','phone'=>'0987654321','account'=>'新銀行 新帳戶','payment_method'=>'cash','nationality'=>'foreign_under_183','front'=>$this->image('new-front.png',20,220,20)]));
+        self::assertEquals($before,DB::table('ppb_labor_reports')->sole());self::assertSame($old,$disk->get($before->blank_path));
+        $this->travel(35)->days();
+        $this->post(self::URL,['analyst_id'=>7])->assertRedirect()->assertSessionHas('status','已依最新勞報資料更新這張勞報單。');
+        $after=DB::table('ppb_labor_reports')->sole();self::assertSame($id,(int)$after->id);self::assertSame($before->created_at,$after->created_at);self::assertSame($before->created_by_account_id,$after->created_by_account_id);
+        self::assertSame($before->revision+1,$after->revision);self::assertNotSame($before->blank_path,$after->blank_path);self::assertNull($after->sent_at);
+        self::assertSame(hash('sha256',$disk->get($after->blank_path)),$after->template_sha256);
+        $text=$this->text($after);foreach(['元新資料','0987654321','新銀行','新帳戶'] as $word)self::assertStringContainsString($word,$text);
+        self::assertStringNotContainsString('0912345678',$text);
+        $out=$disk->path('refresh-render');(new \Symfony\Component\Process\Process(['pdftoppm','-singlefile','-scale-to','1000','-png',$disk->path($after->blank_path),$out]))->mustRun();
+        $im=imagecreatefrompng($out.'.png');$w=imagesx($im);$h=imagesy($im);
+        $left=imagecolorsforindex($im,imagecolorat($im,(int)($w*.25),(int)($h*.84)));$right=imagecolorsforindex($im,imagecolorat($im,(int)($w*.75),(int)($h*.84)));
+        self::assertGreaterThan(180,$left['green']);self::assertGreaterThan(180,$right['blue']);
+        foreach ([[143.1,36.6],[104.8,151.2]] as [$x,$y]) {
+            $ink=0;for($dx=.6;$dx<2.9;$dx+=.2)for($dy=.6;$dy<2.9;$dy+=.2){$rgb=imagecolorsforindex($im,imagecolorat($im,(int)(($x+$dx)/210.015*$w),(int)(($y+$dy)/297.011*$h)));if(max($rgb['red'],$rgb['green'],$rgb['blue'])<100)$ink++;}
+            self::assertGreaterThan(5,$ink,'latest nationality/payment must be checked');
+        }
+        imagedestroy($im);self::assertSame(1,DB::table('ppb_labor_reports')->count());Http::assertNothingSent();
+    }
+    public function test_refresh_revokes_delivered_token_and_already_open_session_and_lists_missing_fields(): void
+    {
+        $this->setupDefaults();$this->profile(7,$this->fields());$id=app(LaborReports::class)->create(7,71);$token=str_repeat('b',64);
+        DB::table('ppb_labor_reports')->where('id',$id)->update(['token_hash'=>hash('sha256',$token),'sent_at'=>now(),'expires_at'=>now()->addDay()]);
+        $this->postJson('https://v2.csdatw.xyz/labor-sign/open',['sign_token'=>$token])->assertOk();
+        $this->profile(7,$this->fields(['phone'=>'']));
+        $this->post(self::URL,['analyst_id'=>7])->assertRedirect()->assertSessionHas('status',"已依最新勞報資料更新這張勞報單。\n舊簽名連結已失效，請重新發送簽名連結。\n缺少資料：聯絡電話、身分證圖片正面、身分證圖片反面。");
+        $after=DB::table('ppb_labor_reports')->sole();self::assertNull($after->token_hash);self::assertNull($after->expires_at);self::assertNull($after->sent_at);
+        $this->get('https://v2.csdatw.xyz/labor-sign/document')->assertNotFound();
+        $this->postJson('https://v2.csdatw.xyz/labor-sign/submit',['strokes'=>[[[50,150],[150,60]]]])->assertNotFound();
+        $this->postJson('https://v2.csdatw.xyz/labor-sign/open',['sign_token'=>$token])->assertNotFound();Http::assertNothingSent();
+    }
+    public function test_refresh_after_resend_keeps_previous_signed_pdf_and_signature(): void
+    {
+        $this->setupDefaults();$id=app(LaborReports::class)->create(7,71);$hash=str_repeat('a',64);$reports=app(LaborReports::class);
+        DB::table('ppb_labor_reports')->where('id',$id)->update(['token_hash'=>$hash,'sent_at'=>now(),'expires_at'=>now()->addDay()]);
+        $reports->sign(['id'=>$id,'hash'=>$hash],[[[50,150],[150,60],[100,230],[250,100],[370,190],[530,80],[700,170]]]);
+        $signed=DB::table('ppb_labor_reports')->sole();$disk=Storage::disk('labor_private');$pdf=$disk->get($signed->signed_path);$png=$disk->get($signed->signature_path);
+        // Confirmed resend clears signed_at, but keeps the previous private signature files.
+        DB::table('ppb_labor_reports')->where('id',$id)->update(['signed_at'=>null]);
+        $this->profile(7,$this->fields());$this->post(self::URL,['analyst_id'=>7])->assertRedirect();
+        $after=DB::table('ppb_labor_reports')->sole();
+        foreach(['signed_path','signature_path','signed_sha256','signature_sha256','created_at'] as $field)self::assertSame($signed->$field,$after->$field);
+        self::assertSame($pdf,$disk->get($after->signed_path));self::assertSame($png,$disk->get($after->signature_path));self::assertNull($after->signed_at);self::assertSame(1,DB::table('ppb_labor_reports')->count());Http::assertNothingSent();
+    }
+    public function test_refresh_failure_keeps_document_revision_and_link_and_send_in_progress_blocks_refresh(): void
+    {
+        $this->setupDefaults();$id=app(LaborReports::class)->create(7,71);
+        DB::table('ppb_labor_reports')->where('id',$id)->update(['token_hash'=>str_repeat('a',64),'sent_at'=>now(),'expires_at'=>now()->addDay()]);
+        $before=DB::table('ppb_labor_reports')->sole();$files=Storage::disk('labor_private')->allFiles();
+        $this->partialMock(\App\Services\Ppb\Labor\LaborPdf::class)->shouldReceive('withDefaults')->once()->andThrow(new \RuntimeException('synthetic PDF failure'));
+        $this->post(self::URL,['analyst_id'=>7])->assertStatus(503);self::assertEquals($before,DB::table('ppb_labor_reports')->sole());self::assertSame($files,Storage::disk('labor_private')->allFiles());
+        DB::table('ppb_labor_reports')->where('id',$id)->update(['send_request_id'=>'in-flight','send_started_at'=>now()]);$sending=DB::table('ppb_labor_reports')->sole();
+        $this->post(self::URL,['analyst_id'=>7])->assertConflict();self::assertEquals($sending,DB::table('ppb_labor_reports')->sole());Http::assertNothingSent();
+    }
+
 }
