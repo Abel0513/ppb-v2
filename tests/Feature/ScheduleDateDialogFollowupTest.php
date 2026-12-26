@@ -15,6 +15,44 @@ class ScheduleDateDialogFollowupTest extends TestCase
     {
         return $more+['short'=>[1=>11,2=>12,3=>13,4=>14,5=>15],'bonus_id'=>16,'reviewer_analyst_id'=>21,'game_type'=>1,'match_date'=>'2026-12-15','match_time'=>'11:00','matchup_mode'=>'manual','manual_league'=>'測試聯賽','manual_matchup'=>'測試客@測試主','play_type'=>5,'manual_play'=>'看盤'];
     }
+    public function test_add_accepts_empty_handicap_and_total_values(): void
+    {
+        $this->scheduleDatabase();
+        $this->staff();
+        foreach ([1, 3] as $playType) {
+            $this->postJson(self::HOST.'/admin/games', $this->manual([
+                'play_type' => $playType, 'play_value' => '', 'market_type' => 1,
+            ]))->assertSessionHasNoErrors()->assertRedirect();
+            $game = PpbGame::where('play_type', $playType)->sole();
+            self::assertNull($game->play_value);
+            self::assertSame(1, (int) $game->market_type);
+        }
+    }
+
+    public function test_edit_empty_handicap_and_total_values_can_change_analyst_in_page_and_modal(): void
+    {
+        $this->scheduleDatabase();
+        $this->staff();
+        DB::statement('ALTER TABLE ppb_submissions ADD COLUMN updated_at DATETIME');
+        DB::table('ppb_analysts')->insert(['id' => 17, 'name' => 'Replacement analyst', 'status' => 'active', 'user_type' => 0]);
+        foreach ([1, 3] as $playType) {
+            // Seed the pre-existing empty legacy value independently of the add path.
+            $this->postJson(self::HOST.'/admin/games', $this->manual())->assertRedirect();
+            $game = PpbGame::latest('id')->firstOrFail();
+            $game->update(['play_type' => $playType, 'play_value' => null, 'market_type' => 1]);
+            foreach (['', '?modal=1'] as $query) {
+                $analyst = $query === '' ? 17 : 11;
+                $this->put(self::HOST.'/admin/games/'.$game->id.$query, $this->manual([
+                    'revision_token' => ScheduleVersion::game($game->fresh()),
+                    'short' => [1 => $analyst, 2 => 12, 3 => 13, 4 => 14, 5 => 15],
+                    'play_type' => $playType, 'play_value' => '', 'market_type' => 1,
+                ]))->assertSessionHasNoErrors()->assertRedirect();
+                self::assertNull($game->fresh()->play_value);
+                self::assertSame($analyst, (int) $game->assignments()->where('kind', 'pick')->where('slot_no', 1)->value('current_analyst_id'));
+            }
+        }
+    }
+
     private function dateInput(string $html):?\DOMElement
     {
         $dom=new \DOMDocument;@$dom->loadHTML('<?xml encoding="UTF-8">'.$html);

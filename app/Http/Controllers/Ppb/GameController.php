@@ -629,9 +629,6 @@ class GameController extends Controller
 
     private function playFields(array $v): array {
         $playType=(int)$v['play_type'];
-        if(in_array($playType,[1,3],true) && trim((string)($v['play_value']??''))==='') {
-            throw ValidationException::withMessages(['play_value'=>'請填寫讓分數值或大小分基準。']);
-        }
         if(in_array($playType,[1,2,3],true) && empty($v['market_type'])) {
             throw ValidationException::withMessages(['market_type'=>'請選擇兩路盤或三路盤。']);
         }
