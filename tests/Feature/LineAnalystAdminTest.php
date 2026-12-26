@@ -31,7 +31,7 @@ class LineAnalystAdminTest extends TestCase
 
         foreach ([true, false] as $owner) {
             $this->staff(owner: $owner);
-            $columns = $owner ? 9 : 5;
+            $columns = $owner ? 8 : 5;
             $response = $this->get(self::INDEX.'?q=Hidden')->assertOk()
                 ->assertSeeText('Synthetic 7')->assertDontSeeText('Hidden alias')
                 ->assertSee('<th>身份</th>', false)
@@ -142,7 +142,7 @@ class LineAnalystAdminTest extends TestCase
         $this->get(self::INDEX.'?filter=bound')->assertOk()
             ->assertSee('class="search-row ppb-list-filters"', false)->assertSee('<label>姓名搜尋<input', false)
             ->assertSee('<span class="status enabled">已綁定</span>', false)->assertDontSeeText('已綁定（正式）')
-            ->assertSee(MaskedLineId::mask($formal))->assertDontSee($formal)
+            ->assertDontSee(MaskedLineId::mask($formal))->assertDontSee($formal)
             ->assertSee(self::URL.'/7/unbind')->assertSee(self::URL.'/7/swap')
             ->assertViewHas('analysts', fn($rows) => $rows->total() === 2)
             ->assertViewHas('linePending', fn($data) => $data['targets']->isEmpty());

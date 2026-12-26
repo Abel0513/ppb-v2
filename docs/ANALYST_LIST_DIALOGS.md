@@ -41,3 +41,23 @@ node tests/Support/analyst-list-layout-test.cjs work/analyst-list-rendered work/
 最終結果：110 tests / 2968 assertions 通過；四尺寸瀏覽器驗證全部通過，儲存／取消／關閉可見、各列勞報資料切換正確，測試未發外部 LINE 請求。`git diff --check` 通過。
 
 畫面證據：[桌機編輯](evidence/analyst-list-dialogs/edit-1440x900.png)、[1366×768](evidence/analyst-list-dialogs/edit-1366x768.png)、[1280×720](evidence/analyst-list-dialogs/edit-1280x720.png)、[手機編輯](evidence/analyst-list-dialogs/edit-420x800.png)、[列表開啟勞報資料](evidence/analyst-list-dialogs/labor-1440x900.png)、[手機勞報資料](evidence/analyst-list-dialogs/labor-420x800.png)。畫面來自隔離測試資料，不含正式私人勞報內容。
+
+## PR #310 審查修正：1280 操作欄及 LINE ID 顯示
+
+綁定總覽改為八欄，移除 LINE ID 表頭及其資料格；LINE 顯示名稱、綁定狀態、原綁定資料／換綁／解除綁定均保留。原獨立編輯頁及編輯視窗已經沒有 LINE ID／LINE 名稱輸入，測試再次確認沒有加入。此次只移除綁定總覽的 LINE ID 欄，下方待綁定清單與選擇器維持原狀，不改綁定流程。
+
+寬度樣式只套用 `#analystBindingTable`：以固定欄位配置預留操作欄 244px，改掉舊的總覽表最小 1150px 限制；名字與 LINE 顯示名稱可折行，不截斷。按鈕之間保留 8px，空間不足時可換行，不壓縮按鈕文字。手機保留表格本身的橫向捲動與可讀欄寬（min 860px），整頁不橫向溢出；沒有改共用 CSS 或其他表格。
+
+Chromium / Playwright **在任何按鈕點擊及自動 scrollIntoView 之前**，檢查已綁定的子乃花列（換綁／解除綁定／勞報資料三顆）及未綁定的元列。桌機結果：
+
+| 視窗 | 總覽容器寬 | 表格 scrollWidth | scrollLeft | 勞報資料右緣 x | 容器右緣 x |
+|---|---:|---:|---:|---:|---:|
+| 1280×720 | 978 | 978 | 0 | 1205.05 | 1237 |
+| 1366×768 | 1064 | 1064 | 0 | 1291.05 | 1323 |
+| 1440×900 | 1138 | 1138 | 0 | 1365.05 | 1397 |
+
+三顆均完整在容器內，彼此不重疊／不黏合。420×800 也驗證頁面不橫向溢出，保留行動版表格捲動，各列勞報視窗、編輯視窗及固定操作列仍正常。
+
+未操作時的列表截圖：[1280×720](evidence/analyst-list-dialogs/overview-1280x720.png)、[1366×768](evidence/analyst-list-dialogs/overview-1366x768.png)、[1440×900](evidence/analyst-list-dialogs/overview-1440x900.png)、[420×800](evidence/analyst-list-dialogs/overview-420x800.png)。其餘本文件原有編輯／勞報視窗截圖也已更新為本輪畫面。
+
+本輪最終回歸：111 tests / 2979 assertions 通過。既有匯入綁定測試原本預期看見遮罩 LINE ID，現依業主移除欄位改為不得看見，仍驗證綁定狀態、換綁／解除端點與資料不變；沒有放寬既有綁定規則。`git diff --check` 通過。

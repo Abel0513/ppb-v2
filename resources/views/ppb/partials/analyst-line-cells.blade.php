@@ -1,5 +1,4 @@
 <td>{{ $a['line_name'] }}</td>
-<td>{{ $a['count'] ? $a['masked_id'] : '—' }}</td>
 <td><span class="status {{ $a['count'] > 0 ? 'enabled' : 'disabled' }}">{{ $a['count'] > 0 ? '已綁定' : '未綁定' }}</span></td>
 <td>
     <div class="line-actions">

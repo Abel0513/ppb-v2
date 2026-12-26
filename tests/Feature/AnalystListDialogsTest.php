@@ -85,4 +85,18 @@ class AnalystListDialogsTest extends TestCase
         $p->mustRun();self::assertStringContainsString('PASS',$p->getOutput());
     }
 
+    public function test_overview_hides_line_id_column_and_keeps_bindings_and_profile_fields_unchanged(): void
+    {
+        $before=DB::table('ppb_line_bindings')->orderBy('id')->get()->toJson();
+        $html=$this->get(self::URL)->assertOk()->getContent();$x=$this->xpath($html);
+        $headers=[];foreach($x->query('//table[@id="analystBindingTable"]/thead/tr/th') as $th)$headers[]=$th->textContent;
+        self::assertSame(['ID','姓名','身份','狀態','編輯','LINE 顯示名稱','綁定狀態','操作'],$headers);
+        foreach($x->query('//table[@id="analystBindingTable"]/tbody/tr') as $tr) self::assertSame(8,$tr->getElementsByTagName('td')->length);
+        foreach (['','?modal=1'] as $query) {
+            $form=$this->xpath($this->get(self::URL.'/7/edit'.$query)->assertOk()->getContent());
+            self::assertSame(0,$form->query('//input[@name="line_id"] | //input[@name="line_name"]')->length);
+        }
+        self::assertSame($before,DB::table('ppb_line_bindings')->orderBy('id')->get()->toJson());Http::assertNothingSent();
+    }
+
 }
