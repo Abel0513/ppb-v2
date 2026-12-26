@@ -35,10 +35,12 @@ class LaborController
     public function create(Request $request,LaborReports $reports)
     {
         $data=$request->validate(['analyst_id'=>['required','integer','min:1']]);
-        try { $reports->create((int)$data['analyst_id'],(int)$request->user('ppb')->id); }
+        try { $result=$reports->createWithDefaults((int)$data['analyst_id'],(int)$request->user('ppb')->id); }
         catch (HttpExceptionInterface|ValidationException $e) { throw $e; }
         catch (\Throwable) { abort(503,'勞報暫時無法產生，請確認私人儲存空間及資料表已就緒。'); }
-        return redirect()->route('ppb.labor.index')->with('status','空白勞報已產生，其他欄位未填寫。');
+        $message=$result['created']?'勞報已產生。':'已沿用既有簽署紀錄，未重新導入勞報資料。';
+        if ($result['created']) $message.=$result['missing']?"\n缺少資料：".implode('、',$result['missing']).'。':'已導入勞報資料。';
+        return redirect()->route('ppb.labor.index')->with('status',$message);
     }
     public function send(Request $request,int $report,LaborReports $reports)
     {

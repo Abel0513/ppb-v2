@@ -19,20 +19,36 @@ class LaborReports
     }
     public function create(int $analyst, int $owner): int
     {
-        $bytes=$this->pdf->template(); $path='templates/'.LaborPdf::SHA.'.pdf';
-        if ($this->disk()->exists($path)) {
-            if (!hash_equals(LaborPdf::SHA,hash('sha256',$this->disk()->get($path)))) throw new \RuntimeException('LABOR_TEMPLATE_INVALID');
-        } else $this->put($path,$bytes);
-        return DB::transaction(function () use ($analyst,$owner,$path) {
+        return $this->createWithDefaults($analyst,$owner)['id'];
+    }
+    public function createWithDefaults(int $analyst,int $owner): array
+    {
+        $this->pdf->template(); // Verify the packaged source without rewriting existing report files.
+        $createdPath=null;
+        try { return DB::transaction(function () use ($analyst,$owner,&$createdPath) {
             $a=PpbAnalyst::whereKey($analyst)->lockForUpdate()->first();
             abort_unless($a && $a->status==='active',422,'請選擇啟用中的分析師。');
             // One record per analyst, including completed signatures. Creation never resets it.
             $rows=DB::table('ppb_labor_reports')->where('analyst_id',$analyst)->orderBy('id')->lockForUpdate()->limit(2)->get();
             abort_if($rows->count()>1,409,'此分析師已有多筆簽署紀錄，請核對後再產生。');
-            if ($old=$rows->first()) return (int)$old->id;
-            return DB::table('ppb_labor_reports')->insertGetId(['analyst_id'=>$analyst,'created_by_account_id'=>$owner,
-                'blank_path'=>$path,'template_sha256'=>LaborPdf::SHA,'revision'=>1,'created_at'=>\Carbon\CarbonImmutable::now('Asia/Taipei')->subMonthNoOverflow()->utc(),'updated_at'=>now()]);
-        },3);
+            if ($old=$rows->first()) {
+                if (!hash_equals($old->template_sha256,hash('sha256',$this->disk()->get($old->blank_path)))) throw new \RuntimeException('LABOR_TEMPLATE_INVALID');
+                return ['id'=>(int)$old->id,'created'=>false,'missing'=>[]];
+            }
+            $snapshot=app(LaborReportDefaults::class)->capture($analyst);
+            $bytes=$this->pdf->withDefaults($snapshot); $sha=hash('sha256',$bytes);
+            $path=$createdPath='reports/'.Str::uuid().'.pdf';
+            $this->put($path,$bytes);
+            $id=DB::table('ppb_labor_reports')->insertGetId(['analyst_id'=>$analyst,'created_by_account_id'=>$owner,
+                'blank_path'=>$path,'template_sha256'=>$sha,'revision'=>1,'created_at'=>\Carbon\CarbonImmutable::now('Asia/Taipei')->subMonthNoOverflow()->utc(),'updated_at'=>now()]);
+            return ['id'=>(int)$id,'created'=>true,'missing'=>$snapshot['missing']];
+        },1); } catch (\Throwable $e) {
+            if ($createdPath) {
+                try { if (!DB::table('ppb_labor_reports')->where('blank_path',$createdPath)->exists()) $this->disk()->delete($createdPath); }
+                catch (\Throwable) { /* Keep uncertain output private for reconciliation. */ }
+            }
+            throw $e;
+        }
     }
     public function send(int $id, int $revision): bool
     {

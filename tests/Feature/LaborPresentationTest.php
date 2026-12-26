@@ -108,7 +108,7 @@ class LaborPresentationTest extends TestCase
     public function test_status_is_flashed_once_and_validation_errors_still_use_the_existing_error_block(): void
     {
         $this->report();
-        $this->get(self::URL)->assertOk()->assertSee('laborStatusDialog')->assertSee('空白勞報已產生，其他欄位未填寫。');
+        $this->get(self::URL)->assertOk()->assertSee('laborStatusDialog')->assertSee('勞報已產生。');
         $this->get(self::URL)->assertOk()->assertDontSee('id="laborStatusDialog"',false)->assertDontSee('labor-status.js');
         // Preserve the existing $errors view contract; do not change redirect/middleware handling.
         $errors=(new \Illuminate\Support\ViewErrorBag)->put('default',new \Illuminate\Support\MessageBag(['analyst_id'=>'請選擇分析師。']));

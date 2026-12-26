@@ -41,12 +41,13 @@ class LaborSignatureTest extends TestCase
     {
         return $this->postJson('https://v2.csdatw.xyz/labor-sign/open',['sign_token'=>$token]);
     }
-    public function test_owner_can_create_exact_blank_template_and_download_without_touching_salary(): void
+    public function test_owner_can_create_private_unsigned_document_and_download_without_touching_salary(): void
     {
         $this->setupLabor(); $this->get(self::URL)->assertOk()->assertSee('勞報管理');
         $r=$this->createReport(); $disk=Storage::disk('labor_private');
-        self::assertSame(app(LaborPdf::class)->template(),$disk->get($r->blank_path));
-        self::assertSame(LaborPdf::SHA,hash('sha256',$disk->get($r->blank_path)));
+        // New documents clear the template's preprinted nationality tick when unknown.
+        self::assertStringStartsWith('%PDF-',$disk->get($r->blank_path));
+        self::assertSame($r->template_sha256,hash('sha256',$disk->get($r->blank_path)));
         self::assertNull($r->signed_at); self::assertNull($r->token_hash);
         self::assertSame('private',$disk->getVisibility($r->blank_path));
         $this->get(self::URL)->assertOk()->assertSee('未發送');
