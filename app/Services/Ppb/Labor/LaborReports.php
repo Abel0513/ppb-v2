@@ -31,7 +31,7 @@ class LaborReports
             abort_if($rows->count()>1,409,'此分析師已有多筆簽署紀錄，請核對後再產生。');
             if ($old=$rows->first()) return (int)$old->id;
             return DB::table('ppb_labor_reports')->insertGetId(['analyst_id'=>$analyst,'created_by_account_id'=>$owner,
-                'blank_path'=>$path,'template_sha256'=>LaborPdf::SHA,'revision'=>1,'created_at'=>now(),'updated_at'=>now()]);
+                'blank_path'=>$path,'template_sha256'=>LaborPdf::SHA,'revision'=>1,'created_at'=>\Carbon\CarbonImmutable::now('Asia/Taipei')->subMonthNoOverflow()->utc(),'updated_at'=>now()]);
         },3);
     }
     public function send(int $id, int $revision): bool
