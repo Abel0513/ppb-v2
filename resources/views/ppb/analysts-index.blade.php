@@ -12,12 +12,18 @@
 .line-admin .search-row.ppb-list-filters>label>.field{min-width:0}
 .line-admin .data-table{min-width:1150px}
 .line-admin .data-table td:not(:last-child){white-space:nowrap}
-/* Size the overview to its content; spare card space stays on the right. */
-#analystBindingTable{width:max-content;min-width:0;max-width:100%;table-layout:auto}
-#analystBindingTable td:nth-child(2),#analystBindingTable td:nth-child(6){max-width:180px;white-space:normal;overflow-wrap:anywhere}
-#analystBindingTable th:nth-child(6){white-space:normal}
-@media(max-width:767px){#analystBindingTable{max-width:none}}
-#analystBindingTable .line-actions{flex-wrap:wrap;white-space:normal}
+/* Fill the card with explicit proportions for all eight columns, including actions. */
+#analystBindingTable{width:100%;min-width:856px;table-layout:fixed}
+#analystBindingTable th:nth-child(1){width:7.48%}
+#analystBindingTable th:nth-child(2){width:9.35%}
+#analystBindingTable th:nth-child(3){width:12.85%}
+#analystBindingTable th:nth-child(4){width:8.88%}
+#analystBindingTable th:nth-child(5){width:7.24%}
+#analystBindingTable th:nth-child(6){width:14.02%}
+#analystBindingTable th:nth-child(7){width:11.68%}
+#analystBindingTable th:nth-child(8){width:28.5%;text-align:right}
+#analystBindingTable td:nth-child(2),#analystBindingTable td:nth-child(6),#analystBindingTable th:nth-child(6){white-space:normal;overflow-wrap:anywhere}
+#analystBindingTable .line-actions{flex-wrap:wrap;white-space:normal;justify-content:flex-end}
 #analystBindingTable .line-actions .action{flex-shrink:0;white-space:nowrap}
 .line-admin section .data-table td:last-child{min-width:300px}
 .line-admin .line-actions{display:flex;align-items:center;gap:8px;white-space:nowrap}

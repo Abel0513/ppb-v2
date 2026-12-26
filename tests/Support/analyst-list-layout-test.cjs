@@ -8,7 +8,7 @@ if(evidence)fs.mkdirSync(evidence,{recursive:true});
     const editHtml=fs.readFileSync(path.join(dir,'analyst-list-edit.html'),'utf8');
     const savedHtml=fs.readFileSync(path.join(dir,'analyst-list-saved.html'),'utf8');
     const origin='https://v2.csdatw.xyz',start=origin+'/admin/analysts?filter=all&page=1';const results=[];
-    for(const [width,height] of [[1440,900],[1366,768],[1280,720],[1920,1080],[2560,1440],[420,800]]){
+    for(const [width,height] of [[1440,900],[1366,768],[1280,720],[1920,1080],[2511,1440],[2560,1440],[420,800]]){
         const page=await browser.newPage({viewport:{width,height}});let updated=false,writes=0;
         await page.route('**/*',async route=>{
             const request=route.request(),url=new URL(request.url());
@@ -32,14 +32,16 @@ if(evidence)fs.mkdirSync(evidence,{recursive:true});
             const scroll=table.parentElement;
             const textBox=el=>{const range=document.createRange();range.selectNodeContents(el);return range.getBoundingClientRect();};
             const rows=Array.from(table.tBodies[0].rows).map(row=>({id:row.cells[0].textContent.trim(),nameWidth:box(row.cells[1]).width,lineNameWidth:box(row.cells[5]).width, nameGap:textBox(row.cells[2]).left-textBox(row.cells[1]).right,lineGap:textBox(row.cells[6]).left-textBox(row.cells[5]).right,buttons:Array.from(row.cells[row.cells.length-1].querySelectorAll('button')).map(b=>({text:b.textContent.trim(),...box(b)}))}));
-            return {headers:Array.from(table.tHead.rows[0].cells).map(c=>c.textContent.trim()),scrollLeft:scroll.scrollLeft,scrollWidth:scroll.scrollWidth,clientWidth:scroll.clientWidth,bounds:box(scroll),rows};
+            return {headers:Array.from(table.tHead.rows[0].cells).map(c=>c.textContent.trim()),scrollLeft:scroll.scrollLeft,scrollWidth:scroll.scrollWidth,clientWidth:scroll.clientWidth,bounds:box(scroll),table:box(table),columns:Array.from(table.tHead.rows[0].cells).map(c=>box(c).width),rows};
         });
         assert.deepEqual(overview.headers,['ID','姓名','身份','狀態','編輯','LINE 顯示名稱','綁定狀態','操作']);
         const bound=overview.rows.find(row=>row.id==='#8');assert.deepEqual(bound.buttons.map(b=>b.text),['換綁','解除綁定','勞報資料']);
         assert.equal(overview.scrollLeft,0);
         if(width>=1280){
-            assert(bound.nameWidth<=212&&bound.lineNameWidth<=212,`${width} name columns absorb spare screen width`);
-            assert(bound.nameGap<=96&&bound.lineGap<=96,`${width} excessive gap after name columns`);
+            assert(Math.abs(overview.table.width-overview.clientWidth)<=1,`${width} table must fill the card`);
+            const ratios=[7.48,9.35,12.85,8.88,7.24,14.02,11.68,28.5];
+            overview.columns.forEach((column,i)=>assert(Math.abs(column-overview.table.width*ratios[i]/100)<=1,`${width} column ${i+1} must keep its assigned proportion`));
+            assert(Math.abs(bound.buttons.at(-1).right-(overview.table.right-16))<=1,`${width} actions must stay at the right edge`);
             assert(overview.scrollWidth<=overview.clientWidth+1,`${width} overview requires horizontal scrolling`);
             for(const b of bound.buttons){assert(b.x>=overview.bounds.x&&b.right<=overview.bounds.right+.1,`${width} ${b.text} is clipped before interaction`);}
             for(let i=1;i<bound.buttons.length;i++){
