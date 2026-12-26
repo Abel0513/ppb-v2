@@ -16,12 +16,10 @@ class LaborController
         $previousMonth=app(\App\Services\Ppb\Labor\SalaryRewardData::class)->previousMonth();
         $input=$request->validate(['salary_month'=>['nullable','date_format:Y-m'],'signature_month'=>['nullable','date_format:Y-m']]);
         $salaryMonth=$input['salary_month']??$previousMonth;
-        $currentSignatureMonth=\Carbon\CarbonImmutable::now('Asia/Taipei')->format('Y-m');
         $signatureMonths=DB::table('ppb_labor_reports')->whereNotNull('created_at')->distinct()->pluck('created_at')
             ->map(fn($at)=>\Carbon\CarbonImmutable::parse($at,'UTC')->tz('Asia/Taipei')->format('Y-m'))->unique()->sortDesc()->values();
-        $defaultSignatureMonth=$signatureMonths->contains($currentSignatureMonth)?$currentSignatureMonth:($signatureMonths->first()??$currentSignatureMonth);
-        $signatureMonth=$input['signature_month']??$defaultSignatureMonth;
-        $signatureMonths=$signatureMonths->push($currentSignatureMonth)->push($signatureMonth)->unique()->sortDesc()->values();
+        $signatureMonth=$input['signature_month']??$previousMonth;
+        $signatureMonths=$signatureMonths->push($previousMonth)->push($signatureMonth)->unique()->sortDesc()->values();
         $signatureStart=\Carbon\CarbonImmutable::createFromFormat('!Y-m',$signatureMonth,'Asia/Taipei');
         $analysts=PpbAnalyst::where('status','active')->orderBy('id')->get(['id','name','display_name']);
         $reports=DB::table('ppb_labor_reports as r')->join('ppb_analysts as a','a.id','=','r.analyst_id')

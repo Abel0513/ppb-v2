@@ -342,7 +342,8 @@ class LaborSignatureTest extends TestCase
         self::assertSame($files,$disk->allFiles());
         $this->get(self::URL.'/'.$r->id.'/preview')->assertOk();$this->get(self::URL.'/'.$r->id.'/download')->assertOk();
         $this->travel(40)->days();$later=$this->createReport();self::assertEquals($signed,$later);
-        $page=$this->get(self::URL)->assertOk()->assertSee('已簽名')->assertSee('元');
+        $month=\Carbon\CarbonImmutable::parse($signed->created_at,'UTC')->tz('Asia/Taipei')->format('Y-m');
+        $page=$this->get(self::URL.'?signature_month='.$month)->assertOk()->assertSee('已簽名')->assertSee('元');
         self::assertSame(\Carbon\CarbonImmutable::parse($signed->created_at,'UTC')->tz('Asia/Taipei')->format('Y-m'),$page->viewData('signatureMonth'));
         self::assertSame(1,$page->viewData('reports')->total());Http::assertSentCount(1);
     }

@@ -31,18 +31,18 @@ class LaborSignatureMonthTest extends TestCase
             'pdf_path'=>'private-fixture.pdf','pdf_sha256'=>LaborPdf::SHA,'filename'=>'document.pdf','snapshot_json'=>'{}',
             'revision'=>1,'send_status'=>'not_sent','created_at'=>now(),'updated_at'=>now()]);
     }
-    public function test_current_taipei_month_is_default_while_salary_still_defaults_to_previous_month(): void
+    public function test_both_sections_default_to_previous_taipei_month(): void
     {
         $this->setupMonths();$nov=$this->signature(7,'2026-11-20 02:00:00');$dec=$this->signature(8,'2026-12-25 14:37:00');
         $this->salary('2026-11');$this->salary('2026-10');
         $page=$this->get(self::URL)->assertOk();
-        self::assertSame('2026-12',$page->viewData('signatureMonth'));self::assertSame([$dec],$page->viewData('reports')->pluck('id')->all());
+        self::assertSame('2026-11',$page->viewData('signatureMonth'));self::assertSame([$nov],$page->viewData('reports')->pluck('id')->all());
         self::assertSame('2026-11',$page->viewData('salaryMonth'));self::assertSame(['2026-11'],$page->viewData('salaryDocuments')->pluck('salary_month')->all());
         $past=$this->get(self::URL.'?signature_month=2026-11')->assertOk();
         self::assertSame([$nov],$past->viewData('reports')->pluck('id')->all());self::assertSame('2026-11',$past->viewData('salaryMonth'));
         self::assertSame(['2026-12','2026-11'],$past->viewData('signatureMonths')->all());Http::assertNothingSent();
     }
-    public function test_default_falls_back_to_latest_nonempty_month_and_explicit_empty_month_stays_empty(): void
+    public function test_previous_month_default_and_explicit_empty_month_stays_empty(): void
     {
         $this->setupMonths();$dec=$this->signature(7,'2026-12-25 09:28:00');$this->signature(8,'2026-10-20 02:00:00');
         $this->travelTo(CarbonImmutable::parse('2027-01-01 00:00:00','Asia/Taipei'));
@@ -51,10 +51,10 @@ class LaborSignatureMonthTest extends TestCase
         $empty=$this->get(self::URL.'?signature_month=2027-01')->assertOk()->assertSee('尚未產生勞報。');
         self::assertSame('2027-01',$empty->viewData('signatureMonth'));self::assertSame(0,$empty->viewData('reports')->total());Http::assertNothingSent();
     }
-    public function test_empty_table_defaults_to_current_month_and_does_not_change_salary_default(): void
+    public function test_empty_table_defaults_to_previous_month_for_both_sections(): void
     {
         $this->setupMonths();$page=$this->get(self::URL)->assertOk();
-        self::assertSame('2026-12',$page->viewData('signatureMonth'));self::assertSame(['2026-12'],$page->viewData('signatureMonths')->all());
+        self::assertSame('2026-11',$page->viewData('signatureMonth'));self::assertSame(['2026-11'],$page->viewData('signatureMonths')->all());
         self::assertSame('2026-11',$page->viewData('salaryMonth'));self::assertSame(0,$page->viewData('reports')->total());Http::assertNothingSent();
     }
     public function test_month_boundaries_use_taipei_time_over_utc_storage_including_year_end(): void
@@ -65,8 +65,8 @@ class LaborSignatureMonthTest extends TestCase
         DB::table('ppb_labor_reports')->where('id',$before)->update(['created_at'=>'2026-12-31 15:59:59']);
         DB::table('ppb_labor_reports')->where('id',$after)->update(['created_at'=>'2026-12-31 16:00:00']);
         $this->travelTo(CarbonImmutable::parse('2026-12-31 16:00:00','UTC'));
-        $page=$this->get(self::URL)->assertOk();self::assertSame('2027-01',$page->viewData('signatureMonth'));
-        self::assertSame([$after],$page->viewData('reports')->pluck('id')->all());
+        $page=$this->get(self::URL)->assertOk();self::assertSame('2026-12',$page->viewData('signatureMonth'));
+        self::assertSame([$before],$page->viewData('reports')->pluck('id')->all());
         self::assertSame([$before],$this->get(self::URL.'?signature_month=2026-12')->assertOk()->viewData('reports')->pluck('id')->all());Http::assertNothingSent();
     }
     public function test_filters_and_pagers_preserve_the_other_section_month_and_page(): void
@@ -94,6 +94,39 @@ class LaborSignatureMonthTest extends TestCase
         $rows=DB::table('ppb_labor_reports')->orderBy('id')->get()->all();
         $this->post(self::URL,['analyst_id'=>7])->assertConflict();self::assertEquals($rows,DB::table('ppb_labor_reports')->orderBy('id')->get()->all());Http::assertNothingSent();
     }
+    public function test_new_records_use_previous_month_and_clamp_nonexistent_day(): void
+    {
+        $this->setupMonths();
+        $this->travelTo(CarbonImmutable::parse('2027-03-31 22:37:41','Asia/Taipei'));
+        $id=app(LaborReports::class)->create(7,71);
+        $row=DB::table('ppb_labor_reports')->where('id',$id)->first();
+        self::assertSame('2027-02-28 14:37:41',$row->created_at);
+        $page=$this->get(self::URL)->assertOk();
+        self::assertSame('2027-02',$page->viewData('signatureMonth'));
+        self::assertSame(['2027-02'],$page->viewData('signatureMonths')->all());
+        Http::assertNothingSent();
+    }
+
+    public function test_owner_confirmed_two_rows_shift_only_created_at_idempotently(): void
+    {
+        $this->setupMonths();
+        DB::table('ppb_analysts')->insert([['id'=>49,'name'=>'元','status'=>'active'],['id'=>3,'name'=>'子乃花','status'=>'active']]);
+        $first=$this->signature(7,'2026-12-25 09:28:43');
+        $second=$this->signature(8,'2026-12-25 14:37:41');
+        DB::table('ppb_labor_reports')->where('id',$first)->update(['analyst_id'=>49,'signed_at'=>'2026-12-25 10:00:00']);
+        DB::table('ppb_labor_reports')->where('id',$second)->update(['id'=>3,'analyst_id'=>3]);
+        $before=DB::table('ppb_labor_reports')->orderBy('id')->get()->keyBy('id');
+        $migration=require database_path('migrations/2026_12_26_000035_shift_labor_signature_created_month.php');
+        $migration->up();$migration->up();
+        foreach ([1=>'2026-11-25 09:28:43',3=>'2026-11-25 14:37:41'] as $id=>$created) {
+            $expected=(array)$before[$id];$expected['created_at']=$created;
+            self::assertSame($expected,(array)DB::table('ppb_labor_reports')->where('id',$id)->first());
+        }
+        self::assertSame([3,1],$this->get(self::URL)->assertOk()->viewData('reports')->pluck('id')->all());
+        self::assertSame(0,$this->get(self::URL.'?signature_month=2026-12')->assertOk()->viewData('reports')->total());
+        Http::assertNothingSent();
+    }
+
     public function test_invalid_signature_month_is_rejected(): void
     {
         $this->setupMonths();$this->getJson(self::URL.'?signature_month=2026-13')->assertUnprocessable();
