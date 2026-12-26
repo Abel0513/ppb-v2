@@ -4,6 +4,7 @@
 @section('title','分析師資料管理')
 @push('styles')
 <link rel="stylesheet" href="{{ asset('assets/ppb/ppb-v2-lists.css') }}?v=20261126">
+<style>.admin-content-inner .analyst-edit-link{border:0;background:transparent;padding:0;cursor:pointer;font:inherit}</style>
 @if($lineOwner)
 <style>
 .line-admin .search-row.ppb-list-filters{align-items:center;gap:16px;max-width:100%}
@@ -53,9 +54,9 @@
 @if($lineOwner)<th>LINE 顯示名稱</th><th>LINE ID</th><th>綁定狀態</th><th>操作</th>@endif</tr></thead><tbody>
 @forelse($analysts as $row)
 @php($analyst = $lineOwner ? (object) $row : $row)
-<tr><td>#{{ $analyst->id }}</td><td><strong>{{ \App\Support\Ppb\MaskedLineId::redact($analyst->name) }}</strong></td><td>{{ [0=>'分析師',1=>'核稿＋分析師',2=>'核稿',3=>'主持人'][(int)$analyst->user_type] ?? '未定義' }}</td><td><span class="status {{ $analyst->status === 'active' ? 'enabled' : 'disabled' }}">{{ $analyst->status === 'active' ? '啟用' : '停用' }}</span></td><td>@if(auth('ppb')->user()->hasPpbPermission('schedules.manage'))<a class="link" href="{{ route('ppb.analysts.edit',$analyst->id) }}">編輯</a>@endif</td>
+<tr><td>#{{ $analyst->id }}</td><td><strong>{{ \App\Support\Ppb\MaskedLineId::redact($analyst->name) }}</strong></td><td>{{ [0=>'分析師',1=>'核稿＋分析師',2=>'核稿',3=>'主持人'][(int)$analyst->user_type] ?? '未定義' }}</td><td><span class="status {{ $analyst->status === 'active' ? 'enabled' : 'disabled' }}">{{ $analyst->status === 'active' ? '啟用' : '停用' }}</span></td><td>@if(auth('ppb')->user()->hasPpbPermission('schedules.manage'))<button class="link analyst-edit-link" type="button" aria-haspopup="dialog" aria-controls="analystEditDialog" data-analyst-edit="{{ route('ppb.analysts.edit',[$analyst->id,'modal'=>1]) }}">編輯</button>@endif</td>
 @if($lineOwner)
-@include('ppb.partials.analyst-line-cells', ['a' => $row])
+@include('ppb.partials.analyst-line-cells', ['a' => $row, 'showLaborAction'=>true])
 @endif
 </tr>
 @empty<tr><td colspan="{{ $lineOwner ? 9 : 5 }}" class="empty">目前尚無分析師資料。</td></tr>@endforelse
@@ -65,5 +66,9 @@
 @include('ppb.partials.analyst-line-dialog')
 @include('ppb.partials.line-pending-contacts')
 @endif
+</div>
+<div class="admin-content-inner analyst-dialog-host">
+@if(auth('ppb')->user()->hasPpbPermission('schedules.manage'))@include('ppb.partials.analyst-edit-dialog')@endif
+@if(app(\App\Services\Ppb\Labor\LaborAccess::class)->allowed(auth('ppb')->user()))@include('ppb.labor.analyst-details-dialog',['laborListMode'=>true])@endif
 </div></main></div></div>
 @endsection
