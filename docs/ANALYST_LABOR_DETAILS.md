@@ -1,6 +1,6 @@
 # 分析師編輯頁：勞報資料
 
-入口仍為 `/admin/analysts/{analyst}/edit`，只有 `LaborAccess::allowed()`（啟用中的 owner）會看到「勞報資料」按鈕。按鈕開啟 dialog，讀取與儲存均在視窗內完成，儲存成功另開可關閉的後台風格提示 dialog，不跳頁、不使用 alert、不插入頁面成功訊息。原分析師編輯權限不變。
+入口改為 `/admin/analysts`「分析師綁定總覽」各列的操作欄，只有 `LaborAccess::allowed()`（啟用中的 owner）會看到「勞報資料」按鈕；獨立編輯頁與編輯視窗內都不再放此按鈕。按鈕開啟 dialog，讀取與儲存均在視窗內完成，儲存成功另開可關閉的後台風格提示 dialog，不跳頁、不使用 alert、不插入頁面成功訊息。原分析師編輯權限不變。
 
 所有 JSON 讀寫及正／反面圖片路由都套用既有 `PpbLaborOwner`，非 owner 即使有分析師編輯權限也不能存取。回應設定 private/no-store；JSON 不回傳儲存路徑。圖片使用既有不公開的 `labor_private` disk（`storage/app/private/labor/analyst-details/{id}/`），隨機檔名、private visibility，不在 public。JPEG/PNG 每面最多 5 MiB，可只上傳一面；再次上傳只替換該面，提交成功後刪除被替換檔案，另一面保留。
 
