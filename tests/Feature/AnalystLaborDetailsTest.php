@@ -27,7 +27,7 @@ class AnalystLaborDetailsTest extends TestCase
     public function test_owner_opens_dialog_saves_and_reopens_one_private_record_without_changing_master(): void
     {
         $this->setupDetails(); $before=DB::table('ppb_analysts')->where('id',7)->first();
-        $this->get('https://v2.csdatw.xyz/admin/analysts/7/edit')->assertOk()->assertSee('id="analystLaborOpen"',false)
+        $this->get('https://v2.csdatw.xyz/admin/analysts')->assertOk()->assertSee('data-analyst-labor',false)
             ->assertSee('id="analystLaborDialog"',false)->assertSee('勞報資料')->assertSee('身分證圖片正面')->assertSee('身分證圖片反面');
         $this->getJson(self::URL)->assertOk()->assertJsonPath('details.name','元')->assertJsonPath('details.phone','')
             ->assertJsonPath('front_uploaded',false)->assertHeader('Cache-Control','no-store, private');
@@ -100,7 +100,7 @@ class AnalystLaborDetailsTest extends TestCase
         }
         self::assertSame(1,DB::table('ppb_analyst_labor_details')->count());
         $this->save(['nationality'=>'other'])->assertUnprocessable()->assertJsonValidationErrors('nationality');
-        $html=$this->get('https://v2.csdatw.xyz/admin/analysts/7/edit')->assertOk()->getContent();
+        $html=$this->get('https://v2.csdatw.xyz/admin/analysts')->assertOk()->getContent();
         $dom=new \DOMDocument;@$dom->loadHTML('<?xml encoding="UTF-8">'.$html);$x=new \DOMXPath($dom);
         $options=[];foreach($x->query('//select[@name="nationality"]/option') as $option)$options[]=$option->textContent;
         self::assertSame(['未選擇','本國籍','外國籍（在台滿 183 天）','外國籍（在台未滿 183 天）'],$options);

@@ -31,7 +31,7 @@ class LineAnalystAdminTest extends TestCase
 
         foreach ([true, false] as $owner) {
             $this->staff(owner: $owner);
-            $columns = $owner ? 9 : 5;
+            $columns = $owner ? 8 : 5;
             $response = $this->get(self::INDEX.'?q=Hidden')->assertOk()
                 ->assertSeeText('Synthetic 7')->assertDontSeeText('Hidden alias')
                 ->assertSee('<th>身份</th>', false)
@@ -77,7 +77,7 @@ class LineAnalystAdminTest extends TestCase
         self::assertSame(0, $xpath->query('(//table)[1]//form | (//table)[1]//select')->length);
         self::assertSame(1, $xpath->query('//dialog//select[@name="contact_id"]')->length);
         self::assertSame(1, $xpath->query('(//table)[2]//select[@name="analyst_id"]')->length);
-        foreach ([7 => ['綁定'], 8 => ['換綁', '解除綁定']] as $id => $expected) {
+        foreach ([7 => ['綁定', '勞報資料'], 8 => ['換綁', '解除綁定', '勞報資料']] as $id => $expected) {
             $buttons = $xpath->query("//tr[td[1]='#$id']/td[last()]//button");
             self::assertSame($expected, array_map(fn ($button) => trim($button->textContent), iterator_to_array($buttons)));
         }
@@ -142,7 +142,7 @@ class LineAnalystAdminTest extends TestCase
         $this->get(self::INDEX.'?filter=bound')->assertOk()
             ->assertSee('class="search-row ppb-list-filters"', false)->assertSee('<label>姓名搜尋<input', false)
             ->assertSee('<span class="status enabled">已綁定</span>', false)->assertDontSeeText('已綁定（正式）')
-            ->assertSee(MaskedLineId::mask($formal))->assertDontSee($formal)
+            ->assertDontSee(MaskedLineId::mask($formal))->assertDontSee($formal)
             ->assertSee(self::URL.'/7/unbind')->assertSee(self::URL.'/7/swap')
             ->assertViewHas('analysts', fn($rows) => $rows->total() === 2)
             ->assertViewHas('linePending', fn($data) => $data['targets']->isEmpty());

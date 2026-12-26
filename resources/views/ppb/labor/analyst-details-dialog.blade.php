@@ -12,11 +12,11 @@
 .analyst-labor-images img{display:block;max-width:100%;max-height:180px;margin-top:10px}
 .analyst-labor-actions{display:flex;justify-content:flex-end;gap:12px;margin-top:20px}
 </style>
-<button class="action" type="button" id="analystLaborOpen">勞報資料</button>
+@unless($laborListMode ?? false)<button class="action" type="button" id="analystLaborOpen">勞報資料</button>@endunless
 <dialog id="analystLaborDialog" class="analyst-labor-dialog" aria-labelledby="analystLaborTitle">
 <h2 id="analystLaborTitle" class="card-title">勞報資料</h2>
 <p id="analystLaborError" class="error" role="alert" hidden></p>
-<form id="analystLaborForm" enctype="multipart/form-data" data-read-url="{{ route('ppb.analysts.labor.show',$analyst) }}" data-save-url="{{ route('ppb.analysts.labor.save',$analyst) }}">
+<form id="analystLaborForm" enctype="multipart/form-data" data-read-url="{{ ($laborListMode ?? false) ? '' : route('ppb.analysts.labor.show',$analyst) }}" data-save-url="{{ ($laborListMode ?? false) ? '' : route('ppb.analysts.labor.save',$analyst) }}">
 <div class="analyst-labor-fields">
 @csrf
 @foreach(['name'=>'姓名','phone'=>'聯絡電話','identity_number'=>'身分證','registered_address'=>'戶籍地址','mailing_address'=>'通訊地址','account'=>'帳戶'] as $field=>$label)
@@ -31,7 +31,7 @@
 @foreach(['front'=>'正面','back'=>'反面'] as $side=>$label)
 <div><label class="field-label" for="labor-{{ $side }}">身分證圖片{{ $label }}</label>
 <input id="labor-{{ $side }}" name="{{ $side }}" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png">
-<img id="labor-image-{{ $side }}" alt="身分證{{ $label }}" data-url="{{ route('ppb.analysts.labor.image',[$analyst,$side]) }}" hidden>
+<img id="labor-image-{{ $side }}" alt="身分證{{ $label }}" data-url="{{ ($laborListMode ?? false) ? '' : route('ppb.analysts.labor.image',[$analyst,$side]) }}" hidden>
 </div>
 @endforeach
 </div>
@@ -40,4 +40,4 @@
 <div class="analyst-labor-actions"><button class="action" id="analystLaborSave" type="submit">儲存</button><button class="link" id="analystLaborClose" type="button">關閉</button></div>
 </form></dialog>
 <dialog id="analystLaborStatus" class="analyst-labor-dialog" aria-labelledby="analystLaborStatusTitle"><h2 id="analystLaborStatusTitle" class="card-title">操作提示</h2><p>勞報資料已儲存。</p><div class="analyst-labor-actions"><button class="action" id="analystLaborStatusClose" type="button" autofocus>關閉</button></div></dialog>
-<script src="{{ asset('assets/ppb/analyst-labor-details.js') }}?v=1" defer></script>
+<script src="{{ asset('assets/ppb/analyst-labor-details.js') }}?v=2-list-entry" defer></script>

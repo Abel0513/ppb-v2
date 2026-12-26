@@ -81,7 +81,7 @@ class AnalystController extends Controller
             $analyst->syncOriginal();
         }
 
-        return view('ppb.analysts-form', compact('analyst'));
+        return view($analyst && request()->boolean('modal') ? 'ppb.analysts-edit-modal' : 'ppb.analysts-form', compact('analyst'));
     }
 
     public function store(Request $request): RedirectResponse
@@ -101,7 +101,7 @@ class AnalystController extends Controller
         return redirect()->route('ppb.analysts.index')->with('status', '分析師資料已建立（ID '.$analyst->id.'）。');
     }
 
-    public function update(Request $request, PpbAnalyst $analyst): RedirectResponse
+    public function update(Request $request, PpbAnalyst $analyst): RedirectResponse|View
     {
         if($error=$this->linePreflight($request,$analyst))return $error;
         $data = $this->validated($request, $analyst);
@@ -124,6 +124,7 @@ class AnalystController extends Controller
             }
             $this->audit($request, 'analyst.updated#'.$analyst->id);
         });}catch(HttpExceptionInterface $e){if($error=$this->lineFormError($request,$e->getMessage()))return $error;throw $e;}
+        if ($request->boolean('modal')) return view('ppb.analysts-edit-saved');
         return redirect()->route('ppb.analysts.index')->with('status', '分析師資料已更新。');
     }
 
