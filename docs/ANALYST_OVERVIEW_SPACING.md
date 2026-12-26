@@ -1,38 +1,37 @@
-# 分析師綁定總覽：全寬與欄位比例
+# 分析師綁定總覽：全寬、內容定寬的操作欄
 
-依 PR #311 複審修正：表格必須鋪滿卡片，不能以 `width:max-content` 把整張表縮到左側；也不能只讓姓名與 LINE 顯示名稱吸收剩餘寬度。
+PR #311 再審修正：保留全寬表格，但不再把操作欄設成28.5%且把按鈕推到右端。
 
-僅改 `/admin/analysts` 的 `#analystBindingTable` 局部 CSS：`width:100%`、`table-layout:fixed`，八個欄位全部指定比例（合計100%），不留未指定寬度的欄位。比例以欄位基本內容與三個操作按鈕需要的空間分配：
+僅改 `#analystBindingTable` 局部 CSS：
 
-| 欄位 | 比例 |
-|---|---:|
-| ID | 7.48% |
-| 姓名 | 9.35% |
-| 身份 | 12.85% |
-| 狀態 | 8.88% |
-| 編輯 | 7.24% |
-| LINE 顯示名稱 | 14.02% |
-| 綁定狀態 | 11.68% |
-| 操作 | 28.50% |
+- `width:100%`、`table-layout:fixed`，保留卡片全寬。
+- 操作欄固定232px，包含三顆按鈕約196px、左右各16px內距與約4px安全空間；表頭及按鈕均靠左，按鈕間距8px，不縮字。
+- **其餘七欄等分剩餘寬度**，不再給姓名／LINE顯示名稱特殊的大份額。所有相鄰欄的空白隨畫面均衡變化，沒有另藏在操作欄內的巨大空白。
+- 前七欄左右各12px內距，保留窄桌機的可讀空間；姓名、LINE顯示名稱及身份可折行。最小表寬856px保留手機局部捲動，整頁不橫向溢出。
 
-操作表頭與按鈕組靠右，最後一顆按鈕對齊表格右側內距16px；按鈕間距8px、不縮字，必要時可換行。名字可折行，不刪內容。最小表寬856px以保留可讀欄寬；1280以上不需橫向捲動，手機保留表格局部捲動，整頁不橫向溢出。
-
-總覽仍為八欄，不加回 LINE ID。下方 LINE 待綁定清單及其 LINE ID 欄完全未改；後端、綁定資料、編輯與勞報視窗、共用 CSS、自動發布與 nginx 都未改。沒有 migration、沒有正式資料操作、沒有發 LINE。
+沒有動後端、綁定資料、共用CSS、自動發布或nginx。總覽不加回LINE ID，下方LINE待綁定清單及其LINE ID欄完全未改。編輯視窗仍並排且不含LINE ID，勞報資料仍在各列操作欄，所有權限及儲存照舊。沒有migration、正式資料操作或LINE發送。
 
 ## 驗證
 
-沿用隔離記憶體資料庫與實際 Blade/CSS 渲染，以元、子乃花作顯示名稱；不是正式資料驗收。瀏覽器資料請求及儲存攔截，後端以既有 HTTP feature 測試覆蓋。
+沿用隔離記憶體測試資料庫與實際Blade/CSS，以元、子乃花作顯示名稱。瀏覽器資料請求攔截，後端以既有HTTP feature覆蓋，不是正式個資驗收。
 
-Chromium／Playwright 檢查 **1280×720、1366×768、1440×900、1920×1080、2511×1440、2560×1440、420×800**：
+Chromium／Playwright 檢查1280×720、1366×768、1440×900、1920×1080、2511×1440、2560×1440、420×800，七尺寸通過。先在未點擊、scrollLeft=0時量測，避免自動scrollIntoView掩蓋裁切問題。
 
-- 點擊及自動 scrollIntoView 前，檢查表格寬度與卡片內容區相同、scrollLeft=0、桌機無多餘水平捲軸。
-- 逐一量測八個欄位，確認每欄都符合比例，不會只剩兩欄分配剩餘寬度。
-- 已綁定子乃花列三顆操作完整在容器內且間距保留；勞報資料按鈕右緣距表格右緣16px，寬螢幕操作不再停在左半部。
-- 總覽不含LINE ID欄；編輯依舊開啟並排視窗，不含LINE ID輸入，儲存／取消與勞報視窗流程均正常。
-- 對原 `max-content` 渲染畫面跑同樣的全寬檢查會失敗，確保檢查能抓到本輪退回問題。
+| 寬度 | 表格／卡片內容寬 | 操作欄寬 | 綁定狀態文字至換綁 | 其他相鄰文字間距範圍 |
+|---|---:|---:|---:|---:|
+| 1280 | 978／978 | 232 | 約60 | 約53–92 |
+| 1366 | 1064／1064 | 232 | 約72 | 約66–104 |
+| 1440 | 1138／1138 | 232 | 約82 | 約76–115 |
+| 1920 | 1618／1618 | 232 | 約151 | 約145–184 |
+| 2511 | 2209／2209 | 232 | 約235 | 約229–268 |
+| 2560 | 2258／2258 | 232 | 約242 | 約236–275 |
 
-相關回歸 **111 tests / 2979 assertions 通過**；`git diff --check` 通過。可重跑方式沿用 [ANALYST_LIST_DIALOGS.md](ANALYST_LIST_DIALOGS.md) 的 evidence scripts；瀏覽器腳本已新增表格鋪滿、八欄比例與操作右緣的斷言。
+單位皆px。新規則採業主允許的「剩餘寬度平均分到其他欄」，沒有把2511寬的所有間距固定成104px；而是讓綁定狀態至操作的間距與其他欄一致，不再出現特別大的619px操作空白。
 
-畫面：[1280×720](evidence/analyst-overview-spacing/overview-1280x720.png)、[1366×768](evidence/analyst-overview-spacing/overview-1366x768.png)、[1440×900](evidence/analyst-overview-spacing/overview-1440x900.png)、[1920×1080](evidence/analyst-overview-spacing/overview-1920x1080.png)、[2511×1440](evidence/analyst-overview-spacing/overview-2511x1440.png)、[2560×1440](evidence/analyst-overview-spacing/overview-2560x1440.png)、[420×800](evidence/analyst-overview-spacing/overview-420x800.png)。
+檢查包含：表格全寬、操作欄固定232px、前七欄等寬、第一顆按鈕靠操作欄左內距、綁定至操作間距不得大於其他相鄰間距、三顆按鈕完整且不重疊。前版c0a943f渲染頁會在操作欄固定寬斷言失敗。原編輯／勞報視窗、儲存與取消流程及手機操作仍通過。
 
-只更新原 Draft PR #311，不合併、不部署。
+相關回歸 **111 tests / 2979 assertions 通過**，`git diff --check` 通過。重跑步驟沿用 [ANALYST_LIST_DIALOGS.md](ANALYST_LIST_DIALOGS.md) 的evidence scripts。
+
+畫面：[1280](evidence/analyst-overview-spacing/overview-1280x720.png)、[1366](evidence/analyst-overview-spacing/overview-1366x768.png)、[1440](evidence/analyst-overview-spacing/overview-1440x900.png)、[1920](evidence/analyst-overview-spacing/overview-1920x1080.png)、[2511](evidence/analyst-overview-spacing/overview-2511x1440.png)、[2560](evidence/analyst-overview-spacing/overview-2560x1440.png)、[手機](evidence/analyst-overview-spacing/overview-420x800.png)。
+
+只更新原Draft PR #311，不合併、不部署。
