@@ -9,7 +9,7 @@ use Illuminate\Support\Str;
 /** Owner-only JSON dialog. Never flash private inputs or return storage paths. */
 final class AnalystLaborController
 {
-    private const FIELDS=['name','phone','identity_number','registered_address','mailing_address','account','payment_method'];
+    private const FIELDS=['name','phone','identity_number','registered_address','mailing_address','account','payment_method','nationality'];
 
     private function ready(): void
     {
@@ -20,7 +20,7 @@ final class AnalystLaborController
         $this->ready();
         $row=DB::table('ppb_analyst_labor_details')->where('analyst_id',$analyst->id)->first();
         $details=array_fill_keys(self::FIELDS,''); $details['name']=$analyst->name;
-        if ($row) $details=json_decode(Crypt::decryptString($row->details_encrypted),true,512,JSON_THROW_ON_ERROR);
+        if ($row) $details=array_replace($details,json_decode(Crypt::decryptString($row->details_encrypted),true,512,JSON_THROW_ON_ERROR));
         return response()->json(['details'=>$details,'front_uploaded'=>(bool)($row->front_path??null),'back_uploaded'=>(bool)($row->back_path??null)]);
     }
     public function save(Request $request,PpbAnalyst $analyst)
@@ -31,6 +31,7 @@ final class AnalystLaborController
         $rules=[];
         foreach (self::FIELDS as $field) $rules[$field]=['present','nullable','string','max:'.match($field){'name'=>100,'phone'=>50,'identity_number'=>30,'payment_method'=>20,default=>500}];
         $rules['payment_method'][]='in:bank,cash';
+        $rules['nationality'][]='in:domestic,foreign_183,foreign_under_183';
         foreach (['front','back'] as $side) $rules[$side]=['nullable','file','image','mimes:jpeg,jpg,png','mimetypes:image/jpeg,image/png','max:5120'];
         $data=$request->validate($rules);
         $new=[]; $old=[]; $disk=Storage::disk('labor_private');

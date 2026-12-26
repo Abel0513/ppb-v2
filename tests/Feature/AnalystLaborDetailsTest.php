@@ -18,7 +18,7 @@ class AnalystLaborDetailsTest extends TestCase
     }
     private function fields(array $extra=[]): array
     {
-        return $extra+['name'=>'元','phone'=>'','identity_number'=>'','registered_address'=>'','mailing_address'=>'','account'=>'','payment_method'=>''];
+        return $extra+['name'=>'元','phone'=>'','identity_number'=>'','registered_address'=>'','mailing_address'=>'','account'=>'','payment_method'=>'','nationality'=>''];
     }
     private function save(array $extra=[])
     {
@@ -84,6 +84,29 @@ class AnalystLaborDetailsTest extends TestCase
         self::assertSame(0,DB::table('ppb_analyst_labor_details')->count());self::assertSame([],Storage::disk('labor_private')->allFiles());
         $this->get(self::URL.'/images/front')->assertNotFound();Http::assertNothingSent();
     }
+    public function test_nationality_is_optional_persisted_and_compatible_with_existing_encrypted_rows(): void
+    {
+        $this->setupDetails();
+        $this->getJson(self::URL)->assertOk()->assertJsonPath('details.nationality','');
+        $this->save()->assertOk();
+        $row=DB::table('ppb_analyst_labor_details')->sole();
+        $old=json_decode(\Illuminate\Support\Facades\Crypt::decryptString($row->details_encrypted),true);
+        unset($old['nationality']);
+        DB::table('ppb_analyst_labor_details')->where('id',$row->id)->update(['details_encrypted'=>\Illuminate\Support\Facades\Crypt::encryptString(json_encode($old))]);
+        $this->getJson(self::URL)->assertOk()->assertJsonPath('details.nationality','')->assertJsonPath('details.name','元');
+        foreach (['domestic','foreign_183','foreign_under_183',''] as $value) {
+            $this->save(['nationality'=>$value])->assertOk();
+            $this->getJson(self::URL)->assertOk()->assertJsonPath('details.nationality',$value);
+        }
+        self::assertSame(1,DB::table('ppb_analyst_labor_details')->count());
+        $this->save(['nationality'=>'other'])->assertUnprocessable()->assertJsonValidationErrors('nationality');
+        $html=$this->get('https://v2.csdatw.xyz/admin/analysts/7/edit')->assertOk()->getContent();
+        $dom=new \DOMDocument;@$dom->loadHTML('<?xml encoding="UTF-8">'.$html);$x=new \DOMXPath($dom);
+        $options=[];foreach($x->query('//select[@name="nationality"]/option') as $option)$options[]=$option->textContent;
+        self::assertSame(['未選擇','本國籍','外國籍（在台滿 183 天）','外國籍（在台未滿 183 天）'],$options);
+        Http::assertNothingSent();
+    }
+
     public function test_dialog_javascript_opens_saves_and_reopens_without_navigation(): void
     {
         $process=new \Symfony\Component\Process\Process(['node',base_path('tests/Support/analyst-labor-dialog-test.cjs')],base_path());
