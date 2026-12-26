@@ -105,6 +105,11 @@ Route::prefix('admin')->middleware([
     Route::get('/analysts', [AnalystController::class, 'index'])->middleware([PpbCan::class.':schedules.view','cache.headers:private;no_store'])->name('ppb.analysts.index');
     Route::get('/analysts/create', [AnalystController::class, 'create'])->middleware(PpbCan::class.':schedules.manage')->name('ppb.analysts.create');
     Route::post('/analysts', [AnalystController::class, 'store'])->middleware([PpbCan::class.':schedules.manage','throttle:20,1'])->name('ppb.analysts.store');
+    Route::prefix('analysts/{analyst}/labor-details')->middleware([\App\Http\Middleware\PpbLaborOwner::class,'cache.headers:private;no_store'])->group(function () {
+        Route::get('/', [\App\Http\Controllers\Ppb\AnalystLaborController::class,'show'])->name('ppb.analysts.labor.show');
+        Route::post('/', [\App\Http\Controllers\Ppb\AnalystLaborController::class,'save'])->middleware('throttle:20,1')->name('ppb.analysts.labor.save');
+        Route::get('/images/{side}', [\App\Http\Controllers\Ppb\AnalystLaborController::class,'image'])->where('side','front|back')->name('ppb.analysts.labor.image');
+    });
     Route::get('/analysts/{analyst}/edit', [AnalystController::class, 'edit'])->middleware(PpbCan::class.':schedules.manage')->name('ppb.analysts.edit');
     Route::put('/analysts/{analyst}', [AnalystController::class, 'update'])->middleware([PpbCan::class.':schedules.manage','throttle:20,1'])->name('ppb.analysts.update');
 

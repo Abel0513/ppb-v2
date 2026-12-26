@@ -75,5 +75,9 @@
 </select>
 <label class="field-label" for="internal_notes">內部備註（選填）</label><textarea class="field" name="internal_notes" id="internal_notes" maxlength="2000" style="width:100%;max-width:100%;box-sizing:border-box;min-height:120px;resize:vertical;padding:12px">{{ old('internal_notes',$analyst?->internal_notes) }}</textarea>
 <div class="toolbar" style="margin-top:22px"><button class="action" type="submit">{{ $analyst ? '儲存修改' : '建立分析師' }}</button><a class="link" href="{{ route('ppb.analysts.index') }}">取消</a></div></form>
-</div></div></main></div></div>
+</div>
+@if($analyst && app(\App\Services\Ppb\Labor\LaborAccess::class)->allowed(auth('ppb')->user()))
+@include('ppb.labor.analyst-details-dialog')
+@endif
+</div></main></div></div>
 @endsection
