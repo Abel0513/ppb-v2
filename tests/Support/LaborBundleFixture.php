@@ -12,6 +12,7 @@ trait LaborBundleFixture
     {
         if(!Schema::hasTable('ppb_salary_documents')) (require database_path('migrations/2026_12_25_000034_create_ppb_salary_documents.php'))->up();
         (require database_path('migrations/2026_12_27_000037_add_labor_report_salary_month.php'))->up();
+        if(!Schema::hasTable('ppb_labor_signature_events'))(require database_path('migrations/2026_12_27_000039_create_ppb_labor_signature_events.php'))->up();
         $data=Mockery::mock(SalaryRewardData::class)->makePartial();
         $data->shouldReceive('build')->andReturnUsing(function($id,$month=null){
             $month??=(new SalaryRewardData)->previousMonth();$details=[];

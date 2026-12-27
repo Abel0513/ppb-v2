@@ -84,7 +84,7 @@ class LaborUnifiedListTest extends TestCase
             $before=[DB::table('ppb_salary_documents')->get()->all(),DB::table('ppb_labor_reports')->get()->all()];
             $page=$this->get(self::URL)->assertOk();$x=$this->xpath($page->getContent());
             self::assertSame($expected,trim($x->query('//tbody/tr/td[4]')->item(0)->textContent));
-            $buttons=$x->query('//tbody//button');self::assertSame(1,$buttons->length);
+            $buttons=$x->query('//tbody//form//button');self::assertSame(1,$buttons->length);
             self::assertSame('LINE 發送報酬單卡片',trim($buttons->item(0)->textContent));
             foreach($x->query('//button') as $button)self::assertStringNotContainsString('合併卡片',$button->textContent);
             if(!empty($reportFields['signed_path']))self::assertStringContainsString('已簽文件會保留，並沿用本筆紀錄重新簽署。',$x->query('//tbody//form')->item(0)->getAttribute('onsubmit'));

@@ -30,7 +30,7 @@ class LaborSignController
         abort_if(strlen($request->getContent())>131072,413,'簽名資料過大，請清除後重簽。');
         $reports->authorized($request->session()->get('ppb_labor_grant',[]));
         $data=$request->validate(['strokes'=>['required','array','max:64']]);
-        try { $reports->sign($request->session()->get('ppb_labor_grant',[]),$data['strokes']); }
+        try { $reports->sign($request->session()->get('ppb_labor_grant',[]),$data['strokes'],$request->ip(),$request->userAgent()); }
         catch (HttpExceptionInterface|ValidationException $e) { throw $e; }
         catch (\Throwable) { abort(503,'簽名尚未儲存，請稍後再試。'); }
         $request->session()->forget('ppb_labor_grant');
