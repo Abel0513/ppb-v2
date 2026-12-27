@@ -53,7 +53,7 @@ final class LaborCardDelivery
             app(SalaryDocuments::class)->file($salary);app(LaborReports::class)->viewFile($report);
             $values=['send_request_id'=>$claim,'send_started_at'=>now(),'token_hash'=>null,'expires_at'=>null,'sent_at'=>null,'updated_at'=>now()];
             DB::table('ppb_salary_documents')->where('id',$salary->id)->update($values+['send_status'=>'processing','revision'=>$salary->revision+1]);
-            // Keep signed_at and all signature files: sending a card never reopens a signed form.
+            // Keep the previous signature intact until LINE and both claims confirm delivery.
             DB::table('ppb_labor_reports')->where('id',$report->id)->update($values+['revision'=>$report->revision+1]);
             return ['salary'=>$salary,'report'=>$report];
         },1);
@@ -78,7 +78,9 @@ final class LaborCardDelivery
                 DB::table('ppb_salary_documents')->where('id',$salary->id)->where('send_request_id',$claim)
                     ->update($values+['send_status'=>$delivered?'sent':'unconfirmed','token_hash'=>$delivered?hash('sha256',$readToken):null]);
                 DB::table('ppb_labor_reports')->where('id',$report->id)->where('send_request_id',$claim)
-                    ->update($values+['token_hash'=>$delivered?hash('sha256',$signToken):null]);
+                    ->update($values+['token_hash'=>$delivered?hash('sha256',$signToken):null,
+                        // Successful resend reopens this row; retain the previous PDF/PNG until re-signing.
+                        ...($delivered?['signed_at'=>null]:[])]);
                 return $delivered;
             },1);
         }

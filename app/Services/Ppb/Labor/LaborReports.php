@@ -80,7 +80,8 @@ class LaborReports
     }
     public function viewFile(object $row): string
     {
-        $signed=$row->signed_at!==null;
+        // While awaiting a replacement signature, keep showing the last signed PDF.
+        $signed=$row->signed_path!==null || $row->signed_at!==null;
         $path=$signed?$row->signed_path:$row->blank_path;
         $sha=$signed?$row->signed_sha256:$row->template_sha256;
         try { abort_unless($path && $sha && hash_equals($sha,hash('sha256',$this->disk()->get($path))),503); }

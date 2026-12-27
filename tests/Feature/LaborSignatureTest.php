@@ -260,21 +260,31 @@ class LaborSignatureTest extends TestCase
         self::assertCount(0,Storage::disk('labor_private')->allFiles('signed'));self::assertCount(1,Storage::disk('labor_private')->allFiles('reports'));
     }
 
-    public function test_signed_report_resend_preserves_signed_state_and_files_without_reopening_signing(): void
+    public function test_signed_report_resend_reuses_clicked_row_and_keeps_previous_pdf_available(): void
     {
         $this->setupLabor();$original=$this->createReport();$old=$this->sendReport($original);$this->openLink($old)->assertOk();$grant=session('ppb_labor_grant');
         $this->postJson('https://v2.csdatw.xyz/labor-sign/submit',['strokes'=>$this->strokes()])->assertOk();
-        $signed=DB::table('ppb_labor_reports')->where('id',$original->id)->first();$disk=Storage::disk('labor_private');$before=$disk->get($signed->signed_path);
+        $signed=DB::table('ppb_labor_reports')->where('id',$original->id)->first();
+        $disk=Storage::disk('labor_private');$before=$disk->get($signed->signed_path);
         $this->staff(owner:false);$this->post(self::URL.'/'.$signed->id.'/send',['revision'=>$signed->revision])->assertForbidden();$this->staff();
         $new=$this->sendReport($signed);$after=DB::table('ppb_labor_reports')->where('id',$original->id)->first();
-        self::assertSame(1,DB::table('ppb_labor_reports')->count());
-        foreach(['signed_at','created_at','created_by_account_id','signed_path','signature_path','signed_sha256','signature_sha256'] as $field)self::assertSame($signed->$field,$after->$field,$field);
+        self::assertSame(1,DB::table('ppb_labor_reports')->count());self::assertNull($after->signed_at);self::assertNotNull($after->sent_at);
+        foreach(['created_at','created_by_account_id','signed_path','signature_path','signed_sha256','signature_sha256'] as $field)self::assertSame($signed->$field,$after->$field,$field);
         self::assertSame($before,$disk->get($after->signed_path));self::assertSame(hash('sha256',$new),$after->token_hash);
-        $this->get(self::URL)->assertOk()->assertSee('已簽名')->assertSee('不會重新開放簽署');
+        $this->get(self::URL)->assertOk()->assertSee('已發送未簽')->assertSee('預覽簽名')->assertSee('沿用本筆紀錄')->assertDontSee('另開一輪');
         $this->get(self::URL.'/'.$original->id.'/download')->assertOk();$this->get(self::URL.'/'.$original->id.'/preview')->assertOk();
         $this->post(self::URL.'/'.$signed->id.'/send',['revision'=>$signed->revision])->assertConflict();Http::assertSentCount(2);
-        $this->openLink($old)->assertNotFound();$this->openLink($new)->assertStatus(410);
+        $this->openLink($old)->assertNotFound();
         $this->withSession(['ppb_labor_grant'=>$grant])->postJson('https://v2.csdatw.xyz/labor-sign/submit',['strokes'=>$this->strokes()])->assertNotFound();
+        $this->travel(1)->minutes(); // Existing shared request throttle remains unchanged.
+        $newer=$this->sendReport($after);self::assertSame(1,DB::table('ppb_labor_reports')->count());$this->openLink($new)->assertNotFound();
+        Auth::guard('ppb')->logout();$this->openLink($newer)->assertOk();self::assertSame((int)$original->id,session('ppb_labor_grant.id'));
+        $this->postJson('https://v2.csdatw.xyz/labor-sign/submit',['strokes'=>$this->strokes()])->assertOk();
+        $second=DB::table('ppb_labor_reports')->where('id',$original->id)->first();
+        self::assertSame(1,DB::table('ppb_labor_reports')->count());self::assertNotNull($second->signed_at);
+        self::assertNotSame($signed->signed_path,$second->signed_path);self::assertSame($before,$disk->get($signed->signed_path));
+        $this->openLink($newer)->assertStatus(410);$this->staff();$this->get(self::URL.'/'.$original->id.'/download')->assertOk();
+        $this->travel(1)->minutes();$this->sendReport($second);self::assertSame(1,DB::table('ppb_labor_reports')->count());Http::assertSentCount(4);
     }
     public function test_combined_send_refuses_legacy_same_month_duplicates_without_cleaning_either_row(): void
     {
@@ -299,7 +309,7 @@ class LaborSignatureTest extends TestCase
         self::assertSame($signed->signed_sha256,hash('sha256',Storage::disk('labor_private')->get($after->signed_path)));
         $this->get(self::URL.'/'.$r->id.'/download')->assertOk();$this->openLink($old)->assertNotFound();
         Http::swap((new \Illuminate\Http\Client\Factory)->preventStrayRequests()->fake(['*'=>Http::response([],200)]));
-        $new=$this->sendReport($after);$this->openLink($new)->assertStatus(410);self::assertSame(1,DB::table('ppb_labor_reports')->count());
+        $new=$this->sendReport($after);$this->openLink($new)->assertOk();self::assertSame(1,DB::table('ppb_labor_reports')->count());
     }
     public function test_signed_resend_still_obeys_the_messaging_flag_without_an_actual_delivery(): void
     {

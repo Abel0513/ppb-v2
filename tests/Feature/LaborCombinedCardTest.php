@@ -53,9 +53,9 @@ class LaborCombinedCardTest extends TestCase
     {
         return $this->postJson(self::HOST.'/labor-sign/open',['sign_token'=>$token]);
     }
-    private function sign(): void
+    private function sign(?array $strokes=null): void
     {
-        $this->postJson(self::HOST.'/labor-sign/submit',['strokes'=>[[[50,150],[150,60],[100,230],[250,100],[370,190],[530,80],[700,170]]]])->assertOk();
+        $this->postJson(self::HOST.'/labor-sign/submit',['strokes'=>$strokes??[[[50,150],[150,60],[100,230],[250,100],[370,190],[530,80],[700,170]]]])->assertOk();
     }
     public function test_one_flex_has_three_buttons_and_view_is_anonymous_private_readonly_and_does_not_consume_signing(): void
     {
@@ -89,15 +89,57 @@ class LaborCombinedCardTest extends TestCase
         $this->post(self::ADMIN.'/'.$report->id.'/send',['revision'=>$report->revision])->assertConflict();Http::assertSentCount(2);
         $this->viewOpen($new['labor-report'])->assertOk();$this->signOpen($new['labor-sign'])->assertOk();self::assertSame(1,DB::table('ppb_labor_reports')->count());
     }
-    public function test_signed_resend_preserves_signed_record_bytes_and_view_shows_signed_pdf(): void
+    public function test_signed_resend_reopens_only_after_delivery_keeps_old_view_then_replaces_signature(): void
     {
-        $salary=$this->setupCard();$old=$this->send($salary);$this->signOpen($old['labor-sign'])->assertOk();$this->sign();
+        $this->setupCard();
+        (require database_path('migrations/2026_12_26_000036_create_ppb_analyst_labor_details.php'))->up();
+        $this->postJson(self::HOST.'/admin/analysts/7/labor-details',['name'=>'元','phone'=>'0912345678','identity_number'=>'A123456789',
+            'registered_address'=>'臺北市戶籍路一號','mailing_address'=>'臺北市通訊路二號','account'=>'銀行 分行 帳號 戶名','payment_method'=>'bank','nationality'=>'domestic'])->assertOk();
+        app(SalaryDocuments::class)->generate(7,71);
+        $salary=DB::table('ppb_salary_documents')->sole();$profile=DB::table('ppb_analyst_labor_details')->sole();$analyst=DB::table('ppb_analysts')->where('id',7)->first();
+        $old=$this->send($salary);$this->signOpen($old['labor-sign'])->assertOk();$this->sign();
         $signed=DB::table('ppb_labor_reports')->sole();$disk=Storage::disk('labor_private');$pdf=$disk->get($signed->signed_path);$png=$disk->get($signed->signature_path);
         $links=$this->send(DB::table('ppb_salary_documents')->sole());$after=DB::table('ppb_labor_reports')->sole();
-        foreach(['signed_at','signed_path','signature_path','signed_sha256','signature_sha256','blank_path','template_sha256','created_at'] as $key)self::assertSame($signed->$key,$after->$key);
+        self::assertNull($after->signed_at);
+        foreach(['signed_path','signature_path','signed_sha256','signature_sha256','blank_path','template_sha256','settlement_json','created_at'] as $key)self::assertSame($signed->$key,$after->$key);
         self::assertSame($pdf,$disk->get($after->signed_path));self::assertSame($png,$disk->get($after->signature_path));
-        $this->viewOpen($links['labor-report'])->assertOk();$r=$this->get(self::HOST.'/labor-report/document')->assertOk();self::assertSame($disk->path($after->signed_path),$r->baseResponse->getFile()->getPathname());
+        $this->viewOpen($links['labor-report'])->assertOk();$r=$this->get(self::HOST.'/labor-report/document')->assertOk();
+        self::assertSame($disk->path($signed->signed_path),$r->baseResponse->getFile()->getPathname());
+        foreach(['preview','download'] as $action)self::assertSame($disk->path($signed->signed_path),$this->get(self::ADMIN.'/'.$signed->id.'/'.$action)->assertOk()->baseResponse->getFile()->getPathname());
+        $this->signOpen($old['labor-sign'])->assertNotFound();$this->signOpen($links['labor-sign'])->assertOk();
+        self::assertSame($disk->path($signed->blank_path),$this->get(self::HOST.'/labor-sign/document')->assertOk()->baseResponse->getFile()->getPathname());
+        $this->travel(1)->minutes();
+        $this->sign([[[40,220],[200,40],[380,220],[550,40],[740,220],[850,40]]]);
+        $new=DB::table('ppb_labor_reports')->sole();self::assertNotNull($new->signed_at);self::assertNotSame($signed->signed_at,$new->signed_at);self::assertSame($signed->id,$new->id);
+        foreach(['signed_path','signature_path','signed_sha256','signature_sha256'] as $key)self::assertNotSame($signed->$key,$new->$key);
+        foreach(['blank_path','template_sha256','settlement_json','created_at','analyst_id'] as $key)self::assertSame($signed->$key,$new->$key);
+        self::assertEquals($profile,DB::table('ppb_analyst_labor_details')->sole());self::assertEquals($analyst,DB::table('ppb_analysts')->where('id',7)->first());
+        self::assertSame($salary->snapshot_json,DB::table('ppb_salary_documents')->value('snapshot_json'));
+        self::assertSame($pdf,$disk->get($signed->signed_path));self::assertSame($png,$disk->get($signed->signature_path)); // Retained privately, no longer current.
+        $r=$this->get(self::HOST.'/labor-report/document')->assertOk();self::assertSame($disk->path($new->signed_path),$r->baseResponse->getFile()->getPathname());
+        foreach(['preview','download'] as $action)self::assertSame($disk->path($new->signed_path),$this->get(self::ADMIN.'/'.$new->id.'/'.$action)->assertOk()->baseResponse->getFile()->getPathname());
         $this->signOpen($links['labor-sign'])->assertStatus(410);self::assertSame(1,DB::table('ppb_labor_reports')->count());Http::assertSentCount(2);
+    }
+    public function test_failed_timed_out_and_replaced_claim_resends_never_clear_a_completed_signature(): void
+    {
+        $salary=$this->setupCard();$links=$this->send($salary);$this->signOpen($links['labor-sign'])->assertOk();$this->sign();
+        $signed=DB::table('ppb_labor_reports')->sole();$disk=Storage::disk('labor_private');$bytes=$disk->get($signed->signed_path);
+        foreach(['failed','timeout','report-claim','salary-claim'] as $mode) {
+            // Reset only the fake fixture's interrupted claim between independent outcomes.
+            foreach(['ppb_labor_reports','ppb_salary_documents'] as $table)DB::table($table)->update(['send_request_id'=>null,'send_started_at'=>null]);
+            Http::swap((new \Illuminate\Http\Client\Factory)->preventStrayRequests()->fake(function()use($mode,$signed){
+                self::assertSame(0,DB::transactionLevel());self::assertSame($signed->signed_at,DB::table('ppb_labor_reports')->value('signed_at'),'claim phase must not reopen');
+                if($mode==='timeout')throw new \Illuminate\Http\Client\ConnectionException('synthetic timeout');
+                if(str_ends_with($mode,'claim'))DB::table($mode==='report-claim'?'ppb_labor_reports':'ppb_salary_documents')->update(['send_request_id'=>'replacement-claim']);
+                return Http::response([],$mode==='failed'?400:200);
+            }));
+            $salary=DB::table('ppb_salary_documents')->sole();
+            $this->post(self::ADMIN.'/salary/'.$salary->id.'/send',['revision'=>$salary->revision])->assertRedirect()->assertSessionHas('status','未發送或發送未獲確認，請核對 LINE 設定及狀態。');
+            $report=DB::table('ppb_labor_reports')->sole();self::assertSame($signed->signed_at,$report->signed_at);
+            foreach(['signed_path','signature_path','signed_sha256','signature_sha256','blank_path','template_sha256','settlement_json'] as $key)self::assertSame($signed->$key,$report->$key);
+            self::assertSame($bytes,$disk->get($report->signed_path));
+            foreach(['ppb_salary_documents','ppb_labor_reports'] as $table){$row=DB::table($table)->sole();self::assertNull($row->token_hash);self::assertNull($row->sent_at);self::assertNull($row->expires_at);}
+        }
     }
     public function test_missing_same_month_report_is_created_from_existing_salary_without_extra_message(): void
     {

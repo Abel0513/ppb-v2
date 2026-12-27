@@ -48,7 +48,7 @@
 @if(!$r->signed_at && $r->expires_at && \Carbon\CarbonImmutable::parse($r->expires_at)->isPast())（連結已過期）@endif</td>
 <td><div class="labor-actions"><a class="link" data-labor-preview href="{{ route('ppb.labor.preview',[$r->id,'kind'=>'blank']) }}">{{ $r->signed_path ? '預覽空白' : '預覽' }}</a><a class="link" href="{{ route('ppb.labor.download',[$r->id,'kind'=>'blank']) }}">{{ $r->signed_path ? '下載空白' : '下載' }}</a>
 @if($r->signed_path)<a class="link" data-labor-preview href="{{ route('ppb.labor.preview',$r->id) }}">預覽簽名</a><a class="link" href="{{ route('ppb.labor.download',$r->id) }}">下載簽名</a>
-@endif<form style="display:inline" method="post" action="{{ route('ppb.labor.send',$r->id) }}" onsubmit="return confirm('{{ $r->signed_at ? '已簽文件會保留，不會重新開放簽署。' : '' }}透過目前設定的 LINE 頻道發送同月份報酬單與勞報單的合併卡片；重新發送會讓舊連結失效。確定繼續？')">@csrf
+@endif<form style="display:inline" method="post" action="{{ route('ppb.labor.send',$r->id) }}" onsubmit="return confirm('{{ $r->signed_path ? '已簽文件會保留，並沿用本筆紀錄重新簽署。' : '' }}透過目前設定的 LINE 頻道發送同月份報酬單與勞報單的合併卡片；重新發送會讓舊連結失效。確定繼續？')">@csrf
 <input type="hidden" name="revision" value="{{ $r->revision }}"><button class="link" type="submit">{{ $r->sent_at ? '重新發送簽名連結' : 'LINE 發送簽名連結' }}</button></form></div></td></tr>
 @empty<tr><td colspan="4">尚未產生勞報。</td></tr>@endforelse
 </tbody></table></div>@include('ppb.legacy-admin.pager',['paginator'=>$reports])</section>
