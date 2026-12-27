@@ -45,7 +45,7 @@ final class LaborCardDelivery
                 abort_if($reportId!==null,409,'簽名狀態已變更，請重新整理。');
                 $snapshot=json_decode($salary->snapshot_json,true,512,JSON_THROW_ON_ERROR);
                 abort_unless(($snapshot['month']??null)===$salary->salary_month,503,'報酬單資料月份無法核對。');
-                $id=app(LaborReports::class)->createWithDefaults((int)$salary->analyst_id,(int)$salary->created_by_account_id,$salary->salary_month,app(SalaryRewardTemplate::class)->grandTotal($snapshot['data']))['id'];
+                $id=app(LaborReports::class)->createWithDefaults((int)$salary->analyst_id,(int)$salary->created_by_account_id,$salary->salary_month,app(SalaryRewardTemplate::class)->laborTotal($snapshot['data']))['id'];
                 $report=DB::table('ppb_labor_reports')->where('id',$id)->lockForUpdate()->first();
             }
             if($reportId!==null)abort_unless((int)$report->id===$reportId && (int)$report->revision===$reportRevision,409,'簽名狀態已變更，請重新整理。');

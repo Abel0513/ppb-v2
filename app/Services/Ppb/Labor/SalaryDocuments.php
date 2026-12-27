@@ -11,24 +11,34 @@ class SalaryDocuments
     {
         return $this->generate($analyst,$owner,$month)['id'];
     }
-    public function generate(int $analyst,int $owner,?string $month=null): array
+    public function generate(int $analyst,int $owner,?string $month=null,bool $refreshUnsigned=false): array
     {
         $month ??= app(SalaryRewardData::class)->previousMonth();
         $existing=$this->forMonth($analyst,$month);
-        $preserved=$existing && !$this->refreshable($existing);
+        $report=$refreshUnsigned?$this->reportForMonth($analyst,$month):null;
+        $salaryVersion=$existing?[(int)$existing->id,(int)$existing->revision]:null;
+        $reportVersion=$report?[(int)$report->id,(int)$report->revision]:null;
+        $preserved=$this->shouldPreserve($existing,$report,$refreshUnsigned);
+        if($refreshUnsigned&&!$preserved)$this->assertNotSending($existing,$report);
         // Build/render outside the transaction; the final check below wins over this preflight.
         $snapshot=$preserved?json_decode($existing->snapshot_json,true,512,JSON_THROW_ON_ERROR):app(SalaryRewardData::class)->build($analyst,$month);
         abort_unless($snapshot['month']===$month,503,'報酬單資料月份無法核對。');
         $pdf=$preserved?null:app(SalaryRewardPdf::class)->render($snapshot['data']);
         $path='salary/'.Str::uuid().'.pdf'; $stored=false;
         $name=app(SalaryRewardTemplate::class)->safeFileName($snapshot['data']['analyst_name']);
-        try { return DB::transaction(function()use($analyst,$owner,$month,$snapshot,$pdf,$path,$name,&$stored){
+        try { return DB::transaction(function()use($analyst,$owner,$month,$snapshot,$pdf,$path,$name,$refreshUnsigned,$salaryVersion,$reportVersion,&$stored){
             // A stable parent lock also serializes first creation when no document row exists.
             abort_unless(DB::table('ppb_analysts')->where('id',$analyst)->lockForUpdate()->first(),404);
             $existing=$this->forMonth($analyst,$month,true);
-            if ($existing && !$this->refreshable($existing)) {
+            $report=$refreshUnsigned?$this->reportForMonth($analyst,$month,true):null;
+            if ($this->shouldPreserve($existing,$report,$refreshUnsigned)) {
                 $current=json_decode($existing->snapshot_json,true,512,JSON_THROW_ON_ERROR);
                 return $this->withReport((int)$existing->id,$analyst,$owner,$month,$current);
+            }
+            if($refreshUnsigned){
+                $this->assertNotSending($existing,$report);
+                abort_unless(($existing?[(int)$existing->id,(int)$existing->revision]:null)===$salaryVersion
+                    &&($report?[(int)$report->id,(int)$report->revision]:null)===$reportVersion,409,'文件狀態已變更，請重新整理後再產生。');
             }
             abort_unless(is_string($pdf),409,'報酬單狀態已變更，請重新整理後再產生。');
             $stored=true;
@@ -37,6 +47,7 @@ class SalaryDocuments
                 'filename'=>$name.'-'.$snapshot['data']['salary_month'].'-勞務報酬.pdf',
                 'snapshot_json'=>json_encode($snapshot,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),
                 'revision'=>$existing?(int)$existing->revision+1:1,'updated_at'=>now()];
+            if($refreshUnsigned)$values+=['send_status'=>'not_sent','sent_at'=>null,'token_hash'=>null,'expires_at'=>null,'send_request_id'=>null,'send_started_at'=>null];
             if ($existing) {
                 DB::table('ppb_salary_documents')->where('id',$existing->id)->update($values);
                 return $this->withReport((int)$existing->id,$analyst,$owner,$month,$snapshot);
@@ -68,9 +79,24 @@ class SalaryDocuments
         abort_if($rows->count()>1,409,'同月份報酬單已有多筆紀錄，請核對後再產生。');
         return $rows->first();
     }
+    private function reportForMonth(int $analyst,string $month,bool $lock=false): ?object
+    {
+        $rows=DB::table('ppb_labor_reports')->where('analyst_id',$analyst)->where('salary_month',$month)->orderBy('id')
+            ->when($lock,fn($q)=>$q->lockForUpdate())->limit(2)->get();
+        abort_if($rows->count()>1,409,'同月份勞報單已有多筆紀錄，請核對後再產生。');return $rows->first();
+    }
+    private function shouldPreserve(?object $salary,?object $report,bool $refreshUnsigned): bool
+    {
+        return $salary && ($refreshUnsigned?(bool)$report?->signed_at:!$this->refreshable($salary));
+    }
+    private function assertNotSending(?object $salary,?object $report): void
+    {
+        foreach([$salary,$report] as $row)if($row)abort_if($row->send_request_id||$row->send_started_at,409,'文件正在發送或結果尚未確認，請確認後再產生。');
+        abort_if($salary&&$salary->send_status==='processing',409,'報酬單正在發送，請稍候再產生。');
+    }
     private function refreshable(object $row): bool
     {
-        // Processing/unconfirmed delivery may have reached LINE: do not replace its document.
+        // Automatic creation/repair keeps issued snapshots. Explicit owner regeneration is handled above.
         return $row->send_status==='not_sent' && !$row->sent_at && !$row->token_hash && !$row->expires_at
             && !$row->send_request_id && !$row->send_started_at;
     }

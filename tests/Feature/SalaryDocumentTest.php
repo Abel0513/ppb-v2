@@ -248,9 +248,10 @@ class SalaryDocumentTest extends TestCase
         self::assertSame(777,json_decode($after->snapshot_json,true)['data']['sections'][0]['rows'][0]['base_fee']);
         self::assertSame($old,Storage::disk('labor_private')->get($r->pdf_path));Http::assertNothingSent();
     }
-    public function test_sent_document_and_its_existing_link_survive_single_and_batch_generation(): void
+    public function test_signed_pair_and_its_existing_link_survive_single_and_batch_generation(): void
     {
         $this->setupSalary();$r=$this->createDocument();$token=$this->sendDocument($r);
+        DB::table('ppb_labor_reports')->where('analyst_id',7)->update(['signed_at'=>now()]);
         $before=DB::table('ppb_salary_documents')->where('id',$r->id)->first();$files=Storage::disk('labor_private')->allFiles('salary');
         $this->postJson('https://v2.csdatw.xyz/labor-salary/open',['document_token'=>$token])->assertOk();
         DB::table('ppb_analysts')->where('id',8)->update(['user_type'=>3]);
@@ -261,16 +262,29 @@ class SalaryDocumentTest extends TestCase
         $this->get('https://v2.csdatw.xyz/labor-salary/document')->assertOk();
         $this->postJson('https://v2.csdatw.xyz/labor-salary/open',['document_token'=>$token])->assertOk();Http::assertSentCount(1);
     }
-    public function test_processing_or_unconfirmed_documents_are_preserved_without_regeneration(): void
+    public function test_automatic_creation_keeps_processing_or_unconfirmed_salary_documents(): void
     {
         $this->setupSalary();$r=$this->createDocument();
         $data=Mockery::mock(SalaryRewardData::class)->makePartial();$data->shouldNotReceive('build');$this->app->instance(SalaryRewardData::class,$data);
         foreach(['processing','unconfirmed'] as $status){
             DB::table('ppb_salary_documents')->where('id',$r->id)->update(['send_status'=>$status]);
-            $before=DB::table('ppb_salary_documents')->where('id',$r->id)->first();$this->createDocument();
+            $before=DB::table('ppb_salary_documents')->where('id',$r->id)->first();app(SalaryDocuments::class)->create(7,71,'2026-11');
             self::assertEquals($before,DB::table('ppb_salary_documents')->where('id',$r->id)->first());
         }
         self::assertSame(1,DB::table('ppb_salary_documents')->count());Http::assertNothingSent();
+    }
+    public function test_explicit_generation_does_not_overwrite_in_flight_salary_or_signature_delivery(): void
+    {
+        $this->setupSalary();$r=$this->createDocument();
+        $data=Mockery::mock(SalaryRewardData::class)->makePartial();$data->shouldNotReceive('build');$this->app->instance(SalaryRewardData::class,$data);
+        foreach(['ppb_salary_documents','ppb_labor_reports'] as $table){
+            DB::table($table)->where('analyst_id',7)->update(['send_request_id'=>'pending-claim','send_started_at'=>now()]);
+            $before=[DB::table('ppb_salary_documents')->get(),DB::table('ppb_labor_reports')->get()];
+            $this->post(self::ADMIN.'/salary',['analyst_id'=>7])->assertConflict();
+            self::assertEquals($before,[DB::table('ppb_salary_documents')->get(),DB::table('ppb_labor_reports')->get()]);
+            DB::table($table)->where('analyst_id',7)->update(['send_request_id'=>null,'send_started_at'=>null]);
+        }
+        Http::assertNothingSent();
     }
     public function test_generation_rechecks_delivery_after_rendering_before_replacing_the_pdf(): void
     {
@@ -280,7 +294,7 @@ class SalaryDocumentTest extends TestCase
             DB::table('ppb_salary_documents')->where('id',$r->id)->update(['send_status'=>'sent','sent_at'=>now(),'token_hash'=>hash('sha256','synthetic-claim'),'expires_at'=>now()->addDays(7),'revision'=>2]);
             $afterSend=DB::table('ppb_salary_documents')->where('id',$r->id)->first();return $pdf->render($data);
         });$this->app->instance(SalaryRewardPdf::class,$mock);
-        $beforeFiles=Storage::disk('labor_private')->allFiles('salary');$this->createDocument();
+        $beforeFiles=Storage::disk('labor_private')->allFiles('salary');$this->post(self::ADMIN.'/salary',['analyst_id'=>7])->assertConflict();
         self::assertEquals($afterSend,DB::table('ppb_salary_documents')->where('id',$r->id)->first());
         self::assertSame($beforeFiles,Storage::disk('labor_private')->allFiles('salary'));self::assertSame(1,DB::table('ppb_salary_documents')->count());Http::assertNothingSent();
     }

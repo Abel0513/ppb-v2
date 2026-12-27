@@ -15,7 +15,7 @@ class SalaryDocumentController
     public function create(Request $request,SalaryDocuments $documents)
     {
         $this->ready(); $input=$request->validate(['analyst_id'=>['required','integer','min:1']]);
-        try { $result=$documents->generate((int)$input['analyst_id'],(int)$request->user('ppb')->id); }
+        try { $result=$documents->generate((int)$input['analyst_id'],(int)$request->user('ppb')->id,refreshUnsigned:true); }
         catch(\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e){throw $e;}
         catch(\Throwable){abort(503,'報酬單無法產生，請確認薪資資料與 PDF 執行環境已就緒。');}
         return redirect()->route('ppb.labor.index')->with('status',"上個月勞務報酬單已產生。\n".app(\App\Services\Ppb\Labor\LaborReports::class)->generationMessage($result['report']));
@@ -26,7 +26,7 @@ class SalaryDocumentController
         $month=app(SalaryRewardData::class)->previousMonth(); $ok=$failed=0;$messages=[];
         foreach(PpbAnalyst::whereIn('user_type',[0,1])->orderBy('sort_id')->orderBy('id')->pluck('id') as $id) {
             try{
-                $result=$documents->generate((int)$id,(int)$request->user('ppb')->id,$month);$ok++;
+                $result=$documents->generate((int)$id,(int)$request->user('ppb')->id,$month,refreshUnsigned:true);$ok++;
                 $messages[]=PpbAnalyst::findOrFail($id)->name.'：'.app(\App\Services\Ppb\Labor\LaborReports::class)->generationMessage($result['report']);
             }catch(\Throwable){$failed++;}
         }
