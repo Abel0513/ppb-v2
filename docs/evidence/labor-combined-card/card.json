@@ -43,6 +43,7 @@
         "footer": {
             "type": "box",
             "layout": "vertical",
+            "spacing": "md",
             "contents": [
                 {
                     "type": "button",
@@ -70,7 +71,7 @@
                     "color": "#1DB446",
                     "action": {
                         "type": "uri",
-                        "label": "簽名",
+                        "label": "勞報簽名",
                         "uri": "https://example.invalid/labor-sign#SYNTHETIC_SIGNATURE_TOKEN"
                     }
                 }

@@ -70,6 +70,7 @@ final class SalaryRewardCard
                 'footer' => array(
                     'type' => 'box',
                     'layout' => 'vertical',
+                    'spacing' => 'md',
                     'contents' => array(
                         array(
                             'type' => 'button',
@@ -82,7 +83,7 @@ final class SalaryRewardCard
                             )
                         ),
                         array('type'=>'button','style'=>'primary','color'=>'#1DB446','action'=>array('type'=>'uri','label'=>'查看勞報單','uri'=>$laborUrl)),
-                        array('type'=>'button','style'=>'primary','color'=>'#1DB446','action'=>array('type'=>'uri','label'=>'簽名','uri'=>$signUrl))
+                        array('type'=>'button','style'=>'primary','color'=>'#1DB446','action'=>array('type'=>'uri','label'=>'勞報簽名','uri'=>$signUrl))
                     )
                 )
             )

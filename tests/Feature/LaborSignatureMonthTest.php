@@ -33,58 +33,54 @@ class LaborSignatureMonthTest extends TestCase
             'pdf_path'=>'private-fixture.pdf','pdf_sha256'=>LaborPdf::SHA,'filename'=>'document.pdf','snapshot_json'=>'{}',
             'revision'=>1,'send_status'=>'not_sent','created_at'=>now(),'updated_at'=>now()]);
     }
-    public function test_both_sections_default_to_previous_taipei_month(): void
+    public function test_unified_list_defaults_to_previous_taipei_month(): void
     {
         $this->setupMonths();$nov=$this->signature(7,'2026-11-20 02:00:00');$dec=$this->signature(8,'2026-12-25 14:37:00');
         $this->salary('2026-11');$this->salary('2026-10');
         $page=$this->get(self::URL)->assertOk();
-        self::assertSame('2026-11',$page->viewData('signatureMonth'));self::assertSame([$nov],$page->viewData('reports')->pluck('id')->all());
-        self::assertSame('2026-11',$page->viewData('salaryMonth'));self::assertSame(['2026-11'],$page->viewData('salaryDocuments')->pluck('salary_month')->all());
+        self::assertSame('2026-11',$page->viewData('month'));self::assertSame([$nov],$page->viewData('documents')->pluck('report_id')->all());
+        self::assertSame('2026-11',$page->viewData('month'));self::assertSame(['2026-11'],$page->viewData('documents')->pluck('salary_month')->all());
         $past=$this->get(self::URL.'?signature_month=2026-11')->assertOk();
-        self::assertSame([$nov],$past->viewData('reports')->pluck('id')->all());self::assertSame('2026-11',$past->viewData('salaryMonth'));
-        self::assertSame(['2026-12','2026-11'],$past->viewData('signatureMonths')->all());Http::assertNothingSent();
+        self::assertSame([$nov],$past->viewData('documents')->pluck('report_id')->all());self::assertSame('2026-11',$past->viewData('month'));
+        self::assertSame(['2026-12','2026-11','2026-10'],$past->viewData('months')->all());Http::assertNothingSent();
     }
     public function test_previous_month_default_and_explicit_empty_month_stays_empty(): void
     {
         $this->setupMonths();$dec=$this->signature(7,'2026-12-25 09:28:00');$this->signature(8,'2026-10-20 02:00:00');
         $this->travelTo(CarbonImmutable::parse('2027-01-01 00:00:00','Asia/Taipei'));
-        $page=$this->get(self::URL)->assertOk();self::assertSame('2026-12',$page->viewData('signatureMonth'));
-        self::assertSame([$dec],$page->viewData('reports')->pluck('id')->all());self::assertSame('2026-12',$page->viewData('salaryMonth'));
-        $empty=$this->get(self::URL.'?signature_month=2027-01')->assertOk()->assertSee('尚未產生勞報。');
-        self::assertSame('2027-01',$empty->viewData('signatureMonth'));self::assertSame(0,$empty->viewData('reports')->total());Http::assertNothingSent();
+        $page=$this->get(self::URL)->assertOk();self::assertSame('2026-12',$page->viewData('month'));
+        self::assertSame([$dec],$page->viewData('documents')->pluck('report_id')->all());self::assertSame('2026-12',$page->viewData('month'));
+        $empty=$this->get(self::URL.'?signature_month=2027-01')->assertOk()->assertSee('此月份尚未產生報酬單或勞報。');
+        self::assertSame('2027-01',$empty->viewData('month'));self::assertSame(0,$empty->viewData('documents')->total());Http::assertNothingSent();
     }
-    public function test_empty_table_defaults_to_previous_month_for_both_sections(): void
+    public function test_empty_unified_list_defaults_to_previous_month(): void
     {
         $this->setupMonths();$page=$this->get(self::URL)->assertOk();
-        self::assertSame('2026-11',$page->viewData('signatureMonth'));self::assertSame(['2026-11'],$page->viewData('signatureMonths')->all());
-        self::assertSame('2026-11',$page->viewData('salaryMonth'));self::assertSame(0,$page->viewData('reports')->total());Http::assertNothingSent();
+        self::assertSame('2026-11',$page->viewData('month'));self::assertSame(['2026-11'],$page->viewData('months')->all());
+        self::assertSame('2026-11',$page->viewData('month'));self::assertSame(0,$page->viewData('documents')->total());Http::assertNothingSent();
     }
     public function test_explicit_salary_month_filter_and_previous_month_default_work_across_year_end(): void
     {
         $this->setupMonths();$before=$this->signature(7,'2026-11-30 15:59:59');$after=$this->signature(8,'2026-11-30 16:00:00');
-        self::assertSame([$after],$this->get(self::URL.'?signature_month=2026-12')->assertOk()->viewData('reports')->pluck('id')->all());
-        self::assertSame([$before],$this->get(self::URL.'?signature_month=2026-11')->assertOk()->viewData('reports')->pluck('id')->all());
+        self::assertSame([$after],$this->get(self::URL.'?signature_month=2026-12')->assertOk()->viewData('documents')->pluck('report_id')->all());
+        self::assertSame([$before],$this->get(self::URL.'?signature_month=2026-11')->assertOk()->viewData('documents')->pluck('report_id')->all());
         DB::table('ppb_labor_reports')->where('id',$before)->update(['created_at'=>'2026-12-31 15:59:59','salary_month'=>'2026-12']);
         DB::table('ppb_labor_reports')->where('id',$after)->update(['created_at'=>'2026-12-31 16:00:00','salary_month'=>'2027-01']);
         $this->travelTo(CarbonImmutable::parse('2026-12-31 16:00:00','UTC'));
-        $page=$this->get(self::URL)->assertOk();self::assertSame('2026-12',$page->viewData('signatureMonth'));
-        self::assertSame([$before],$page->viewData('reports')->pluck('id')->all());
-        self::assertSame([$before],$this->get(self::URL.'?signature_month=2026-12')->assertOk()->viewData('reports')->pluck('id')->all());Http::assertNothingSent();
+        $page=$this->get(self::URL)->assertOk();self::assertSame('2026-12',$page->viewData('month'));
+        self::assertSame([$before],$page->viewData('documents')->pluck('report_id')->all());
+        self::assertSame([$before],$this->get(self::URL.'?signature_month=2026-12')->assertOk()->viewData('documents')->pluck('report_id')->all());Http::assertNothingSent();
     }
-    public function test_filters_and_pagers_preserve_the_other_section_month_and_page(): void
+    public function test_one_filter_and_pager_preserve_only_the_selected_month(): void
     {
         $this->setupMonths();$this->signature(7,'2026-11-20 02:00:00');$this->salary('2026-10');
-        $page=$this->get(self::URL.'?signature_month=2026-11&salary_month=2026-10&page=2&salary_page=3')->assertOk();
-        parse_str(parse_url($page->viewData('reports')->url(4),PHP_URL_QUERY),$reports);
-        parse_str(parse_url($page->viewData('salaryDocuments')->url(5),PHP_URL_QUERY),$salary);
-        self::assertSame(['2026-11','2026-10','3','4'],[$reports['signature_month'],$reports['salary_month'],$reports['salary_page'],$reports['page']]);
-        self::assertSame(['2026-11','2026-10','2','5'],[$salary['signature_month'],$salary['salary_month'],$salary['page'],$salary['salary_page']]);
+        $page=$this->get(self::URL.'?month=2026-11&page=2&salary_page=3')->assertOk();
+        self::assertSame(2,$page->viewData('documents')->currentPage());
+        parse_str(parse_url($page->viewData('documents')->url(4),PHP_URL_QUERY),$query);
+        self::assertSame(['month'=>'2026-11','page'=>'4'],$query);
         $dom=new \DOMDocument;@$dom->loadHTML('<?xml encoding="UTF-8">'.$page->getContent());$x=new \DOMXPath($dom);
-        self::assertSame('2026-10',$x->query('//form[select[@id="signatureMonth"]]/input[@name="salary_month"]')->item(0)->getAttribute('value'));
-        self::assertSame('3',$x->query('//form[select[@id="signatureMonth"]]/input[@name="salary_page"]')->item(0)->getAttribute('value'));
-        self::assertSame(0,$x->query('//form[select[@id="signatureMonth"]]/input[@name="page"]')->length);
-        self::assertSame('2026-11',$x->query('//form[select[@id="salaryMonth"]]/input[@name="signature_month"]')->item(0)->getAttribute('value'));
-        self::assertSame('2',$x->query('//form[select[@id="salaryMonth"]]/input[@name="page"]')->item(0)->getAttribute('value'));Http::assertNothingSent();
+        self::assertSame(1,$x->query('//form[@method="get"]')->length);self::assertSame(1,$x->query('//select[@id="laborMonth"][@name="month"]')->length);
+        self::assertSame(0,$x->query('//form[@method="get"]//input')->length);Http::assertNothingSent();
     }
     public function test_pending_refresh_preserves_month_and_historical_duplicates_are_not_cleaned(): void
     {
@@ -108,8 +104,8 @@ class LaborSignatureMonthTest extends TestCase
         $row=DB::table('ppb_labor_reports')->where('id',$id)->first();
         self::assertSame('2027-02-28 14:37:41',$row->created_at);
         $page=$this->get(self::URL)->assertOk();
-        self::assertSame('2027-02',$page->viewData('signatureMonth'));
-        self::assertSame(['2027-02'],$page->viewData('signatureMonths')->all());
+        self::assertSame('2027-02',$page->viewData('month'));
+        self::assertSame(['2027-02'],$page->viewData('months')->all());
         Http::assertNothingSent();
     }
 
@@ -130,8 +126,8 @@ class LaborSignatureMonthTest extends TestCase
             self::assertSame($expected,(array)DB::table('ppb_labor_reports')->where('id',$id)->first());
         }
         (require database_path('migrations/2026_12_27_000037_add_labor_report_salary_month.php'))->up();
-        self::assertSame([3,1],$this->get(self::URL)->assertOk()->viewData('reports')->pluck('id')->all());
-        self::assertSame(0,$this->get(self::URL.'?signature_month=2026-12')->assertOk()->viewData('reports')->total());
+        self::assertSame([3,1],$this->get(self::URL)->assertOk()->viewData('documents')->pluck('report_id')->all());
+        self::assertSame(0,$this->get(self::URL.'?signature_month=2026-12')->assertOk()->viewData('documents')->total());
         Http::assertNothingSent();
     }
 

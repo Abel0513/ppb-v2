@@ -68,8 +68,8 @@ class SalaryDocumentTest extends TestCase
         self::assertStringStartsWith('%PDF-',Storage::disk('labor_private')->get($r->pdf_path));
         $page=$this->get(self::ADMIN)->assertOk()->assertSee('產生上月勞務報酬單')->assertSee('預覽')->assertDontSee('產生簽名用空白勞報');
         $dom=new \DOMDocument;@$dom->loadHTML('<?xml encoding="UTF-8">'.$page->getContent());$x=new \DOMXPath($dom);
-        self::assertSame(3,$x->query('//section[@aria-labelledby="laborSalaryTitle"]//tbody//*[self::a or self::button][@class="link"]')->length);
-        self::assertSame(0,$x->query('//section[@aria-labelledby="laborSalaryTitle"]//tbody//button[contains(@class,"action")]')->length);
+        self::assertSame(5,$x->query('//section[@aria-labelledby="laborDocumentsTitle"]//tbody//*[self::a or self::button][@class="link"]')->length);
+        self::assertSame(0,$x->query('//section[@aria-labelledby="laborDocumentsTitle"]//tbody//button[contains(@class,"action")]')->length);
         self::assertSame(2,$x->query('//div[contains(@class,"labor-batch-actions")]//button[contains(@class,"action")]')->length);
         $this->get(self::ADMIN.'/salary/'.$r->id.'/preview')->assertOk()->assertHeader('X-Frame-Options','SAMEORIGIN')->assertHeader('Content-Type','application/pdf');
         $this->get(self::ADMIN.'/salary/'.$r->id.'/download')->assertOk()->assertHeader('Content-Type','application/pdf');
@@ -294,27 +294,20 @@ class SalaryDocumentTest extends TestCase
         self::assertSame([1,1],DB::table('ppb_salary_documents')->selectRaw('COUNT(*) AS n')->groupBy('analyst_id','salary_month')->get()->pluck('n')->all());
         self::assertSame(2,DB::table('ppb_labor_reports')->count());Http::assertNothingSent();
     }
-    public function test_month_filter_defaults_to_previous_month_and_keeps_signature_records_and_pagination_independent(): void
+    public function test_unified_month_filter_defaults_to_previous_month_and_uses_one_paginator(): void
     {
         $this->setupSalary();$docs=app(SalaryDocuments::class);
         $nov=$docs->create(7,71,'2026-11');$oct=$docs->create(7,71,'2026-10');$docs->create(8,71,'2026-11');
-        $this->post(self::ADMIN,['analyst_id'=>7])->assertRedirect();$signature=DB::table('ppb_labor_reports')->first();
-        $page=$this->get(self::ADMIN)->assertOk();self::assertSame('2026-11',$page->viewData('salaryMonth'));
-        self::assertSame(['2026-11'],$page->viewData('salaryDocuments')->pluck('salary_month')->unique()->values()->all());
-        self::assertSame(2,$page->viewData('salaryDocuments')->total());self::assertSame(['2026-11','2026-10'],$page->viewData('salaryMonths')->all());
-        $past=$this->get(self::ADMIN.'?salary_month=2026-10')->assertOk();self::assertSame([$oct],$past->viewData('salaryDocuments')->pluck('id')->all());
-        self::assertSame(DB::table('ppb_labor_reports')->where('salary_month','2026-11')->orderByDesc('id')->pluck('id')->all(),$past->viewData('reports')->pluck('id')->all());
-        self::assertStringContainsString('salary_month=2026-10',$past->viewData('salaryDocuments')->url(2));
-        self::assertStringContainsString('salary_month=2026-10',$past->viewData('reports')->url(2));
-        $empty=$this->get(self::ADMIN.'?salary_month=2026-09')->assertOk()->assertSee('尚未產生勞務報酬單。');
-        self::assertSame(0,$empty->viewData('salaryDocuments')->total());self::assertSame(2,$empty->viewData('reports')->total());
-        $state=$this->get(self::ADMIN.'?salary_month=2026-10&page=2&salary_page=2')->assertOk();
-        self::assertSame(2,$state->viewData('reports')->currentPage());self::assertSame(2,$state->viewData('salaryDocuments')->currentPage());
-        parse_str(parse_url($state->viewData('reports')->url(1),PHP_URL_QUERY),$reportQuery);
-        parse_str(parse_url($state->viewData('salaryDocuments')->url(1),PHP_URL_QUERY),$salaryQuery);
-        self::assertSame('2',$reportQuery['salary_page']);self::assertSame('2',$salaryQuery['page']);
-        self::assertSame('2026-10',$salaryQuery['salary_month']);
-        $this->getJson(self::ADMIN.'?salary_month=2026-13')->assertUnprocessable();Http::assertNothingSent();
+        $page=$this->get(self::ADMIN)->assertOk();self::assertSame('2026-11',$page->viewData('month'));
+        self::assertSame(['2026-11'],$page->viewData('documents')->pluck('salary_month')->unique()->values()->all());
+        self::assertSame(2,$page->viewData('documents')->total());self::assertSame(['2026-11','2026-10'],$page->viewData('months')->all());
+        $past=$this->get(self::ADMIN.'?month=2026-10')->assertOk();self::assertSame([$oct],$past->viewData('documents')->pluck('salary_id')->all());
+        self::assertSame(['2026-10'],$past->viewData('documents')->pluck('salary_month')->all());
+        self::assertStringContainsString('month=2026-10',$past->viewData('documents')->url(2));
+        $empty=$this->get(self::ADMIN.'?month=2026-09')->assertOk()->assertSee('此月份尚未產生報酬單或勞報。');self::assertSame(0,$empty->viewData('documents')->total());
+        $state=$this->get(self::ADMIN.'?month=2026-10&page=2')->assertOk();self::assertSame(2,$state->viewData('documents')->currentPage());
+        parse_str(parse_url($state->viewData('documents')->url(1),PHP_URL_QUERY),$query);self::assertSame(['month'=>'2026-10','page'=>'1'],$query);
+        $this->getJson(self::ADMIN.'?month=2026-13')->assertUnprocessable();Http::assertNothingSent();
     }
     public function test_batch_send_uses_existing_document_and_only_creates_missing_document(): void
     {

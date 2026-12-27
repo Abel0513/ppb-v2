@@ -1,3 +1,5 @@
+> 後續後台兩區清單已合併，單一月份／分頁與卡片間距規格見 [LABOR_UNIFIED_LIST.md](LABOR_UNIFIED_LIST.md)；本文PDF與金額規則不變。
+
 # 勞報單第一版（業主核准設計）
 
 ## 產生與月份
