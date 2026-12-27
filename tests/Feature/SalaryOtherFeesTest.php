@@ -6,7 +6,7 @@ use App\Services\Ppb\Evaluation\{EvaluationService,EvaluationSubjects,LocalEvalu
 use App\Services\Ppb\Labor\{SalaryDocuments,SalaryRewardData,SalaryRewardTemplate};
 use App\Services\Ppb\SalaryOtherFees;
 use Carbon\CarbonImmutable;
-use Illuminate\Support\Facades\{Auth,DB,Http,Storage};
+use Illuminate\Support\Facades\{Auth,DB,Http,Storage,Schema};
 use Mockery;
 use Symfony\Component\Process\Process;
 use Tests\Support\LineAdminFixture;
@@ -17,9 +17,10 @@ class SalaryOtherFeesTest extends TestCase
     use LineAdminFixture;
     private const HOST='https://v2.csdatw.xyz';
     private const FEES=self::HOST.'/admin/rating/other-fees/legacy/4';
-    private function setupFees(): void
+    private function setupFees(int $baseVideo=400): void
     {
         $this->database();$this->actor();Storage::fake('labor_private');Http::preventStrayRequests();Http::fake();
+        Schema::table('ppb_analysts',fn($t)=>$t->integer('sort_id')->nullable());
         $this->travelTo(CarbonImmutable::parse('2026-12-27 22:06:00','Asia/Taipei'));
         DB::table('ppb_analysts')->where('id',7)->update(['name'=>'元','display_name'=>null,'user_type'=>0]);
         DB::table('ppb_analysts')->where('id',8)->update(['name'=>'子乃花','display_name'=>null,'user_type'=>1]);
@@ -30,16 +31,17 @@ class SalaryOtherFeesTest extends TestCase
         $subjects->shouldReceive('get')->andReturnUsing(function($type,$id)use($roster){foreach($roster as $s)if($s['type']===$type&&$s['id']===$id)return $s;abort(404);});
         $this->app->instance(EvaluationSubjects::class,$subjects);
         $data=Mockery::mock(LocalEvaluationData::class)->makePartial();$data->shouldReceive('ready')->andReturn(true);$data->shouldReceive('context')->andReturn([]);$this->app->instance(LocalEvaluationData::class,$data);
-        $report=['current'=>['level'=>1,'salary'=>['short'=>0,'long'=>0,'video'=>400,'late'=>0,'absent'=>0,'total'=>400],
+        $report=['current'=>['level'=>1,'salary'=>['short'=>0,'long'=>0,'video'=>$baseVideo,'late'=>0,'absent'=>0,'total'=>$baseVideo],
             'view'=>['total_score'=>75],'rating'=>['total_score'=>75],'performance'=>[],'next_rating'=>['rating_level'=>1],
             'selected'=>['salary_short'=>[],'salary_long'=>[]]],'history'=>array_fill(0,3,['rating'=>['total_score'=>75]]),
-            '_pay_details'=>['videos'=>[['id'=>1,'scheduled_at'=>'2026-11-01 03:00:00','week_no'=>1]],'attendance'=>[],'schedules'=>[]]];
+            '_pay_details'=>['videos'=>$baseVideo?[['id'=>1,'scheduled_at'=>'2026-11-01 03:00:00','week_no'=>1]]:[],'attendance'=>[],'schedules'=>[]]];
         $service=Mockery::mock(EvaluationService::class)->makePartial();$service->shouldReceive('loadLocal')->andReturn($report);$this->app->instance(EvaluationService::class,$service);
     }
     private function actor(bool $view=true,bool $manage=true): void
     {
         $actor=Mockery::mock(PpbAccount::class)->makePartial();$actor->forceFill(['id'=>71,'name'=>'Abel','username'=>'abel','is_active'=>true]);
         $actor->shouldReceive('hasPpbPermission')->andReturnUsing(fn($p)=>($p==='evaluations.view'&&$view)||($p==='evaluations.manage'&&$manage));
+        $roles=Mockery::mock(\Illuminate\Database\Eloquent\Relations\BelongsToMany::class);$roles->shouldReceive('where')->andReturnSelf();$roles->shouldReceive('exists')->andReturn(true);$actor->shouldReceive('roles')->andReturn($roles);
         $this->actingAs($actor,'ppb');
     }
     private function add(string $title,int $amount,bool $include=true,string $month='2026-11',string $url=self::FEES): array
@@ -103,6 +105,58 @@ class SalaryOtherFeesTest extends TestCase
         $issued=$documents->row($id);$signed=DB::table('ppb_labor_reports')->sole();$this->add('新增項目',300);
         $documents->create(7,71,'2026-11');self::assertEquals($issued,$documents->row($id));self::assertEquals($signed,DB::table('ppb_labor_reports')->sole());
         $disk=Storage::disk('labor_private');self::assertTrue($disk->exists($salary->pdf_path));self::assertTrue($disk->exists($updated->pdf_path));Http::assertNothingSent();
+    }
+    public function test_explicit_single_and_batch_regeneration_refresh_sent_unsigned_pair_from_latest_fees_and_revoke_old_links(): void
+    {
+        $this->setupFees(0);$docs=app(SalaryDocuments::class);$id=$docs->create(7,71,'2026-11');$salary=$docs->row($id);$report=DB::table('ppb_labor_reports')->sole();
+        $old=json_decode($salary->snapshot_json,true);unset($old['data']['other_fees']);$token=str_repeat('a',64);
+        DB::table('ppb_salary_documents')->where('id',$id)->update(['snapshot_json'=>json_encode($old),'send_status'=>'sent','sent_at'=>'2026-12-27 13:48:00','token_hash'=>hash('sha256',$token),'expires_at'=>now()->addDays(7)]);
+        $this->add('TSAN',5000,false);$this->add('1234',3333,true);
+        $this->postJson(self::HOST.'/labor-salary/open',['document_token'=>$token])->assertOk();
+        $this->post(self::HOST.'/admin/labor-reports/salary',['analyst_id'=>7])->assertRedirect()->assertSessionHas('status',fn($s)=>str_contains($s,'已依最新勞報資料更新'));
+        $new=$docs->row($id);$labor=DB::table('ppb_labor_reports')->sole();$data=json_decode($new->snapshot_json,true)['data'];
+        self::assertSame(8333,app(SalaryRewardTemplate::class)->grandTotal($data));self::assertSame(3333,app(SalaryRewardTemplate::class)->laborTotal($data));
+        self::assertSame([false,true],array_column($data['other_fees'],'include_in_labor'));self::assertSame(3333,json_decode($labor->settlement_json,true)['total']);
+        self::assertSame($salary->id,$new->id);self::assertSame($report->id,$labor->id);self::assertSame($salary->created_at,$new->created_at);self::assertSame($report->created_at,$labor->created_at);
+        self::assertNotSame($salary->pdf_path,$new->pdf_path);self::assertNotSame($report->blank_path,$labor->blank_path);self::assertSame('not_sent',$new->send_status);
+        foreach(['sent_at','token_hash','expires_at'] as $field)self::assertNull($new->$field);
+        $this->postJson(self::HOST.'/labor-salary/open',['document_token'=>$token])->assertNotFound();$this->get(self::HOST.'/labor-salary/document')->assertNotFound();
+        $p=new Process(['pdftotext','-raw',$docs->file($new),'-']);$p->mustRun();self::assertStringContainsString('TSAN（不記勞報）',$p->getOutput());self::assertStringContainsString('8,333',$p->getOutput());
+        $p=new Process(['pdftotext','-raw',Storage::disk('labor_private')->path($labor->blank_path),'-']);$p->mustRun();self::assertStringContainsString('3,333',$p->getOutput());
+        if($dir=getenv('SALARY_OTHER_EVIDENCE_DIR')){file_put_contents($dir.'/regenerated-salary.pdf',Storage::disk('labor_private')->get($new->pdf_path));file_put_contents($dir.'/regenerated-labor.pdf',Storage::disk('labor_private')->get($labor->blank_path));file_put_contents($dir.'/regenerated-salary.html',$this->get(self::HOST.'/admin/rating/salary/page?month=2026-11')->assertOk()->getContent());file_put_contents($dir.'/regeneration-fees.json',json_encode(app(SalaryOtherFees::class)->rows(7,'2026-11')));}
+        // A delivered signature link also expires on explicit batch regeneration; no LINE auto-send.
+        DB::table('ppb_salary_documents')->where('id',$id)->update(['send_status'=>'sent','sent_at'=>now(),'token_hash'=>hash('sha256',$token),'expires_at'=>now()->addDays(7)]);
+        DB::table('ppb_labor_reports')->where('id',$report->id)->update(['token_hash'=>hash('sha256',$token),'sent_at'=>now(),'expires_at'=>now()->addDays(7)]);
+        $this->postJson(self::HOST.'/labor-sign/open',['sign_token'=>$token])->assertOk();
+        $this->post(self::HOST.'/admin/labor-reports/salary/create-all',['confirmed'=>1])->assertRedirect()->assertSessionHas('status',fn($s)=>str_contains($s,'成功 2，失敗 0')&&str_contains($s,'舊簽名連結已失效'));
+        self::assertSame(2,DB::table('ppb_salary_documents')->count());self::assertSame(2,DB::table('ppb_labor_reports')->count());
+        $this->get(self::HOST.'/labor-sign/document')->assertNotFound();$this->postJson(self::HOST.'/labor-sign/open',['sign_token'=>$token])->assertNotFound();
+        self::assertTrue(Storage::disk('labor_private')->exists($salary->pdf_path));self::assertTrue(Storage::disk('labor_private')->exists($report->blank_path));Http::assertNothingSent();
+    }
+    public function test_explicit_regeneration_preserves_signed_pair_and_retains_previous_signature_when_waiting_for_resign(): void
+    {
+        $this->setupFees(0);
+        // PR #318 requires an event for every signature; also support this PR's pre-#318 checkout.
+        $signatureEvents=database_path('migrations/2026_12_27_000039_create_ppb_labor_signature_events.php');
+        if(is_file($signatureEvents)&&!Schema::hasTable('ppb_labor_signature_events'))(require $signatureEvents)->up();
+        $docs=app(SalaryDocuments::class);$id=$docs->create(7,71,'2026-11');$hash=str_repeat('b',64);
+        DB::table('ppb_labor_reports')->update(['token_hash'=>$hash,'sent_at'=>now(),'expires_at'=>now()->addDays(7)]);
+        app(\App\Services\Ppb\Labor\LaborReports::class)->sign(['id'=>DB::table('ppb_labor_reports')->sole()->id,'hash'=>$hash],[[[50,150],[150,60],[100,230],[250,100],[370,190],[530,80],[700,170]]]);
+        $this->add('TSAN',5000,false);$this->add('1234',3333);$salary=$docs->row($id);$signed=DB::table('ppb_labor_reports')->sole();$files=Storage::disk('labor_private')->allFiles();
+        $this->post(self::HOST.'/admin/labor-reports/salary',['analyst_id'=>7])->assertRedirect()->assertSessionHas('status',fn($s)=>str_contains($s,'此筆勞報已簽署，沒有更新。'));
+        self::assertEquals($salary,$docs->row($id));self::assertEquals($signed,DB::table('ppb_labor_reports')->sole());self::assertSame($files,Storage::disk('labor_private')->allFiles());
+        // The existing re-sign state uses signed_at=NULL, retaining the former signed files.
+        DB::table('ppb_labor_reports')->where('id',$signed->id)->update(['signed_at'=>null]);
+        $this->post(self::HOST.'/admin/labor-reports/salary',['analyst_id'=>7])->assertRedirect();$next=DB::table('ppb_labor_reports')->sole();
+        self::assertSame(3333,json_decode($next->settlement_json,true)['total']);foreach(['signed_path','signature_path','signed_sha256','signature_sha256'] as $field)self::assertSame($signed->$field,$next->$field);
+        self::assertSame($signed->signed_sha256,hash('sha256',Storage::disk('labor_private')->get($signed->signed_path)));Http::assertNothingSent();
+    }
+    public function test_auto_fill_of_missing_labor_document_uses_only_included_fees(): void
+    {
+        $this->setupFees(0);$this->add('TSAN',5000,false);$this->add('1234',3333);$docs=app(SalaryDocuments::class);$id=$docs->create(7,71,'2026-11');DB::table('ppb_labor_reports')->delete();
+        config(['ppb_line.enabled'=>true,'ppb_line.webhook_enabled'=>true,'ppb_line.messaging_send_enabled'=>true,'ppb_line.messaging_api_token'=>'synthetic']);
+        $this->contact();app(\App\Services\Ppb\Line\LineBindings::class)->bindTestForOwner(7,'U'.str_repeat('d',32));Http::fake(['https://api.line.me/v2/bot/message/push'=>Http::response([],200)]);
+        self::assertTrue($docs->send($id,(int)$docs->row($id)->revision));self::assertSame(3333,json_decode(DB::table('ppb_labor_reports')->sole()->settlement_json,true)['total']);Http::assertSentCount(1);
     }
     public function test_zero_other_fees_and_pre_migration_or_old_snapshots_keep_original_salary_and_labor_amount(): void
     {

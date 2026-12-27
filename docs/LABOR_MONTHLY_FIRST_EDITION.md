@@ -10,7 +10,7 @@
 
 ## 金額與 PDF
 
-`SalaryRewardTemplate::grandTotal()` 使用與報酬單 render 相同的 section sum_fields 加總（包括缺勤扣款），不改薪資算法。取實際保存之同月報酬單 snapshot 的總合計；未發送報酬單會重新計算更新，已發送／processing／unconfirmed 報酬單保留原 PDF、snapshot 與已發連結（既有規則未改）。對應勞報以這份文件的總合計為準，不另外產生一個和報酬單不同的總額。
+原薪資 section sum_fields 加總（包括缺勤扣款）算法不改。後續業主決定已加入「其他」費用：報酬單 grandTotal 包含全部細項，勞報改以同份快照的 laborTotal 排除不記勞報細項。2026-12-27 22:32再補充：明確重新產生且尚未簽署時，已發送報酬單也重新讀取最新資料並撤銷舊連結；已簽文件保留，發送中的競爭仍受保護。詳見 [重新產生與同列操作](LABOR_REGENERATION_OTHER_ROWS.md)。
 
 `config/ppb_labor.php` 的 `sheet_amount_limit` 是唯一的拆單上限設定，預設整數 19999。不新增環境變數或修改正式設定。0 金額是一頁；正額依上限拆，最後一頁填餘額，不限制為三張：
 

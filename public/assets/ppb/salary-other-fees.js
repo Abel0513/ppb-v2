@@ -15,10 +15,10 @@
     }
     function entry(row) {
         const form=node('form');form.className='other-entry';
-        const field=(title,type,value)=>{const label=node('label',title),input=node('input');input.type=type;input.value=value;label.append(input);form.append(label);return input;};
+        const field=(title,type,value)=>{const input=node('input');input.setAttribute('aria-label',title);input.type=type;input.value=value;form.append(input);return input;};
         const title=field('項目名稱','text',row?.title||'');title.required=true;title.maxLength=150;
         const amount=field('金額','number',row?.amount??'');amount.required=true;amount.step='1';amount.min='-999999999';amount.max='999999999';
-        const label=node('label'),include=node('input');label.className='other-check';include.type='checkbox';include.checked=row?.include_in_labor??true;label.append(include,document.createTextNode('計入勞報'));form.append(label);
+        const label=node('div'),include=node('input');label.className='other-check';include.type='checkbox';include.setAttribute('aria-label','計入勞報');include.checked=row?.include_in_labor??true;label.append(include);form.append(label);
         [title,amount,include].forEach(input=>input.disabled=!canManage);
         if(canManage) {
             const actions=node('div');actions.className='other-actions';const save=node('button',row?'儲存修改':'新增項目');save.className='btn btn-primary';save.type='submit';actions.append(save);
@@ -30,10 +30,10 @@
     }
     function render(data){rows.replaceChildren(...data.rows.map(entry));add.replaceChildren(...(canManage?[entry(null)]:[]));document.getElementById('salaryOtherTotal').textContent=data.total;notify(data.total);}
     async function mutate(method,body,id){
-        if(busy)return;busy=true;dialog.querySelectorAll('button,input').forEach(n=>{if(!n.hasAttribute('data-other-close'))n.disabled=true;});
-        try{const data=await request(method,body,id);render(data);status.textContent='已儲存。報酬單與勞報不會自動更新，請依既有規則重新產生。';}
+        if(busy)return;busy=true;let saved=false;dialog.querySelectorAll('button,input').forEach(n=>{if(!n.hasAttribute('data-other-close'))n.disabled=true;});
+        try{const data=await request(method,body,id);render(data);saved=true;status.textContent='已儲存。報酬單與勞報不會自動更新，請依既有規則重新產生。';}
         catch(error){status.textContent=error.message;}
-        finally{busy=false;dialog.querySelectorAll('button,input').forEach(n=>n.disabled=!canManage&&!n.hasAttribute('data-other-close'));}
+        finally{busy=false;dialog.querySelectorAll('button,input').forEach(n=>n.disabled=!canManage&&!n.hasAttribute('data-other-close'));if(saved&&method==='POST'&&dialog.open)add.querySelector('input[type=text]').focus();}
     }
     async function open(trigger){
         if(busy)return;const ticket=++sequence;current={url:trigger.dataset.otherUrl,key:trigger.dataset.otherKey};
