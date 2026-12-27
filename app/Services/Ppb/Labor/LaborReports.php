@@ -2,11 +2,9 @@
 namespace App\Services\Ppb\Labor;
 
 use App\Models\PpbAnalyst;
-use App\Services\Ppb\Line\LineMessaging;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\{DB,Storage};
 use Illuminate\Support\Str;
-use Illuminate\Validation\ValidationException;
 
 class LaborReports
 {
@@ -78,35 +76,17 @@ class LaborReports
     }
     public function send(int $id, int $revision): bool
     {
-        $row=DB::table('ppb_labor_reports')->where('id',$id)->first(); abort_unless($row,404);
-        $user=app(LaborRecipient::class)->forAnalyst((int)$row->analyst_id);
-        $base=parse_url((string)config('app.url'));
-        abort_unless(is_array($base) && ($base['scheme']??'')==='https' && !empty($base['host'])
-            && !isset($base['user']) && !isset($base['pass']) && !isset($base['query']) && !isset($base['fragment']),422,'簽名網址必須使用自有 HTTPS 網域。');
-        $token=bin2hex(random_bytes(32)); $request=(string)Str::uuid();
-        DB::transaction(function () use ($id,$revision,$token,$request,$row) {
-            // Resend always rotates the clicked row, never creates/reuses another row.
-            // Keep the analyst-first lock order shared with create().
-            DB::table('ppb_analysts')->where('id',$row->analyst_id)->lockForUpdate()->first();
-            $r=DB::table('ppb_labor_reports')->where('id',$id)->lockForUpdate()->first(); abort_unless($r,404);
-            abort_unless((int)$r->revision===$revision,409,'簽名狀態已變更，請重新整理。');
-            abort_if($r->send_started_at && CarbonImmutable::parse($r->send_started_at)->gt(now()->subMinutes(2)),409,'正在發送，請稍候再查詢。');
-            DB::table('ppb_labor_reports')->where('id',$id)->update(['token_hash'=>hash('sha256',$token),
-                'expires_at'=>now()->addDays(self::LINK_DAYS),'sent_at'=>null,'send_request_id'=>$request,
-                'send_started_at'=>now(),'revision'=>$revision+1,'updated_at'=>now()]);
-        },3);
-        // Fragment is never sent in HTTP URLs/access logs. Exchange via a CSRF-protected POST.
-        $url=rtrim((string)config('app.url'),'/').'/labor-sign#'.$token;
-        $ok=false;
-        try { $ok=app(LineMessaging::class)->pushPrivateLink($user,"請使用手機完成勞報簽名。連結七天內有效，簽名完成後即失效。\n".$url); }
-        finally {
-            DB::table('ppb_labor_reports')->where('id',$id)->where('send_request_id',$request)->update([
-                'sent_at'=>$ok?now():null,'token_hash'=>$ok?hash('sha256',$token):null,'expires_at'=>$ok?now()->addDays(self::LINK_DAYS):null,
-                'send_request_id'=>null,'send_started_at'=>null,'updated_at'=>now(),
-                // Only confirmed delivery reopens signing; retain the previous private PDF/PNG.
-                ...($ok?['signed_at'=>null]:[])]);
-        }
-        return $ok;
+        return app(LaborCardDelivery::class)->report($id,$revision);
+    }
+    public function viewFile(object $row): string
+    {
+        // While awaiting a replacement signature, keep showing the last signed PDF.
+        $signed=$row->signed_path!==null || $row->signed_at!==null;
+        $path=$signed?$row->signed_path:$row->blank_path;
+        $sha=$signed?$row->signed_sha256:$row->template_sha256;
+        try { abort_unless($path && $sha && hash_equals($sha,hash('sha256',$this->disk()->get($path))),503); }
+        catch(\Throwable){abort(503,'勞報單暫時無法核對。');}
+        return $this->disk()->path($path);
     }
     public function open(string $token): array
     {

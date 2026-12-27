@@ -4,7 +4,7 @@ use Carbon\CarbonImmutable;
 /** Legacy card copy; controlled PDF link and owner-decided send-date deadline. */
 final class SalaryRewardCard
 {
-    public function message(string $name,string $month,array $notice,string $pdfUrl): array
+    public function message(string $name,string $month,array $notice,string $pdfUrl,string $laborUrl,string $signUrl): array
     {
         $date=CarbonImmutable::createFromFormat('!Y-m',$month,'Asia/Taipei');
         $analyst=['analyst_name'=>$name]; $monthText=$date->format('n月份');
@@ -77,10 +77,12 @@ final class SalaryRewardCard
                             'color' => '#1DB446',
                             'action' => array(
                                 'type' => 'uri',
-                                'label' => '開啟文件',
+                                'label' => '查看報酬單',
                                 'uri' => $pdfUrl
                             )
-                        )
+                        ),
+                        array('type'=>'button','style'=>'primary','color'=>'#1DB446','action'=>array('type'=>'uri','label'=>'查看勞報單','uri'=>$laborUrl)),
+                        array('type'=>'button','style'=>'primary','color'=>'#1DB446','action'=>array('type'=>'uri','label'=>'簽名','uri'=>$signUrl))
                     )
                 )
             )

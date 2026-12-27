@@ -18,6 +18,7 @@ trait LaborBundleFixture
             foreach(['short','long','video','absence'] as $kind)$details[$kind]=['rows'=>[]];
             return ['month'=>$month,'data'=>app(SalaryRewardTemplate::class)->data(DB::table('ppb_analysts')->where('id',$id)->value('name'),$month,$details),'notice'=>[]];
         });
+        $data->shouldReceive('notice')->andReturn(['score'=>72,'next_level_text'=>'S','change_text'=>'升級']);
         $this->app->instance(SalaryRewardData::class,$data);
     }
 }

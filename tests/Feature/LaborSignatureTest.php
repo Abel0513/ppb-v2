@@ -34,7 +34,7 @@ class LaborSignatureTest extends TestCase
         $this->post(self::URL.'/'.$r->id.'/send',['revision'=>$r->revision])->assertRedirect(self::URL);
         $requests=Http::recorded(); $body=$requests->last()[0]->data();
         self::assertSame('U'.str_repeat('d',32),$body['to']);
-        self::assertSame(1,preg_match('~https://v2\.csdatw\.xyz/labor-sign#([a-f0-9]{64})~',$body['messages'][0]['text'],$m));
+        self::assertSame(1,preg_match('~https://v2\.csdatw\.xyz/labor-sign#([a-f0-9]{64})~',$body['messages'][0]['contents']['footer']['contents'][2]['action']['uri'],$m));
         return $m[1];
     }
     private function strokes(): array { return [[[50,150],[150,60],[100,230],[250,100],[370,190],[530,80],[700,170]]]; }
@@ -286,26 +286,16 @@ class LaborSignatureTest extends TestCase
         $this->openLink($newer)->assertStatus(410);$this->staff();$this->get(self::URL.'/'.$original->id.'/download')->assertOk();
         $this->travel(1)->minutes();$this->sendReport($second);self::assertSame(1,DB::table('ppb_labor_reports')->count());Http::assertSentCount(4);
     }
-    public function test_resend_does_not_reuse_or_clean_an_existing_other_row_for_the_same_analyst(): void
+    public function test_combined_send_refuses_legacy_same_month_duplicates_without_cleaning_either_row(): void
     {
         $this->setupLabor();$r=$this->createReport();$old=$this->sendReport($r);$this->openLink($old)->assertOk();
         $this->postJson('https://v2.csdatw.xyz/labor-sign/submit',['strokes'=>$this->strokes()])->assertOk();
         $signed=DB::table('ppb_labor_reports')->where('id',$r->id)->first();
-        // Historical duplicate fixture only; create() must no longer create this second row.
-        \Illuminate\Support\Facades\Schema::table('ppb_labor_reports',fn($t)=>$t->dropUnique('ppb_labor_analyst_month_unique')); // Pre-migration duplicate fixture.
-        $duplicate=(array)$signed;unset($duplicate['id']);
-        foreach(['signed_at','signed_path','signature_path','signed_sha256','signature_sha256','token_hash','expires_at','sent_at'] as $field)$duplicate[$field]=null;
-        $pendingId=DB::table('ppb_labor_reports')->insertGetId($duplicate);
-        $pending=DB::table('ppb_labor_reports')->where('id',$pendingId)->first();$pendingToken=$this->sendReport($pending);
-        $pendingBefore=DB::table('ppb_labor_reports')->where('id',$pending->id)->first();
-        $new=$this->sendReport($signed);self::assertSame(2,DB::table('ppb_labor_reports')->count());
-        self::assertEquals($pendingBefore,DB::table('ppb_labor_reports')->where('id',$pending->id)->first());
-        $this->openLink($pendingToken)->assertOk();self::assertSame((int)$pending->id,session('ppb_labor_grant.id'));
-        $this->openLink($new)->assertOk();self::assertSame((int)$signed->id,session('ppb_labor_grant.id'));
-        $current=DB::table('ppb_labor_reports')->where('id',$signed->id)->first();$this->travel(1)->minutes();
-        DB::table('ppb_labor_reports')->where('id',$signed->id)->update(['send_started_at'=>now(),'send_request_id'=>'synthetic-busy']);
-        $this->post(self::URL.'/'.$signed->id.'/send',['revision'=>$current->revision])->assertConflict();Http::assertSentCount(3);
-        self::assertSame((int)$current->revision,(int)DB::table('ppb_labor_reports')->where('id',$signed->id)->value('revision'));
+        \Illuminate\Support\Facades\Schema::table('ppb_labor_reports',fn($t)=>$t->dropUnique('ppb_labor_analyst_month_unique'));
+        $duplicate=(array)$signed;unset($duplicate['id']);$duplicate['token_hash']=null;DB::table('ppb_labor_reports')->insert($duplicate);
+        $before=DB::table('ppb_labor_reports')->orderBy('id')->get()->all();$salary=DB::table('ppb_salary_documents')->sole();
+        $this->post(self::URL.'/'.$signed->id.'/send',['revision'=>$signed->revision])->assertConflict();
+        self::assertEquals($before,DB::table('ppb_labor_reports')->orderBy('id')->get()->all());self::assertEquals($salary,DB::table('ppb_salary_documents')->sole());Http::assertSentCount(1);
     }
     public function test_failed_signed_resend_keeps_same_row_signed_and_preserves_pdf_without_a_valid_link(): void
     {
