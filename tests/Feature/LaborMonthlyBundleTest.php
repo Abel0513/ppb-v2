@@ -82,8 +82,8 @@ class LaborMonthlyBundleTest extends TestCase
         self::assertSame(2,$this->pageCount($next->blank_path));self::assertNull($next->token_hash);
         $this->get('https://v2.csdatw.xyz/labor-sign/document')->assertNotFound();
         $docs->generate(7,71,'2026-12');self::assertSame(2,DB::table('ppb_labor_reports')->count());
-        self::assertSame([$r->id],$this->get(self::URL)->assertOk()->viewData('reports')->pluck('id')->all());
-        self::assertSame(1,$this->get(self::URL.'?signature_month=2026-12')->assertOk()->viewData('reports')->count());Http::assertNothingSent();
+        self::assertSame([$r->id],$this->get(self::URL)->assertOk()->viewData('documents')->pluck('report_id')->all());
+        self::assertSame(1,$this->get(self::URL.'?signature_month=2026-12')->assertOk()->viewData('documents')->count());Http::assertNothingSent();
     }
     public function test_one_signature_is_applied_to_every_page_and_signed_record_is_immutable(): void
     {

@@ -271,7 +271,7 @@ class LaborSignatureTest extends TestCase
         self::assertSame(1,DB::table('ppb_labor_reports')->count());self::assertNull($after->signed_at);self::assertNotNull($after->sent_at);
         foreach(['created_at','created_by_account_id','signed_path','signature_path','signed_sha256','signature_sha256'] as $field)self::assertSame($signed->$field,$after->$field,$field);
         self::assertSame($before,$disk->get($after->signed_path));self::assertSame(hash('sha256',$new),$after->token_hash);
-        $this->get(self::URL)->assertOk()->assertSee('已發送未簽')->assertSee('預覽簽名')->assertSee('沿用本筆紀錄')->assertDontSee('另開一輪');
+        $this->get(self::URL)->assertOk()->assertSee('已發送未簽')->assertSee('預覽')->assertDontSee('預覽簽名')->assertSee('沿用本筆紀錄')->assertDontSee('另開一輪');
         $this->get(self::URL.'/'.$original->id.'/download')->assertOk();$this->get(self::URL.'/'.$original->id.'/preview')->assertOk();
         $this->post(self::URL.'/'.$signed->id.'/send',['revision'=>$signed->revision])->assertConflict();Http::assertSentCount(2);
         $this->openLink($old)->assertNotFound();
@@ -337,8 +337,8 @@ class LaborSignatureTest extends TestCase
         $this->travel(40)->days();$later=$this->createReport();self::assertNotSame($signed->id,$later->id);self::assertEquals($signed,DB::table('ppb_labor_reports')->where('id',$signed->id)->first());
         $month=\Carbon\CarbonImmutable::parse($signed->created_at,'UTC')->tz('Asia/Taipei')->format('Y-m');
         $page=$this->get(self::URL.'?signature_month='.$month)->assertOk()->assertSee('已簽名')->assertSee('元');
-        self::assertSame(\Carbon\CarbonImmutable::parse($signed->created_at,'UTC')->tz('Asia/Taipei')->format('Y-m'),$page->viewData('signatureMonth'));
-        self::assertSame(1,$page->viewData('reports')->total());Http::assertSentCount(1);
+        self::assertSame(\Carbon\CarbonImmutable::parse($signed->created_at,'UTC')->tz('Asia/Taipei')->format('Y-m'),$page->viewData('month'));
+        self::assertSame(1,$page->viewData('documents')->total());Http::assertSentCount(1);
     }
 
 }

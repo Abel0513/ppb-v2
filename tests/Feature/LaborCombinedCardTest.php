@@ -35,8 +35,9 @@ class LaborCombinedCardTest extends TestCase
     {
         $body=Http::recorded()->last()[0]->data();self::assertCount(1,$body['messages']);$message=$body['messages'][0];
         self::assertSame('flex',$message['type']);self::assertSame('薪資明細通知',$message['altText']);
-        $buttons=$message['contents']['footer']['contents'];
-        self::assertSame(['查看報酬單','查看勞報單','簽名'],array_column(array_column($buttons,'action'),'label'));
+        $buttons=$message['contents']['footer']['contents'];self::assertSame('md',$message['contents']['footer']['spacing']);
+        foreach($buttons as $button)self::assertArrayNotHasKey('height',$button);
+        self::assertSame(['查看報酬單','查看勞報單','勞報簽名'],array_column(array_column($buttons,'action'),'label'));
         $tokens=[];
         foreach(['labor-salary','labor-report','labor-sign'] as $i=>$path) {
             self::assertSame('uri',$buttons[$i]['action']['type']);$url=$buttons[$i]['action']['uri'];

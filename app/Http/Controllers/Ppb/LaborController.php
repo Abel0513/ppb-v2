@@ -14,23 +14,18 @@ class LaborController
     {
         abort_unless(\Illuminate\Support\Facades\Schema::hasTable('ppb_labor_reports'),503,'勞報簽名資料表尚未建立，請依既有 migration 閘門處理。');
         $previousMonth=app(\App\Services\Ppb\Labor\SalaryRewardData::class)->previousMonth();
-        $input=$request->validate(['salary_month'=>['nullable','date_format:Y-m'],'signature_month'=>['nullable','date_format:Y-m']]);
-        $salaryMonth=$input['salary_month']??$previousMonth;
+        $input=$request->validate(['month'=>['nullable','date_format:Y-m'],'salary_month'=>['nullable','date_format:Y-m'],'signature_month'=>['nullable','date_format:Y-m']]);
+        // Old bookmarked filters map to one month; new UI and pagination use only month/page.
+        $month=$input['month']??$input['salary_month']??$input['signature_month']??$previousMonth;
         abort_unless(\Illuminate\Support\Facades\Schema::hasColumn('ppb_labor_reports','salary_month'),503,'勞報月份資料表尚未更新，請依既有 migration 閘門處理。');
-        $signatureMonth=$input['signature_month']??$previousMonth;
-        $signatureMonths=DB::table('ppb_labor_reports')->distinct()->pluck('salary_month')
-            ->push($previousMonth)->push($signatureMonth)->unique()->sortDesc()->values();
-        $analysts=PpbAnalyst::where('status','active')->orderBy('id')->get(['id','name','display_name']);
-        $reports=DB::table('ppb_labor_reports as r')->join('ppb_analysts as a','a.id','=','r.analyst_id')
-            ->where('r.salary_month',$signatureMonth)
-            ->orderByDesc('r.id')->select(['r.id','r.analyst_id','r.revision','r.sent_at','r.signed_at','r.signed_path','r.created_at','r.expires_at','r.send_started_at','a.name','a.display_name'])->paginate(20)->appends(['signature_month'=>$signatureMonth,'salary_month'=>$salaryMonth]+$request->only('salary_page'));
         $salaryReady=\Illuminate\Support\Facades\Schema::hasTable('ppb_salary_documents');
-        $salaryMonths=($salaryReady?DB::table('ppb_salary_documents')->distinct()->pluck('salary_month'):collect())
-            ->push($previousMonth)->push($salaryMonth)->unique()->sortDesc()->values();
-        $salaryDocuments=$salaryReady?DB::table('ppb_salary_documents as d')->join('ppb_analysts as a','a.id','=','d.analyst_id')
-            ->where('d.salary_month',$salaryMonth)->orderByDesc('d.id')->select(['d.id','d.salary_month','d.created_at','d.send_status','d.sent_at','d.expires_at','d.revision','a.name','a.display_name'])->paginate(20,['*'],'salary_page')->appends(['salary_month'=>$salaryMonth,'signature_month'=>$signatureMonth]+$request->only('page')):null;
-        return view('ppb.labor.index',compact('analysts','reports','salaryReady','salaryDocuments','salaryMonth','salaryMonths','signatureMonth','signatureMonths'));
+        $list=app(\App\Services\Ppb\Labor\LaborDocumentList::class);
+        $months=$list->months($salaryReady)->push($previousMonth)->push($month)->unique()->sortDesc()->values();
+        $documents=$list->page($month,$salaryReady);
+        $analysts=PpbAnalyst::where('status','active')->orderBy('id')->get(['id','name','display_name']);
+        return view('ppb.labor.index',compact('analysts','documents','salaryReady','month','months','previousMonth'));
     }
+
     public function create(Request $request,LaborReports $reports)
     {
         // Compatibility for already-open old forms: this action now generates both documents.

@@ -25,21 +25,21 @@ class LaborPresentationTest extends TestCase
         $disk->put('signed.pdf',app(LaborPdf::class)->template());
         DB::table('ppb_labor_reports')->where('id',$r->id)->update(['signed_path'=>'signed.pdf','signed_sha256'=>LaborPdf::SHA,'signed_at'=>now()]);
         $response=$this->get(self::URL)->assertOk()->assertDontSee('第一階段只測試簽名')
-            ->assertSee('勞報管理')->assertDontSee('勞保管理')->assertSee('勞報簽署紀錄')->assertSee('admin-user-edit-button',false)->assertSee('class="action"',false)
+            ->assertSee('勞報管理')->assertDontSee('勞保管理')->assertSee('報酬單與勞報')->assertSee('admin-user-edit-button',false)->assertSee('class="action"',false)
             ->assertSee('gap:15px',false)->assertSee('gap:12px',false);
         $dom=new \DOMDocument; @$dom->loadHTML('<?xml encoding="UTF-8">'.$response->getContent()); $x=new \DOMXPath($dom);
         self::assertSame(1,$x->query('//form[contains(@class,"labor-create-row")][@method="post"]/label[@for="laborAnalyst"]')->length);
         self::assertSame(1,$x->query('//form[contains(@class,"labor-create-row")]/select[@name="analyst_id"]')->length);
         self::assertSame(1,$x->query('//form[contains(@class,"labor-create-row")]/button[@type="submit"]')->length);
         self::assertSame(0,$x->query('//form[contains(@class,"labor-create-row")]/button[@formaction]')->length);
-        self::assertSame(2,$x->query('//section[@aria-labelledby="laborSignatureTitle"]//div[@class="labor-actions"]/a[contains(@href,"/download")]')->length);
-        self::assertSame(2,$x->query('//section[@aria-labelledby="laborSignatureTitle"]//div[@class="labor-actions"]/a[@data-labor-preview]')->length);
-        self::assertSame(['預覽空白','下載空白','預覽簽名','下載簽名'],array_map(fn($a)=>trim($a->textContent),iterator_to_array($x->query('//section[@aria-labelledby="laborSignatureTitle"]//div[@class="labor-actions"]/a'))));
+        self::assertSame(1,$x->query('//section[@aria-labelledby="laborDocumentsTitle"]//div[@data-document="labor"]/a[contains(@href,"/download")]')->length);
+        self::assertSame(1,$x->query('//section[@aria-labelledby="laborDocumentsTitle"]//div[@data-document="labor"]/a[@data-labor-preview]')->length);
+        self::assertSame(['預覽','下載'],array_map(fn($a)=>trim($a->textContent),iterator_to_array($x->query('//section[@aria-labelledby="laborDocumentsTitle"]//div[@data-document="labor" or @data-document="signed"]/a'))));
         self::assertSame(1,$x->query('//dialog[@id="laborPdfDialog"]/iframe[@title="PDF 預覽"]')->length);
-        self::assertSame(1,$x->query('//section[@aria-labelledby="laborSignatureTitle"]//div[@class="labor-actions"]//form')->length);
-        self::assertSame(5,$x->query('//section[@aria-labelledby="laborSignatureTitle"]//div[@class="labor-actions"]//*[self::a or self::button][@class="link"]')->length);
+        self::assertSame(1,$x->query('//section[@aria-labelledby="laborDocumentsTitle"]//div[@class="labor-actions"]//form')->length);
+        self::assertSame(5,$x->query('//section[@aria-labelledby="laborDocumentsTitle"]//div[@class="labor-actions"]//*[self::a or self::button][@class="link"]')->length);
         self::assertSame(0,$x->query('//tbody//button[contains(@class,"action")]')->length);
-        self::assertSame(1,$x->query('//section[@aria-labelledby="laborSignatureTitle"]/h2[@class="card-title"]')->length);
+        self::assertSame(1,$x->query('//section[@aria-labelledby="laborDocumentsTitle"]/h2[@class="card-title"]')->length);
         Http::assertNothingSent();
     }
     public function test_preview_is_owner_only_inline_hash_checked_and_same_origin_only(): void
