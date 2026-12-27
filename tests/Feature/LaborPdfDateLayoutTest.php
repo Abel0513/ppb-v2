@@ -75,4 +75,3 @@ class LaborPdfDateLayoutTest extends TestCase
         Http::assertNothingSent();
     }
 }
-
