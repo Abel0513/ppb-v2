@@ -25,9 +25,13 @@ with sync_playwright() as p:
   assert page.locator('tbody tr').count()==3
   for who in ['元','子乃花','七七']:assert page.get_by_role('cell',name=who,exact=True).count()==1
   assert page.locator('tbody form').count()==3
+  assert page.locator('tbody button').all_text_contents()==['LINE 發送報酬單卡片']*3
+  assert page.locator('tbody tr[data-analyst-id="7"] td').nth(3).inner_text().strip()=='已發送'
   assert page.locator('select[name=month]').count()==1
   assert page.locator('input[name=salary_page],select[name=signature_month],select[name=salary_month]').count()==0
-  assert page.locator('tbody tr[data-analyst-id="7"]').get_by_role('link').count()==6
+  assert page.locator('tbody tr[data-analyst-id="7"]').get_by_role('link').count()==4
+  assert page.locator('div[data-document=labor] a').all_text_contents()==['預覽','下載']*2
+  assert page.locator('div[data-document=signed]').count()==0
   page.screenshot(path=str(out/f'page-{width}.png'),full_page=True)
   page.locator('tbody tr[data-analyst-id="7"] a[data-labor-preview]').first.click()
   assert page.locator('#laborPdfDialog').evaluate('(e)=>e.open')

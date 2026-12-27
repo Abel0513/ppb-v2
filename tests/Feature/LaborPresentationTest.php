@@ -32,12 +32,12 @@ class LaborPresentationTest extends TestCase
         self::assertSame(1,$x->query('//form[contains(@class,"labor-create-row")]/select[@name="analyst_id"]')->length);
         self::assertSame(1,$x->query('//form[contains(@class,"labor-create-row")]/button[@type="submit"]')->length);
         self::assertSame(0,$x->query('//form[contains(@class,"labor-create-row")]/button[@formaction]')->length);
-        self::assertSame(2,$x->query('//section[@aria-labelledby="laborDocumentsTitle"]//div[@data-document="labor" or @data-document="signed"]/a[contains(@href,"/download")]')->length);
-        self::assertSame(2,$x->query('//section[@aria-labelledby="laborDocumentsTitle"]//div[@data-document="labor" or @data-document="signed"]/a[@data-labor-preview]')->length);
-        self::assertSame(['預覽空白','下載空白','預覽簽名','下載簽名'],array_map(fn($a)=>trim($a->textContent),iterator_to_array($x->query('//section[@aria-labelledby="laborDocumentsTitle"]//div[@data-document="labor" or @data-document="signed"]/a'))));
+        self::assertSame(1,$x->query('//section[@aria-labelledby="laborDocumentsTitle"]//div[@data-document="labor"]/a[contains(@href,"/download")]')->length);
+        self::assertSame(1,$x->query('//section[@aria-labelledby="laborDocumentsTitle"]//div[@data-document="labor"]/a[@data-labor-preview]')->length);
+        self::assertSame(['預覽','下載'],array_map(fn($a)=>trim($a->textContent),iterator_to_array($x->query('//section[@aria-labelledby="laborDocumentsTitle"]//div[@data-document="labor" or @data-document="signed"]/a'))));
         self::assertSame(1,$x->query('//dialog[@id="laborPdfDialog"]/iframe[@title="PDF 預覽"]')->length);
         self::assertSame(1,$x->query('//section[@aria-labelledby="laborDocumentsTitle"]//div[@class="labor-actions"]//form')->length);
-        self::assertSame(7,$x->query('//section[@aria-labelledby="laborDocumentsTitle"]//div[@class="labor-actions"]//*[self::a or self::button][@class="link"]')->length);
+        self::assertSame(5,$x->query('//section[@aria-labelledby="laborDocumentsTitle"]//div[@class="labor-actions"]//*[self::a or self::button][@class="link"]')->length);
         self::assertSame(0,$x->query('//tbody//button[contains(@class,"action")]')->length);
         self::assertSame(1,$x->query('//section[@aria-labelledby="laborDocumentsTitle"]/h2[@class="card-title"]')->length);
         Http::assertNothingSent();

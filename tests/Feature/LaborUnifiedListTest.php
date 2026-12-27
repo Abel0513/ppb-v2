@@ -37,7 +37,7 @@ class LaborUnifiedListTest extends TestCase
     }
     public function test_union_pairs_exact_analyst_and_month_in_one_row_and_keeps_both_orphans(): void
     {
-        $this->setupList();$salary=$this->salary(7,'2026-11',['send_status'=>'sent']);
+        $this->setupList();$salary=$this->salary(7,'2026-11');
         $report=$this->report(7,'2026-11',['signed_path'=>'signed.pdf','signed_at'=>'2026-12-25 10:00:00','sent_at'=>'2026-12-25 09:30:00']);
         $soloSalary=$this->salary(8,'2026-11');$old=$this->report(8,'2026-10');$soloReport=$this->report(35,'2026-11');
         $before=[DB::table('ppb_salary_documents')->get()->all(),DB::table('ppb_labor_reports')->get()->all()];
@@ -48,7 +48,7 @@ class LaborUnifiedListTest extends TestCase
         $x=$this->xpath($page->getContent());self::assertSame(1,$x->query('//table')->length);self::assertSame(1,$x->query('//form[@method="get"]')->length);
         self::assertSame(3,$x->query('//tbody/tr')->length);$paired='//tbody/tr[@data-analyst-id="7"]';
         self::assertStringContainsString('已發送',$x->query($paired)->item(0)->textContent);self::assertStringContainsString('已簽名',$x->query($paired)->item(0)->textContent);
-        self::assertSame(6,$x->query($paired.'//a')->length);self::assertSame(1,$x->query($paired.'//form')->length);
+        self::assertSame(4,$x->query($paired.'//a')->length);self::assertSame(1,$x->query($paired.'//form')->length);
         self::assertStringContainsString('/admin/labor-reports/'.$report.'/send',$x->query($paired.'//form')->item(0)->getAttribute('action'));
         self::assertStringContainsString('沿用本筆紀錄重新簽署',$x->query($paired.'//form')->item(0)->getAttribute('onsubmit'));
         self::assertSame(1,$x->query('//tr[@data-analyst-id="8"]//div[@data-document="labor"]/span[text()="尚未產生"]')->length);
@@ -57,6 +57,66 @@ class LaborUnifiedListTest extends TestCase
         self::assertSame('3',$x->query('//tr[@data-analyst-id="8"]//input[@name="revision"]')->item(0)->getAttribute('value'));
         $past=$this->get(self::URL.'?month=2026-10')->assertOk()->viewData('documents')->sole();self::assertSame($old,$past->report_id);self::assertNull($past->salary_id);
         self::assertEquals($before,[DB::table('ppb_salary_documents')->get()->all(),DB::table('ppb_labor_reports')->get()->all()]);Http::assertNothingSent();
+    }
+    public function test_delivery_status_combines_both_documents_with_processing_priority_and_fixed_send_label(): void
+    {
+        $this->setupList();
+        DB::table('ppb_analysts')->where('id',35)->update(['name'=>'羅蘋哥']);
+        $cases=[
+            // Owner-provided cases: salary status alone does not reflect the combined delivery.
+            [35,'not_sent',['sent_at'=>'2026-12-25 09:30:00','signed_at'=>'2026-12-25 10:00:00','signed_path'=>'signed.pdf'],'已發送'],
+            [8,'not_sent',['sent_at'=>'2026-12-25 09:30:00'],'已發送'],
+            [7,'sent',['sent_at'=>'2026-12-25 09:30:00'],'已發送'],
+            [7,'sent',null,'已發送'], // Salary only.
+            [7,null,['sent_at'=>'2026-12-25 09:30:00'],'已發送'], // Report only.
+            [7,'not_sent',null,'未發送'],
+            [7,null,[],'未發送'],
+            [7,'processing',['sent_at'=>'2026-12-25 09:30:00'],'發送處理中'],
+            [7,'sent',['send_started_at'=>'2026-12-27 04:00:00'],'發送處理中'],
+            [7,null,['sent_at'=>'2026-12-25 09:30:00','send_started_at'=>'2026-12-27 04:00:00'],'發送處理中'],
+            [7,'unconfirmed',[],'未發送或發送未確認'],
+            [7,'unconfirmed',['sent_at'=>'2026-12-25 09:30:00'],'已發送'],
+        ];
+        foreach($cases as [$analyst,$salaryStatus,$reportFields,$expected]) {
+            DB::table('ppb_salary_documents')->delete();DB::table('ppb_labor_reports')->delete();
+            if($salaryStatus!==null)$this->salary($analyst,'2026-11',['send_status'=>$salaryStatus]);
+            if($reportFields!==null)$this->report($analyst,'2026-11',$reportFields);
+            $before=[DB::table('ppb_salary_documents')->get()->all(),DB::table('ppb_labor_reports')->get()->all()];
+            $page=$this->get(self::URL)->assertOk();$x=$this->xpath($page->getContent());
+            self::assertSame($expected,trim($x->query('//tbody/tr/td[4]')->item(0)->textContent));
+            $buttons=$x->query('//tbody//button');self::assertSame(1,$buttons->length);
+            self::assertSame('LINE 發送報酬單卡片',trim($buttons->item(0)->textContent));
+            foreach($x->query('//button') as $button)self::assertStringNotContainsString('合併卡片',$button->textContent);
+            if(!empty($reportFields['signed_path']))self::assertStringContainsString('已簽文件會保留，並沿用本筆紀錄重新簽署。',$x->query('//tbody//form')->item(0)->getAttribute('onsubmit'));
+            self::assertEquals($before,[DB::table('ppb_salary_documents')->get()->all(),DB::table('ppb_labor_reports')->get()->all()]);
+        }
+        Http::assertNothingSent();
+    }
+    public function test_labor_actions_select_retained_signed_pdf_or_current_unsigned_pdf_without_deleting_files(): void
+    {
+        $this->setupList();$disk=Storage::disk('labor_private');
+        $blank="%PDF-1.4 current populated labor";$signed="%PDF-1.4 retained signed labor";
+        $disk->put('labor.pdf',$blank);$disk->put('signed.pdf',$signed);
+        $r=$this->report(7,'2026-11',['template_sha256'=>hash('sha256',$blank)]);
+        foreach([false,true] as $hasSignedFile) {
+            // A retained signed file must also be shown while signed_at is cleared for re-signing.
+            if($hasSignedFile)DB::table('ppb_labor_reports')->where('id',$r)->update(['signed_path'=>'signed.pdf','signed_sha256'=>hash('sha256',$signed),'signed_at'=>null]);
+            $before=DB::table('ppb_labor_reports')->where('id',$r)->first();
+            $page=$this->get(self::URL)->assertOk();$x=$this->xpath($page->getContent());
+            $actions=$x->query('//div[@data-document="labor"]/a');self::assertSame(2,$actions->length);
+            self::assertSame(['預覽','下載'],array_map(fn($a)=>trim($a->textContent),iterator_to_array($actions)));
+            self::assertSame(0,$x->query('//div[@data-document="signed"]')->length);
+            foreach(['預覽空白','下載空白','預覽簽名','下載簽名'] as $oldLabel)$page->assertDontSee($oldLabel);
+            foreach($actions as $action) {
+                parse_str(parse_url($action->getAttribute('href'),PHP_URL_QUERY),$query);
+                self::assertSame($hasSignedFile?'signed':'blank',$query['kind']);
+                $response=$this->get($action->getAttribute('href'))->assertOk()->assertHeader('Content-Type','application/pdf');
+                self::assertSame($hasSignedFile?$signed:$blank,file_get_contents($response->baseResponse->getFile()->getPathname()));
+            }
+            self::assertEquals($before,DB::table('ppb_labor_reports')->where('id',$r)->first());
+            self::assertSame($blank,$disk->get('labor.pdf'));self::assertSame($signed,$disk->get('signed.pdf'));
+        }
+        Http::assertNothingSent();
     }
     public function test_one_pagination_counts_document_pairs_once_and_keeps_only_month(): void
     {
