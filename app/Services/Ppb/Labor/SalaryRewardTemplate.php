@@ -499,6 +499,15 @@ final class SalaryRewardTemplate
         return $html;
     }
 
+    /** Exactly the same section totals used by render()'s 總合計. */
+    public function grandTotal(array $data): int
+    {
+        $total=0;
+        foreach($data['sections'] as $section) $total+=$this->getSectionTotal($section);
+        abort_unless(is_finite((float)$total) && floor((float)$total)===(float)$total && $total<=PHP_INT_MAX,422,'報酬總合計必須是整元。');
+        return (int)$total;
+    }
+
     private function getSectionTotal($section)
     {
         $rows = isset($section['rows']) ? $section['rows'] : array();

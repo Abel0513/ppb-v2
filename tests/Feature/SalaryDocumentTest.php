@@ -19,6 +19,7 @@ class SalaryDocumentTest extends TestCase
         \Illuminate\Support\Facades\Schema::table('ppb_analysts',fn($t)=>$t->integer('sort_id')->nullable());
         (require database_path('migrations/2026_12_25_000033_create_ppb_labor_reports.php'))->up();
         (require database_path('migrations/2026_12_25_000034_create_ppb_salary_documents.php'))->up();
+        (require database_path('migrations/2026_12_27_000037_add_labor_report_salary_month.php'))->up();
         $this->travelTo(CarbonImmutable::parse('2026-12-25 12:00:00','Asia/Taipei'));
         DB::table('ppb_analysts')->where('id',7)->update(['name'=>'元','display_name'=>null]);
         DB::table('ppb_analysts')->where('id',8)->update(['name'=>'子乃花','display_name'=>null]);
@@ -65,7 +66,7 @@ class SalaryDocumentTest extends TestCase
         self::assertSame('2026-11',$r->salary_month);self::assertSame('元-11月份-勞務報酬.pdf',$r->filename);
         self::assertSame('private',Storage::disk('labor_private')->getVisibility($r->pdf_path));
         self::assertStringStartsWith('%PDF-',Storage::disk('labor_private')->get($r->pdf_path));
-        $page=$this->get(self::ADMIN)->assertOk()->assertSee('產生上月勞務報酬單')->assertSee('預覽')->assertSee('產生簽名用空白勞報');
+        $page=$this->get(self::ADMIN)->assertOk()->assertSee('產生上月勞務報酬單')->assertSee('預覽')->assertDontSee('產生簽名用空白勞報');
         $dom=new \DOMDocument;@$dom->loadHTML('<?xml encoding="UTF-8">'.$page->getContent());$x=new \DOMXPath($dom);
         self::assertSame(3,$x->query('//section[@aria-labelledby="laborSalaryTitle"]//tbody//*[self::a or self::button][@class="link"]')->length);
         self::assertSame(0,$x->query('//section[@aria-labelledby="laborSalaryTitle"]//tbody//button[contains(@class,"action")]')->length);
@@ -73,7 +74,7 @@ class SalaryDocumentTest extends TestCase
         $this->get(self::ADMIN.'/salary/'.$r->id.'/preview')->assertOk()->assertHeader('X-Frame-Options','SAMEORIGIN')->assertHeader('Content-Type','application/pdf');
         $this->get(self::ADMIN.'/salary/'.$r->id.'/download')->assertOk()->assertHeader('Content-Type','application/pdf');
         $next=$this->createDocument();self::assertSame($r->id,$next->id);self::assertNotSame($r->pdf_path,$next->pdf_path);self::assertSame(1,DB::table('ppb_salary_documents')->count());
-        self::assertSame(0,DB::table('ppb_labor_reports')->count());Http::assertNothingSent();
+        self::assertSame(1,DB::table('ppb_labor_reports')->count());Http::assertNothingSent();
         $this->post(self::ADMIN,['analyst_id'=>7])->assertRedirect();self::assertSame(1,DB::table('ppb_labor_reports')->count());
     }
     public function test_card_link_is_hash_only_expiring_session_authorized_readonly_and_rotation_invalidates_old(): void
@@ -164,7 +165,7 @@ class SalaryDocumentTest extends TestCase
         $this->postJson(self::ADMIN.'/salary/send-all')->assertUnprocessable();
         $this->travel(1)->minutes();
         DB::table('ppb_analysts')->whereIn('id',[7,8])->update(['user_type'=>0]);
-        $seen=[];$fake=Mockery::mock(SalaryDocuments::class);$fake->shouldReceive('create')->andReturnUsing(function($id)use(&$seen){$seen[]=$id;if(count($seen)===1)throw new \RuntimeException('private error');return 1;});
+        $seen=[];$fake=Mockery::mock(SalaryDocuments::class);$fake->shouldReceive('generate')->andReturnUsing(function($id)use(&$seen){$seen[]=$id;if(count($seen)===1)throw new \RuntimeException('private error');return ['id'=>1,'report'=>['created'=>true,'updated'=>false,'link_invalidated'=>false,'missing'=>[]]];});
         $this->app->instance(SalaryDocuments::class,$fake);
         $this->from(self::ADMIN)->post(self::ADMIN.'/salary/create-all',['confirmed'=>1])->assertRedirect(self::ADMIN)->assertSessionHas('status');
         self::assertSame([7,8],$seen);Http::assertNothingSent();
@@ -250,13 +251,13 @@ class SalaryDocumentTest extends TestCase
     public function test_sent_document_and_its_existing_link_survive_single_and_batch_generation(): void
     {
         $this->setupSalary();$r=$this->createDocument();$token=$this->sendDocument($r);
-        $before=DB::table('ppb_salary_documents')->where('id',$r->id)->first();$files=Storage::disk('labor_private')->allFiles();
+        $before=DB::table('ppb_salary_documents')->where('id',$r->id)->first();$files=Storage::disk('labor_private')->allFiles('salary');
         $this->postJson('https://v2.csdatw.xyz/labor-salary/open',['document_token'=>$token])->assertOk();
         DB::table('ppb_analysts')->where('id',8)->update(['user_type'=>3]);
         $data=Mockery::mock(SalaryRewardData::class)->makePartial();$data->shouldNotReceive('build');$this->app->instance(SalaryRewardData::class,$data);
         $this->createDocument();$this->from(self::ADMIN)->post(self::ADMIN.'/salary/create-all',['confirmed'=>1])->assertRedirect(self::ADMIN);
         self::assertEquals($before,DB::table('ppb_salary_documents')->where('id',$r->id)->first());
-        self::assertSame(1,DB::table('ppb_salary_documents')->count());self::assertSame($files,Storage::disk('labor_private')->allFiles());
+        self::assertSame(1,DB::table('ppb_salary_documents')->count());self::assertSame($files,Storage::disk('labor_private')->allFiles('salary'));
         $this->get('https://v2.csdatw.xyz/labor-salary/document')->assertOk();
         $this->postJson('https://v2.csdatw.xyz/labor-salary/open',['document_token'=>$token])->assertOk();Http::assertSentCount(1);
     }
@@ -279,9 +280,9 @@ class SalaryDocumentTest extends TestCase
             DB::table('ppb_salary_documents')->where('id',$r->id)->update(['send_status'=>'sent','sent_at'=>now(),'token_hash'=>hash('sha256','synthetic-claim'),'expires_at'=>now()->addDays(7),'revision'=>2]);
             $afterSend=DB::table('ppb_salary_documents')->where('id',$r->id)->first();return $pdf->render($data);
         });$this->app->instance(SalaryRewardPdf::class,$mock);
-        $beforeFiles=Storage::disk('labor_private')->allFiles();$this->createDocument();
+        $beforeFiles=Storage::disk('labor_private')->allFiles('salary');$this->createDocument();
         self::assertEquals($afterSend,DB::table('ppb_salary_documents')->where('id',$r->id)->first());
-        self::assertSame($beforeFiles,Storage::disk('labor_private')->allFiles());self::assertSame(1,DB::table('ppb_salary_documents')->count());Http::assertNothingSent();
+        self::assertSame($beforeFiles,Storage::disk('labor_private')->allFiles('salary'));self::assertSame(1,DB::table('ppb_salary_documents')->count());Http::assertNothingSent();
     }
     public function test_batch_generation_twice_still_leaves_one_document_per_analyst_month(): void
     {
@@ -291,7 +292,7 @@ class SalaryDocumentTest extends TestCase
         $this->from(self::ADMIN)->post(self::ADMIN.'/salary/create-all',['confirmed'=>1])->assertRedirect(self::ADMIN);
         self::assertSame($ids,DB::table('ppb_salary_documents')->orderBy('analyst_id')->pluck('id')->all());self::assertCount(2,$ids);
         self::assertSame([1,1],DB::table('ppb_salary_documents')->selectRaw('COUNT(*) AS n')->groupBy('analyst_id','salary_month')->get()->pluck('n')->all());
-        self::assertSame(0,DB::table('ppb_labor_reports')->count());Http::assertNothingSent();
+        self::assertSame(2,DB::table('ppb_labor_reports')->count());Http::assertNothingSent();
     }
     public function test_month_filter_defaults_to_previous_month_and_keeps_signature_records_and_pagination_independent(): void
     {
@@ -302,11 +303,11 @@ class SalaryDocumentTest extends TestCase
         self::assertSame(['2026-11'],$page->viewData('salaryDocuments')->pluck('salary_month')->unique()->values()->all());
         self::assertSame(2,$page->viewData('salaryDocuments')->total());self::assertSame(['2026-11','2026-10'],$page->viewData('salaryMonths')->all());
         $past=$this->get(self::ADMIN.'?salary_month=2026-10')->assertOk();self::assertSame([$oct],$past->viewData('salaryDocuments')->pluck('id')->all());
-        self::assertSame([(int)$signature->id],$past->viewData('reports')->pluck('id')->map(fn($id)=>(int)$id)->all());
+        self::assertSame(DB::table('ppb_labor_reports')->where('salary_month','2026-11')->orderByDesc('id')->pluck('id')->all(),$past->viewData('reports')->pluck('id')->all());
         self::assertStringContainsString('salary_month=2026-10',$past->viewData('salaryDocuments')->url(2));
         self::assertStringContainsString('salary_month=2026-10',$past->viewData('reports')->url(2));
         $empty=$this->get(self::ADMIN.'?salary_month=2026-09')->assertOk()->assertSee('尚未產生勞務報酬單。');
-        self::assertSame(0,$empty->viewData('salaryDocuments')->total());self::assertSame(1,$empty->viewData('reports')->total());
+        self::assertSame(0,$empty->viewData('salaryDocuments')->total());self::assertSame(2,$empty->viewData('reports')->total());
         $state=$this->get(self::ADMIN.'?salary_month=2026-10&page=2&salary_page=2')->assertOk();
         self::assertSame(2,$state->viewData('reports')->currentPage());self::assertSame(2,$state->viewData('salaryDocuments')->currentPage());
         parse_str(parse_url($state->viewData('reports')->url(1),PHP_URL_QUERY),$reportQuery);
@@ -342,11 +343,11 @@ class SalaryDocumentTest extends TestCase
     }
     public function test_failed_pdf_regeneration_does_not_damage_the_existing_unsent_document(): void
     {
-        $this->setupSalary();$r=$this->createDocument();$files=Storage::disk('labor_private')->allFiles();
+        $this->setupSalary();$r=$this->createDocument();$files=Storage::disk('labor_private')->allFiles('salary');
         $pdf=Mockery::mock(SalaryRewardPdf::class);$pdf->shouldReceive('render')->once()->andThrow(new \RuntimeException('synthetic render failure'));$this->app->instance(SalaryRewardPdf::class,$pdf);
         $this->post(self::ADMIN.'/salary',['analyst_id'=>7])->assertStatus(503);
         self::assertEquals($r,DB::table('ppb_salary_documents')->where('id',$r->id)->first());
-        self::assertSame($files,Storage::disk('labor_private')->allFiles());self::assertSame(1,DB::table('ppb_salary_documents')->count());Http::assertNothingSent();
+        self::assertSame($files,Storage::disk('labor_private')->allFiles('salary'));self::assertSame(1,DB::table('ppb_salary_documents')->count());Http::assertNothingSent();
     }
     public function test_existing_duplicates_are_not_cleaned_or_arbitrarily_overwritten_by_generation(): void
     {

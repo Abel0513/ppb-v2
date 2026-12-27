@@ -1,3 +1,5 @@
+> 最新第一版成套產生、按月一筆、金額／日期／多頁簽署規則見 [LABOR_MONTHLY_FIRST_EDITION.md](LABOR_MONTHLY_FIRST_EDITION.md)。以下首次導入／更新個資保護仍適用；獨立產生按鈕與終身單筆限制已由新設計取代。
+
 # 簽署紀錄導入及更新分析師勞報資料
 
 首次產生與 owner 明確再次產生尚未簽署的同筆紀錄時，讀取 PR #308 的 `ppb_analyst_labor_details`。已有 signed_at 的紀錄保持不變；尚未簽署的更新沿用同一筆 id，不新增第二筆。

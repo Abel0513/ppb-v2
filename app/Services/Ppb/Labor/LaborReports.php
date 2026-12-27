@@ -21,16 +21,18 @@ class LaborReports
     {
         return $this->createWithDefaults($analyst,$owner)['id'];
     }
-    public function createWithDefaults(int $analyst,int $owner): array
+    public function createWithDefaults(int $analyst,int $owner,?string $month=null,int $amount=0): array
     {
+        $month ??= app(SalaryRewardData::class)->previousMonth();
+        $settlement=app(LaborSettlement::class)->build($month,$amount);
         $this->pdf->template(); // Verify the packaged source without rewriting existing report files.
         $createdPath=null;
-        try { return DB::transaction(function () use ($analyst,$owner,&$createdPath) {
+        try { return DB::transaction(function () use ($analyst,$owner,$month,$settlement,&$createdPath) {
             $a=PpbAnalyst::whereKey($analyst)->lockForUpdate()->first();
             abort_unless($a && $a->status==='active',422,'請選擇啟用中的分析師。');
-            // One row per analyst. Only currently unsigned documents may be refreshed.
-            $rows=DB::table('ppb_labor_reports')->where('analyst_id',$analyst)->orderBy('id')->lockForUpdate()->limit(2)->get();
-            abort_if($rows->count()>1,409,'此分析師已有多筆簽署紀錄，請核對後再產生。');
+            // One row per analyst and salary month. Only currently unsigned documents may be refreshed.
+            $rows=DB::table('ppb_labor_reports')->where('analyst_id',$analyst)->where('salary_month',$month)->orderBy('id')->lockForUpdate()->limit(2)->get();
+            abort_if($rows->count()>1,409,'此分析師同月已有多筆簽署紀錄，請核對後再產生。');
             $old=$rows->first();
             if ($old && $old->signed_at) return ['id'=>(int)$old->id,'created'=>false,'updated'=>false,'link_invalidated'=>false,'missing'=>[]];
             if ($old) {
@@ -39,19 +41,21 @@ class LaborReports
                 if (!hash_equals($old->template_sha256,hash('sha256',$this->disk()->get($old->blank_path)))) throw new \RuntimeException('LABOR_TEMPLATE_INVALID');
             }
             $snapshot=app(LaborReportDefaults::class)->capture($analyst);
+            $snapshot['settlement']=$settlement;
             $bytes=$this->pdf->withDefaults($snapshot); $sha=hash('sha256',$bytes);
             $path=$createdPath='reports/'.Str::uuid().'.pdf';
             $this->put($path,$bytes);
             if ($old) {
                 DB::table('ppb_labor_reports')->where('id',$old->id)->update([
                     'blank_path'=>$path,'template_sha256'=>$sha,'revision'=>$old->revision+1,
+                    'settlement_json'=>json_encode($settlement,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),
                     'token_hash'=>null,'expires_at'=>null,'sent_at'=>null,'updated_at'=>now(),
                 ]);
                 // Keep created_at and all retained signed PDF/PNG paths and hashes intact.
                 return ['id'=>(int)$old->id,'created'=>false,'updated'=>true,
                     'link_invalidated'=>is_string($old->token_hash)&&$old->token_hash!=='','missing'=>$snapshot['missing']];
             }
-            $id=DB::table('ppb_labor_reports')->insertGetId(['analyst_id'=>$analyst,'created_by_account_id'=>$owner,
+            $id=DB::table('ppb_labor_reports')->insertGetId(['analyst_id'=>$analyst,'salary_month'=>$month,'settlement_json'=>json_encode($settlement,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),'created_by_account_id'=>$owner,
                 'blank_path'=>$path,'template_sha256'=>$sha,'revision'=>1,'created_at'=>\Carbon\CarbonImmutable::now('Asia/Taipei')->subMonthNoOverflow()->utc(),'updated_at'=>now()]);
             return ['id'=>(int)$id,'created'=>true,'updated'=>false,'link_invalidated'=>false,'missing'=>$snapshot['missing']];
         },1); } catch (\Throwable $e) {
@@ -61,6 +65,16 @@ class LaborReports
             }
             throw $e;
         }
+    }
+    public function generationMessage(array $result): string
+    {
+        $message=$result['created']?'勞報單已產生。':($result['updated']?'已依最新勞報資料更新這張勞報單。':'此筆勞報已簽署，沒有更新。');
+        if($result['updated'] && $result['link_invalidated']) $message.="\n舊簽名連結已失效，請重新發送簽名連結。";
+        if($result['created'] || $result['updated']) {
+            if($result['missing']) $message.="\n缺少資料：".implode('、',$result['missing']).'。';
+            elseif($result['created']) $message.='已導入勞報資料。';
+        }
+        return $message;
     }
     public function send(int $id, int $revision): bool
     {
@@ -84,7 +98,7 @@ class LaborReports
         // Fragment is never sent in HTTP URLs/access logs. Exchange via a CSRF-protected POST.
         $url=rtrim((string)config('app.url'),'/').'/labor-sign#'.$token;
         $ok=false;
-        try { $ok=app(LineMessaging::class)->pushPrivateLink($user,"請使用手機完成勞報簽名（其他欄位保持空白）。連結七天內有效，簽名完成後即失效。\n".$url); }
+        try { $ok=app(LineMessaging::class)->pushPrivateLink($user,"請使用手機完成勞報簽名。連結七天內有效，簽名完成後即失效。\n".$url); }
         finally {
             DB::table('ppb_labor_reports')->where('id',$id)->where('send_request_id',$request)->update([
                 'sent_at'=>$ok?now():null,'token_hash'=>$ok?hash('sha256',$token):null,'expires_at'=>$ok?now()->addDays(self::LINK_DAYS):null,

@@ -1,3 +1,5 @@
+> 最新業主第一版規則見 [LABOR_MONTHLY_FIRST_EDITION.md](LABOR_MONTHLY_FIRST_EDITION.md)：勞報與報酬單一起產生、每人每報酬月一筆、多頁簽一次。以下較早版本之空白日期／金額、終身一筆、單頁限制不再適用。
+
 # 勞報手機簽名：第一階段
 
 ## 範圍與權限

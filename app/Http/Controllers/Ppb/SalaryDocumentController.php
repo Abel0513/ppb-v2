@@ -10,24 +10,27 @@ class SalaryDocumentController
 {
     private function ready(): void
     {
-        abort_unless(Schema::hasTable('ppb_salary_documents'),503,'報酬單資料表尚未建立，請依既有 migration 閘門處理。');
+        abort_unless(Schema::hasTable('ppb_salary_documents') && Schema::hasColumn('ppb_labor_reports','salary_month'),503,'報酬單資料表尚未建立，請依既有 migration 閘門處理。');
     }
     public function create(Request $request,SalaryDocuments $documents)
     {
         $this->ready(); $input=$request->validate(['analyst_id'=>['required','integer','min:1']]);
-        try { $documents->create((int)$input['analyst_id'],(int)$request->user('ppb')->id); }
+        try { $result=$documents->generate((int)$input['analyst_id'],(int)$request->user('ppb')->id); }
         catch(\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e){throw $e;}
         catch(\Throwable){abort(503,'報酬單無法產生，請確認薪資資料與 PDF 執行環境已就緒。');}
-        return redirect()->route('ppb.labor.index')->with('status','上個月勞務報酬單已產生。');
+        return redirect()->route('ppb.labor.index')->with('status',"上個月勞務報酬單已產生。\n".app(\App\Services\Ppb\Labor\LaborReports::class)->generationMessage($result['report']));
     }
     public function createAll(Request $request,SalaryDocuments $documents)
     {
         $this->ready(); $request->validate(['confirmed'=>['required','accepted']]);
-        $month=app(SalaryRewardData::class)->previousMonth(); $ok=$failed=0;
+        $month=app(SalaryRewardData::class)->previousMonth(); $ok=$failed=0;$messages=[];
         foreach(PpbAnalyst::whereIn('user_type',[0,1])->orderBy('sort_id')->orderBy('id')->pluck('id') as $id) {
-            try{$documents->create((int)$id,(int)$request->user('ppb')->id,$month); $ok++;}catch(\Throwable){$failed++;}
+            try{
+                $result=$documents->generate((int)$id,(int)$request->user('ppb')->id,$month);$ok++;
+                $messages[]=PpbAnalyst::findOrFail($id)->name.'：'.app(\App\Services\Ppb\Labor\LaborReports::class)->generationMessage($result['report']);
+            }catch(\Throwable){$failed++;}
         }
-        return redirect()->route('ppb.labor.index')->with('status',"批次產生完成：成功 {$ok}，失敗 {$failed}。未發送 LINE。");
+        return redirect()->route('ppb.labor.index')->with('status',"批次產生完成：成功 {$ok}，失敗 {$failed}。未發送 LINE。\n".implode("\n",$messages));
     }
     public function send(Request $request,int $document,SalaryDocuments $documents)
     {
