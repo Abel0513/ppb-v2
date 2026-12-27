@@ -25,10 +25,11 @@ class SalaryDocuments
         abort_unless($snapshot['month']===$month,503,'報酬單資料月份無法核對。');
         $template=app(SalaryRewardTemplate::class);
         $sameSalary=$existing && !$preserved && $template->render(json_decode($existing->snapshot_json,true,512,JSON_THROW_ON_ERROR)['data'])===$template->render($snapshot['data']);
-        $pdf=($preserved||$sameSalary)?null:app(SalaryRewardPdf::class)->render($snapshot['data']);
+        // Bind reused PDF bytes to this preflight snapshot, not a later writer's document.
+        $pdf=$preserved?null:($sameSalary?file_get_contents($this->file($existing)):app(SalaryRewardPdf::class)->render($snapshot['data']));
         $path='salary/'.Str::uuid().'.pdf'; $stored=false;
         $name=app(SalaryRewardTemplate::class)->safeFileName($snapshot['data']['analyst_name']);
-        try { return DB::transaction(function()use($analyst,$owner,$month,$snapshot,$pdf,$path,$name,$refreshUnsigned,$salaryVersion,$reportVersion,$sameSalary,&$stored){
+        try { return DB::transaction(function()use($analyst,$owner,$month,$snapshot,$pdf,$path,$name,$refreshUnsigned,$salaryVersion,$reportVersion,&$stored){
             // A stable parent lock also serializes first creation when no document row exists.
             abort_unless(DB::table('ppb_analysts')->where('id',$analyst)->lockForUpdate()->first(),404);
             $existing=$this->forMonth($analyst,$month,true);
@@ -52,7 +53,6 @@ class SalaryDocuments
                 // Deterministic printed HTML, not PDF bytes or source row IDs/revisions/timestamps.
                 if($template->render($oldSnapshot['data'])===$template->render($snapshot['data']))return $result;
             }
-            if($sameSalary && $existing)$pdf=file_get_contents($this->file($existing));
             abort_unless(is_string($pdf),409,'報酬單狀態已變更，請重新整理後再產生。');
             $stored=true;
             abort_unless($this->disk()->put($path,$pdf,['visibility'=>'private']),503,'報酬單無法儲存。');
