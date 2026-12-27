@@ -1,0 +1,80 @@
+{
+    "type": "flex",
+    "altText": "薪資明細通知",
+    "contents": {
+        "type": "bubble",
+        "size": "mega",
+        "body": {
+            "type": "box",
+            "layout": "vertical",
+            "paddingAll": "20px",
+            "spacing": "md",
+            "contents": [
+                {
+                    "type": "text",
+                    "text": "📄 元-11月份分析費用",
+                    "weight": "bold",
+                    "size": "xl",
+                    "color": "#222222",
+                    "wrap": true
+                },
+                {
+                    "type": "separator",
+                    "margin": "md"
+                },
+                {
+                    "type": "text",
+                    "text": "📢 薪資明細公告",
+                    "weight": "bold",
+                    "size": "md",
+                    "color": "#1DB446",
+                    "margin": "md"
+                },
+                {
+                    "type": "text",
+                    "text": "各位夥伴您好：\n本月薪資明細已發送，請您確認。\n\n本月(2026年11月)CSDA分析師評鑑分數為：72分\n12月份將 升級 為 S級\n\n若對內容有任何疑問或需要更正、釋疑的地方，請於 12 月 30 日（含當日）前提出。\n逾期恕不再受理，感謝您的配合。\n\n— 中華民國運動彩券發展協會 敬上",
+                    "size": "sm",
+                    "color": "#555555",
+                    "wrap": true,
+                    "margin": "sm"
+                }
+            ]
+        },
+        "footer": {
+            "type": "box",
+            "layout": "vertical",
+            "contents": [
+                {
+                    "type": "button",
+                    "style": "primary",
+                    "color": "#1DB446",
+                    "action": {
+                        "type": "uri",
+                        "label": "查看報酬單",
+                        "uri": "https://example.invalid/labor-salary#SYNTHETIC_SALARY_TOKEN"
+                    }
+                },
+                {
+                    "type": "button",
+                    "style": "primary",
+                    "color": "#1DB446",
+                    "action": {
+                        "type": "uri",
+                        "label": "查看勞報單",
+                        "uri": "https://example.invalid/labor-report#SYNTHETIC_READONLY_TOKEN"
+                    }
+                },
+                {
+                    "type": "button",
+                    "style": "primary",
+                    "color": "#1DB446",
+                    "action": {
+                        "type": "uri",
+                        "label": "簽名",
+                        "uri": "https://example.invalid/labor-sign#SYNTHETIC_SIGNATURE_TOKEN"
+                    }
+                }
+            ]
+        }
+    }
+}

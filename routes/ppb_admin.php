@@ -56,6 +56,13 @@ Route::prefix('labor-salary')->middleware([PpbRequireSecureHost::class])->group(
     Route::get('/document', [\App\Http\Controllers\Ppb\SalaryDocumentController::class, 'document'])->name('ppb.labor-salary.document');
 });
 
+// Separate read-only bearer exchange: it never establishes a signing grant.
+Route::prefix('labor-report')->middleware([PpbRequireSecureHost::class])->group(function () {
+    Route::get('/', [\App\Http\Controllers\Ppb\LaborReportViewController::class, 'show'])->name('ppb.labor-report.show');
+    Route::post('/open', [\App\Http\Controllers\Ppb\LaborReportViewController::class, 'open'])->middleware('throttle:30,1')->name('ppb.labor-report.open');
+    Route::get('/document', [\App\Http\Controllers\Ppb\LaborReportViewController::class, 'document'])->name('ppb.labor-report.document');
+});
+
 Route::prefix('labor-sign')->middleware([PpbRequireSecureHost::class])->group(function () {
     Route::get('/', [\App\Http\Controllers\Ppb\LaborSignController::class, 'show'])->name('ppb.labor-sign.show');
     Route::post('/open', [\App\Http\Controllers\Ppb\LaborSignController::class, 'open'])->middleware('throttle:30,1')->name('ppb.labor-sign.open');

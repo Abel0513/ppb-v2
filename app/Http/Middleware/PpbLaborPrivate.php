@@ -7,7 +7,7 @@ final class PpbLaborPrivate
 {
     public function handle(Request $request, Closure $next)
     {
-        if (!$request->is('labor-sign', 'labor-sign/*', 'labor-salary', 'labor-salary/*', 'admin/labor-reports', 'admin/labor-reports/*')) return $next($request);
+        if (!$request->is('labor-sign', 'labor-sign/*', 'labor-salary', 'labor-salary/*', 'labor-report', 'labor-report/*', 'admin/labor-reports', 'admin/labor-reports/*')) return $next($request);
         config(['session.secure'=>true]);
         try { $response = $next($request); }
         catch (\Illuminate\Validation\ValidationException|\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
@@ -20,7 +20,7 @@ final class PpbLaborPrivate
         $response->headers->set('Referrer-Policy', 'no-referrer');
         $response->headers->set('X-Content-Type-Options', 'nosniff');
         // Only authorized PDF responses may be embedded by our own preview dialog.
-        $pdfPreview=$request->routeIs('ppb.labor.preview','ppb.labor-sign.document','ppb.labor.salary.preview','ppb.labor-salary.document')
+        $pdfPreview=$request->routeIs('ppb.labor.preview','ppb.labor-sign.document','ppb.labor.salary.preview','ppb.labor-salary.document','ppb.labor-report.document')
             && in_array($response->getStatusCode(),[200,206],true) && $response->headers->get('Content-Type')==='application/pdf';
         $response->headers->set('X-Frame-Options', $pdfPreview?'SAMEORIGIN':'DENY');
         $response->headers->set('Content-Security-Policy', "frame-ancestors ".($pdfPreview?"'self'":"'none'"));

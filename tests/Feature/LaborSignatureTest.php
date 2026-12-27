@@ -34,7 +34,7 @@ class LaborSignatureTest extends TestCase
         $this->post(self::URL.'/'.$r->id.'/send',['revision'=>$r->revision])->assertRedirect(self::URL);
         $requests=Http::recorded(); $body=$requests->last()[0]->data();
         self::assertSame('U'.str_repeat('d',32),$body['to']);
-        self::assertSame(1,preg_match('~https://v2\.csdatw\.xyz/labor-sign#([a-f0-9]{64})~',$body['messages'][0]['text'],$m));
+        self::assertSame(1,preg_match('~https://v2\.csdatw\.xyz/labor-sign#([a-f0-9]{64})~',$body['messages'][0]['contents']['footer']['contents'][2]['action']['uri'],$m));
         return $m[1];
     }
     private function strokes(): array { return [[[50,150],[150,60],[100,230],[250,100],[370,190],[530,80],[700,170]]]; }
@@ -260,52 +260,32 @@ class LaborSignatureTest extends TestCase
         self::assertCount(0,Storage::disk('labor_private')->allFiles('signed'));self::assertCount(1,Storage::disk('labor_private')->allFiles('reports'));
     }
 
-    public function test_signed_report_resend_reuses_clicked_row_and_keeps_previous_pdf_available(): void
+    public function test_signed_report_resend_preserves_signed_state_and_files_without_reopening_signing(): void
     {
         $this->setupLabor();$original=$this->createReport();$old=$this->sendReport($original);$this->openLink($old)->assertOk();$grant=session('ppb_labor_grant');
         $this->postJson('https://v2.csdatw.xyz/labor-sign/submit',['strokes'=>$this->strokes()])->assertOk();
-        $signed=DB::table('ppb_labor_reports')->where('id',$original->id)->first();
-        $disk=Storage::disk('labor_private');$before=$disk->get($signed->signed_path);
+        $signed=DB::table('ppb_labor_reports')->where('id',$original->id)->first();$disk=Storage::disk('labor_private');$before=$disk->get($signed->signed_path);
         $this->staff(owner:false);$this->post(self::URL.'/'.$signed->id.'/send',['revision'=>$signed->revision])->assertForbidden();$this->staff();
         $new=$this->sendReport($signed);$after=DB::table('ppb_labor_reports')->where('id',$original->id)->first();
-        self::assertSame(1,DB::table('ppb_labor_reports')->count());self::assertNull($after->signed_at);self::assertNotNull($after->sent_at);
-        foreach(['created_at','created_by_account_id','signed_path','signature_path','signed_sha256','signature_sha256'] as $field)self::assertSame($signed->$field,$after->$field,$field);
+        self::assertSame(1,DB::table('ppb_labor_reports')->count());
+        foreach(['signed_at','created_at','created_by_account_id','signed_path','signature_path','signed_sha256','signature_sha256'] as $field)self::assertSame($signed->$field,$after->$field,$field);
         self::assertSame($before,$disk->get($after->signed_path));self::assertSame(hash('sha256',$new),$after->token_hash);
-        $this->get(self::URL)->assertOk()->assertSee('已發送未簽')->assertSee('預覽簽名')->assertSee('沿用本筆紀錄')->assertDontSee('另開一輪');
+        $this->get(self::URL)->assertOk()->assertSee('已簽名')->assertSee('不會重新開放簽署');
         $this->get(self::URL.'/'.$original->id.'/download')->assertOk();$this->get(self::URL.'/'.$original->id.'/preview')->assertOk();
         $this->post(self::URL.'/'.$signed->id.'/send',['revision'=>$signed->revision])->assertConflict();Http::assertSentCount(2);
-        $this->openLink($old)->assertNotFound();
+        $this->openLink($old)->assertNotFound();$this->openLink($new)->assertStatus(410);
         $this->withSession(['ppb_labor_grant'=>$grant])->postJson('https://v2.csdatw.xyz/labor-sign/submit',['strokes'=>$this->strokes()])->assertNotFound();
-        $this->travel(1)->minutes(); // Existing shared request throttle remains unchanged.
-        $newer=$this->sendReport($after);self::assertSame(1,DB::table('ppb_labor_reports')->count());$this->openLink($new)->assertNotFound();
-        Auth::guard('ppb')->logout();$this->openLink($newer)->assertOk();self::assertSame((int)$original->id,session('ppb_labor_grant.id'));
-        $this->postJson('https://v2.csdatw.xyz/labor-sign/submit',['strokes'=>$this->strokes()])->assertOk();
-        $second=DB::table('ppb_labor_reports')->where('id',$original->id)->first();
-        self::assertSame(1,DB::table('ppb_labor_reports')->count());self::assertNotNull($second->signed_at);
-        self::assertNotSame($signed->signed_path,$second->signed_path);self::assertSame($before,$disk->get($signed->signed_path));
-        $this->openLink($newer)->assertStatus(410);$this->staff();$this->get(self::URL.'/'.$original->id.'/download')->assertOk();
-        $this->travel(1)->minutes();$this->sendReport($second);self::assertSame(1,DB::table('ppb_labor_reports')->count());Http::assertSentCount(4);
     }
-    public function test_resend_does_not_reuse_or_clean_an_existing_other_row_for_the_same_analyst(): void
+    public function test_combined_send_refuses_legacy_same_month_duplicates_without_cleaning_either_row(): void
     {
         $this->setupLabor();$r=$this->createReport();$old=$this->sendReport($r);$this->openLink($old)->assertOk();
         $this->postJson('https://v2.csdatw.xyz/labor-sign/submit',['strokes'=>$this->strokes()])->assertOk();
         $signed=DB::table('ppb_labor_reports')->where('id',$r->id)->first();
-        // Historical duplicate fixture only; create() must no longer create this second row.
-        \Illuminate\Support\Facades\Schema::table('ppb_labor_reports',fn($t)=>$t->dropUnique('ppb_labor_analyst_month_unique')); // Pre-migration duplicate fixture.
-        $duplicate=(array)$signed;unset($duplicate['id']);
-        foreach(['signed_at','signed_path','signature_path','signed_sha256','signature_sha256','token_hash','expires_at','sent_at'] as $field)$duplicate[$field]=null;
-        $pendingId=DB::table('ppb_labor_reports')->insertGetId($duplicate);
-        $pending=DB::table('ppb_labor_reports')->where('id',$pendingId)->first();$pendingToken=$this->sendReport($pending);
-        $pendingBefore=DB::table('ppb_labor_reports')->where('id',$pending->id)->first();
-        $new=$this->sendReport($signed);self::assertSame(2,DB::table('ppb_labor_reports')->count());
-        self::assertEquals($pendingBefore,DB::table('ppb_labor_reports')->where('id',$pending->id)->first());
-        $this->openLink($pendingToken)->assertOk();self::assertSame((int)$pending->id,session('ppb_labor_grant.id'));
-        $this->openLink($new)->assertOk();self::assertSame((int)$signed->id,session('ppb_labor_grant.id'));
-        $current=DB::table('ppb_labor_reports')->where('id',$signed->id)->first();$this->travel(1)->minutes();
-        DB::table('ppb_labor_reports')->where('id',$signed->id)->update(['send_started_at'=>now(),'send_request_id'=>'synthetic-busy']);
-        $this->post(self::URL.'/'.$signed->id.'/send',['revision'=>$current->revision])->assertConflict();Http::assertSentCount(3);
-        self::assertSame((int)$current->revision,(int)DB::table('ppb_labor_reports')->where('id',$signed->id)->value('revision'));
+        \Illuminate\Support\Facades\Schema::table('ppb_labor_reports',fn($t)=>$t->dropUnique('ppb_labor_analyst_month_unique'));
+        $duplicate=(array)$signed;unset($duplicate['id']);$duplicate['token_hash']=null;DB::table('ppb_labor_reports')->insert($duplicate);
+        $before=DB::table('ppb_labor_reports')->orderBy('id')->get()->all();$salary=DB::table('ppb_salary_documents')->sole();
+        $this->post(self::URL.'/'.$signed->id.'/send',['revision'=>$signed->revision])->assertConflict();
+        self::assertEquals($before,DB::table('ppb_labor_reports')->orderBy('id')->get()->all());self::assertEquals($salary,DB::table('ppb_salary_documents')->sole());Http::assertSentCount(1);
     }
     public function test_failed_signed_resend_keeps_same_row_signed_and_preserves_pdf_without_a_valid_link(): void
     {
@@ -319,7 +299,7 @@ class LaborSignatureTest extends TestCase
         self::assertSame($signed->signed_sha256,hash('sha256',Storage::disk('labor_private')->get($after->signed_path)));
         $this->get(self::URL.'/'.$r->id.'/download')->assertOk();$this->openLink($old)->assertNotFound();
         Http::swap((new \Illuminate\Http\Client\Factory)->preventStrayRequests()->fake(['*'=>Http::response([],200)]));
-        $new=$this->sendReport($after);$this->openLink($new)->assertOk();self::assertSame(1,DB::table('ppb_labor_reports')->count());
+        $new=$this->sendReport($after);$this->openLink($new)->assertStatus(410);self::assertSame(1,DB::table('ppb_labor_reports')->count());
     }
     public function test_signed_resend_still_obeys_the_messaging_flag_without_an_actual_delivery(): void
     {

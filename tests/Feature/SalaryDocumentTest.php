@@ -140,7 +140,7 @@ class SalaryDocumentTest extends TestCase
         $snapshot=$this->snapshot();$html=app(SalaryRewardTemplate::class)->render($snapshot['data']);
         foreach(['一、短文分析','二、長文分析','三、影音費','四、遲到 / 曠職','五、總合計','850','-50','font-size: 11px','width: 48%'] as $text)self::assertStringContainsString($text,$html);
         $snapshot['data']['analyst_name']='<script>x</script>';self::assertStringContainsString('&lt;script&gt;x&lt;/script&gt;',app(SalaryRewardTemplate::class)->render($snapshot['data']));
-        $card=app(SalaryRewardCard::class)->message('元','2026-11',$snapshot['notice'],'https://v2.csdatw.xyz/labor-salary#synthetic');
+        $card=app(SalaryRewardCard::class)->message('元','2026-11',$snapshot['notice'],'https://v2.csdatw.xyz/labor-salary#synthetic','https://v2.csdatw.xyz/labor-report#synthetic','https://v2.csdatw.xyz/labor-sign#synthetic-sign');
         self::assertSame('📄 元-11月份分析費用',$card['contents']['body']['contents'][0]['text']);
         $text=$card['contents']['body']['contents'][3]['text'];
         self::assertSame("各位夥伴您好：\n本月薪資明細已發送，請您確認。\n\n本月(2026年11月)CSDA分析師評鑑分數為：72分\n12月份將 升級 為 S級\n\n若對內容有任何疑問或需要更正、釋疑的地方，請於 12 月 30 日（含當日）前提出。\n逾期恕不再受理，感謝您的配合。\n\n— 中華民國運動彩券發展協會 敬上",$text);
@@ -214,7 +214,7 @@ class SalaryDocumentTest extends TestCase
             '2026-12-24 16:01:00+00:00'=>'12 月 30 日', // Friday in Taipei.
         ] as $now=>$date) {
             $this->travelTo(CarbonImmutable::parse($now));
-            $card=app(SalaryRewardCard::class)->message('元','2026-11',$this->snapshot()['notice'],'https://example.invalid/document');
+            $card=app(SalaryRewardCard::class)->message('元','2026-11',$this->snapshot()['notice'],'https://example.invalid/document','https://example.invalid/view','https://example.invalid/sign');
             self::assertStringContainsString('請於 '.$date.'（含當日）前提出。',$card['contents']['body']['contents'][3]['text']);
         }
     }

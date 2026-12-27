@@ -42,7 +42,7 @@ class LaborController
         try { $sent=$reports->send($report,(int)$data['revision']); }
         catch (HttpExceptionInterface|ValidationException $e) { throw $e; }
         catch (\Throwable) { abort(503,'發送結果未確認，請重新整理後再查詢；未記錄私人連結。'); }
-        return redirect()->route('ppb.labor.index')->with('status',$sent?'簽名連結已透過 LINE 發送。':'未發送：LINE 開關或發送設定未就緒，或發送未獲確認。');
+        return redirect()->route('ppb.labor.index')->with('status',$sent?'報酬單與勞報單卡片已透過 LINE 發送。':'未發送：LINE 開關或發送設定未就緒，或發送未獲確認。');
     }
     public function download(Request $request,int $report,LaborReports $reports)
     {
