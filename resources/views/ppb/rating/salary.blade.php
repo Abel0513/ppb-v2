@@ -205,25 +205,25 @@
             background: #eef3f8;
         }
 
-        .salary-table thead th:nth-child(7) {
+        .salary-table thead th:nth-child(8) {
             background: #f3ead7;
             color: #3f3320;
             border-left: 1px solid #d8c7a7;
             border-right: 1px solid #d8c7a7;
         }
 
-        .salary-table tbody td:nth-child(7) {
+        .salary-table tbody td:nth-child(8) {
             background: #fff8ea;
             color: #3f3320;
             border-left: 1px solid #e0cfad;
             border-right: 1px solid #e0cfad;
         }
 
-        .salary-table tbody tr:nth-child(even) td:nth-child(7) {
+        .salary-table tbody tr:nth-child(even) td:nth-child(8) {
             background: #fbf1dd;
         }
 
-        .salary-table tbody tr:hover td:nth-child(7) {
+        .salary-table tbody tr:hover td:nth-child(8) {
             background: #f5e6c7;
         }
 
@@ -612,6 +612,7 @@ endforeach;
                         <th>曠職</th>
                         <th>長文分析</th>
                         <th>影音費</th>
+                        <th>其他</th>
                         <th>合計薪資</th>
                     </tr>
                 </thead>
@@ -694,6 +695,12 @@ $lateAmount   = intval($item['late_amount']);
                                     </span>
                                 </td>
 
+                                <td>
+                                    <span class="amount-link" role="button" tabindex="0" data-other-key="{{ $item['subject_key'] }}" data-other-name="{{ $item['member_name'] }}" data-other-url="{{ $item['other_url'] ?? route('ppb.rating.other.index',['type'=>explode(':',$item['subject_key'])[0],'id'=>$item['analyst_id']]) }}">
+                                        {{ (int)($item['other_amount'] ?? 0) }}
+                                    </span>
+                                </td>
+
                                 <td class="salary-cell">
                                     {{ \App\Services\Ppb\RatingPagePresenter::amount($item,'total_salary') }}
                                 </td>
@@ -705,7 +712,7 @@ endforeach;
 else:
 @endphp
                         <tr>
-                            <td colspan="7" class="empty-row">目前沒有資料</td>
+                            <td colspan="8" class="empty-row">目前沒有資料</td>
                         </tr>
                     @php
 endif;
@@ -720,6 +727,7 @@ endif;
                         <td class="total-value {{ $totalAbsent < 0 ? 'total-negative' : '' }}">{{ \App\Services\Ppb\RatingPagePresenter::total($list,'absent_amount') }}</td>
                         <td class="total-value">{{ \App\Services\Ppb\RatingPagePresenter::total($list,'long_analysis') }}</td>
                         <td class="total-value">{{ \App\Services\Ppb\RatingPagePresenter::total($list,'video_fee') }}</td>
+                        <td class="total-value">{{ \App\Services\Ppb\RatingPagePresenter::total($list,'other_amount') }}</td>
                         <td class="total-salary">{{ \App\Services\Ppb\RatingPagePresenter::total($list,'total_salary') }}</td>
                     </tr>
                 </tfoot>
@@ -1036,5 +1044,6 @@ function escapeHtml(text) {
 </script>
 
 @include('ppb.rating.progressive')
+@include('ppb.rating.other-fees')
 </body>
 </html>

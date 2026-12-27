@@ -9,7 +9,7 @@ class RatingPagePresentationTest extends TestCase
     {
         foreach(['index'=>['53e44626b479e16092edcf84e3c1006439a4dca15218d4847a828e9395d0cbed',1626],'salary'=>['83e5217e17437d199d141643ac971130a07db236228734a4809e550755785ac4',1024],'rating'=>['0c950171bac8e27a17d2b5c1130b1d8890e399d8e004074cea963755c16fe440',671]] as $name=>[$hash,$lines]){
             $source=file_get_contents(base_path('tests/Fixtures/rating/'.$name.'.tpl'));self::assertSame($hash,hash('sha256',str_replace("\n","\r\n",$source)));self::assertCount($lines,explode("\n",$source));
-            preg_match('~<style>(.*?)</style>~s',$source,$a);$view=file_get_contents(resource_path('views/ppb/rating/'.$name.'.blade.php'));preg_match('~<style>(.*?)</style>~s',$view,$b);self::assertSame($a[1],$b[1]);
+            preg_match('~<style>(.*?)</style>~s',$source,$a);$view=file_get_contents(resource_path('views/ppb/rating/'.$name.'.blade.php'));preg_match('~<style>(.*?)</style>~s',$view,$b);self::assertSame($a[1],$name==='salary'?str_replace('nth-child(8)','nth-child(7)',$b[1]):$b[1]);
             foreach(['doSearch','resetSearch','escapeHtml','renderShortPickRows','renderLongPickRows','renderAbsenceRows','renderVideoRows'] as $function){
                 $start=strpos($source,'function '.$function.'(');if($start===false)continue;
                 $extract=static function($text,$start){$end=strpos($text,"\nfunction ",$start+1);if($end===false)$end=strpos($text,'</script>',$start);return rtrim(substr($text,$start,$end-$start));};
@@ -46,7 +46,12 @@ class RatingPagePresentationTest extends TestCase
             $currentMonth='2026-11';$monthList=Presenter::months($currentMonth);$list=[$row];
             $monthHeaders=['rank_next'=>'12月評級','rank_current'=>'11月評級','score_current'=>'11月評分','score_prev1'=>'10月評分','score_prev2'=>'9月評分'];
             ob_start();eval('?>'.$legacy);$original=ob_get_clean();
-            $structure=static function($document){$d=new \DOMDocument;@$d->loadHTML($document);$xp=new \DOMXPath($d);return array_map(fn($n)=>$n->getNodePath(),iterator_to_array($xp->query('//body//*[not(self::script) and not(ancestor::script)]')));};
+            $structure=static function($document)use($page){$d=new \DOMDocument;@$d->loadHTML($document);$xp=new \DOMXPath($d);
+                // The owner-approved salary-only extension adds one column and an isolated modal.
+                if($page==='salary'&&$xp->query('//dialog[@id="salaryOtherDialog"]')->length){
+                    foreach(iterator_to_array($xp->query('//dialog[@id="salaryOtherDialog"]|//style[contains(text(),"#salaryOtherDialog")]|//meta[@name="csrf-token"]|//table[contains(@class,"salary-table")]//tr/*[position()=7]')) as $n)$n->parentNode->removeChild($n);
+                }
+                return array_map(fn($n)=>$n->getNodePath(),iterator_to_array($xp->query('//body//*[not(self::script) and not(ancestor::script)]')));};
             self::assertSame($structure($original),$structure($html),'Original body elements must stay in the same order.');
             $dom=new \DOMDocument;@$dom->loadHTML($html);$x=new \DOMXPath($dom);self::assertSame(0,$x->query('//aside')->length);self::assertSame(1,$x->query('//a[@target="_top"]')->length);self::assertStringNotContainsString('月評鑑與薪酬',$html);self::assertStringNotContainsString('>作業<',$html);
             if($page!=='rating'){self::assertSame(1,$x->query('//tfoot')->length);self::assertStringContainsString('amount-negative',$html);if($page==='index')self::assertSame(6,$x->query('//tfoot//td[@class="total-empty"]')->length);}
@@ -60,8 +65,8 @@ class RatingPagePresentationTest extends TestCase
             $row=Presenter::row(['type'=>'v2','id'=>7,'label'=>'Synthetic'],$cells,'2026-11');$expected=$cells?'讀取失敗':'載入中...';
             $html=view('ppb.rating.'.$page,['page'=>$page,'currentMonth'=>'2026-11','monthList'=>Presenter::months('2026-11'),'list'=>[$row],'monthHeaders'=>array_fill_keys(['rank_next','rank_current','score_current','score_prev1','score_prev2'],'Synthetic')])->render();
             $d=new \DOMDocument;@$d->loadHTML($html);$x=new \DOMXPath($d);
-            foreach($x->query('//tbody[@id="tableBody"]/tr/td[position()>1]') as $td)self::assertSame($expected,trim($td->textContent));
-            if($page!=='rating')foreach($x->query('//tfoot/tr/td[position()>1 and position()<=7]') as $td)self::assertSame($expected,trim($td->textContent));
+            foreach($x->query('//tbody[@id="tableBody"]/tr/td[position()>1]') as $i=>$td)self::assertSame($page==='salary'&&$i===5?'0':$expected,trim($td->textContent));
+            if($page!=='rating')foreach($x->query('//tfoot/tr/td[position()>1 and position()<='.($page==='salary'?8:7).']') as $i=>$td)self::assertSame($page==='salary'&&$i===5?'0':$expected,trim($td->textContent));
             self::assertStringNotContainsString('rel="icon"',$html);
         }
     }

@@ -150,6 +150,12 @@ Route::prefix('admin')->middleware([
             Route::get('/'.$path, [LegacyAdminController::class, 'report'])->defaults('kind', $kind)->defaults('standalone',false)->defaults('rating_path',$path)->name('ppb.rating.'.$path);
             Route::get('/'.$path.'/page', [LegacyAdminController::class, 'report'])->defaults('kind',$kind)->defaults('standalone',true)->defaults('rating_path',$path)->name('ppb.rating.'.$path.'.page');
         }
+        Route::prefix('other-fees/{type}/{id}')->whereIn('type',['legacy','v2'])->whereNumber('id')->group(function(){
+            Route::get('/',[\App\Http\Controllers\Ppb\SalaryOtherFeeController::class,'index'])->name('ppb.rating.other.index');
+            Route::post('/',[\App\Http\Controllers\Ppb\SalaryOtherFeeController::class,'store'])->middleware(PpbCan::class.':evaluations.manage')->name('ppb.rating.other.store');
+            Route::patch('/{fee}',[\App\Http\Controllers\Ppb\SalaryOtherFeeController::class,'update'])->whereNumber('fee')->middleware(PpbCan::class.':evaluations.manage')->name('ppb.rating.other.update');
+            Route::delete('/{fee}',[\App\Http\Controllers\Ppb\SalaryOtherFeeController::class,'destroy'])->whereNumber('fee')->middleware(PpbCan::class.':evaluations.manage')->name('ppb.rating.other.destroy');
+        });
         foreach(['short','long','video','absence'] as $detail){
             Route::get('/details/'.$detail, \App\Http\Controllers\Ppb\RatingDetailController::class)->defaults('kind','rating')->defaults('detail_kind',$detail)->middleware('throttle:30,1')->name('ppb.rating.detail.'.$detail);
         }

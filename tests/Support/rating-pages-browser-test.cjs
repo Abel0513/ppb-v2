@@ -14,7 +14,7 @@ const fs=require('fs'),assert=require('assert'),{chromium}=require('playwright')
  await page.goto('http://localhost/synthetic');
  assert.equal(await page.locator('#tableBody tr').count(),1);
  await page.locator('#searchName').fill('absent');await page.evaluate(()=>doSearch());assert.equal(await page.locator('#tableBody tr:visible').count(),0);
- if(name!=='rating')assert.equal((await page.locator('tfoot tr td').allTextContents())[6].trim(),'750');
+ if(name!=='rating')assert.equal((await page.locator('tfoot tr td').allTextContents())[name==='salary'?7:6].trim(),'750');
  await page.evaluate(()=>resetSearch());assert.equal(await page.locator('#tableBody tr:visible').count(),1);
  if(name!=='salary'){await page.locator('#searchRank').selectOption('B');await page.evaluate(()=>doSearch());assert.equal(await page.locator('#tableBody tr:visible').count(),0);await page.evaluate(()=>resetSearch());await page.locator('#searchChange').selectOption('升級');await page.evaluate(()=>doSearch());assert.equal(await page.locator('#tableBody tr:visible').count(),1);await page.evaluate(()=>resetSearch());assert(await page.locator('#updateLatestRatingBtn').isDisabled());await page.evaluate(()=>updateLatestMonthlyRating());assert.equal(await page.locator('.score-low').count(),1);}
  if(name!=='rating'){for(const fn of ['openShortPickDetail','openLongPickDetail','openVideoDetail','openAbsenceDetail']){
