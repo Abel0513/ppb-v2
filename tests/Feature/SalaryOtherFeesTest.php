@@ -135,7 +135,11 @@ class SalaryOtherFeesTest extends TestCase
     }
     public function test_explicit_regeneration_preserves_signed_pair_and_retains_previous_signature_when_waiting_for_resign(): void
     {
-        $this->setupFees(0);$docs=app(SalaryDocuments::class);$id=$docs->create(7,71,'2026-11');$hash=str_repeat('b',64);
+        $this->setupFees(0);
+        // PR #318 requires an event for every signature; also support this PR's pre-#318 checkout.
+        $signatureEvents=database_path('migrations/2026_12_27_000039_create_ppb_labor_signature_events.php');
+        if(is_file($signatureEvents)&&!Schema::hasTable('ppb_labor_signature_events'))(require $signatureEvents)->up();
+        $docs=app(SalaryDocuments::class);$id=$docs->create(7,71,'2026-11');$hash=str_repeat('b',64);
         DB::table('ppb_labor_reports')->update(['token_hash'=>$hash,'sent_at'=>now(),'expires_at'=>now()->addDays(7)]);
         app(\App\Services\Ppb\Labor\LaborReports::class)->sign(['id'=>DB::table('ppb_labor_reports')->sole()->id,'hash'=>$hash],[[[50,150],[150,60],[100,230],[250,100],[370,190],[530,80],[700,170]]]);
         $this->add('TSAN',5000,false);$this->add('1234',3333);$salary=$docs->row($id);$signed=DB::table('ppb_labor_reports')->sole();$files=Storage::disk('labor_private')->allFiles();
