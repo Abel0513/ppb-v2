@@ -181,7 +181,8 @@ class LaborCombinedCardTest extends TestCase
         $this->get(self::HOST.'/labor-report/document')->assertNotFound();DB::table('ppb_labor_reports')->where('id',$report->id)->update(['analyst_id'=>7]);
         $this->travel(8)->days();$this->viewOpen($links['labor-report'])->assertStatus(410);
         $this->travelBack();$this->travelTo(CarbonImmutable::parse('2026-12-27 12:00:00','Asia/Taipei'));
-        app(SalaryDocuments::class)->generate(7,71,'2026-11');$this->viewOpen($links['labor-report'])->assertNotFound();
+        app(LaborReports::class)->createWithDefaults(7,71,'2026-11',1); // Actual printed amount changes.
+        $this->viewOpen($links['labor-report'])->assertNotFound();
         $this->withSession(['ppb_labor_view_grant'=>$grant])->get(self::HOST.'/labor-report/document')->assertNotFound();Http::assertSentCount(1);
     }
     public function test_new_view_routes_remain_secure_host_only_and_owner_send_permissions_are_unchanged(): void

@@ -23,10 +23,12 @@ class SalaryDocuments
         // Build/render outside the transaction; the final check below wins over this preflight.
         $snapshot=$preserved?json_decode($existing->snapshot_json,true,512,JSON_THROW_ON_ERROR):app(SalaryRewardData::class)->build($analyst,$month);
         abort_unless($snapshot['month']===$month,503,'報酬單資料月份無法核對。');
-        $pdf=$preserved?null:app(SalaryRewardPdf::class)->render($snapshot['data']);
+        $template=app(SalaryRewardTemplate::class);
+        $sameSalary=$existing && !$preserved && $template->render(json_decode($existing->snapshot_json,true,512,JSON_THROW_ON_ERROR)['data'])===$template->render($snapshot['data']);
+        $pdf=($preserved||$sameSalary)?null:app(SalaryRewardPdf::class)->render($snapshot['data']);
         $path='salary/'.Str::uuid().'.pdf'; $stored=false;
         $name=app(SalaryRewardTemplate::class)->safeFileName($snapshot['data']['analyst_name']);
-        try { return DB::transaction(function()use($analyst,$owner,$month,$snapshot,$pdf,$path,$name,$refreshUnsigned,$salaryVersion,$reportVersion,&$stored){
+        try { return DB::transaction(function()use($analyst,$owner,$month,$snapshot,$pdf,$path,$name,$refreshUnsigned,$salaryVersion,$reportVersion,$sameSalary,&$stored){
             // A stable parent lock also serializes first creation when no document row exists.
             abort_unless(DB::table('ppb_analysts')->where('id',$analyst)->lockForUpdate()->first(),404);
             $existing=$this->forMonth($analyst,$month,true);
@@ -40,6 +42,17 @@ class SalaryDocuments
                 abort_unless(($existing?[(int)$existing->id,(int)$existing->revision]:null)===$salaryVersion
                     &&($report?[(int)$report->id,(int)$report->revision]:null)===$reportVersion,409,'文件狀態已變更，請重新整理後再產生。');
             }
+            // Compare/update the pending labor document under the same parent lock first.
+            // Its semantic result controls revocation, independently of salary-only fee changes.
+            $result=$this->withReport($existing?(int)$existing->id:0,$analyst,$owner,$month,$snapshot);
+            $laborUnchanged=$result['report']['unchanged']??false;
+            if($existing && $laborUnchanged) {
+                $oldSnapshot=json_decode($existing->snapshot_json,true,512,JSON_THROW_ON_ERROR);
+                $template=app(SalaryRewardTemplate::class);
+                // Deterministic printed HTML, not PDF bytes or source row IDs/revisions/timestamps.
+                if($template->render($oldSnapshot['data'])===$template->render($snapshot['data']))return $result;
+            }
+            if($sameSalary && $existing)$pdf=file_get_contents($this->file($existing));
             abort_unless(is_string($pdf),409,'報酬單狀態已變更，請重新整理後再產生。');
             $stored=true;
             abort_unless($this->disk()->put($path,$pdf,['visibility'=>'private']),503,'報酬單無法儲存。');
@@ -47,14 +60,14 @@ class SalaryDocuments
                 'filename'=>$name.'-'.$snapshot['data']['salary_month'].'-勞務報酬.pdf',
                 'snapshot_json'=>json_encode($snapshot,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),
                 'revision'=>$existing?(int)$existing->revision+1:1,'updated_at'=>now()];
-            if($refreshUnsigned)$values+=['send_status'=>'not_sent','sent_at'=>null,'token_hash'=>null,'expires_at'=>null,'send_request_id'=>null,'send_started_at'=>null];
+            if($refreshUnsigned && !$laborUnchanged)$values+=['send_status'=>'not_sent','sent_at'=>null,'token_hash'=>null,'expires_at'=>null,'send_request_id'=>null,'send_started_at'=>null];
             if ($existing) {
                 DB::table('ppb_salary_documents')->where('id',$existing->id)->update($values);
-                return $this->withReport((int)$existing->id,$analyst,$owner,$month,$snapshot);
+                return $result;
             }
             $id=DB::table('ppb_salary_documents')->insertGetId($values+['analyst_id'=>$analyst,'salary_month'=>$month,
                 'created_by_account_id'=>$owner,'send_status'=>'not_sent','created_at'=>now()]);
-            return $this->withReport((int)$id,$analyst,$owner,$month,$snapshot);
+            $result['id']=(int)$id;return $result;
         },3);
         } catch(\Throwable $e) {
             // Keep the file if commit acknowledgement is uncertain; never delete a recorded PDF.

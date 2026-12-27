@@ -73,7 +73,7 @@ class SalaryDocumentTest extends TestCase
         self::assertSame(2,$x->query('//div[contains(@class,"labor-batch-actions")]//button[contains(@class,"action")]')->length);
         $this->get(self::ADMIN.'/salary/'.$r->id.'/preview')->assertOk()->assertHeader('X-Frame-Options','SAMEORIGIN')->assertHeader('Content-Type','application/pdf');
         $this->get(self::ADMIN.'/salary/'.$r->id.'/download')->assertOk()->assertHeader('Content-Type','application/pdf');
-        $next=$this->createDocument();self::assertSame($r->id,$next->id);self::assertNotSame($r->pdf_path,$next->pdf_path);self::assertSame(1,DB::table('ppb_salary_documents')->count());
+        $next=$this->createDocument();self::assertSame($r->id,$next->id);self::assertSame($r->pdf_path,$next->pdf_path);self::assertSame(1,DB::table('ppb_salary_documents')->count());
         self::assertSame(1,DB::table('ppb_labor_reports')->count());Http::assertNothingSent();
         $this->post(self::ADMIN,['analyst_id'=>7])->assertRedirect();self::assertSame(1,DB::table('ppb_labor_reports')->count());
     }
@@ -288,7 +288,10 @@ class SalaryDocumentTest extends TestCase
     }
     public function test_generation_rechecks_delivery_after_rendering_before_replacing_the_pdf(): void
     {
-        $this->setupSalary();$r=$this->createDocument();$pdf=app(SalaryRewardPdf::class);$afterSend=null;
+        $this->setupSalary();$r=$this->createDocument();
+        $changed=$this->snapshot();$changed['data']['sections'][0]['rows'][0]['base_fee']=778;
+        $source=Mockery::mock(SalaryRewardData::class)->makePartial();$source->shouldReceive('build')->andReturn($changed);$this->app->instance(SalaryRewardData::class,$source);
+        $pdf=app(SalaryRewardPdf::class);$afterSend=null;
         $mock=Mockery::mock(SalaryRewardPdf::class);$mock->shouldReceive('render')->once()->andReturnUsing(function($data)use($r,$pdf,&$afterSend){
             // Simulate another writer claiming/sending while generation is rendering outside its transaction.
             DB::table('ppb_salary_documents')->where('id',$r->id)->update(['send_status'=>'sent','sent_at'=>now(),'token_hash'=>hash('sha256','synthetic-claim'),'expires_at'=>now()->addDays(7),'revision'=>2]);
@@ -346,11 +349,14 @@ class SalaryDocumentTest extends TestCase
         });$this->app->instance(SalaryRewardPdf::class,$mock);
         $id=app(SalaryDocuments::class)->create(7,71,'2026-11');
         self::assertSame($first,$id);self::assertSame(1,DB::table('ppb_salary_documents')->count());
-        self::assertSame(2,(int)DB::table('ppb_salary_documents')->value('revision'));Http::assertNothingSent();
+        self::assertSame(1,(int)DB::table('ppb_salary_documents')->value('revision'));Http::assertNothingSent();
     }
     public function test_failed_pdf_regeneration_does_not_damage_the_existing_unsent_document(): void
     {
-        $this->setupSalary();$r=$this->createDocument();$files=Storage::disk('labor_private')->allFiles('salary');
+        $this->setupSalary();$r=$this->createDocument();
+        $changed=$this->snapshot();$changed['data']['sections'][0]['rows'][0]['base_fee']=778;
+        $source=Mockery::mock(SalaryRewardData::class)->makePartial();$source->shouldReceive('build')->andReturn($changed);$this->app->instance(SalaryRewardData::class,$source);
+        $files=Storage::disk('labor_private')->allFiles('salary');
         $pdf=Mockery::mock(SalaryRewardPdf::class);$pdf->shouldReceive('render')->once()->andThrow(new \RuntimeException('synthetic render failure'));$this->app->instance(SalaryRewardPdf::class,$pdf);
         $this->post(self::ADMIN.'/salary',['analyst_id'=>7])->assertStatus(503);
         self::assertEquals($r,DB::table('ppb_salary_documents')->where('id',$r->id)->first());

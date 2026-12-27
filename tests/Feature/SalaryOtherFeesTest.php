@@ -124,13 +124,13 @@ class SalaryOtherFeesTest extends TestCase
         $p=new Process(['pdftotext','-raw',$docs->file($new),'-']);$p->mustRun();self::assertStringContainsString('TSAN（不記勞報）',$p->getOutput());self::assertStringContainsString('8,333',$p->getOutput());
         $p=new Process(['pdftotext','-raw',Storage::disk('labor_private')->path($labor->blank_path),'-']);$p->mustRun();self::assertStringContainsString('3,333',$p->getOutput());
         if($dir=getenv('SALARY_OTHER_EVIDENCE_DIR')){file_put_contents($dir.'/regenerated-salary.pdf',Storage::disk('labor_private')->get($new->pdf_path));file_put_contents($dir.'/regenerated-labor.pdf',Storage::disk('labor_private')->get($labor->blank_path));file_put_contents($dir.'/regenerated-salary.html',$this->get(self::HOST.'/admin/rating/salary/page?month=2026-11')->assertOk()->getContent());file_put_contents($dir.'/regeneration-fees.json',json_encode(app(SalaryOtherFees::class)->rows(7,'2026-11')));}
-        // A delivered signature link also expires on explicit batch regeneration; no LINE auto-send.
+        // Identical labor content keeps the delivered signature link during batch regeneration.
         DB::table('ppb_salary_documents')->where('id',$id)->update(['send_status'=>'sent','sent_at'=>now(),'token_hash'=>hash('sha256',$token),'expires_at'=>now()->addDays(7)]);
         DB::table('ppb_labor_reports')->where('id',$report->id)->update(['token_hash'=>hash('sha256',$token),'sent_at'=>now(),'expires_at'=>now()->addDays(7)]);
         $this->postJson(self::HOST.'/labor-sign/open',['sign_token'=>$token])->assertOk();
-        $this->post(self::HOST.'/admin/labor-reports/salary/create-all',['confirmed'=>1])->assertRedirect()->assertSessionHas('status',fn($s)=>str_contains($s,'成功 2，失敗 0')&&str_contains($s,'舊簽名連結已失效'));
+        $this->post(self::HOST.'/admin/labor-reports/salary/create-all',['confirmed'=>1])->assertRedirect()->assertSessionHas('status',fn($s)=>str_contains($s,'成功 2，失敗 0')&&str_contains($s,'勞報內容相同'));
         self::assertSame(2,DB::table('ppb_salary_documents')->count());self::assertSame(2,DB::table('ppb_labor_reports')->count());
-        $this->get(self::HOST.'/labor-sign/document')->assertNotFound();$this->postJson(self::HOST.'/labor-sign/open',['sign_token'=>$token])->assertNotFound();
+        $this->get(self::HOST.'/labor-sign/document')->assertOk();$this->postJson(self::HOST.'/labor-sign/open',['sign_token'=>$token])->assertOk();
         self::assertTrue(Storage::disk('labor_private')->exists($salary->pdf_path));self::assertTrue(Storage::disk('labor_private')->exists($report->blank_path));Http::assertNothingSent();
     }
     public function test_explicit_regeneration_preserves_signed_pair_and_retains_previous_signature_when_waiting_for_resign(): void
