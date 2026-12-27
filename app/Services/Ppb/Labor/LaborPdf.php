@@ -74,9 +74,12 @@ class LaborPdf
     private function financial(\Mpdf\Mpdf $pdf,string $date,array $sheet): void
     {
         // Measured from supplied template: date at pt(463,74), amounts at y=386pt.
+        // Source highlight: RGB(255,255,0), pt y=71.996..88.940.
+        // Source label baseline: 84.36pt; 26.57mm aligns this 9pt font to it.
+        $pdf->SetFillColor(255,255,0);
+        $pdf->Rect(160,25.4,37.35,5.98,'F');
+        $pdf->WriteFixedPosHTML('<div style="font-family:sun-exta;font-size:9pt">'.$date.'</div>',162,26.57,36,6,'auto');
         $pdf->SetFillColor(255,255,255);
-        $pdf->Rect(162,25.3,36,5.8,'F');
-        $pdf->WriteFixedPosHTML('<div style="font-family:sun-exta;font-size:9pt">'.$date.'</div>',162,25.3,36,6,'auto');
         foreach(['gross'=>[36,64],'salary_tax'=>[66,97],'business_tax'=>[99,130],'health'=>[133,169],'net'=>[172,199]] as $key=>[$left,$right]) {
             $pdf->Rect($left,135.8,$right-$left,6.3,'F');
             $pdf->WriteFixedPosHTML('<div style="font-size:12pt;text-align:center">'.number_format($sheet[$key]).'</div>',$left,135.8,$right-$left,7,'auto');
