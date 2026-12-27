@@ -23,7 +23,8 @@
 @if($d->salary_expires_at && \Carbon\CarbonImmutable::parse($d->salary_expires_at)->isPast())（連結已過期）@endif</td>
 <td class="labor-status">@if($d->report_id){{ $d->signed_at ? '已簽名' : ($d->report_sent_at ? '已發送未簽' : '未發送') }}
 @if(!$d->signed_at && $d->report_expires_at && \Carbon\CarbonImmutable::parse($d->report_expires_at)->isPast())（連結已過期）@endif
-@else {{ $d->report_count > 1 ? '資料重複，請核對' : '尚未產生' }} @endif</td>
+@else {{ $d->report_count > 1 ? '資料重複，請核對' : '尚未產生' }} @endif
+@if($d->report_id && ($d->signed_at || $d->signed_path))<div class="labor-signature-history-link"><button type="button" class="link" data-labor-signatures="{{ route('ppb.labor.signatures',$d->report_id) }}">簽名紀錄</button></div>@endif</td>
 <td><div class="labor-actions">
 <div class="labor-document-actions" data-document="salary"><span class="labor-document-label">報酬單</span>
 @if($d->salary_id)<a class="link" data-labor-preview href="{{ route('ppb.labor.salary.preview',$d->salary_id) }}">預覽</a><a class="link" href="{{ route('ppb.labor.salary.download',$d->salary_id) }}">下載</a>

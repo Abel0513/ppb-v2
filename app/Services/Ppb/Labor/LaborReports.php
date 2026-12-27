@@ -106,25 +106,37 @@ class LaborReports
         abort_unless($r && is_string($grant['hash']??null) && is_string($r->token_hash) && hash_equals($r->token_hash,$grant['hash']),404,'簽名連結無效。');
         $this->available($r); return $r;
     }
-    public function sign(array $grant, array $strokes): void
+    public function sign(array $grant, array $strokes, ?string $ipAddress=null, ?string $userAgent=null): void
     {
+        // A successful signature must never be committed without its event. Rollout requires 000039.
+        abort_unless(\Illuminate\Support\Facades\Schema::hasTable('ppb_labor_signature_events'),503,'簽名紀錄資料表尚未建立，請聯絡管理員。');
+        $ipAddress=is_string($ipAddress)&&filter_var($ipAddress,FILTER_VALIDATE_IP)?$ipAddress:null;
+        $userAgent=$userAgent!==''?$userAgent:null;
         $png=$this->signature->png($strokes); $paths=[];
         try {
-            DB::transaction(function () use ($grant,$png,&$paths) {
+            DB::transaction(function () use ($grant,$png,$ipAddress,$userAgent,&$paths) {
                 $r=$this->authorized($grant,true); $disk=$this->disk();
                 abort_unless(hash_equals($r->template_sha256,hash('sha256',$disk->get($r->blank_path))),503,'範本無法核對，請稍後再試。');
                 $base='signed/'.Str::uuid(); $paths=[$base.'.png',$base.'.pdf'];
                 $this->put($paths[0],$png);
                 $bytes=$this->pdf->sign($disk->path($r->blank_path),$disk->path($paths[0]));
                 $this->put($paths[1],$bytes);
+                $signedAt=now();$revision=(int)$r->revision+1;
+                $signatureHash=hash('sha256',$png);$signedHash=hash('sha256',$bytes);
                 DB::table('ppb_labor_reports')->where('id',$r->id)->update(['signature_path'=>$paths[0],'signed_path'=>$paths[1],
-                    'signature_sha256'=>hash('sha256',$png),'signed_sha256'=>hash('sha256',$bytes),'signed_at'=>now(),'revision'=>$r->revision+1,'updated_at'=>now()]);
+                    'signature_sha256'=>$signatureHash,'signed_sha256'=>$signedHash,'signed_at'=>$signedAt,'revision'=>$revision,'updated_at'=>$signedAt]);
+                // Append once under the same report lock/transaction. Re-signing never rewrites older events.
+                DB::table('ppb_labor_signature_events')->insert(['labor_report_id'=>$r->id,'report_revision'=>$revision,
+                    'signed_at'=>$signedAt,'ip_address'=>$ipAddress,'user_agent'=>$userAgent,
+                    'signature_path'=>$paths[0],'signature_sha256'=>$signatureHash,'signed_path'=>$paths[1],
+                    'signed_sha256'=>$signedHash,'template_sha256'=>$r->template_sha256]);
             },1);
         } catch (\Throwable $e) {
             // If commit acknowledgement is lost, retain private files rather than delete a possibly signed document.
             $clean = false;
             if ($paths) {
-                try { $clean = !DB::table('ppb_labor_reports')->where('signed_path',$paths[1])->exists(); }
+                try { $clean = !DB::table('ppb_labor_reports')->where('signed_path',$paths[1])->exists()
+                        && !DB::table('ppb_labor_signature_events')->where('signed_path',$paths[1])->exists(); }
                 catch (\Throwable) { /* Reconcile private orphan files; never expose or destroy uncertain output. */ }
             }
             if ($clean) foreach ($paths as $path) { try { $this->disk()->delete($path); } catch (\Throwable) {} }

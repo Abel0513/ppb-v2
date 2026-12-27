@@ -25,7 +25,7 @@ with sync_playwright() as p:
   assert page.locator('tbody tr').count()==3
   for who in ['元','子乃花','七七']:assert page.get_by_role('cell',name=who,exact=True).count()==1
   assert page.locator('tbody form').count()==3
-  assert page.locator('tbody button').all_text_contents()==['LINE 發送報酬單卡片']*3
+  assert page.locator('tbody form button').all_text_contents()==['LINE 發送報酬單卡片']*3
   assert page.locator('tbody tr[data-analyst-id="7"] td').nth(3).inner_text().strip()=='已發送'
   assert page.locator('select[name=month]').count()==1
   assert page.locator('input[name=salary_page],select[name=signature_month],select[name=salary_month]').count()==0

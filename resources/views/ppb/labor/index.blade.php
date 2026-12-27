@@ -20,6 +20,7 @@
 .labor-management .labor-section .data-table{min-width:640px}
 .labor-management .labor-document-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .labor-management .labor-document-label{font-size:12px;color:#64748b}
+.labor-management .labor-signature-history-link button{appearance:none;border:0;background:transparent;padding:0;font:inherit;font-size:13px;cursor:pointer}
 .labor-management .labor-identity,.labor-management .labor-date,.labor-management .labor-status{white-space:nowrap}
 </style>
 @endpush
@@ -35,5 +36,6 @@
 @include('ppb.labor.documents')
 @include('ppb.labor.preview')
 @include('ppb.labor.status-dialog')
+@include('ppb.labor.signature-history')
 </div></main></div></div>
 @endsection
