@@ -92,15 +92,15 @@ class LaborUnifiedListTest extends TestCase
         }
         Http::assertNothingSent();
     }
-    public function test_labor_actions_select_retained_signed_pdf_or_current_unsigned_pdf_without_deleting_files(): void
+    public function test_labor_actions_select_current_signature_state_without_deleting_history_files(): void
     {
         $this->setupList();$disk=Storage::disk('labor_private');
         $blank="%PDF-1.4 current populated labor";$signed="%PDF-1.4 retained signed labor";
         $disk->put('labor.pdf',$blank);$disk->put('signed.pdf',$signed);
         $r=$this->report(7,'2026-11',['template_sha256'=>hash('sha256',$blank)]);
-        foreach([false,true] as $hasSignedFile) {
-            // A retained signed file must also be shown while signed_at is cleared for re-signing.
-            if($hasSignedFile)DB::table('ppb_labor_reports')->where('id',$r)->update(['signed_path'=>'signed.pdf','signed_sha256'=>hash('sha256',$signed),'signed_at'=>null]);
+        foreach([[false,false],[true,false],[true,true]] as [$hasSignedFile,$isSigned]) {
+            // signed_path alone is history, not evidence that the current document is signed.
+            if($hasSignedFile)DB::table('ppb_labor_reports')->where('id',$r)->update(['signed_path'=>'signed.pdf','signed_sha256'=>hash('sha256',$signed),'signed_at'=>$isSigned?'2026-12-25 10:00:00':null]);
             $before=DB::table('ppb_labor_reports')->where('id',$r)->first();
             $page=$this->get(self::URL)->assertOk();$x=$this->xpath($page->getContent());
             $actions=$x->query('//div[@data-document="labor"]/a');self::assertSame(2,$actions->length);
@@ -109,9 +109,9 @@ class LaborUnifiedListTest extends TestCase
             foreach(['預覽空白','下載空白','預覽簽名','下載簽名'] as $oldLabel)$page->assertDontSee($oldLabel);
             foreach($actions as $action) {
                 parse_str(parse_url($action->getAttribute('href'),PHP_URL_QUERY),$query);
-                self::assertSame($hasSignedFile?'signed':'blank',$query['kind']);
+                self::assertSame([],$query);
                 $response=$this->get($action->getAttribute('href'))->assertOk()->assertHeader('Content-Type','application/pdf');
-                self::assertSame($hasSignedFile?$signed:$blank,file_get_contents($response->baseResponse->getFile()->getPathname()));
+                self::assertSame($isSigned?$signed:$blank,file_get_contents($response->baseResponse->getFile()->getPathname()));
             }
             self::assertEquals($before,DB::table('ppb_labor_reports')->where('id',$r)->first());
             self::assertSame($blank,$disk->get('labor.pdf'));self::assertSame($signed,$disk->get('signed.pdf'));

@@ -53,7 +53,7 @@ class LaborSignatureTest extends TestCase
         self::assertSame('private',$disk->getVisibility($r->blank_path));
         $this->get(self::URL)->assertOk()->assertSee('未發送');
         $this->get(self::URL.'/'.$r->id.'/download?kind=blank')->assertOk()->assertHeader('Content-Type','application/pdf');
-        $this->get(self::URL.'/'.$r->id.'/download')->assertNotFound();
+        $this->get(self::URL.'/'.$r->id.'/download')->assertOk();
         $this->post(self::URL,['analyst_id'=>7])->assertRedirect(); self::assertSame(1,DB::table('ppb_labor_reports')->count());
         Http::assertNothingSent();
         $html=view('ppb.partials.sidebar')->render(); self::assertStringContainsString('/admin/labor-reports',$html);

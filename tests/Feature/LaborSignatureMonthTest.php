@@ -89,8 +89,8 @@ class LaborSignatureMonthTest extends TestCase
         $before=DB::table('ppb_labor_reports')->where('id',$id)->first();
         self::assertSame($id,app(LaborReports::class)->create(7,99));
         $after=DB::table('ppb_labor_reports')->where('id',$id)->first();
-        self::assertSame($before->created_at,$after->created_at);self::assertSame($before->revision+1,$after->revision);
-        self::assertNull($after->token_hash);self::assertNull($after->sent_at);
+        self::assertEquals($before,$after); // Equal printed content keeps month, revision and issued link.
+        self::assertSame($before->token_hash,$after->token_hash);self::assertSame($before->sent_at,$after->sent_at);
         \Illuminate\Support\Facades\Schema::table('ppb_labor_reports',fn($t)=>$t->dropUnique('ppb_labor_analyst_month_unique')); // Pre-migration duplicate fixture.
         $duplicate=(array)$before;unset($duplicate['id']);$duplicate['token_hash']=null;DB::table('ppb_labor_reports')->insert($duplicate);
         $rows=DB::table('ppb_labor_reports')->orderBy('id')->get()->all();

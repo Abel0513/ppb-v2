@@ -51,7 +51,7 @@ class LaborPresentationTest extends TestCase
         self::assertStringContainsString('no-store',$this->get($url)->headers->get('Cache-Control'));
         self::assertStringStartsWith('inline;',$this->get($url)->headers->get('Content-Disposition'));
         self::assertStringStartsWith('attachment;',$this->get(self::URL.'/'.$r->id.'/download?kind=blank')->headers->get('Content-Disposition'));
-        $this->get(self::URL.'/'.$r->id.'/preview')->assertNotFound()->assertHeader('X-Frame-Options','DENY');
+        $this->get(self::URL.'/'.$r->id.'/preview')->assertOk()->assertHeader('X-Frame-Options','SAMEORIGIN');
         $this->get(self::URL.'/9999/preview?kind=blank')->assertNotFound();
         $this->getJson(self::URL.'/'.$r->id.'/preview?kind=other')->assertUnprocessable();
         foreach ([true,false] as $manage) {

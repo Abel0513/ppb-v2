@@ -40,6 +40,16 @@ class LaborReports
             }
             $snapshot=app(LaborReportDefaults::class)->capture($analyst);
             $snapshot['settlement']=$settlement;
+            $content=app(LaborContent::class);
+            $previous=$old?json_decode($old->settlement_json??'null',true,512,JSON_THROW_ON_ERROR):null;
+            $sealed=$previous['content_snapshot_encrypted']??null;
+            // Old PDFs have no reliable semantic extraction contract (including images/checkmarks).
+            // Missing snapshots regenerate once; never infer their old contents from today's master.
+            if(is_string($sealed) && $content->matches($sealed,$snapshot)) {
+                return ['id'=>(int)$old->id,'created'=>false,'updated'=>false,'unchanged'=>true,
+                    'link_invalidated'=>false,'missing'=>$snapshot['missing']];
+            }
+            $settlement['content_snapshot_encrypted']=$content->seal($snapshot);
             $bytes=$this->pdf->withDefaults($snapshot); $sha=hash('sha256',$bytes);
             $path=$createdPath='reports/'.Str::uuid().'.pdf';
             $this->put($path,$bytes);
@@ -66,7 +76,7 @@ class LaborReports
     }
     public function generationMessage(array $result): string
     {
-        $message=$result['created']?'勞報單已產生。':($result['updated']?'已依最新勞報資料更新這張勞報單。':'此筆勞報已簽署，沒有更新。');
+        $message=$result['created']?'勞報單已產生。':($result['updated']?'已依最新勞報資料更新這張勞報單。':(($result['unchanged']??false)?'勞報內容相同，文件與簽名連結維持不變，不需重新發送。':'此筆勞報已簽署，沒有更新。'));
         if($result['updated'] && $result['link_invalidated']) $message.="\n舊簽名連結已失效，請重新發送簽名連結。";
         if($result['created'] || $result['updated']) {
             if($result['missing']) $message.="\n缺少資料：".implode('、',$result['missing']).'。';
@@ -80,8 +90,8 @@ class LaborReports
     }
     public function viewFile(object $row): string
     {
-        // While awaiting a replacement signature, keep showing the last signed PDF.
-        $signed=$row->signed_path!==null || $row->signed_at!==null;
+        // Only a current completed signature selects the signed PDF; retained files are history.
+        $signed=(bool)$row->signed_at;
         $path=$signed?$row->signed_path:$row->blank_path;
         $sha=$signed?$row->signed_sha256:$row->template_sha256;
         try { abort_unless($path && $sha && hash_equals($sha,hash('sha256',$this->disk()->get($path))),503); }

@@ -49,14 +49,11 @@ class LaborController
     }
     private function document(Request $request,int $report,LaborReports $reports,bool $inline)
     {
-        $kind=$request->validate(['kind'=>['nullable','in:blank,signed']])['kind']??'signed';
+        // Accept old bookmarked kind parameters, but never let them select a historical signature.
+        $request->validate(['kind'=>['nullable','in:blank,signed']]);
         $row=DB::table('ppb_labor_reports')->where('id',$report)->first(); abort_unless($row,404);
-        $path=$kind==='blank'?$row->blank_path:$row->signed_path;
-        $sha=$kind==='blank'?$row->template_sha256:$row->signed_sha256;
-        abort_unless($path && $sha,404);
-        try { abort_unless(hash_equals($sha,hash('sha256',$reports->disk()->get($path))),503); }
-        catch (\Throwable) { abort(503,'檔案暫時無法核對。'); }
-        if ($inline) return response()->file($reports->disk()->path($path),['Content-Type'=>'application/pdf','Content-Disposition'=>'inline; filename="labor-report-'.$row->id.'.pdf"']);
-        return response()->download($reports->disk()->path($path),'labor-report-'.$row->id.'.pdf',['Content-Type'=>'application/pdf']);
+        $path=$reports->viewFile($row);
+        if ($inline) return response()->file($path,['Content-Type'=>'application/pdf','Content-Disposition'=>'inline; filename="labor-report-'.$row->id.'.pdf"']);
+        return response()->download($path,'labor-report-'.$row->id.'.pdf',['Content-Type'=>'application/pdf']);
     }
 }

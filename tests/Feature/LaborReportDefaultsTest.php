@@ -170,6 +170,7 @@ class LaborReportDefaultsTest extends TestCase
         $this->setupDefaults();$id=app(LaborReports::class)->create(7,71);
         DB::table('ppb_labor_reports')->where('id',$id)->update(['token_hash'=>str_repeat('a',64),'sent_at'=>now(),'expires_at'=>now()->addDay()]);
         $before=DB::table('ppb_labor_reports')->sole();$files=Storage::disk('labor_private')->allFiles();
+        $this->profile(7,$this->fields()); // Change printed contents so rendering is required.
         $this->partialMock(\App\Services\Ppb\Labor\LaborPdf::class)->shouldReceive('withDefaults')->once()->andThrow(new \RuntimeException('synthetic PDF failure'));
         $this->post(self::URL,['analyst_id'=>7])->assertStatus(503);self::assertEquals($before,DB::table('ppb_labor_reports')->sole());self::assertSame($files,Storage::disk('labor_private')->allFiles());
         DB::table('ppb_labor_reports')->where('id',$id)->update(['send_request_id'=>'in-flight','send_started_at'=>now()]);$sending=DB::table('ppb_labor_reports')->sole();
