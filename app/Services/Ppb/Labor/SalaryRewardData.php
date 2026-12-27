@@ -47,6 +47,7 @@ class SalaryRewardData
             $details[$kind]=app(RatingPayDetails::class)->build($report,$kind,$month,$analyst->name);
         }
         $data=app(SalaryRewardTemplate::class)->data($analyst->name,$month,$details);
+        $data['other_fees']=app(\App\Services\Ppb\SalaryOtherFees::class)->rows($id,$month);
         $notice=$this->noticeFromReport($report,$analyst);
         return compact('month','data','notice');
     }

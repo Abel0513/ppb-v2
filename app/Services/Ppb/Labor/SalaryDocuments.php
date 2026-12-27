@@ -57,7 +57,7 @@ class SalaryDocuments
     private function withReport(int $id,int $analyst,int $owner,string $month,array $snapshot): array
     {
         abort_unless(($snapshot['month']??null)===$month,503,'報酬單資料月份無法核對。');
-        $amount=app(SalaryRewardTemplate::class)->grandTotal($snapshot['data']);
+        $amount=app(SalaryRewardTemplate::class)->laborTotal($snapshot['data']);
         $report=app(LaborReports::class)->createWithDefaults($analyst,$owner,$month,$amount);
         return ['id'=>$id,'report'=>$report];
     }

@@ -148,6 +148,10 @@ final class SalaryRewardTemplate
             $sectionsHtml .= $this->renderSectionTable($section, $sectionTotal);
         }
 
+        foreach($data['other_fees']??[] as $fee) {
+            $summaryRows[]=['title'=>$fee['title'].($fee['include_in_labor']?'':'（不記勞報）'),'amount'=>$fee['amount']];
+            $grandTotal+=$fee['amount'];
+        }
         $summaryRows[] = array(
             'title'    => '總合計',
             'amount'   => $grandTotal,
@@ -499,13 +503,22 @@ final class SalaryRewardTemplate
         return $html;
     }
 
-    /** Exactly the same section totals used by render()'s 總合計. */
+    /** Same section totals and owner-added other-fee rows used by render()'s 總合計. */
     public function grandTotal(array $data): int
     {
         $total=0;
         foreach($data['sections'] as $section) $total+=$this->getSectionTotal($section);
+        foreach($data['other_fees']??[] as $fee)$total+=(int)$fee['amount'];
         abort_unless(is_finite((float)$total) && floor((float)$total)===(float)$total && $total<=PHP_INT_MAX,422,'報酬總合計必須是整元。');
         return (int)$total;
+    }
+
+    /** Issued snapshots without other_fees keep the original section-only amount. */
+    public function laborTotal(array $data): int
+    {
+        $total=$this->grandTotal($data);
+        foreach($data['other_fees']??[] as $fee)if(!$fee['include_in_labor'])$total-=(int)$fee['amount'];
+        return $total;
     }
 
     private function getSectionTotal($section)

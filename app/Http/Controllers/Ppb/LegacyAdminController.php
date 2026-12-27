@@ -186,6 +186,13 @@ class LegacyAdminController extends Controller
         if($isPay){
             $currentMonth=$month;$monthList=\App\Services\Ppb\RatingPagePresenter::months($month);
             $list=$roster->map(fn($subject)=>\App\Services\Ppb\RatingPagePresenter::row($subject,$values->get($subject['type'].':'.$subject['id']),$month))->all();
+            if($kind==='salary'){
+                $other=app(\App\Services\Ppb\SalaryOtherFees::class);$otherTotals=$other->totals($month);
+                $list=$roster->map(function($subject)use($values,$month,$other,$otherTotals){
+                    $row=\App\Services\Ppb\RatingPagePresenter::row($subject,$values->get($subject['type'].':'.$subject['id']),$month);
+                    return $other->salaryRow($row,$subject,$otherTotals[$subject['native_id']??0]??0);
+                })->all();
+            }
             $date=CarbonImmutable::createFromFormat('!Y-m',$month,'Asia/Taipei');
             $monthHeaders=['rank_next'=>$date->addMonth()->format('n月評級'),'rank_current'=>$date->format('n月評級'),'score_current'=>$date->format('n月評分'),'score_prev1'=>$date->subMonth()->format('n月評分'),'score_prev2'=>$date->subMonths(2)->format('n月評分')];
             $page=['rating-salary'=>'index','salary'=>'salary','rating'=>'rating'][$kind];
