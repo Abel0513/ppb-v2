@@ -9,13 +9,15 @@ use Tests\TestCase;
 
 class LaborReportDefaultsTest extends TestCase
 {
-    use LineAdminFixture;
+    use LineAdminFixture, \Tests\Support\LaborBundleFixture;
     private const URL='https://v2.csdatw.xyz/admin/labor-reports';
     private function setupDefaults(): void
     {
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-27 09:00:00','Asia/Taipei'));
         $this->database();$this->staff();Storage::fake('labor_private');Http::preventStrayRequests();Http::fake();
         foreach (['2026_12_25_000033_create_ppb_labor_reports.php','2026_12_26_000036_create_ppb_analyst_labor_details.php'] as $file)
             (require database_path('migrations/'.$file))->up();
+        $this->bundleSchemaAndSalary();
         DB::table('ppb_analysts')->where('id',7)->update(['name'=>'元','display_name'=>null]);
         DB::table('ppb_analysts')->where('id',8)->update(['name'=>'子乃花','display_name'=>null]);
     }
@@ -35,16 +37,16 @@ class LaborReportDefaultsTest extends TestCase
     }
     private function text(object $row): string
     {
-        $p=new \Symfony\Component\Process\Process(['pdftotext','-layout',Storage::disk('labor_private')->path($row->blank_path),'-']);
+        $p=new \Symfony\Component\Process\Process(['pdftotext','-raw',Storage::disk('labor_private')->path($row->blank_path),'-']);
         $p->mustRun();return $p->getOutput();
     }
     public function test_complete_profile_is_imported_into_new_pdf_and_front_back_remain_distinct(): void
     {
         $this->setupDefaults();
         $this->profile(7,$this->fields(['front'=>$this->image('front.png',220,20,20),'back'=>$this->image('back.png',20,20,220)]));
-        $this->post(self::URL,['analyst_id'=>7])->assertRedirect()->assertSessionHas('status','勞報已產生。已導入勞報資料。');
+        $this->post(self::URL,['analyst_id'=>7])->assertRedirect()->assertSessionHas('status',"上個月勞務報酬單已產生。\n勞報單已產生。已導入勞報資料。");
         $row=DB::table('ppb_labor_reports')->sole();$disk=Storage::disk('labor_private');$text=$this->text($row);
-        foreach (['元','0912345678','A123456789','臺北市戶籍路一號','臺北市通訊路二號','銀行','戶名','2025'] as $word) self::assertStringContainsString($word,$text);
+        foreach (['元','0912345678','A123456789','臺北市戶籍路一號','臺北市通訊路二號','銀行','戶名','2026 年 11 月 1 日'] as $word) self::assertStringContainsString($word,$text);
         self::assertSame(hash('sha256',$disk->get($row->blank_path)),$row->template_sha256);self::assertSame('private',$disk->getVisibility($row->blank_path));
         $out=$disk->path('rendered');(new \Symfony\Component\Process\Process(['pdftoppm','-singlefile','-scale-to','1000','-png',$disk->path($row->blank_path),$out]))->mustRun();
         $im=imagecreatefrompng($out.'.png');$w=imagesx($im);$h=imagesy($im);
@@ -84,7 +86,7 @@ class LaborReportDefaultsTest extends TestCase
         $this->setupDefaults();
         DB::table('ppb_analysts')->insert(['id'=>35,'name'=>'七七','status'=>'active']);
         $this->post(self::URL,['analyst_id'=>35])->assertRedirect();
-        self::assertSame('勞報已產生。' . "\n缺少資料：".implode('、',LaborReportDefaults::LABELS).'。',session('status'));
+        self::assertSame("上個月勞務報酬單已產生。\n勞報單已產生。" . "\n缺少資料：".implode('、',LaborReportDefaults::LABELS).'。',session('status'));
         self::assertStringNotContainsString('七七',$this->text(DB::table('ppb_labor_reports')->sole()));Http::assertNothingSent();
     }
     public function test_existing_signed_record_and_pdf_never_change_after_profile_edits(): void
@@ -93,7 +95,7 @@ class LaborReportDefaultsTest extends TestCase
         DB::table('ppb_labor_reports')->where('id',$id)->update(['signed_at'=>now(),'signed_path'=>'retained.pdf','signature_path'=>'retained.png']);
         $before=DB::table('ppb_labor_reports')->sole();$bytes=Storage::disk('labor_private')->get($before->blank_path);
         $this->profile(7,$this->fields(['name'=>'已改姓名','phone'=>'']));
-        $this->post(self::URL,['analyst_id'=>7])->assertRedirect()->assertSessionHas('status','此筆勞報已簽署，沒有更新。');
+        $this->post(self::URL,['analyst_id'=>7])->assertRedirect()->assertSessionHas('status',"上個月勞務報酬單已產生。\n此筆勞報已簽署，沒有更新。");
         self::assertSame(1,DB::table('ppb_labor_reports')->count());self::assertEquals($before,DB::table('ppb_labor_reports')->sole());
         self::assertSame($bytes,Storage::disk('labor_private')->get($before->blank_path));Http::assertNothingSent();
     }
@@ -104,7 +106,7 @@ class LaborReportDefaultsTest extends TestCase
         DB::table('ppb_labor_reports')->where('id',$id)->update(['token_hash'=>$hash,'sent_at'=>now(),'expires_at'=>now()->addDay()]);
         $reports->sign(['id'=>$id,'hash'=>$hash],[[[50,150],[150,60],[100,230],[250,100],[370,190],[530,80],[700,170]]]);
         $row=DB::table('ppb_labor_reports')->sole();self::assertNotNull($row->signed_at);
-        $p=new \Symfony\Component\Process\Process(['pdftotext','-layout',Storage::disk('labor_private')->path($row->signed_path),'-']);$p->mustRun();
+        $p=new \Symfony\Component\Process\Process(['pdftotext','-raw',Storage::disk('labor_private')->path($row->signed_path),'-']);$p->mustRun();
         self::assertStringContainsString('元',$p->getOutput());self::assertStringContainsString('0912345678',$p->getOutput());Http::assertNothingSent();
     }
 
@@ -121,8 +123,8 @@ class LaborReportDefaultsTest extends TestCase
         $id=app(LaborReports::class)->create(7,71);$before=DB::table('ppb_labor_reports')->sole();$disk=Storage::disk('labor_private');$old=$disk->get($before->blank_path);
         $this->profile(7,$this->fields(['name'=>'元新資料','phone'=>'0987654321','account'=>'新銀行 新帳戶','payment_method'=>'cash','nationality'=>'foreign_under_183','front'=>$this->image('new-front.png',20,220,20)]));
         self::assertEquals($before,DB::table('ppb_labor_reports')->sole());self::assertSame($old,$disk->get($before->blank_path));
-        $this->travel(35)->days();
-        $this->post(self::URL,['analyst_id'=>7])->assertRedirect()->assertSessionHas('status','已依最新勞報資料更新這張勞報單。');
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-27 10:00:00','Asia/Taipei'));
+        $this->post(self::URL,['analyst_id'=>7])->assertRedirect()->assertSessionHas('status',"上個月勞務報酬單已產生。\n已依最新勞報資料更新這張勞報單。");
         $after=DB::table('ppb_labor_reports')->sole();self::assertSame($id,(int)$after->id);self::assertSame($before->created_at,$after->created_at);self::assertSame($before->created_by_account_id,$after->created_by_account_id);
         self::assertSame($before->revision+1,$after->revision);self::assertNotSame($before->blank_path,$after->blank_path);self::assertNull($after->sent_at);
         self::assertSame(hash('sha256',$disk->get($after->blank_path)),$after->template_sha256);
@@ -144,7 +146,7 @@ class LaborReportDefaultsTest extends TestCase
         DB::table('ppb_labor_reports')->where('id',$id)->update(['token_hash'=>hash('sha256',$token),'sent_at'=>now(),'expires_at'=>now()->addDay()]);
         $this->postJson('https://v2.csdatw.xyz/labor-sign/open',['sign_token'=>$token])->assertOk();
         $this->profile(7,$this->fields(['phone'=>'']));
-        $this->post(self::URL,['analyst_id'=>7])->assertRedirect()->assertSessionHas('status',"已依最新勞報資料更新這張勞報單。\n舊簽名連結已失效，請重新發送簽名連結。\n缺少資料：聯絡電話、身分證圖片正面、身分證圖片反面。");
+        $this->post(self::URL,['analyst_id'=>7])->assertRedirect()->assertSessionHas('status',"上個月勞務報酬單已產生。\n已依最新勞報資料更新這張勞報單。\n舊簽名連結已失效，請重新發送簽名連結。\n缺少資料：聯絡電話、身分證圖片正面、身分證圖片反面。");
         $after=DB::table('ppb_labor_reports')->sole();self::assertNull($after->token_hash);self::assertNull($after->expires_at);self::assertNull($after->sent_at);
         $this->get('https://v2.csdatw.xyz/labor-sign/document')->assertNotFound();
         $this->postJson('https://v2.csdatw.xyz/labor-sign/submit',['strokes'=>[[[50,150],[150,60]]]])->assertNotFound();

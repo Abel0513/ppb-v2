@@ -29,8 +29,7 @@
 <form class="card labor-create-row" method="post" action="{{ route('ppb.labor.salary.create') }}">@csrf
 <label for="laborAnalyst">分析師</label><select id="laborAnalyst" name="analyst_id" class="admin-user-edit-button" required><option value="">請選擇分析師</option>
 @foreach($analysts as $a)<option value="{{ $a->id }}">{{ $a->display_name ?: $a->name }}</option>@endforeach</select>
-<button class="action" type="submit" @disabled(!($salaryReady ?? false))>產生上月勞務報酬單</button>
-<button class="action labor-secondary" type="submit" formaction="{{ route('ppb.labor.create') }}">產生簽名用空白勞報</button></form>
+<button class="action" type="submit" @disabled(!($salaryReady ?? false))>產生上月勞務報酬單</button></form>
 @include('ppb.labor.salary-documents')
 <section class="card labor-section" aria-labelledby="laborSignatureTitle">
 <h2 id="laborSignatureTitle" class="card-title">勞報簽署紀錄</h2>

@@ -16,14 +16,13 @@ class LaborController
         $previousMonth=app(\App\Services\Ppb\Labor\SalaryRewardData::class)->previousMonth();
         $input=$request->validate(['salary_month'=>['nullable','date_format:Y-m'],'signature_month'=>['nullable','date_format:Y-m']]);
         $salaryMonth=$input['salary_month']??$previousMonth;
-        $signatureMonths=DB::table('ppb_labor_reports')->whereNotNull('created_at')->distinct()->pluck('created_at')
-            ->map(fn($at)=>\Carbon\CarbonImmutable::parse($at,'UTC')->tz('Asia/Taipei')->format('Y-m'))->unique()->sortDesc()->values();
+        abort_unless(\Illuminate\Support\Facades\Schema::hasColumn('ppb_labor_reports','salary_month'),503,'勞報月份資料表尚未更新，請依既有 migration 閘門處理。');
         $signatureMonth=$input['signature_month']??$previousMonth;
-        $signatureMonths=$signatureMonths->push($previousMonth)->push($signatureMonth)->unique()->sortDesc()->values();
-        $signatureStart=\Carbon\CarbonImmutable::createFromFormat('!Y-m',$signatureMonth,'Asia/Taipei');
+        $signatureMonths=DB::table('ppb_labor_reports')->distinct()->pluck('salary_month')
+            ->push($previousMonth)->push($signatureMonth)->unique()->sortDesc()->values();
         $analysts=PpbAnalyst::where('status','active')->orderBy('id')->get(['id','name','display_name']);
         $reports=DB::table('ppb_labor_reports as r')->join('ppb_analysts as a','a.id','=','r.analyst_id')
-            ->where('r.created_at','>=',$signatureStart->utc()->toDateTimeString())->where('r.created_at','<',$signatureStart->addMonth()->utc()->toDateTimeString())
+            ->where('r.salary_month',$signatureMonth)
             ->orderByDesc('r.id')->select(['r.id','r.analyst_id','r.revision','r.sent_at','r.signed_at','r.signed_path','r.created_at','r.expires_at','r.send_started_at','a.name','a.display_name'])->paginate(20)->appends(['signature_month'=>$signatureMonth,'salary_month'=>$salaryMonth]+$request->only('salary_page'));
         $salaryReady=\Illuminate\Support\Facades\Schema::hasTable('ppb_salary_documents');
         $salaryMonths=($salaryReady?DB::table('ppb_salary_documents')->distinct()->pluck('salary_month'):collect())
@@ -34,17 +33,8 @@ class LaborController
     }
     public function create(Request $request,LaborReports $reports)
     {
-        $data=$request->validate(['analyst_id'=>['required','integer','min:1']]);
-        try { $result=$reports->createWithDefaults((int)$data['analyst_id'],(int)$request->user('ppb')->id); }
-        catch (HttpExceptionInterface|ValidationException $e) { throw $e; }
-        catch (\Throwable) { abort(503,'勞報暫時無法產生，請確認私人儲存空間及資料表已就緒。'); }
-        $message=$result['created']?'勞報已產生。':($result['updated']?'已依最新勞報資料更新這張勞報單。':'此筆勞報已簽署，沒有更新。');
-        if ($result['updated'] && $result['link_invalidated']) $message.="\n舊簽名連結已失效，請重新發送簽名連結。";
-        if ($result['created'] || $result['updated']) {
-            if ($result['missing']) $message.="\n缺少資料：".implode('、',$result['missing']).'。';
-            elseif ($result['created']) $message.='已導入勞報資料。';
-        }
-        return redirect()->route('ppb.labor.index')->with('status',$message);
+        // Compatibility for already-open old forms: this action now generates both documents.
+        return app(SalaryDocumentController::class)->create($request,app(\App\Services\Ppb\Labor\SalaryDocuments::class));
     }
     public function send(Request $request,int $report,LaborReports $reports)
     {

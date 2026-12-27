@@ -9,20 +9,22 @@ use Tests\TestCase;
 
 class LaborSignatureMonthTest extends TestCase
 {
-    use LineAdminFixture;
+    use LineAdminFixture, \Tests\Support\LaborBundleFixture;
     private const URL='https://v2.csdatw.xyz/admin/labor-reports';
     private function setupMonths(): void
     {
         $this->database();$this->staff();Storage::fake('labor_private');
         (require database_path('migrations/2026_12_25_000033_create_ppb_labor_reports.php'))->up();
         (require database_path('migrations/2026_12_25_000034_create_ppb_salary_documents.php'))->up();
+        $this->bundleSchemaAndSalary();
         DB::table('ppb_analysts')->where('id',7)->update(['name'=>'元','display_name'=>null]);
         DB::table('ppb_analysts')->where('id',8)->update(['name'=>'子乃花','display_name'=>null]);
         $this->travelTo(CarbonImmutable::parse('2026-12-25 23:00:00','Asia/Taipei'));Http::preventStrayRequests();Http::fake();
     }
     private function signature(int $analyst,string $utc): int
     {
-        $id=app(LaborReports::class)->create($analyst,71);
+        $month=CarbonImmutable::parse($utc,'UTC')->tz('Asia/Taipei')->format('Y-m');
+        $id=app(LaborReports::class)->createWithDefaults($analyst,71,$month)['id'];
         DB::table('ppb_labor_reports')->where('id',$id)->update(['created_at'=>$utc]);return $id;
     }
     private function salary(string $month): void
@@ -57,13 +59,13 @@ class LaborSignatureMonthTest extends TestCase
         self::assertSame('2026-11',$page->viewData('signatureMonth'));self::assertSame(['2026-11'],$page->viewData('signatureMonths')->all());
         self::assertSame('2026-11',$page->viewData('salaryMonth'));self::assertSame(0,$page->viewData('reports')->total());Http::assertNothingSent();
     }
-    public function test_month_boundaries_use_taipei_time_over_utc_storage_including_year_end(): void
+    public function test_explicit_salary_month_filter_and_previous_month_default_work_across_year_end(): void
     {
         $this->setupMonths();$before=$this->signature(7,'2026-11-30 15:59:59');$after=$this->signature(8,'2026-11-30 16:00:00');
         self::assertSame([$after],$this->get(self::URL.'?signature_month=2026-12')->assertOk()->viewData('reports')->pluck('id')->all());
         self::assertSame([$before],$this->get(self::URL.'?signature_month=2026-11')->assertOk()->viewData('reports')->pluck('id')->all());
-        DB::table('ppb_labor_reports')->where('id',$before)->update(['created_at'=>'2026-12-31 15:59:59']);
-        DB::table('ppb_labor_reports')->where('id',$after)->update(['created_at'=>'2026-12-31 16:00:00']);
+        DB::table('ppb_labor_reports')->where('id',$before)->update(['created_at'=>'2026-12-31 15:59:59','salary_month'=>'2026-12']);
+        DB::table('ppb_labor_reports')->where('id',$after)->update(['created_at'=>'2026-12-31 16:00:00','salary_month'=>'2027-01']);
         $this->travelTo(CarbonImmutable::parse('2026-12-31 16:00:00','UTC'));
         $page=$this->get(self::URL)->assertOk();self::assertSame('2026-12',$page->viewData('signatureMonth'));
         self::assertSame([$before],$page->viewData('reports')->pluck('id')->all());
@@ -93,6 +95,7 @@ class LaborSignatureMonthTest extends TestCase
         $after=DB::table('ppb_labor_reports')->where('id',$id)->first();
         self::assertSame($before->created_at,$after->created_at);self::assertSame($before->revision+1,$after->revision);
         self::assertNull($after->token_hash);self::assertNull($after->sent_at);
+        \Illuminate\Support\Facades\Schema::table('ppb_labor_reports',fn($t)=>$t->dropUnique('ppb_labor_analyst_month_unique')); // Pre-migration duplicate fixture.
         $duplicate=(array)$before;unset($duplicate['id']);$duplicate['token_hash']=null;DB::table('ppb_labor_reports')->insert($duplicate);
         $rows=DB::table('ppb_labor_reports')->orderBy('id')->get()->all();
         $this->post(self::URL,['analyst_id'=>7])->assertConflict();self::assertEquals($rows,DB::table('ppb_labor_reports')->orderBy('id')->get()->all());Http::assertNothingSent();
@@ -118,6 +121,7 @@ class LaborSignatureMonthTest extends TestCase
         $second=$this->signature(8,'2026-12-25 14:37:41');
         DB::table('ppb_labor_reports')->where('id',$first)->update(['analyst_id'=>49,'signed_at'=>'2026-12-25 10:00:00']);
         DB::table('ppb_labor_reports')->where('id',$second)->update(['id'=>3,'analyst_id'=>3]);
+        DB::table('ppb_labor_reports')->update(['salary_month'=>null]); // Simulate rows before the later month migration.
         $before=DB::table('ppb_labor_reports')->orderBy('id')->get()->keyBy('id');
         $migration=require database_path('migrations/2026_12_26_000035_shift_labor_signature_created_month.php');
         $migration->up();$migration->up();
@@ -125,6 +129,7 @@ class LaborSignatureMonthTest extends TestCase
             $expected=(array)$before[$id];$expected['created_at']=$created;
             self::assertSame($expected,(array)DB::table('ppb_labor_reports')->where('id',$id)->first());
         }
+        (require database_path('migrations/2026_12_27_000037_add_labor_report_salary_month.php'))->up();
         self::assertSame([3,1],$this->get(self::URL)->assertOk()->viewData('reports')->pluck('id')->all());
         self::assertSame(0,$this->get(self::URL.'?signature_month=2026-12')->assertOk()->viewData('reports')->total());
         Http::assertNothingSent();

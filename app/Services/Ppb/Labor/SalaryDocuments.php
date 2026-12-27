@@ -10,20 +10,28 @@ class SalaryDocuments
     public function disk() { return Storage::disk('labor_private'); }
     public function create(int $analyst,int $owner,?string $month=null): int
     {
+        return $this->generate($analyst,$owner,$month)['id'];
+    }
+    public function generate(int $analyst,int $owner,?string $month=null): array
+    {
         $month ??= app(SalaryRewardData::class)->previousMonth();
         $existing=$this->forMonth($analyst,$month);
-        if ($existing && !$this->refreshable($existing)) return (int)$existing->id;
+        $preserved=$existing && !$this->refreshable($existing);
         // Build/render outside the transaction; the final check below wins over this preflight.
-        $snapshot=app(SalaryRewardData::class)->build($analyst,$month);
+        $snapshot=$preserved?json_decode($existing->snapshot_json,true,512,JSON_THROW_ON_ERROR):app(SalaryRewardData::class)->build($analyst,$month);
         abort_unless($snapshot['month']===$month,503,'報酬單資料月份無法核對。');
-        $pdf=app(SalaryRewardPdf::class)->render($snapshot['data']);
+        $pdf=$preserved?null:app(SalaryRewardPdf::class)->render($snapshot['data']);
         $path='salary/'.Str::uuid().'.pdf'; $stored=false;
         $name=app(SalaryRewardTemplate::class)->safeFileName($snapshot['data']['analyst_name']);
         try { return DB::transaction(function()use($analyst,$owner,$month,$snapshot,$pdf,$path,$name,&$stored){
             // A stable parent lock also serializes first creation when no document row exists.
             abort_unless(DB::table('ppb_analysts')->where('id',$analyst)->lockForUpdate()->first(),404);
             $existing=$this->forMonth($analyst,$month,true);
-            if ($existing && !$this->refreshable($existing)) return (int)$existing->id;
+            if ($existing && !$this->refreshable($existing)) {
+                $current=json_decode($existing->snapshot_json,true,512,JSON_THROW_ON_ERROR);
+                return $this->withReport((int)$existing->id,$analyst,$owner,$month,$current);
+            }
+            abort_unless(is_string($pdf),409,'報酬單狀態已變更，請重新整理後再產生。');
             $stored=true;
             abort_unless($this->disk()->put($path,$pdf,['visibility'=>'private']),503,'報酬單無法儲存。');
             $values=['pdf_path'=>$path,'pdf_sha256'=>hash('sha256',$pdf),
@@ -32,10 +40,11 @@ class SalaryDocuments
                 'revision'=>$existing?(int)$existing->revision+1:1,'updated_at'=>now()];
             if ($existing) {
                 DB::table('ppb_salary_documents')->where('id',$existing->id)->update($values);
-                return (int)$existing->id;
+                return $this->withReport((int)$existing->id,$analyst,$owner,$month,$snapshot);
             }
-            return DB::table('ppb_salary_documents')->insertGetId($values+['analyst_id'=>$analyst,'salary_month'=>$month,
+            $id=DB::table('ppb_salary_documents')->insertGetId($values+['analyst_id'=>$analyst,'salary_month'=>$month,
                 'created_by_account_id'=>$owner,'send_status'=>'not_sent','created_at'=>now()]);
+            return $this->withReport((int)$id,$analyst,$owner,$month,$snapshot);
         },3);
         } catch(\Throwable $e) {
             // Keep the file if commit acknowledgement is uncertain; never delete a recorded PDF.
@@ -45,6 +54,13 @@ class SalaryDocuments
             }
             throw $e;
         }
+    }
+    private function withReport(int $id,int $analyst,int $owner,string $month,array $snapshot): array
+    {
+        abort_unless(($snapshot['month']??null)===$month,503,'報酬單資料月份無法核對。');
+        $amount=app(SalaryRewardTemplate::class)->grandTotal($snapshot['data']);
+        $report=app(LaborReports::class)->createWithDefaults($analyst,$owner,$month,$amount);
+        return ['id'=>$id,'report'=>$report];
     }
     private function forMonth(int $analyst,string $month,bool $lock=false): ?object
     {

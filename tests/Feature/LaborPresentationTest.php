@@ -8,12 +8,13 @@ use Tests\TestCase;
 
 class LaborPresentationTest extends TestCase
 {
-    use LineAdminFixture;
+    use LineAdminFixture, \Tests\Support\LaborBundleFixture;
     private const URL='https://v2.csdatw.xyz/admin/labor-reports';
     private function report(): object
     {
         $this->database(); $this->staff(); Storage::fake('labor_private');
         (require database_path('migrations/2026_12_25_000033_create_ppb_labor_reports.php'))->up();
+        $this->bundleSchemaAndSalary();
         $this->post(self::URL,['analyst_id'=>7])->assertRedirect(self::URL);
         return DB::table('ppb_labor_reports')->first();
     }
@@ -29,14 +30,14 @@ class LaborPresentationTest extends TestCase
         $dom=new \DOMDocument; @$dom->loadHTML('<?xml encoding="UTF-8">'.$response->getContent()); $x=new \DOMXPath($dom);
         self::assertSame(1,$x->query('//form[contains(@class,"labor-create-row")][@method="post"]/label[@for="laborAnalyst"]')->length);
         self::assertSame(1,$x->query('//form[contains(@class,"labor-create-row")]/select[@name="analyst_id"]')->length);
-        self::assertSame(2,$x->query('//form[contains(@class,"labor-create-row")]/button[@type="submit"]')->length);
-        self::assertSame(1,$x->query('//form[contains(@class,"labor-create-row")]/button[@formaction]')->length);
-        self::assertSame(2,$x->query('//div[@class="labor-actions"]/a[contains(@href,"/download")]')->length);
-        self::assertSame(2,$x->query('//div[@class="labor-actions"]/a[@data-labor-preview]')->length);
-        self::assertSame(['預覽空白','下載空白','預覽簽名','下載簽名'],array_map(fn($a)=>trim($a->textContent),iterator_to_array($x->query('//div[@class="labor-actions"]/a'))));
+        self::assertSame(1,$x->query('//form[contains(@class,"labor-create-row")]/button[@type="submit"]')->length);
+        self::assertSame(0,$x->query('//form[contains(@class,"labor-create-row")]/button[@formaction]')->length);
+        self::assertSame(2,$x->query('//section[@aria-labelledby="laborSignatureTitle"]//div[@class="labor-actions"]/a[contains(@href,"/download")]')->length);
+        self::assertSame(2,$x->query('//section[@aria-labelledby="laborSignatureTitle"]//div[@class="labor-actions"]/a[@data-labor-preview]')->length);
+        self::assertSame(['預覽空白','下載空白','預覽簽名','下載簽名'],array_map(fn($a)=>trim($a->textContent),iterator_to_array($x->query('//section[@aria-labelledby="laborSignatureTitle"]//div[@class="labor-actions"]/a'))));
         self::assertSame(1,$x->query('//dialog[@id="laborPdfDialog"]/iframe[@title="PDF 預覽"]')->length);
-        self::assertSame(1,$x->query('//div[@class="labor-actions"]//form')->length);
-        self::assertSame(5,$x->query('//div[@class="labor-actions"]//*[self::a or self::button][@class="link"]')->length);
+        self::assertSame(1,$x->query('//section[@aria-labelledby="laborSignatureTitle"]//div[@class="labor-actions"]//form')->length);
+        self::assertSame(5,$x->query('//section[@aria-labelledby="laborSignatureTitle"]//div[@class="labor-actions"]//*[self::a or self::button][@class="link"]')->length);
         self::assertSame(0,$x->query('//tbody//button[contains(@class,"action")]')->length);
         self::assertSame(1,$x->query('//section[@aria-labelledby="laborSignatureTitle"]/h2[@class="card-title"]')->length);
         Http::assertNothingSent();
@@ -87,7 +88,7 @@ class LaborPresentationTest extends TestCase
         foreach ([
             '空白勞報已產生，其他欄位未填寫。',
             '此筆勞報已簽署，沒有更新。',
-            "已依最新勞報資料更新這張勞報單。\n舊簽名連結已失效，請重新發送簽名連結。\n缺少資料：聯絡電話、身分證圖片正面。",
+            "上個月勞務報酬單已產生。\n已依最新勞報資料更新這張勞報單。\n舊簽名連結已失效，請重新發送簽名連結。\n缺少資料：聯絡電話、身分證圖片正面。",
             '簽名連結已透過 LINE 發送。',
             '未發送：LINE 開關或發送設定未就緒，或發送未獲確認。',
             '上個月勞務報酬單已產生。',
@@ -110,7 +111,7 @@ class LaborPresentationTest extends TestCase
     public function test_status_is_flashed_once_and_validation_errors_still_use_the_existing_error_block(): void
     {
         $this->report();
-        $this->get(self::URL)->assertOk()->assertSee('laborStatusDialog')->assertSee('勞報已產生。');
+        $this->get(self::URL)->assertOk()->assertSee('laborStatusDialog')->assertSee('勞報單已產生。');
         $this->get(self::URL)->assertOk()->assertDontSee('id="laborStatusDialog"',false)->assertDontSee('labor-status.js');
         // Preserve the existing $errors view contract; do not change redirect/middleware handling.
         $errors=(new \Illuminate\Support\ViewErrorBag)->put('default',new \Illuminate\Support\MessageBag(['analyst_id'=>'請選擇分析師。']));
