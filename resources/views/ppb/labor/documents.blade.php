@@ -30,7 +30,7 @@
 @if($d->salary_id)<a class="link" data-labor-preview href="{{ route('ppb.labor.salary.preview',$d->salary_id) }}">預覽</a><a class="link" href="{{ route('ppb.labor.salary.download',$d->salary_id) }}">下載</a>
 @else <span>{{ $d->salary_count > 1 ? '資料重複，請核對' : '尚未產生' }}</span> @endif</div>
 <div class="labor-document-actions" data-document="labor"><span class="labor-document-label">勞報</span>
-@if($d->report_id)<a class="link" data-labor-preview href="{{ route('ppb.labor.preview',[$d->report_id,'kind'=>$d->signed_path ? 'signed' : 'blank']) }}">預覽</a><a class="link" href="{{ route('ppb.labor.download',[$d->report_id,'kind'=>$d->signed_path ? 'signed' : 'blank']) }}">下載</a>
+@if($d->report_id)<a class="link" data-labor-preview href="{{ route('ppb.labor.preview',$d->report_id) }}">預覽</a><a class="link" href="{{ route('ppb.labor.download',$d->report_id) }}">下載</a>
 @else <span>{{ $d->report_count > 1 ? '資料重複，請核對' : '尚未產生' }}</span> @endif</div>
 @if($d->salary_count <= 1 && $d->report_count <= 1 && $salaryReady && ($d->report_id || ($d->salary_id && $d->salary_month === $previousMonth)))
 <form method="post" action="{{ $d->report_id ? route('ppb.labor.send',$d->report_id) : route('ppb.labor.salary.send',$d->salary_id) }}" onsubmit="return confirm('{{ $d->signed_path ? '已簽文件會保留，並沿用本筆紀錄重新簽署。' : '' }}透過目前設定的 LINE 頻道發送同月份報酬單與勞報單的合併卡片；重新發送會讓舊連結失效。確定繼續？')">@csrf

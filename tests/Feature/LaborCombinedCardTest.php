@@ -105,8 +105,8 @@ class LaborCombinedCardTest extends TestCase
         foreach(['signed_path','signature_path','signed_sha256','signature_sha256','blank_path','template_sha256','settlement_json','created_at'] as $key)self::assertSame($signed->$key,$after->$key);
         self::assertSame($pdf,$disk->get($after->signed_path));self::assertSame($png,$disk->get($after->signature_path));
         $this->viewOpen($links['labor-report'])->assertOk();$r=$this->get(self::HOST.'/labor-report/document')->assertOk();
-        self::assertSame($disk->path($signed->signed_path),$r->baseResponse->getFile()->getPathname());
-        foreach(['preview','download'] as $action)self::assertSame($disk->path($signed->signed_path),$this->get(self::ADMIN.'/'.$signed->id.'/'.$action)->assertOk()->baseResponse->getFile()->getPathname());
+        self::assertSame($disk->path($after->blank_path),$r->baseResponse->getFile()->getPathname());
+        foreach(['preview','download'] as $action)self::assertSame($disk->path($after->blank_path),$this->get(self::ADMIN.'/'.$signed->id.'/'.$action)->assertOk()->baseResponse->getFile()->getPathname());
         $this->signOpen($old['labor-sign'])->assertNotFound();$this->signOpen($links['labor-sign'])->assertOk();
         self::assertSame($disk->path($signed->blank_path),$this->get(self::HOST.'/labor-sign/document')->assertOk()->baseResponse->getFile()->getPathname());
         $this->travel(1)->minutes();
