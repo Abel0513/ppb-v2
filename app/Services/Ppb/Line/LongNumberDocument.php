@@ -209,38 +209,21 @@ final class LongNumberDocument
         if ($tail === '') {
             return ! $styles;
         }
-        if (preg_match('~\AFacebookLINE討論群CSDA證照班招生(?:卡片)?\z~iu', $tail)) {
-            return true;
-        }
-
-        // Cards can include link captions. Require the entire surplus to belong
-        // to the site card or its three links, never discard arbitrary trailing text.
-        if (! preg_match('~Facebook.*LINE討論群.*CSDA.*證照班招生~iu', $tail)) {
-            return false;
-        }
-        $doc = new \DOMDocument;
-        $doc->loadHTML('<?xml encoding="UTF-8">'.$withoutStyle, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
-        $xpath = new \DOMXPath($doc);
-        foreach ($xpath->query('//*[contains(concat(" ", normalize-space(@class), " "), " yl-post-card ")]') as $card) {
-            if ($this->articleText($doc->saveHTML($card)) === $tail) {
-                return true;
-            }
-        }
-        $links = $xpath->query('//a');
-        if ($links->length < 3) {
-            return false;
-        }
-        $labels = [];
-        foreach (['Facebook', 'LINE討論群', 'CSDA'] as $i => $marker) {
-            $label = $this->articleText($doc->saveHTML($links->item($links->length - 3 + $i)));
-            if (stripos($label, $marker) === false) {
-                return false;
-            }
-            $labels[] = $label;
-        }
-
-        return implode('', $labels) === $tail;
+        // Match the entire visible suffix. A class or a link containing a keyword
+        // cannot establish that the other text belongs to the site's footer.
+        return strcasecmp($tail, self::CSDA_COURSE_FOOTER) === 0
+            || preg_match('~\A(?:更多資訊Facebook|加入Facebook粉絲團|Facebook)LINE討論群CSDA證照班招生(?:卡片)?\z~iu', $tail) === 1;
     }
+
+    // Verified visible text from WP 31018. Link boundaries and CSS are not part of the copy.
+    private const CSDA_COURSE_FOOTER = 'FaceBookLINE討論群'
+        .'CSDA運動賽事決策顧問丙級證照班招生啟動！台北12月、台中明年1月接力開課'
+        .'隨著2026年世界棒球經典賽、世界盃足球賽接連掀起全民運動熱潮，運動賽事分析、數據應用及專業人才培育逐漸受到重視。'
+        .'中華民國運動彩券發展協會（CSDA）宣布，2026年下半年「運動賽事決策顧問－丙級證照班」正式啟動招生，'
+        .'將於12月12日至13日在台北、2027年1月9日至10日在台中接力開課。'
+        .'課程延續協會專業培訓制度，規劃11小時密集訓練，從運動賽事基礎知識、盤口與賠率解讀，到進階數據分析及決策模型建構，'
+        .'協助學員建立系統化的分析能力，並透過專業考核取得協會核發的丙級證照，為投入運動產業開拓更多可能。'
+        .'中華民國運動彩券發展協會';
 
     public function fingerprint(array $post): string
     {

@@ -347,6 +347,12 @@ return Http::response([$p]);
     public static function g82RawCases(): array
     {
         return [
+            '31018 complete footer' => ['', '', true, true],
+            '31018 body edit' => ['獅隊', '巨人隊', false, true],
+            '31018 body time edit' => ['08:00', '09:00', false, true],
+            '31018 extra before footer' => ['FaceBook', '人工補充FaceBook', false, true],
+            '31018 extra inside card' => ['11小時', '人工補充11小時', false, true],
+            '31018 extra after footer' => ['</article>', '</article>人工補充', false, true],
             'plain header and cards' => ['', '', true],
             'captioned links' => ['Facebook', '加入 Facebook 粉絲團', true],
             'site card' => ['<aside>', '<aside class="yl-post-card">更多資訊', true],
@@ -358,7 +364,7 @@ return Http::response([$p]);
     }
 
     #[DataProvider('g82RawCases')]
-    public function test_g82_preserves_raw_time_cards_and_style_and_checks_all_body_text(string $from, string $to, bool $allowed = false): void
+    public function test_g82_preserves_raw_time_cards_and_style_and_checks_all_body_text(string $from, string $to, bool $allowed = false, bool $fullFooter = false): void
     {
         $this->prepare(old: '802');
         DB::table('ppb_games')->update(['league'=>'NFL', 'away_team'=>'紐約巨人', 'home_team'=>'底特律獅',
@@ -367,8 +373,9 @@ return Http::response([$p]);
             .'<div style="font-weight:600">賽事時間：12月29日 09:15</div>'
             .'<div>文／羽羽</div><p><strong>獅隊</strong> &amp; 802</p><p>賽事時間：12月28日 08:00</p></div>';
         $raw = "運彩編號802｜ 紐約巨人 @ 底特律獅\n賽事時間：12月28日 11:00\n文／羽羽\n獅隊 & 802\n賽事時間：12月28日 08:00\n"
-            .'<aside><a>Facebook</a><a>LINE 討論群</a><a>CSDA 證照班招生</a></aside>'
-            .'<style>.yl-post-card {width:802px}</style>';
+            .($fullFooter ? file_get_contents(base_path('tests/Fixtures/longpost/31018-footer.html'))
+                : '<aside><a>Facebook</a><a>LINE 討論群</a><a>CSDA 證照班招生</a></aside>'
+                .'<style>.yl-post-card {width:802px}</style>');
         $tree = json_decode($this->post['meta']['_elementor_data'], true);
         $tree[1]['elements'][1]['settings']['editor'] = $editor;
         $this->post['meta']['_elementor_data'] = json_encode($tree);
