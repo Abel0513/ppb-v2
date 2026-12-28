@@ -13,9 +13,6 @@
 .staff-form label{display:grid;gap:6px;font-size:14px;color:#475569}
 .staff-form .field{width:200px;max-width:100%;padding:8px;border-radius:6px;border:1px solid #cfd8e3}
 #analystBindingTable th:nth-child(4),#analystBindingTable td:nth-child(4){text-align:center;white-space:normal}
-.staff-row .staff-actions{display:flex;align-items:center;gap:12px;white-space:nowrap}
-.staff-row .staff-actions form{margin:0}
-.staff-row .staff-delete{background:none;border:0;color:#b91c1c;cursor:pointer;padding:4px}
 .staff-row:target{background:#eaf1ff;scroll-margin-top:90px}
 .staff-modal{margin:auto;max-width:92vw;border:0;border-radius:12px;padding:24px}
 .staff-modal::backdrop{background:#0f172a66}

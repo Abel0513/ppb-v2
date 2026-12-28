@@ -133,8 +133,6 @@ Route::prefix('admin')->middleware([
     // A3 | 2026-11-03 | Operational modules: all actual data stays behind HTTPS + auth.
     Route::post('/analysts/staff/{staff?}', [StaffPayrollController::class, 'person'])->whereNumber('staff')
         ->middleware([PpbCan::class.':schedules.view',PpbCan::class.':schedules.manage'])->name('ppb.staff.save');
-    Route::delete('/analysts/staff/{staff}', [StaffPayrollController::class, 'destroy'])->whereNumber('staff')
-        ->middleware([PpbCan::class.':schedules.view',PpbCan::class.':schedules.manage'])->name('ppb.staff.destroy');
     Route::get('/analysts', [AnalystController::class, 'index'])->middleware([PpbCan::class.':schedules.view','cache.headers:private;no_store'])->name('ppb.analysts.index');
     Route::get('/analysts/create', [AnalystController::class, 'create'])->middleware(PpbCan::class.':schedules.manage')->name('ppb.analysts.create');
     Route::post('/analysts', [AnalystController::class, 'store'])->middleware([PpbCan::class.':schedules.manage','throttle:20,1'])->name('ppb.analysts.store');

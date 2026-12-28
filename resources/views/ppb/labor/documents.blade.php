@@ -3,7 +3,7 @@
 @if(!$salaryReady)<p>報酬單資料表尚未建立，請依既有 migration 閘門處理。</p>@endif
 <div class="labor-actions labor-batch-actions">
 <form method="post" action="{{ route('ppb.labor.salary.create-all') }}" onsubmit="return confirm('只產生上個月報酬單，不發送 LINE。確定為所有分析師產生？')">@csrf<input type="hidden" name="confirmed" value="1"><button class="action" @disabled(!$salaryReady)>全部產生上月報酬單</button></form>
-<form method="post" action="{{ route('ppb.labor.salary.send-all') }}" onsubmit="return confirm('將透過目前設定的 LINE 頻道，發送上個月報酬單卡片給所有分析師；沒有文件時會先產生。確定發送？')">@csrf<input type="hidden" name="confirmed" value="1"><button class="action labor-secondary" @disabled(!$salaryReady)>LINE 批次發送上月報酬單</button></form>
+<form method="post" action="{{ route('ppb.labor.salary.send-all') }}" onsubmit="return confirm('將透過目前設定的 LINE 頻道，發送上個月報酬單卡片給分析師，以及上月已儲存薪資且已綁定 LINE 的行政人員與臨時人員；沒有文件時會先產生。確定發送？')">@csrf<input type="hidden" name="confirmed" value="1"><button class="action labor-secondary" @disabled(!$salaryReady)>LINE 批次發送上月報酬單</button></form>
 </div>
 <form class="labor-actions labor-batch-actions" method="get" action="{{ route('ppb.labor.index') }}">
 <label for="laborMonth">月份</label><select id="laborMonth" name="month" class="admin-user-edit-button">

@@ -588,101 +588,6 @@ class SalaryOtherFeesTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_unused_staff_can_be_deleted_from_directory_and_all_payroll_months(): void
-    {
-        $this->staffLinks();
-        $directory=self::HOST.'/admin/analysts';
-        $salary=self::HOST.'/admin/rating/salary/page';
-        foreach (['admin'=>'廖韋倫','temporary'=>'黃浩霖'] as $category=>$name) {
-            $this->post($directory.'/staff',compact('category','name')+['first_month'=>'2026-10'])->assertRedirect();
-            $id=DB::table('ppb_staff')->where(compact('category','name'))->sole()->id;
-            $list=$directory.'?category='.$category;
-            $page=$this->get($list)->assertOk()->assertSee($name)->assertSee('確定要刪除')->assertSee('刪除');
-            $dom=new \DOMDocument;
-            @$dom->loadHTML($page->getContent());
-            $xpath=new \DOMXPath($dom);
-            $form=$xpath->query('//tr[@id="staff-'.$id.'"]//form[.//button[@class="link staff-delete"]]')->item(0);
-            self::assertNotNull($form);
-            $data=[];
-            foreach ($xpath->query('.//input',$form) as $field) $data[$field->getAttribute('name')]=$field->getAttribute('value');
-            self::assertSame('DELETE',$data['_method']);
-            self::assertNotEmpty($data['_token']);
-            foreach ([$category,'sheet'] as $tab) {
-                $this->get("$salary?month=2026-11&category=$tab")->assertOk()->assertSee($name);
-            }
-            $this->post($form->getAttribute('action'),$data)->assertRedirect($list)->assertSessionHasNoErrors();
-            $this->assertDatabaseMissing('ppb_staff',['id'=>$id]);
-            $this->get($list)->assertDontSee($name);
-            foreach (['2026-11','2027-04'] as $month) {
-                foreach ([$category,'sheet'] as $tab) {
-                    $this->get("$salary?month=$month&category=$tab")->assertOk()->assertDontSee($name);
-                }
-            }
-        }
-        Http::assertNothingSent();
-    }
-
-    public function test_staff_delete_rejects_missing_permissions_csrf_and_analyst_or_mismatched_category(): void
-    {
-        $this->payroll();
-        $url=self::HOST.'/admin/analysts';
-        DB::table('ppb_staff')->insert(['id'=>7,'name'=>'廖韋倫','category'=>'admin','first_month'=>'2026-10']);
-        $analyst=DB::table('ppb_analysts')->find(7);
-        $this->staff(manage:false,owner:false);
-        $this->get($url.'?category=admin')->assertOk()->assertDontSee('staff-delete">',false);
-        $this->delete("$url/staff/7",['category'=>'admin'])->assertForbidden();
-        $this->staff(owner:false);
-        $this->get($url)->assertOk()->assertDontSee('staff-delete">',false);
-        $this->deleteJson("$url/staff/7",['category'=>'analyst'])->assertUnprocessable();
-        $this->deleteJson("$url/staff/7",['category'=>'temporary'])->assertNotFound();
-        $this->deleteJson("$url/staff/8",['category'=>'admin'])->assertNotFound();
-        $this->app->instance('env','local');
-        try {
-            $this->deleteJson("$url/staff/7",['category'=>'admin'])->assertStatus(419);
-        } finally {
-            $this->app->instance('env','testing');
-        }
-        $this->assertDatabaseHas('ppb_staff',['id'=>7]);
-        $this->delete("$url/staff/7",['category'=>'admin'])->assertRedirect()->assertSessionHasNoErrors();
-        self::assertEquals($analyst,DB::table('ppb_analysts')->find(7));
-        Http::assertNothingSent();
-    }
-
-    public function test_staff_delete_preserves_pay_document_and_monthly_history_and_releases_only_unused_contacts(): void
-    {
-        $this->staffLinks();
-        $url=self::HOST.'/admin/analysts';
-        foreach ([9,10,11] as $id) {
-            DB::table('ppb_staff')->insert(['id'=>$id,'name'=>'林'.$id,'category'=>'admin','first_month'=>'2026-10']);
-        }
-        DB::table('ppb_staff_document_links')->insert(['staff_id'=>9,'salary_month'=>'2026-11','actor_id'=>71,
-            'content_hash'=>str_repeat('a',64),'expires_at'=>now()->subDay(),'sent_at'=>now(),'signed_at'=>now(),'signed_path'=>'old.pdf']);
-        $period=['salary_month'=>'2026-12','first_month'=>'2026-12','amount'=>100,'accrued'=>100];
-        \App\Services\Ppb\Labor\PayrollMonths::record('staff',10,$period);
-        \App\Services\Ppb\Labor\PayrollMonths::record('analyst',11,$period);
-        $this->contact(1,'d','慧娟','resolved');
-        $this->contact(2,'e','易霖','resolved');
-        DB::table('ppb_line_pending_contacts')->where('id',1)->update(['staff_id'=>7]);
-        DB::table('ppb_line_pending_contacts')->where('id',2)->update(['staff_id'=>11]);
-        foreach ([7=>'admin',8=>'temporary',9=>'admin',10=>'admin'] as $id=>$category) {
-            $this->delete("$url/staff/$id",compact('category'))->assertRedirect("$url?category=$category")
-                ->assertSessionHasErrors('staff');
-            $this->withCookie(config('session.cookie'),session()->getId())->get("$url?category=$category")->assertOk()->assertSee('無法刪除')->assertSee('設定「最後計薪月」');
-            $this->assertDatabaseHas('ppb_staff',['id'=>$id]);
-        }
-        $this->assertDatabaseCount('ppb_staff_pay',2);
-        $this->assertDatabaseHas('ppb_staff_document_links',['staff_id'=>9,'signed_path'=>'old.pdf']);
-        $this->assertDatabaseHas('ppb_line_pending_contacts',['id'=>1,'staff_id'=>7,'status'=>'resolved']);
-        $this->staff(owner:false);
-        $this->delete("$url/staff/11",['category'=>'admin'])->assertSessionHasErrors('staff');
-        $this->staff();
-        $this->delete("$url/staff/11",['category'=>'admin'])->assertRedirect()->assertSessionHasNoErrors();
-        $this->assertDatabaseMissing('ppb_staff',['id'=>11]);
-        $this->assertDatabaseHas('ppb_line_pending_contacts',['id'=>2,'staff_id'=>null,'status'=>'pending']);
-        $this->assertDatabaseHas('ppb_payroll_months',['kind'=>'analyst','person_id'=>11]);
-        Http::assertNothingSent();
-    }
-
     private function staffLinks(): void
     {
         $this->payroll();
@@ -694,6 +599,36 @@ class SalaryOtherFeesTest extends TestCase
                 'base_amount'=>5000,'extras'=>'{"行政費":500}','updated_by_account_id'=>71]);
         }
         $this->actor(schedules:true);
+    }
+
+    public function test_batch_sends_staff_cards_only_to_bound_people_with_saved_previous_month_pay(): void
+    {
+        $this->staffLinks();
+        DB::table('ppb_staff')->insert([
+            ['id'=>9,'category'=>'admin','name'=>'王怡君','first_month'=>'2026-10'],
+            ['id'=>10,'category'=>'temporary','name'=>'李建宏','first_month'=>'2026-10'],
+        ]);
+        foreach ([9=>'2026-11',10=>'2026-10'] as $id=>$month) {
+            DB::table('ppb_staff_pay')->insert(['staff_id'=>$id,'salary_month'=>$month,
+                'base_amount'=>0,'extras'=>'{"行政費":600}','updated_by_account_id'=>71]);
+        }
+        foreach ([7=>'d',8=>'e',10=>'f'] as $id=>$char) {
+            $this->contact($id,$char,status:'resolved');
+            DB::table('ppb_line_pending_contacts')->where('id',$id)->update(['staff_id'=>$id]);
+        }
+        $sent=[];
+        $this->mock(\App\Services\Ppb\Line\LineMessaging::class)->shouldReceive('pushPrivateFlex')->twice()
+            ->andReturnUsing(function ($user,$card) use (&$sent) {
+                $sent[$user]=$card['contents']['body']['contents'][0]['text'];
+                return true;
+            });
+        $this->post(self::HOST.'/admin/labor-reports/salary/send-all',['confirmed'=>1,'month'=>'2026-10'])
+            ->assertRedirect()->assertSessionHas('status',fn($s)=>str_contains($s,'成功 2') && str_contains($s,'未綁定 LINE 略過 1 人'));
+        self::assertSame(['U'.str_repeat('d',32)=>'陳慧娟 2026-11 報酬單',
+            'U'.str_repeat('e',32)=>'莊易霖 2026-11 報酬單'],$sent);
+        self::assertSame([7,8],DB::table('ppb_payroll_months')->where('kind','staff')->whereNotNull('sent_at')
+            ->orderBy('person_id')->pluck('person_id')->all());
+        Http::assertNothingSent();
     }
 
     public function test_staff_line_contacts_are_exclusive_and_never_grant_matching_analyst_identity(): void

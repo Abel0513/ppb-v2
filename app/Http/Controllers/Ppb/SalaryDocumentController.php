@@ -2,7 +2,7 @@
 namespace App\Http\Controllers\Ppb;
 
 use App\Models\PpbAnalyst;
-use App\Services\Ppb\Labor\{SalaryDocuments,SalaryRewardData};
+use App\Services\Ppb\Labor\{SalaryDocuments,SalaryRewardData,StaffCardDelivery};
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\{DB,Schema};
 
@@ -51,7 +51,26 @@ class SalaryDocumentController
                 if($documents->send((int)$r->id,(int)$r->revision))$ok++;else $failed++;
             }catch(\Throwable){$failed++;}
         }
-        return redirect()->route('ppb.labor.index')->with('status',"批次發送完成：成功 {$ok}，未確認／失敗 {$failed}。請核對狀態，不會自動重送。");
+        $unbound = 0;
+        if (Schema::hasTable('ppb_staff_pay')) {
+            $delivery = app(StaffCardDelivery::class);
+            $staff = DB::table('ppb_staff_pay as pay')->join('ppb_staff as s', 's.id', '=', 'pay.staff_id')
+                ->where('pay.salary_month', $month)->whereIn('s.category', ['admin', 'temporary'])
+                ->distinct()->orderBy('s.id')->pluck('s.id');
+            foreach ($staff as $id) {
+                try {
+                    $sent = $delivery->sendForBatch($id, $month, $request->user('ppb')->id, $request->getHost());
+                    match ($sent) {
+                        null => $unbound++,
+                        true => $ok++,
+                        false => $failed++,
+                    };
+                } catch (\Throwable) {
+                    $failed++;
+                }
+            }
+        }
+        return redirect()->route('ppb.labor.index')->with('status',"批次發送完成：成功 {$ok}，未確認／失敗 {$failed}，行政／臨時人員未綁定 LINE 略過 {$unbound} 人。請核對狀態，不會自動重送。");
     }
     public function preview(Request $request,int $document,SalaryDocuments $documents)
     {
