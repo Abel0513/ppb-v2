@@ -39,8 +39,8 @@ final class PpbAutoJudge extends Command
         $gpt = new GptPickInterpreter(max(0, min(300, (int) config('ppb_schedule.auto_judge_max_gpt_calls'))));
         $lookups = $errors = $settled = $total = 0;
         foreach ($slots->eligible($scores) as $gid) {
-            $snapshot = $slots->snapshot($gid);
-            if (! $snapshot) {
+            $snapshot = $slots->snapshot($gid, nflReason: $nflReason);
+            if (! $snapshot && $nflReason === null) {
                 Log::info('ppb.auto_judge', ['gid' => $gid, 'reason' => '賽事已異動或無可判席位，略過']);
             }
             foreach ($snapshot as $assignment => $slot) {
