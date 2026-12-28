@@ -208,7 +208,7 @@ return Http::response([$p]);
         $date = $this->post['date'];
         $this->save($number)->assertRedirect()->assertSessionHasNoErrors();
         self::assertSame("<div><p>運彩編號{$number}｜ $away@$home</p><p>賽事時間：12月24日 $local</p>$body</div>", $this->post['content']['rendered']);
-        if ($explicit) self::assertSame(substr($this->post['content']['rendered'], 5, -6), $this->post['content']['raw']);
+        if ($explicit) self::assertSame(str_replace('編號8888', '編號'.$number, substr($editor, 5, -6)), $this->post['content']['raw']);
         self::assertSame($date, $this->post['date']);
         self::assertSame($number, PpbGame::find(1)->lotteryNumber());
     }
@@ -342,6 +342,57 @@ return Http::response([$p]);
         self::assertSame(str_replace('編號335', '編號802', $before['content']['raw']), $this->post['content']['raw']);
         foreach (['title', 'date', 'date_gmt', 'link', 'slug', 'author'] as $key) self::assertSame($before[$key], $this->post[$key]);
         self::assertCount($mode === 'clone_mirrors' ? 0 : 1, Http::recorded(fn ($r) => $r->method() === 'POST' && isset($r['content'])));
+    }
+
+    public static function g82RawCases(): array
+    {
+        return [
+            'plain header and cards' => ['', '', true],
+            'captioned links' => ['Facebook', '加入 Facebook 粉絲團', true],
+            'site card' => ['<aside>', '<aside class="yl-post-card">更多資訊', true],
+            'changed body' => ['獅隊', '巨人隊'],
+            'changed time inside body' => ['08:00', '09:00'],
+            'extra text before cards' => ['<aside>', '人工補充<aside>'],
+            'unrelated footer' => ['Facebook', '其他連結'],
+        ];
+    }
+
+    #[DataProvider('g82RawCases')]
+    public function test_g82_preserves_raw_time_cards_and_style_and_checks_all_body_text(string $from, string $to, bool $allowed = false): void
+    {
+        $this->prepare(old: '802');
+        DB::table('ppb_games')->update(['league'=>'NFL', 'away_team'=>'紐約巨人', 'home_team'=>'底特律獅',
+            'matchup_text'=>'NFL 紐約巨人 @ 底特律獅', 'recommended_at'=>'2026-12-28 03:00:00', 'starts_at'=>'2026-12-29 01:15:00']);
+        $editor = '<div><div style="color:purple">運彩編號802｜&thinsp;紐約巨人@底特律獅</div>'
+            .'<div style="font-weight:600">賽事時間：12月29日 09:15</div>'
+            .'<div>文／羽羽</div><p><strong>獅隊</strong> &amp; 802</p><p>賽事時間：12月28日 08:00</p></div>';
+        $raw = "運彩編號802｜ 紐約巨人 @ 底特律獅\n賽事時間：12月28日 11:00\n文／羽羽\n獅隊 & 802\n賽事時間：12月28日 08:00\n"
+            .'<aside><a>Facebook</a><a>LINE 討論群</a><a>CSDA 證照班招生</a></aside>'
+            .'<style>.yl-post-card {width:802px}</style>';
+        $tree = json_decode($this->post['meta']['_elementor_data'], true);
+        $tree[1]['elements'][1]['settings']['editor'] = $editor;
+        $this->post['meta']['_elementor_data'] = json_encode($tree);
+        $raw = str_replace($from, $to, $raw);
+        $this->post['content'] = ['rendered'=>$editor, 'raw'=>$raw];
+        $before = $this->post;
+        $response = $this->save('803');
+        if (! $allowed) {
+            $message = $response->assertUnprocessable()->json('errors.lottery_no.0');
+            self::assertStringContainsString('SWAP_RAW_CONTENT', $message);
+            self::assertStringContainsString('請人工核對', $message);
+            self::assertSame('802', PpbGame::find(1)->lotteryNumber());
+            self::assertSame($before, $this->post);
+            Http::assertNotSent(fn ($r) => $r->method() !== 'GET');
+            return;
+        }
+
+        $response->assertRedirect()->assertSessionHasNoErrors();
+        self::assertSame('803', PpbGame::find(1)->lotteryNumber());
+        $before['content']['raw'] = str_replace('編號802', '編號803', $raw);
+        $before['content']['rendered'] = str_replace('編號802', '編號803', $editor);
+        $tree[1]['elements'][1]['settings']['editor'] = $before['content']['rendered'];
+        $before['meta']['_elementor_data'] = json_encode($tree);
+        self::assertSame($before, $this->post);
     }
 
     public function test_manual_raw_edit_blocks_number_sync_before_writes(): void

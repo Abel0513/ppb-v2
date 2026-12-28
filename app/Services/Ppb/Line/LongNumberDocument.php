@@ -153,17 +153,93 @@ final class LongNumberDocument
         }
 
         $content = substr($editor, strlen($prefix), strlen($editor) - strlen($prefix) - strlen($suffix));
-        // Only the verified editor or the exact template replacement may be mirrored in post_content.
         if ($post['raw'] !== '') {
             $raw = $this->header($post['raw'], 'SWAP_RAW_CONTENT');
             $header = $this->header($editor, 'SWAP_RAW_CONTENT');
             $aligned = substr_replace($post['raw'], $header['number'], $raw['offset'], strlen($raw['number']));
-            if ($aligned !== $editor && $aligned !== $content) {
+            if ($aligned !== $editor && $aligned !== $content && ! $this->sameArticle($aligned, $content)) {
                 throw new LongNumberException('SWAP_RAW_CONTENT');
             }
         }
 
         return $content;
+    }
+
+    /** Compare visible text only. Never use the comparison copy as the WP payload. */
+    private function articleText(string $html): string
+    {
+        $text = html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $text = preg_replace('/[\s\p{Z}]+/u', '', $text);
+        if ($text === null) {
+            throw new LongNumberException('SWAP_RAW_CONTENT');
+        }
+
+        return $text;
+    }
+
+    private function sameArticle(string $raw, string $content): bool
+    {
+        $expected = $this->articleText($content);
+        if (! str_starts_with($expected, '運彩編號') || preg_match('~<script\b~i', $raw)) {
+            return false;
+        }
+
+        // A site stylesheet may follow the cards. Do not strip styles from the article.
+        $withoutStyle = preg_replace('~<style\b[^>]*>[^<]*</style>\s*\z~i', '', $raw, 1, $styles);
+        if ($withoutStyle === null || preg_match('~<style\b~i', $withoutStyle)) {
+            return false;
+        }
+        $actual = $this->articleText($withoutStyle);
+
+        // Only the time block immediately following the Elementor matchup can differ.
+        // Match its exact text prefix so a second time in the manuscript remains protected.
+        if (preg_match('~\A((?:\s*<[^>]+>)*\s*運彩編號\s*[0-9]+\s*[｜|][^<]*</(?:div|p)>\s*<(?:div|p)\b[^>]*>\s*賽事時間[：:])~us', $content, $header)) {
+            $prefix = $this->articleText($header[1]);
+            $time = '~\A'.preg_quote($prefix, '~').'\d{1,2}月\d{1,2}日\d{2}:\d{2}~u';
+            if (preg_match($time, $expected, $match) && preg_match($time, $actual, $source)) {
+                $actual = $match[0].substr($actual, strlen($source[0]));
+            }
+        }
+
+        if (! str_starts_with($actual, $expected)) {
+            return false;
+        }
+        $tail = substr($actual, strlen($expected));
+
+        if ($tail === '') {
+            return ! $styles;
+        }
+        if (preg_match('~\AFacebookLINE討論群CSDA證照班招生(?:卡片)?\z~iu', $tail)) {
+            return true;
+        }
+
+        // Cards can include link captions. Require the entire surplus to belong
+        // to the site card or its three links, never discard arbitrary trailing text.
+        if (! preg_match('~Facebook.*LINE討論群.*CSDA.*證照班招生~iu', $tail)) {
+            return false;
+        }
+        $doc = new \DOMDocument;
+        $doc->loadHTML('<?xml encoding="UTF-8">'.$withoutStyle, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
+        $xpath = new \DOMXPath($doc);
+        foreach ($xpath->query('//*[contains(concat(" ", normalize-space(@class), " "), " yl-post-card ")]') as $card) {
+            if ($this->articleText($doc->saveHTML($card)) === $tail) {
+                return true;
+            }
+        }
+        $links = $xpath->query('//a');
+        if ($links->length < 3) {
+            return false;
+        }
+        $labels = [];
+        foreach (['Facebook', 'LINE討論群', 'CSDA'] as $i => $marker) {
+            $label = $this->articleText($doc->saveHTML($links->item($links->length - 3 + $i)));
+            if (stripos($label, $marker) === false) {
+                return false;
+            }
+            $labels[] = $label;
+        }
+
+        return implode('', $labels) === $tail;
     }
 
     public function fingerprint(array $post): string
@@ -255,17 +331,11 @@ final class LongNumberDocument
             }
         }
         if ($header['number'] !== $new) $edits[] = [$header['offset'], strlen($header['number']), $new];
-        // content() has verified all non-number bytes. Mirror the same header edits,
-        // accounting for the template prefix and any difference in number length.
+        // Raw has its own markup, time and footer. Only its own number offset is valid.
         $next = $before;
         if ($before['raw'] !== '') {
             $mirror = $this->header($before['raw'], 'SWAP_RAW_CONTENT');
-            $shift = $mirror['offset'] - $header['offset'];
-            $html = substr_replace($before['raw'], $header['number'], $mirror['offset'], strlen($mirror['number']));
-            foreach ($edits as [$offset, $length, $value]) {
-                $html = substr_replace($html, $value, $offset + $shift, $length);
-            }
-            $next['raw'] = $html;
+            $next['raw'] = substr_replace($before['raw'], $new, $mirror['offset'], strlen($mirror['number']));
         }
         if (!$edits) return $next;
         $nextEditor = $editor;
