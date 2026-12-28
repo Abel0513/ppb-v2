@@ -208,6 +208,11 @@ class LegacyAdminController extends Controller
                 $columns=$payroll->columns($month);
                 $staff=$category==='analyst'?[]:$payroll->staff($month);
                 $payrollData=compact('category','columns','staff');
+                if ($category==='analyst' && \App\Services\Ppb\Labor\PayrollMonths::ready()) {
+                    $payrollData['analystPeriods']=DB::table('ppb_payroll_months')
+                        ->where('kind','analyst')->where('salary_month',$month)->whereIn('person_id',$ids)
+                        ->get(['person_id','salary_month','accrued'])->keyBy('person_id');
+                }
                 if ($category==='sheet') {
                     $payrollData['sheet']=$unavailable || collect($list)->contains(fn($row)=>!is_numeric($row['total_salary']))
                         ? null : $payroll->sheet($list,$staff);

@@ -116,11 +116,11 @@
 <tbody>
 @forelse(collect($staff)->where('category',$category) as $row)
 @php $form='pay-'.$row['id']; @endphp
-<tr><td>{{ $row['name'] }}</td>
+<tr><td>{{ $row['name'] }}{{ \App\Services\Ppb\Labor\PayrollMonths::besideName($row['carry'] ?? null) }}</td>
 @foreach($tableColumns as $column)
 <td><input form="{{ $form }}" type="number" name="extras[{{ $column->id }}]" aria-label="{{ $column->title }}" value="{{ $row['extras'][$column->title]??'' }}" @disabled(!$manage)></td>
 @endforeach
-<td><strong>{{ number_format($row['total']) }}</strong>@isset($row['carry'])<div>{{ \App\Services\Ppb\Labor\PayrollMonths::label($row['carry']) }}</div>@endisset</td>
+<td><strong>{{ number_format($row['total']) }}</strong></td>
 <td><div class="actions">
 @if($manage)
 <form id="{{ $form }}" method="post" action="{{ route('ppb.payroll.save',$row['id']) }}">@csrf

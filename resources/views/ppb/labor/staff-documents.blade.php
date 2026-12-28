@@ -1,6 +1,6 @@
 @php $created=\Carbon\CarbonImmutable::parse($d->staff_created_at,'UTC')->tz('Asia/Taipei')->format('Y-m-d H:i'); @endphp
 <tr data-staff-id="{{ $d->staff_id }}" data-month="{{ $d->salary_month }}">
-<td class="labor-identity">{{ $d->name }}</td>
+<td class="labor-identity">{{ $d->name }}{{ \App\Services\Ppb\Labor\PayrollMonths::besideName($staffDelivery[$d->staff_id]['carry'] ?? null) }}</td>
 <td class="labor-identity">{{ $d->salary_month }}</td>
 @php
 $delivery=$staffDelivery[$d->staff_id]??null;
@@ -8,7 +8,7 @@ $carry=$delivery['carry']??null;
 $due=!$carry || $carry['accrued']>=500 || ($d->salary_month < \App\Services\Ppb\Labor\PayrollMonths::FIRST_MONTH && !empty($delivery['signed']));
 @endphp
 <td class="labor-date"><div>報酬單：{{ $created }}</div>@if($due)<div>勞報：{{ $created }}</div>@endif
-@if($carry)<div>{{ \App\Services\Ppb\Labor\PayrollMonths::label($carry) }}</div>@endif</td>
+</td>
 <td class="labor-status">{{ !empty($delivery['active']) ? ($delivery['active']->sent_at?'已發送':'已產生網址') : '未發送' }}</td>
 <td class="labor-status">{{ !$due?'不需簽名':(!empty($delivery['signed'])?'已簽名':'未簽名') }}</td>
 <td><div class="labor-actions">

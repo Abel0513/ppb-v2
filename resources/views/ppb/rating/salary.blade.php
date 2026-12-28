@@ -655,13 +655,13 @@ $lateAmount   = intval($item['late_amount']);
 
 @endphp
                             <tr data-initial="{{ json_encode($item) }}" data-subject-key="{{ $item['subject_key'] }}" data-summary-url="{{ $item['summary_url'] }}" data-name="{{ $item['member_name'] }}">
-                                <td>
+                                <td style="white-space:normal">
                                     <span class="member-name">
                                         <a href="{{ $item['analyst_url'] }}" target="_top"
                                            class="analyst-link">
                                             {{ $item['member_name'] }}
                                         </a>
-                                    </span>
+                                    </span>{{ \App\Services\Ppb\Labor\PayrollMonths::besideName($analystPeriods[$item['native_id'] ?? 0] ?? null) }}
                                 </td>
 
                                 <td>
