@@ -10,6 +10,12 @@ use Illuminate\Support\Facades\DB;
 /** D2: best-effort, after the manuscript commit; never overwrite a manually filled number. */
 class UploadLotteryNumber
 {
+    public function fillAfterResponse(int $gameId): void
+    {
+        // Laravel sends the HTTP response before terminating middleware runs.
+        defer(fn () => $this->fill($gameId), always: true);
+    }
+
     public function fill(int $gameId, bool $scheduled = false): bool
     {
         if (DB::transactionLevel() !== 0) return false;

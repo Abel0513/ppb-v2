@@ -60,7 +60,10 @@ class LineManuscriptEffectsTest extends TestCase
             DB::table('ppb_assignments')->where('id',3)->update(['kind'=>$kind]);
             DB::table('ppb_submissions')->where('id',3)->update(['kind'=>$kind]);
             $save($kind.' 正文', '推主');
+            $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id'=>3, 'score_typos'=>null, 'score_tone'=>null]);
+            defer()->invoke(); // Direct service calls have no HTTP kernel to terminate.
             $save($kind.' 正文', '推客');
+            defer()->invoke();
             $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id'=>3, 'content_sha256'=>hash('sha256', $kind.' 正文'),
                 'score_typos'=>10, 'score_tone'=>5]);
         }
