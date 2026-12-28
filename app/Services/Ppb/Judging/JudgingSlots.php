@@ -22,9 +22,14 @@ final class JudgingSlots
 {
     private ?JbotScoresClient $scores = null;
 
+    private EspnNflScores $nfl;
+
     private int $discoveryErrors = 0;
 
-    public function __construct(private SchedulePickDisplay $display, private ManualSportResolver $sports) {}
+    public function __construct(private SchedulePickDisplay $display, private ManualSportResolver $sports)
+    {
+        $this->nfl = new EspnNflScores;
+    }
 
     public function discoveryErrors(): int
     {
@@ -35,21 +40,33 @@ final class JudgingSlots
     {
         $this->scores = $scores ?? $this->scores ?? app(JbotScoresClient::class);
         $this->discoveryErrors = 0;
+        $this->nfl = new EspnNflScores;
         $now = CarbonImmutable::now('UTC');
         $window = [$now->subDays(14), $now->subHours(4)];
         $ids = PpbGame::query()->join('ppb_sport_fixtures as f', 'f.id', '=', 'ppb_games.fixture_id')
-            ->whereBetween(DB::raw('COALESCE(ppb_games.starts_at, f.starts_at)'), $window)
+            ->whereBetween(DB::raw('COALESCE(ppb_games.starts_at, f.starts_at)'), [$window[0], $now])
+            ->where(function ($q) use ($window) {
+                $q->whereRaw('COALESCE(ppb_games.starts_at, f.starts_at) <= ?', [$window[1]]);
+                foreach (['ppb_games.league', 'f.league'] as $column) {
+                    $q->orWhere($column, 'like', '%NFL%')->orWhere($column, 'like', '%國家美式足球聯盟%');
+                }
+            })
             ->orderByRaw('COALESCE(ppb_games.starts_at, f.starts_at)')->pluck('ppb_games.id');
 
         $remoteIds = [];
         $manual = PpbGame::whereNull('fixture_id')->where('matchup_mode', 'manual')
-            ->where('status', '!=', 'cancelled')->where('recommended_at', '<', $window[1])
+            ->where('status', '!=', 'cancelled')->where(function ($q) use ($window, $now) {
+                $q->where('recommended_at', '<', $window[1])
+                    ->orWhere(fn ($nfl) => $nfl->where('recommended_at', '<', $now)
+                        ->where(fn ($league) => $league->where('league', 'like', '%NFL%')->orWhere('league', 'like', '%國家美式足球聯盟%')));
+            })
             ->orderByDesc('recommended_at')->orderBy('id')->cursor();
         foreach ($manual as $game) {
             // Keep the existing earliest/ambiguous local fixture policy, even outside the window.
             $fixture = FixtureLookup::forJudging($game);
             if ($fixture) {
-                if (CarbonImmutable::parse($fixture->starts_at, 'UTC')->betweenIncluded(...$window)) {
+                $nfl = EspnNflScores::supports((string) $game->league) || EspnNflScores::supports((string) $fixture->league);
+                if (CarbonImmutable::parse($fixture->starts_at, 'UTC')->betweenIncluded($window[0], $nfl ? $now : $window[1])) {
                     $ids->push($game->id);
                 }
 
@@ -80,7 +97,8 @@ final class JudgingSlots
             return $reason;
         }
         $now = CarbonImmutable::now('UTC');
-        if ($game->starts_at && ! $game->starts_at->toImmutable()->utc()->betweenIncluded($now->subDays(14), $now->subHours(4))) {
+        $latest = EspnNflScores::supports((string) $game->league) ? $now : $now->subHours(4);
+        if ($game->starts_at && ! $game->starts_at->toImmutable()->utc()->betweenIncluded($now->subDays(14), $latest)) {
             return 'manual explicit kickoff outside judging window';
         }
 
@@ -94,6 +112,21 @@ final class JudgingSlots
             || $identity['away'] === $identity['home']) {
             return ['error' => 'missing manual match identity'];
         }
+        if (EspnNflScores::supports($identity['league'])) {
+            $event = $this->nfl->lookup($identity, $game->starts_at?->toImmutable(), $lock);
+            if (isset($event['start'])) {
+                // Reject a previous meeting. This is only an identity check, never the final clock.
+                if (CarbonImmutable::parse($event['start'], 'UTC')->lte($game->recommended_at)) {
+                    return ['error' => 'ESPN NFL kickoff before recommendation'];
+                }
+                if (! $lock && ! $game->starts_at) {
+                    EspnNflScores::rememberKickoff($game, $event['start']);
+                }
+            }
+
+            return $event
+                + ['identity' => $identity, 'sport' => 'NFL'];
+        }
         $sport = $this->sports->resolve($identity['league'], $lock);
         if (! $sport) {
             return ['error' => 'manual league sport unmapped or ambiguous'];
@@ -102,6 +135,14 @@ final class JudgingSlots
 
         return $this->scores->manual($identity + ['sport' => $sport], $game->recommended_at->toImmutable()->utc(),
             $game->starts_at?->toImmutable(), $lock) + ['identity' => $identity, 'sport' => $sport];
+    }
+
+    private function recordFailure(int $id, array $failure): void
+    {
+        if ($failure['service_error'] ?? false) {
+            $this->discoveryErrors++;
+        }
+        Log::info('ppb.auto_judge', ['gid' => $id, 'reason' => $failure['error']]);
     }
 
     public function snapshot(int $id, bool $lock = false): array
@@ -138,10 +179,7 @@ final class JudgingSlots
             $match = $this->manualMatch($game, $lock);
             if (isset($match['error'])) {
                 if (! $lock) {
-                    if ($match['service_error'] ?? false) {
-                        $this->discoveryErrors++;
-                    }
-                    Log::info('ppb.auto_judge', ['gid' => $game->id, 'reason' => $match['error']]);
+                    $this->recordFailure($game->id, $match);
                 }
 
                 return [];
@@ -167,7 +205,8 @@ final class JudgingSlots
         }
         $now = CarbonImmutable::now('UTC');
         $start = $match ? CarbonImmutable::parse($match['start'], 'UTC') : ($fixture ? $clock->actual($game, $fixture) : null);
-        if (! $start || ! $start->betweenIncluded($now->subDays(14), $now->subHours(4))) {
+        $isNfl = EspnNflScores::supports((string) ($match['identity']['league'] ?? $fixture?->league)) || EspnNflScores::supports((string) $game->league);
+        if (! $start || ! $start->betweenIncluded($now->subDays(14), $isNfl ? $now : $now->subHours(4))) {
             return [];
         }
         // A single unnumbered JBOT row cannot identify one game of a local doubleheader.
@@ -185,7 +224,26 @@ final class JudgingSlots
             'league' => $match['identity']['league'] ?? (string) $fixture->league, 'away' => $match['identity']['away'] ?? (string) $fixture->away_team, 'home' => $match['identity']['home'] ?? (string) $fixture->home_team,
             'play_type' => (int) $game->play_type, 'play_value' => $game->play_value,
         ];
-        if ($match) {
+        if ($isNfl) {
+            $context['sport'] = 'NFL';
+            if (! $match && ! $lock && ! collect($this->readSlots($game, $context, false))->contains(fn ($slot) => $slot['reason'] === null)) {
+                return [];
+            }
+            // Remote manual discovery already located this event. Local games require an exact instant.
+            $event = $match ?? $this->nfl->lookup($context, $start, $lock);
+            if (isset($event['error'])) {
+                if (! $lock) {
+                    $this->recordFailure($id, $event);
+                }
+
+                return [];
+            }
+            if (! $this->nfl->ready($event, $lock)) {
+                return [];
+            }
+            $context += ['score_source' => 'espn_nfl', 'event_id' => $event['event_id'], 'espn_score' => $event['score'],
+                'recommended_at' => $game->getRawOriginal('recommended_at')];
+        } elseif ($match) {
             $context += ['score_source' => 'manual_jbot', 'manual_score' => $match['score']];
         }
 
