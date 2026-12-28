@@ -131,25 +131,37 @@ class ScheduleManager
         $type = $edited->game_type;
         if (!$edited->active_number) $this->reject('歷史賽事沒有現行編號，無法安全重排。');
 
-        $games = $this->active($month, $type)->orderBy('active_number')->lockForUpdate()->get();
-        $numbers = $games->pluck('active_number');
-        // Use the pending time for the edited row and the locked database values for all others.
-        $ordered = $games->map(fn ($game) => $game->is($edited) ? $edited : $game)
-            ->sortBy(fn ($game) => $game->recommended_at?->getTimestamp())->values();
-
+        $oldTime = $edited->getOriginal('recommended_at');
+        $newTime = $edited->recommended_at;
+        if (!$oldTime) $this->reject('原推薦時間無法確認，無法安全重排。');
+        $earlier = $newTime->lt($oldTime);
+        $vacated = $edited->active_number;
         $moves = [];
-        foreach ($ordered as $index => $game) {
-            $target = $numbers[$index];
-            if ($game->active_number === $target) continue;
+
+        // Walk only in the direction of the edit. Cross old-time ties, stop at new-time
+        // ties or a pre-existing inversion; never sort the surrounding schedule.
+        while ($next = $this->active($month, $type)
+            ->where('active_number', $earlier ? '<' : '>', $vacated)
+            ->orderBy('active_number', $earlier ? 'desc' : 'asc')->lockForUpdate()->first()) {
+            $time = $next->recommended_at;
+            if (!$time || ($earlier
+                ? $time->lte($newTime) || $time->gt($oldTime)
+                : $time->gte($newTime) || $time->lt($oldTime))) break;
+
+            $moves[$next->id] = [$next, $vacated];
+            $vacated = $next->active_number;
+        }
+        if (!$moves) return;
+        $moves[$edited->id] = [$edited, $vacated];
+
+        foreach ($moves as [$game]) {
             if ($game->game_number !== $game->active_number || !$game->recommended_at || $game->status === 'cancelled') {
                 $this->reject("{$game->display_code} 的編號或推薦時間無法確認，無法安全重排。");
             }
             if ($this->verifiedWp($game) || $this->unresolvedWp($game) || $this->attachedHistory($game)) {
                 $this->reject("{$game->display_code} 已有投稿、代班、發布或歷史紀錄，無法安全重排，推薦時間未變更。");
             }
-            $moves[$game->id] = [$game, $target];
         }
-        if (!$moves) return;
         $targets = array_column($moves, 1);
         if ($this->reservedNumbers($month, $type)->whereNull('active_number')
             ->whereIn('game_number', $targets)->lockForUpdate()->first(['id'])) {

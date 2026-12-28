@@ -143,6 +143,61 @@ class ScheduleTimeOrderTest extends TestCase
         self::assertSame($before, $first->fresh()->getAttributes());
     }
 
+    public function test_locked_december_inversion_does_not_block_local_moves_in_either_direction(): void
+    {
+        // Reproduce the existing December order in UTC, without using the editor to fix history.
+        DB::table('sqlite_sequence')->insert(['name'=>'ppb_games', 'seq'=>712]);
+        $g1 = $this->add('克里夫蘭騎士@波士頓塞爾提克', '11:00');
+        $g2 = $this->add('金州勇士@鳳凰城太陽', '11:00');
+        self::assertSame(713, $g1->id);
+        $g1->forceFill(['recommended_at'=>'2026-12-10 03:00:00', 'wp_locked_at'=>now()])->save();
+        $g2->update(['recommended_at'=>'2026-12-01 03:00:00']);
+        DB::table('ppb_submissions')->insert(['game_id'=>$g2->id, 'assignment_id'=>$g2->assignments()->first()->id,
+            'kind'=>'pick', 'status'=>'submitted', 'submitted_analyst_id'=>11]);
+        $history = fn () => DB::table('ppb_games')->whereIn('id', [$g1->id, $g2->id])->orderBy('id')->get()->toArray();
+        $before = $history();
+        $a = $this->add('多倫多暴龍@曼斐斯灰熊', '11:00');
+        $b = $this->add('金州勇士@洛杉磯快艇', '16:00');
+        $c = $this->add('底特律活塞@奧克拉荷馬雷霆', '16:00');
+        $edited = $this->add('休士頓火箭@金州勇士', '16:00');
+        $edited->update(['notes'=>'{"lottery_no":"00364"}']);
+        $prefix = [$g1->id, $g2->id, $a->id];
+        $events = fn () => DB::table('ppb_schedule_events')->where('event', 'renumber.time')->orderBy('game_id')->pluck('game_id')->all();
+
+        $this->edit($edited, ['match_time'=>'11:00'])->assertRedirect();
+        $this->order([...$prefix, $edited->id, $b->id, $c->id]);
+        self::assertSame('2026-12-28 03:00:00', $edited->fresh()->getRawOriginal('recommended_at'));
+        self::assertSame([$b->id, $c->id, $edited->id], $events());
+        self::assertEquals($before, $history());
+
+        $this->edit($edited, ['match_date'=>'2026-12-29'], false)->assertRedirect();
+        $this->order([...$prefix, $b->id, $c->id, $edited->id]);
+        self::assertSame([$b->id, $b->id, $c->id, $c->id, $edited->id, $edited->id], $events());
+        self::assertEquals($before, $history());
+        self::assertSame($edited->notes, $edited->fresh()->notes);
+        Http::assertNothingSent();
+    }
+
+    public function test_adjacent_inversion_is_not_part_of_move_but_a_crossed_lock_blocks_it(): void
+    {
+        $late = $this->add('多倫多暴龍@曼斐斯灰熊', '16:00');
+        $late->forceFill(['recommended_at'=>'2026-12-30 08:00:00', 'wp_locked_at'=>now()])->save();
+        $a = $this->add('金州勇士@洛杉磯快艇', '16:00');
+        $b = $this->add('底特律活塞@奧克拉荷馬雷霆', '16:00');
+        $edited = $this->add('休士頓火箭@金州勇士', '16:00');
+        $a->forceFill(['wp_locked_at'=>now()])->save();
+        $this->edit($edited, ['match_time'=>'11:00'])->assertUnprocessable()->assertJsonValidationErrors('schedule');
+        $this->order([$late->id, $a->id, $b->id, $edited->id]);
+        self::assertSame(0, DB::table('ppb_schedule_events')->where('event', 'renumber.time')->count());
+
+        $a->forceFill(['wp_locked_at'=>null])->save();
+        $this->edit($edited, ['match_time'=>'11:00'])->assertRedirect();
+        $this->order([$late->id, $edited->id, $a->id, $b->id]);
+        $this->edit($edited, ['match_date'=>'2026-12-27'])->assertRedirect();
+        $this->order([$late->id, $edited->id, $a->id, $b->id]);
+        self::assertSame(3, DB::table('ppb_schedule_events')->where('event', 'renumber.time')->count());
+    }
+
     public function test_past_slot_and_cross_month_still_fail(): void
     {
         $game = $this->add('金州勇士@鳳凰城太陽', '16:00');
