@@ -9,6 +9,8 @@ use Illuminate\Support\Facades\Schema;
 
 final class PayrollMonths
 {
+    public const FIRST_MONTH = '2026-12';
+
     public const LIMIT = 500;
 
     public static function ready(): bool
@@ -23,7 +25,9 @@ final class PayrollMonths
 
     public static function period(string $kind, int $id, string $month, int $amount): array
     {
-        $previous = self::person($kind, $id)->where('salary_month', '<', $month)->orderByDesc('salary_month')->first();
+        $previous = self::person($kind, $id)
+            ->where('salary_month', '>=', self::FIRST_MONTH)
+            ->where('salary_month', '<', $month)->orderByDesc('salary_month')->first();
         $carry = $previous && $previous->accrued < self::LIMIT;
 
         return ['first_month' => $carry ? $previous->first_month : $month, 'salary_month' => $month,
@@ -33,6 +37,9 @@ final class PayrollMonths
     public static function label(array|object $period): string
     {
         $p = (object) $period;
+        if ($p->salary_month < self::FIRST_MONTH) {
+            return '';
+        }
 
         return "勞報累計 {$p->first_month} 至 {$p->salary_month}，共 ".number_format($p->accrued).' 元'
             .($p->accrued < self::LIMIT ? '，未滿 500 元，結轉下月' : '，本期結清');

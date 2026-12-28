@@ -70,7 +70,7 @@ final class StaffPayroll
                 + array_sum(json_decode($pay->extras, true, 512, JSON_THROW_ON_ERROR));
             $sum += $amount;
             $periods[$pay->salary_month] = ['first_month' => $first, 'salary_month' => $pay->salary_month, 'amount' => $amount, 'accrued' => $sum];
-            if ($sum >= PayrollMonths::LIMIT) {
+            if ($pay->salary_month < PayrollMonths::FIRST_MONTH || $sum >= PayrollMonths::LIMIT) {
                 $first = null;
                 $sum = 0;
             }
@@ -111,7 +111,8 @@ final class StaffPayroll
                 'updated_by_account_id' => $actor, 'created_at' => $old?->created_at ?? now(), 'updated_at' => now(),
             ]);
             if (PayrollMonths::ready()) {
-                $payments = DB::table('ppb_staff_pay')->where('staff_id', $id)->orderBy('salary_month')->get();
+                $payments = DB::table('ppb_staff_pay')->where('staff_id', $id)
+                    ->where('salary_month', '>=', PayrollMonths::FIRST_MONTH)->orderBy('salary_month')->get();
                 foreach ($this->periods($person, $payments) as $period) {
                     PayrollMonths::record('staff', $id, $period);
                 }

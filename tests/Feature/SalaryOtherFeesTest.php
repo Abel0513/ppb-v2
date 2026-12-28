@@ -439,19 +439,26 @@ class SalaryOtherFeesTest extends TestCase
     public function test_analyst_months_close_at_500_without_double_counting(): void
     {
         $this->setupFees(0);
+        // Isolate the monthly fees from the January long assignment in LineAdminFixture.
+        DB::table('ppb_assignments')->where('current_analyst_id',7)->where('kind','long')->update(['status'=>'cancelled']);
         (require database_path('migrations/2026_12_29_000044_create_payroll_months.php'))->up();
         $docs=app(SalaryDocuments::class);
-        foreach (['2026-09'=>100,'2026-10'=>300,'2026-11'=>500,'2026-12'=>100] as $month=>$expected) {
-            $this->add('獎金',in_array($month,['2026-10','2026-11'])?200:100,true,$month);
+        foreach (['2026-10'=>[90,90],'2026-11'=>[6,6],'2026-12'=>[100,100],'2027-01'=>[200,300],'2027-02'=>[200,500],'2027-03'=>[10,10]] as $month=>[$amount,$expected]) {
+            $this->add('獎金',$amount,true,$month);
             $id=$docs->create(7,71,$month);
             self::assertSame($id,$docs->create(7,71,$month));
-            $this->assertDatabaseHas('ppb_payroll_months',['kind'=>'analyst','person_id'=>7,'salary_month'=>$month,'accrued'=>$expected]);
-            $this->assertDatabaseCount('ppb_labor_reports',$month<'2026-11'?0:1);
+            $this->assertDatabaseHas('ppb_payroll_months',['kind'=>'analyst','person_id'=>7,'salary_month'=>$month,'accrued'=>$expected,
+                'first_month'=>$month<'2026-12'||$month==='2027-03'?$month:'2026-12']);
+            $this->assertDatabaseCount('ppb_labor_reports',$month<'2027-02'?0:1);
+            if ($month==='2027-01') {
+                $pdf=(new Process(['pdftotext','-raw',$docs->file($docs->row($id)),'-']))->mustRun()->getOutput();
+                self::assertStringContainsString('勞報累計2026-12至2027-01',preg_replace('/\s+/u','',$pdf));
+            }
         }
         $text=(new Process(['pdftotext','-raw',$docs->file($docs->row($id)),'-']))->mustRun()->getOutput();
         self::assertStringContainsString('勞報累計', $text);
         $report=DB::table('ppb_labor_reports')->sole();
-        self::assertSame('2026-11',$report->salary_month);
+        self::assertSame('2027-02',$report->salary_month);
         self::assertSame(500,json_decode($report->settlement_json,true)['total']);
         Http::assertNothingSent();
     }
@@ -462,7 +469,7 @@ class SalaryOtherFeesTest extends TestCase
         $url=self::HOST.'/admin/rating/payroll';
         $this->post($url.'/columns',['title'=>'津貼','month'=>'2026-12','mode'=>'fixed'])->assertRedirect();
         foreach ([7,8] as $staff) {
-            DB::table('ppb_staff_pay')->where('staff_id',$staff)->update(['base_amount'=>0]);
+            DB::table('ppb_staff_pay')->where('staff_id',$staff)->update(['base_amount'=>0,'extras'=>'{"行政費":6}']);
             foreach (['2026-12'=>[100,100],'2027-01'=>[200,300],'2027-02'=>[200,500],'2027-03'=>[10,10]] as $month=>[$amount,$expected]) {
                 $this->post("$url/staff/$staff",['month'=>$month,'extras'=>[1=>$amount]])->assertRedirect()->assertSessionHasNoErrors();
                 $this->assertDatabaseHas('ppb_payroll_months',['kind'=>'staff','person_id'=>$staff,'salary_month'=>$month,
@@ -475,6 +482,36 @@ class SalaryOtherFeesTest extends TestCase
                 else $this->get($labor)->assertForbidden();
             }
         }
+        Http::assertNothingSent();
+    }
+
+    public function test_signed_november_six_dollars_stay_archived_and_do_not_close_december_at_494(): void
+    {
+        $this->staffLinks();
+        DB::table('ppb_staff_pay')->where('staff_id',7)->update(['extras'=>'{"行政費":6}']);
+        $docs=app(\App\Services\Ppb\Labor\StaffDocuments::class);
+        $row=$docs->row(7,'2026-11');
+        unset($row['carry']); // The signed November document predates the carry ledger.
+        $path='staff-signed/november.pdf';
+        $bytes='%PDF-1.4 signed November archive';
+        Storage::disk('labor_private')->put($path,$bytes);
+        DB::table('ppb_staff_document_links')->insert(['staff_id'=>7,'salary_month'=>'2026-11',
+            'actor_id'=>71,'content_hash'=>$docs->fingerprint($row,'2026-11'),'expires_at'=>now()->addDays(7),
+            'signed_path'=>$path,'signed_at'=>now()]);
+        $before=DB::table('ppb_staff_document_links')->sole();
+        $url=self::HOST.'/admin/rating/payroll';
+        $this->post($url.'/columns',['title'=>'行政費','month'=>'2026-12','mode'=>'fixed'])->assertRedirect();
+        $this->post($url.'/staff/7',['month'=>'2026-12','extras'=>[1=>494]])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('ppb_payroll_months',['kind'=>'staff','person_id'=>7,'first_month'=>'2026-12','salary_month'=>'2026-12','accrued'=>494]);
+        $this->assertDatabaseMissing('ppb_payroll_months',['kind'=>'staff','person_id'=>7,'salary_month'=>'2026-11']);
+        $base=self::HOST.'/admin/labor-reports/staff/7';
+        $this->get($base.'/labor/preview?month=2026-12')->assertStatus(422);
+        self::assertSame($bytes,$this->get($base.'/labor/preview?month=2026-11')->assertOk()->getContent());
+        self::assertEquals($before,DB::table('ppb_staff_document_links')->sole());
+        $pdf=$this->get($base.'/reward/preview?month=2026-12')->assertOk()->getContent();
+        $text=(new Process(['pdftotext','-raw','-','-'],null,null,$pdf))->mustRun()->getOutput();
+        self::assertStringContainsString('勞報累計2026-12至2026-12',preg_replace('/\s+/u','',$text));
+        self::assertStringNotContainsString('2026-11',$text);
         Http::assertNothingSent();
     }
 

@@ -127,7 +127,8 @@
 <input type="hidden" name="month" value="{{ $currentMonth }}"><button>儲存</button></form>
 @endif
 @if($owner)
-@if(!array_key_exists('carry',$row) || ($row['carry']['accrued']??0)>=500)
+@if(!array_key_exists('carry',$row) || ($row['carry']['accrued']??0)>=500
+    || ($currentMonth < \App\Services\Ppb\Labor\PayrollMonths::FIRST_MONTH && isset($row['carry']) && app(\App\Services\Ppb\Labor\StaffDocuments::class)->signed($row,$currentMonth)))
 <a data-labor-preview aria-haspopup="dialog" aria-controls="laborPdfDialog" href="{{ route('ppb.payroll.document',['staff'=>$row['id'],'kind'=>'labor','month'=>$currentMonth]) }}">勞報單</a>
 @endif
 <a target="_blank" rel="noopener" href="{{ route('ppb.payroll.document',['staff'=>$row['id'],'kind'=>'reward','month'=>$currentMonth]) }}">報酬單</a>

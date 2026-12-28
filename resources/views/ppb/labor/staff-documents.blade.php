@@ -5,7 +5,7 @@
 @php
 $delivery=$staffDelivery[$d->staff_id]??null;
 $carry=$delivery['carry']??null;
-$due=!$carry || $carry['accrued']>=500;
+$due=!$carry || $carry['accrued']>=500 || ($d->salary_month < \App\Services\Ppb\Labor\PayrollMonths::FIRST_MONTH && !empty($delivery['signed']));
 @endphp
 <td class="labor-date"><div>報酬單：{{ $created }}</div>@if($due)<div>勞報：{{ $created }}</div>@endif
 @if($carry)<div>{{ \App\Services\Ppb\Labor\PayrollMonths::label($carry) }}</div>@endif</td>
