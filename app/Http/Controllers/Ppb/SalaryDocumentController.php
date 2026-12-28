@@ -1,8 +1,9 @@
 <?php
 namespace App\Http\Controllers\Ppb;
 
+use App\Services\Ppb\Evaluation\RatingMonthCompletion;
 use App\Models\PpbAnalyst;
-use App\Services\Ppb\Labor\{SalaryDocuments,SalaryRewardData,StaffCardDelivery};
+use App\Services\Ppb\Labor\{SalaryDocuments,SalaryRewardData,StaffCardDelivery,RatingIncomplete};
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\{DB,Schema};
 
@@ -44,12 +45,15 @@ class SalaryDocumentController
     {
         $this->ready(); $request->validate(['confirmed'=>['required','accepted']]);
         $month=app(SalaryRewardData::class)->previousMonth(); $ok=$failed=0;
-        foreach(PpbAnalyst::whereIn('user_type',[0,1])->orderBy('sort_id')->orderBy('id')->pluck('id') as $id){
-            try{
-                $r=DB::table('ppb_salary_documents')->where('analyst_id',$id)->where('salary_month',$month)->orderByDesc('id')->first();
-                if(!$r){$document=$documents->create((int)$id,(int)$request->user('ppb')->id,$month);$r=$documents->row($document);}
-                if($documents->send((int)$r->id,(int)$r->revision))$ok++;else $failed++;
-            }catch(\Throwable){$failed++;}
+        $rated = RatingMonthCompletion::allowsSalary($month);
+        if ($rated) {
+            foreach(PpbAnalyst::whereIn('user_type',[0,1])->orderBy('sort_id')->orderBy('id')->pluck('id') as $id){
+                try{
+                    $r=DB::table('ppb_salary_documents')->where('analyst_id',$id)->where('salary_month',$month)->orderByDesc('id')->first();
+                    if(!$r){$document=$documents->create((int)$id,(int)$request->user('ppb')->id,$month);$r=$documents->row($document);}
+                    if($documents->send((int)$r->id,(int)$r->revision))$ok++;else $failed++;
+                }catch(\Throwable){$failed++;}
+            }
         }
         $unbound = 0;
         if (Schema::hasTable('ppb_staff_pay')) {
@@ -70,7 +74,8 @@ class SalaryDocumentController
                 }
             }
         }
-        return redirect()->route('ppb.labor.index')->with('status',"批次發送完成：成功 {$ok}，未確認／失敗 {$failed}，行政／臨時人員未綁定 LINE 略過 {$unbound} 人。請核對狀態，不會自動重送。");
+        $notice = $rated ? '' : RatingIncomplete::MESSAGE."。\n";
+        return redirect()->route('ppb.labor.index')->with('status',$notice."批次發送完成：成功 {$ok}，未確認／失敗 {$failed}，行政／臨時人員未綁定 LINE 略過 {$unbound} 人。請核對狀態，不會自動重送。");
     }
     public function preview(Request $request,int $document,SalaryDocuments $documents)
     {

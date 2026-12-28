@@ -8,21 +8,25 @@
 @endif
 <div class="table-scroll">
 <table class="data-table">
-<thead><tr><th>姓名</th><th>起薪月</th><th>最後計薪月</th>@if($manage)<th>編輯</th>@endif
-@if($lineOwner)<th>LINE 顯示名稱</th><th>綁定狀態</th><th>操作</th>@endif</tr></thead>
+<thead><tr><th>姓名</th><th>起薪月</th><th>最後計薪月</th>
+@if($lineOwner)<th>LINE 顯示名稱</th><th>綁定狀態</th>@endif
+@if($manage || $lineOwner)<th>操作</th>@endif</tr></thead>
 <tbody>
 @forelse($people as $person)
 <tr class="staff-row" id="staff-{{ $person->id }}">
 <td>{{ $person->name }}</td><td>{{ $person->first_month }}</td><td>{{ $person->last_month??'—' }}</td>
-@if($manage)
-<td><button type="button" class="link analyst-edit-link" aria-haspopup="dialog" aria-controls="edit-staff-{{ $person->id }}"
-    onclick="document.getElementById(this.getAttribute('aria-controls')).showModal()">編輯</button></td>
-@endif
 @if($lineOwner)
 @php $binding=$bindings[$person->id]; $bound=$binding['revision']!==null; @endphp
 <td>{{ $binding['name'] }}</td>
 <td><span class="status {{ $bound?'enabled':'disabled' }}">{{ $bound?'已綁定':'未綁定' }}</span></td>
-<td><div class="line-actions">
+@endif
+@if($manage || $lineOwner)
+<td><div class="line-actions staff-actions">
+@if($manage)
+<button type="button" class="link analyst-edit-link" aria-haspopup="dialog" aria-controls="edit-staff-{{ $person->id }}"
+    onclick="document.getElementById(this.getAttribute('aria-controls')).showModal()">編輯</button>
+@endif
+@if($lineOwner)
 <button type="button" class="action" aria-haspopup="dialog" aria-controls="staffLine"
     data-url="{{ route('ppb.staff.line',[$person->id,$bound?'swap':'bind']) }}"
     data-revision="{{ $binding['revision'] }}" data-name="{{ $person->name }}" @disabled($blocked)>{{ $bound?'換綁':'綁定' }}</button>
@@ -35,11 +39,21 @@
 <button class="action" @disabled($unbindBlocked)>解除綁定</button>
 </form>
 @endif
+@endif
+@if($manage)
+<form method="post" action="{{ route('ppb.staff.destroy',$person->id) }}" data-name="{{ $person->name }}"
+    onsubmit="return confirm('確定要刪除「' + this.dataset.name + '」嗎？刪除後將從所有月份的薪資名單移除，並解除相關 LINE 綁定。此操作無法復原。')">
+@csrf
+@method('DELETE')
+<input type="hidden" name="category" value="{{ $category }}">
+<button type="submit" class="link staff-delete">刪除</button>
+</form>
+@endif
 </div></td>
 @endif
 </tr>
 @empty
-<tr><td colspan="{{ 3+(int)$manage+($lineOwner?3:0) }}">目前尚無{{ \App\Services\Ppb\StaffPayroll::TYPES[$category] }}。</td></tr>
+<tr><td colspan="{{ 3+(int)($manage || $lineOwner)+($lineOwner?2:0) }}">目前尚無{{ \App\Services\Ppb\StaffPayroll::TYPES[$category] }}。</td></tr>
 @endforelse
 </tbody></table>
 </div>

@@ -1670,14 +1670,18 @@ class LegacyAdminUiTest extends TestCase
     }
     public function test_batch3a_monthly_rebuild_uses_rating_scores_existing_writer_and_owner_month_boundary():void {
         $this->seedReport();$this->actor(['evaluations.view','evaluations.manage']);
+        (require database_path('migrations/2026_12_29_000045_create_ppb_rating_month_completions.php'))->up();
         $writer=Mockery::mock(\App\Services\Ppb\Evaluation\EvaluationWriter::class);$writer->shouldReceive('save')->twice()->withArgs(fn($s,$m,$op,$payload,$uuid,$revision,$hash,$actor)=>$s['type']==='legacy'&&$s['id']===4&&$m==='2026-10'&&$op==='rebuild'&&$payload===[]&&Str::isUuid($uuid)&&$actor===71)->andReturn(['revision'=>1]);$this->app->instance(\App\Services\Ppb\Evaluation\EvaluationWriter::class,$writer);
         foreach([1,2] as $_)$this->postJson(self::HOST.'/admin/rating/rebuild-monthly')->assertOk()->assertJsonPath('code',1)->assertJsonPath('data.rating_month','2026-11')->assertJsonPath('data.success',1)->assertJsonPath('data.fail',0);
+        $this->assertDatabaseCount('ppb_rating_month_completions',1);
+        $this->assertDatabaseHas('ppb_rating_month_completions',['rating_month'=>'2026-11','actor_id'=>71]);
         $this->postJson(self::HOST.'/admin/rating/rebuild-monthly',['month'=>'bad'])->assertOk()->assertJsonPath('msg','月份格式錯誤，格式必須是 YYYY-MM');
         $this->actor(['evaluations.view']);$this->postJson(self::HOST.'/admin/rating/rebuild-monthly')->assertForbidden();$this->get(self::HOST.'/admin/rating/rebuild-monthly')->assertStatus(405);
     }
     public function test_monthly_rebuild_distinguishes_partial_and_total_failure(): void
     {
         $this->seedReport();
+        (require database_path('migrations/2026_12_29_000045_create_ppb_rating_month_completions.php'))->up();
         $this->actor(['evaluations.view','evaluations.manage']);
         DB::table('ppb_analysts')->insert(['id'=>405,'name'=>'測試乙','rating_level'=>1,'analyst_level'=>1]);
         $writer=Mockery::mock(\App\Services\Ppb\Evaluation\EvaluationWriter::class);
@@ -1695,6 +1699,12 @@ class LegacyAdminUiTest extends TestCase
                 ->assertStatus($status)->assertJsonPath('code',$code)->assertJsonPath('data.success',$success)
                 ->assertJsonPath('data.fail',2-$success)->assertJsonCount(2-$success,'data.failures')
                 ->assertJsonFragment(['reason'=>'評鑑資料已變更，請重新整理後重試'])->assertDontSee('private detail');
+            if ($success) {
+                $this->assertDatabaseCount('ppb_rating_month_completions',0);
+                \App\Services\Ppb\Evaluation\RatingMonthCompletion::record('2026-11', 72);
+            } else {
+                $this->assertDatabaseHas('ppb_rating_month_completions',['rating_month'=>'2026-11','actor_id'=>72]);
+            }
             self::assertStringContainsString('測試乙',$response->json('msg'));
             self::assertStringContainsString($success?'部分成功':'全部失敗',$response->json('msg'));
         }
