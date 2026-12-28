@@ -2,6 +2,7 @@
 <html lang="zh-Hant"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer"><title>薪資單據</title>
+@include('ppb.partials.favicon')
 <style>
 body{font:16px system-ui;color:#1e293b;background:#f4f6fa}
 main{max-width:420px;margin:8vh auto;padding:24px;background:white;border-radius:16px}
