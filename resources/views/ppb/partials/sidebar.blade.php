@@ -67,7 +67,7 @@
       </div>
     </div>
     @endif
-    {{-- Owner 2026-12-16: 稿件管理 needs schedules.manage (its route), 分析師管理 needs schedules.view. --}}
+    {{-- Owner 2026-12-16: 稿件管理 needs schedules.manage (its route), 人員管理 needs schedules.view. --}}
     @if($ppbUser?->hasPpbPermission('schedules.manage'))
     <a class="admin-menu-item {{ request()->routeIs('ppb.manuscripts.*') ? 'active' : '' }}" href="{{ route('ppb.manuscripts.index') }}">
       <span class="admin-menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 12h6M9 16h6"/></svg></span><span>稿件管理</span>
@@ -89,7 +89,7 @@
         <a class="admin-submenu-item {{ request()->routeIs('ppb.roles.*') ? 'active' : '' }}" href="{{ route('ppb.roles.index') }}">角色與權限</a>
         @endif
         @if($ppbCanSchedules)
-        <a class="admin-submenu-item {{ request()->routeIs('ppb.analysts.*') ? 'active' : '' }}" href="{{ route('ppb.analysts.index') }}">分析師管理</a>
+        <a class="admin-submenu-item {{ request()->routeIs('ppb.analysts.*') ? 'active' : '' }}" href="{{ route('ppb.analysts.index') }}">人員管理</a>
         @endif
       </div>
     </div>

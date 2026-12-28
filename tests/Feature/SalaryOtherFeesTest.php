@@ -167,4 +167,107 @@ class SalaryOtherFeesTest extends TestCase
         $this->get(self::HOST.'/admin/rating/salary/page?month=2026-11')->assertOk()->assertViewHas('list',fn($list)=>$list[0]['other_amount']===0&&$list[0]['total_salary']===400);
         $this->postJson(self::FEES,['month'=>'2026-11','title'=>'TSNA','amount'=>5800])->assertStatus(503);Http::assertNothingSent();
     }
+
+    private function payroll(): void
+    {
+        $this->setupFees();
+        (require database_path('migrations/2026_12_29_000041_create_ppb_staff_payroll.php'))->up();
+    }
+
+    public function test_staff_monthly_pay_and_combined_sheet_and_both_pdfs_without_analyst_accounts(): void
+    {
+        $this->payroll();
+        $page=self::HOST.'/admin/rating/salary/page?month=2026-11';
+        $url=self::HOST.'/admin/rating/payroll';
+        $count=DB::table('ppb_analysts')->count();
+        $this->get($page)->assertOk()->assertDontSee('新增人員');
+        $this->postJson($url.'/staff',['name'=>'元','category'=>'analyst','first_month'=>'2026-11'])->assertUnprocessable();
+        $this->post($url.'/columns',['title'=>'行政費','mode'=>'once','fixed'=>1,'month'=>'2026-11'])->assertRedirect();
+        $this->post($url.'/columns',['title'=>'證照班','mode'=>'once','month'=>'2026-11'])->assertRedirect();
+        $this->add('行政費',500);
+        $this->add('累計影音',400);
+        $this->add('其他加給',100);
+        foreach(['admin'=>'固定薪資','temporary'=>'勞保薪資'] as $category=>$label){
+            $name=$category==='admin'?'陳羽潔':'張志宏';
+            $this->post($url.'/staff',compact('name','category')+['first_month'=>'2026-11'])->assertRedirect();
+            $id=DB::table('ppb_staff')->where('category',$category)->value('id');
+            $this->post($url.'/staff/'.$id,['base'=>30000,'month'=>'2026-11','extras'=>[1=>500,2=>1500]])->assertRedirect();
+            $resp=$this->get($page.'&category='.$category)->assertOk()->assertSee($name)->assertSee($label)
+                ->assertSee('新增人員')->assertSee('32,000')->assertSee('勞報單')->assertSee('報酬單');
+            foreach(['labor','reward'] as $kind){
+                $pdf=$this->get("$url/staff/$id/$kind?month=2026-11")->assertOk()->assertHeader('content-type','application/pdf')->getContent();
+                self::assertStringStartsWith('%PDF',$pdf);
+                $text=(new Process(['pdftotext','-','-'],null,null,$pdf))->mustRun()->getOutput();
+                $text=preg_replace('/\s+/u','',$text);
+                self::assertStringContainsString($name,$text);
+                if($kind==='reward'){
+                    foreach([$label,'行政費','證照班','32,000'] as $word)self::assertStringContainsString($word,$text);
+                    foreach(['短文分析','長文分析','影音費','遲到','曠職'] as $word)self::assertStringNotContainsString($word,$text);
+                }else{
+                    self::assertStringContainsString('19,999',$text);
+                    self::assertStringContainsString('12,001',$text);
+                }
+            }
+        }
+        $this->assertDatabaseCount('ppb_analysts',$count);
+        $sheet=$this->get($page.'&category=sheet')->assertOk()->assertSee('分析師小計')->assertSee('行政人員小計')->assertSee('臨時人員小計')->assertSee('65,800');
+        $summary=$sheet->viewData('sheet');
+        self::assertSame(400,$summary['grand']['累計影音']);
+        self::assertSame(1500,$summary['grand']['行政費']);
+        self::assertSame(100,$summary['grand']['其他']);
+        $next=$this->get(self::HOST.'/admin/rating/salary/page?month=2026-12&category=sheet')->assertOk()->viewData('sheet');
+        self::assertContains('行政費',$next['headers']);
+        self::assertNotContains('證照班',$next['headers']);
+        self::assertSame(60800,$next['grand']['當月總結']);
+        $this->post($url.'/columns',['title'=>'行政費','mode'=>'removed','month'=>'2026-11'])->assertSessionHasErrors('title');
+        $this->post($url.'/columns',['title'=>'行政費','mode'=>'removed','month'=>'2026-12'])->assertRedirect();
+        $payroll=app(\App\Services\Ppb\StaffPayroll::class);
+        self::assertEmpty($payroll->columns('2027-01'));
+        self::assertCount(2,$payroll->columns('2026-11'));
+        $this->actor(manage:false);
+        $this->post($url.'/staff/1',['month'=>'2026-11','base'=>0])->assertForbidden();
+        $this->post($url.'/columns',[])->assertForbidden();
+        $this->post($url.'/staff',[])->assertForbidden();
+        Http::assertNothingSent();
+    }
+
+    public function test_fixed_columns_can_be_retired_without_losing_backdated_or_later_pay(): void
+    {
+        $this->payroll();
+        $url=self::HOST.'/admin/rating/payroll';
+        $this->post($url.'/staff',['name'=>'林秀英','category'=>'temporary','first_month'=>'2026-11'])->assertRedirect();
+        $this->post($url.'/columns',['title'=>'YAHOO','month'=>'2026-11','mode'=>'once'])->assertRedirect();
+        $this->post($url.'/columns',['title'=>'YAHOO','month'=>'2026-11','mode'=>'fixed'])->assertRedirect();
+        $this->post($url.'/staff/1',['month'=>'2026-11','base'=>22000,'extras'=>[1=>1000]])->assertRedirect();
+        $this->post($url.'/staff/1',['month'=>'2027-01','base'=>26000,'extras'=>[1=>-200]])->assertRedirect();
+        $this->post($url.'/columns',['title'=>'YAHOO','month'=>'2026-12','mode'=>'removed'])->assertRedirect();
+        $payroll=app(\App\Services\Ppb\StaffPayroll::class);
+        self::assertSame(23000,$payroll->staff('2026-11')[1]['total']);
+        self::assertSame(22000,$payroll->staff('2026-12')[1]['total']);
+        self::assertSame(25800,$payroll->staff('2027-01')[1]['total']);
+        self::assertArrayHasKey('YAHOO',$payroll->columns('2027-01'));
+        self::assertSame(26000,$payroll->staff('2027-02')[1]['total']);
+        self::assertEmpty($payroll->columns('2027-02'));
+        $this->post($url.'/staff/1',['month'=>'2027-02','base'=>0,'extras'=>[1=>1]])->assertStatus(409);
+        $this->post($url.'/staff/1',['month'=>'2026-10','base'=>0])->assertNotFound();
+        $this->staff(owner:false);
+        $this->get($url.'/staff/1/labor?month=2026-11')->assertForbidden();
+        Http::assertNothingSent();
+    }
+
+    public function test_people_management_is_separate_from_schedule_and_line(): void
+    {
+        $this->payroll();
+        $this->staff();
+        $url=self::HOST.'/admin/analysts';
+        $person=['name'=>'林秀英','category'=>'admin','first_month'=>'2026-11'];
+        $this->post($url.'/staff',$person)->assertRedirect();
+        $this->get($url.'?category=admin')->assertOk()->assertSee('人員管理')->assertSee('林秀英')
+            ->assertDontSee('data-schedule-url')->assertDontSee('分析師綁定總覽');
+        $this->post($url.'/staff/1',['last_month'=>'2026-12']+$person)->assertRedirect();
+        $this->assertDatabaseHas('ppb_staff',['last_month'=>'2026-12']+$person);
+        $this->staff(manage:false);
+        $this->post($url.'/staff',$person)->assertForbidden();
+        Http::assertNothingSent();
+    }
 }

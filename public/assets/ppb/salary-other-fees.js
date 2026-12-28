@@ -16,7 +16,7 @@
     function entry(row) {
         const form=node('form');form.className='other-entry';
         const field=(title,type,value)=>{const input=node('input');input.setAttribute('aria-label',title);input.type=type;input.value=value;form.append(input);return input;};
-        const title=field('項目名稱','text',row?.title||'');title.required=true;title.maxLength=150;
+        const title=field('項目名稱','text',row?.title||'');title.required=true;title.maxLength=150;title.setAttribute('list','payrollTitles');
         const amount=field('金額','number',row?.amount??'');amount.required=true;amount.step='1';amount.min='-999999999';amount.max='999999999';
         const label=node('div'),include=node('input');label.className='other-check';include.type='checkbox';include.setAttribute('aria-label','計入勞報');include.checked=row?.include_in_labor??true;label.append(include);form.append(label);
         [title,amount,include].forEach(input=>input.disabled=!canManage);

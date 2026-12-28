@@ -1,11 +1,25 @@
 {{-- PPB U2 2026-11-03 | structural-only conversion to CSDA actual admin shell. --}}
 {{-- PPB AN2 | 2026-11-04 | Legacy analyst type labels from column COMMENT; status distinct from role. --}}
 @extends('ppb.layout')
-@section('title','分析師資料管理')
+@section('title','人員管理')
 @push('styles')
 @include('ppb.partials.schedule-switch-style')
 <style>
+.staff-tabs,.staff-form{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.staff-tabs{margin:16px 0}
+.staff-tabs a{border-radius:8px;background:white;color:#334155;border:1px solid #d5dfea;padding:9px 16px;text-decoration:none;font-weight:600}
+.staff-tabs a[aria-current=page]{background:#1e4290;color:white;border-color:#1e4290}
+.staff-form{border-bottom:1px solid #e4e8ef;padding:12px 0;align-items:end}
+.staff-form label{display:grid;gap:6px;font-size:14px;color:#475569}
+.staff-form .field{width:200px;max-width:100%;padding:8px;border-radius:6px;border:1px solid #cfd8e3}
 #analystBindingTable th:nth-child(4),#analystBindingTable td:nth-child(4){text-align:center;white-space:normal}
+.staff-tabs,.staff-form{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.staff-tabs{margin:16px 0}
+.staff-tabs a{border-radius:8px;background:white;color:#334155;border:1px solid #d5dfea;padding:9px 16px;text-decoration:none;font-weight:600}
+.staff-tabs a[aria-current=page]{background:#1e4290;color:white;border-color:#1e4290}
+.staff-form{border-bottom:1px solid #e4e8ef;padding:12px 0;align-items:end}
+.staff-form label{display:grid;gap:6px;font-size:14px;color:#475569}
+.staff-form .field{width:200px;max-width:100%;padding:8px;border-radius:6px;border:1px solid #cfd8e3}
 #analystBindingTable th:nth-child(4) span{white-space:nowrap}
 #analystBindingTable .schedule-switch{vertical-align:middle}
 #analystBindingTable .schedule-switch[aria-busy=true]{opacity:.6;cursor:progress}
@@ -44,8 +58,17 @@
 @section('body')
 <div class="admin-layout">@include('ppb.partials.sidebar')
 <div class="admin-main">@include('ppb.partials.topbar')<main class="admin-content"><div class="admin-content-inner{{ $lineOwner ? ' line-admin' : '' }}">
-<h1 class="heading">分析師資料管理</h1>
+<h1 class="heading">人員管理</h1>
 @if(session('status'))<div class="notice">{{ session('status') }}</div>@endif
+@php $category=$category??'analyst'; @endphp
+<nav class="staff-tabs" aria-label="人員類別">
+@foreach(['analyst'=>'分析師']+\App\Services\Ppb\StaffPayroll::TYPES as $key=>$label)
+<a href="{{ route('ppb.analysts.index',['category'=>$key]) }}" @if($category===$key) aria-current="page" @endif>{{ $label }}</a>
+@endforeach
+</nav>
+@if($category!=='analyst')
+@include('ppb.partials.staff-list')
+@else
 @if($lineOwner)
 @if($blocked)
 <div class="notice">{{ $blocked === 'LINE_PROD_BIND_DISABLED' ? '正式綁定尚未開放' : (\App\Services\Ppb\Line\LineBindingAdmin::MANUAL_ERRORS[$blocked] ?? '綁定暫未開放') }}</div>
@@ -65,14 +88,14 @@
 @endif
 <button class="action" type="submit">搜尋</button></form>
 @if(auth('ppb')->user()->hasPpbPermission('schedules.manage'))<a class="action" href="{{ route('ppb.analysts.create') }}">＋ 新增分析師</a>@endif</div>
-@php($canManage = auth('ppb')->user()->hasPpbPermission('schedules.manage'))
+@php $canManage = auth('ppb')->user()->hasPpbPermission('schedules.manage'); @endphp
 @if($canManage)
 <script src="{{ asset('assets/ppb/analyst-visibility.js') }}" data-token="{{ csrf_token() }}" defer></script>
 @endif
 <div class="table-scroll"><table class="data-table" id="analystBindingTable"><thead><tr><th>ID</th><th>姓名</th><th>身份</th><th><span>賽事</span><wbr><span>排班顯示</span></th><th>編輯</th>
 @if($lineOwner)<th>LINE 顯示名稱</th><th>綁定狀態</th><th>操作</th>@endif</tr></thead><tbody>
 @forelse($analysts as $row)
-@php($analyst = $lineOwner ? (object) $row : $row)
+@php $analyst = $lineOwner ? (object) $row : $row; @endphp
 <tr><td>#{{ $analyst->id }}</td><td><strong>{{ \App\Support\Ppb\MaskedLineId::redact($analyst->name) }}</strong></td><td>{{ [0=>'分析師',1=>'核稿＋分析師',2=>'核稿',3=>'主持人'][(int)$analyst->user_type] ?? '未定義' }}</td><td>
 <input class="schedule-switch" type="checkbox" role="switch" autocomplete="off"
     aria-label="{{ \App\Support\Ppb\MaskedLineId::redact($analyst->name) }} 賽事排班顯示"
@@ -96,5 +119,6 @@
 <div class="admin-content-inner analyst-dialog-host">
 @if(auth('ppb')->user()->hasPpbPermission('schedules.manage'))@include('ppb.partials.analyst-edit-dialog')@endif
 @if(app(\App\Services\Ppb\Labor\LaborAccess::class)->allowed(auth('ppb')->user()))@include('ppb.labor.analyst-details-dialog',['laborListMode'=>true])@endif
+@endif
 </div></main></div></div>
 @endsection
