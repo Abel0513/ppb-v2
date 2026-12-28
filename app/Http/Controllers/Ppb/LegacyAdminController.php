@@ -152,8 +152,17 @@ class LegacyAdminController extends Controller
         if($kind==='performance')return response()->view('ppb.legacy-admin.performance')->header('Cache-Control','private, no-store');
         $title = self::REPORT_TITLES[$kind];
         $isPay = in_array($kind, ['rating-salary', 'salary', 'rating'], true);
-        if($isPay&&!$request->route()->defaults['standalone'])return response()->view('ppb.rating.frame',['frameTitle'=>self::REPORT_TITLES[$kind],'frameUrl'=>route('ppb.rating.'.$request->route()->defaults['rating_path'].'.page',['month'=>$this->month($request,true)])])->header('Cache-Control','private, no-store');
+        $category = $kind==='salary' ? ($request->validate(['category'=>'sometimes|in:analyst,admin,temporary,sheet'])['category']??'analyst') : 'analyst';
+        if($isPay&&!$request->route()->defaults['standalone'])return response()->view('ppb.rating.frame',['frameTitle'=>self::REPORT_TITLES[$kind],'frameUrl'=>route('ppb.rating.'.$request->route()->defaults['rating_path'].'.page',['month'=>$this->month($request,true)]+($category==='analyst'?[]:compact('category')))])->header('Cache-Control','private, no-store');
         $month = $this->month($request, $isPay);
+        // Staff pay has no dependency on the analyst roster or rating calculations.
+        if (isset(\App\Services\Ppb\StaffPayroll::TYPES[$category])) {
+            $payroll = app(\App\Services\Ppb\StaffPayroll::class);
+            return response()->view('ppb.rating.salary', [
+                'currentMonth'=>$month, 'category'=>$category,
+                'columns'=>$payroll->columns($month), 'staff'=>$payroll->staff($month),
+            ])->header('Cache-Control','private, no-store');
+        }
         $unavailable = false;
         try {
             $roster = collect($subjects->all());
@@ -186,17 +195,26 @@ class LegacyAdminController extends Controller
         if($isPay){
             $currentMonth=$month;$monthList=\App\Services\Ppb\RatingPagePresenter::months($month);
             $list=$roster->map(fn($subject)=>\App\Services\Ppb\RatingPagePresenter::row($subject,$values->get($subject['type'].':'.$subject['id']),$month))->all();
+            $payrollData=[];
             if($kind==='salary'){
                 $other=app(\App\Services\Ppb\SalaryOtherFees::class);$otherTotals=$other->totals($month);
                 $list=$roster->map(function($subject)use($values,$month,$other,$otherTotals){
                     $row=\App\Services\Ppb\RatingPagePresenter::row($subject,$values->get($subject['type'].':'.$subject['id']),$month);
-                    return $other->salaryRow($row,$subject,$otherTotals[$subject['native_id']??0]??0);
+                    return $other->salaryRow($row,$subject,$otherTotals[$subject['native_id']??0]??0)+['native_id'=>$subject['native_id']??null];
                 })->all();
+                $payroll=app(\App\Services\Ppb\StaffPayroll::class);
+                $columns=$payroll->columns($month);
+                $staff=$category==='analyst'?[]:$payroll->staff($month);
+                $payrollData=compact('category','columns','staff');
+                if ($category==='sheet') {
+                    $payrollData['sheet']=$unavailable || collect($list)->contains(fn($row)=>!is_numeric($row['total_salary']))
+                        ? null : $payroll->sheet($month,$list,$staff,$columns);
+                }
             }
             $date=CarbonImmutable::createFromFormat('!Y-m',$month,'Asia/Taipei');
             $monthHeaders=['rank_next'=>$date->addMonth()->format('n月評級'),'rank_current'=>$date->format('n月評級'),'score_current'=>$date->format('n月評分'),'score_prev1'=>$date->subMonth()->format('n月評分'),'score_prev2'=>$date->subMonths(2)->format('n月評分')];
             $page=['rating-salary'=>'index','salary'=>'salary','rating'=>'rating'][$kind];
-            return response()->view('ppb.rating.'.$page,compact('currentMonth','monthList','list','monthHeaders','page','unavailable'))->header('Cache-Control','private, no-store');
+            return response()->view('ppb.rating.'.$page,compact('currentMonth','monthList','list','monthHeaders','page','unavailable')+$payrollData)->header('Cache-Control','private, no-store');
         }
         return response()->view($kind === 'analyst-list' ? 'ppb.legacy-admin.analyst-list' : 'ppb.legacy-admin.report', compact(
             'kind', 'title', 'month', 'roster', 'profiles', 'canSeeLineName', 'canSeeWork', 'unavailable', 'values', 'isPay',

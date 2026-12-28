@@ -29,6 +29,11 @@ class AnalystController extends Controller
 {
     public function index(Request $request): View
     {
+        $category=$request->validate(['category'=>'sometimes|in:analyst,admin,temporary'])['category']??'analyst';
+        if ($category!=='analyst') {
+            $people=DB::table('ppb_staff')->where('category',$category)->orderBy('id')->get();
+            return view('ppb.analysts-index',compact('category','people')+['lineOwner'=>false]);
+        }
         $lineOwner = $this->lineOwner();
         if ($lineOwner) {
             return $this->ownerIndex($request, app(LineBindingAdmin::class), app(LinePendingContacts::class));

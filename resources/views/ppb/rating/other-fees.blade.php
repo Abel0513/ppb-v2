@@ -15,4 +15,4 @@
 <div class="other-body"><p role="status" id="salaryOtherStatus"></p><div class="other-head"><span>項目名稱</span><span>金額</span><span>計入勞報</span><span>操作</span></div><div id="salaryOtherRows"></div><div id="salaryOtherAdd"></div></div>
 <footer><strong>其他合計：<span id="salaryOtherTotal">0</span></strong><button type="button" class="btn btn-light" data-other-close>關閉</button></footer>
 </dialog>
-<script src="{{ asset('assets/ppb/salary-other-fees.js') }}?v=2" defer></script>
+<script src="{{ asset('assets/ppb/salary-other-fees.js') }}?v=3" defer></script>

@@ -563,7 +563,11 @@
 </head>
 
 <body>
-<div class="page-wrap">
+@php $category=$category??'analyst'; @endphp
+@php $columns=$columns??[]; @endphp
+@include('ppb.rating.payroll')
+@if($category==='analyst')
+<div class="page-wrap" style="padding-top:0">
 
     <div class="top-panel">
         <div class="tools-row">
@@ -1045,5 +1049,6 @@ function escapeHtml(text) {
 
 @include('ppb.rating.progressive')
 @include('ppb.rating.other-fees')
+@endif
 </body>
 </html>

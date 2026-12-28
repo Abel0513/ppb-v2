@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Ppb\AttendanceDeleteController;
 use App\Http\Controllers\Ppb\AdminController;
+use App\Http\Controllers\Ppb\StaffPayrollController;
 use App\Http\Controllers\Ppb\AccountController;
 use App\Http\Controllers\Ppb\RoleController;
 use App\Http\Controllers\Ppb\AnalystController;
@@ -110,6 +111,8 @@ Route::prefix('admin')->middleware([
     Route::post('/line-analysts/{analyst}/swap',[\App\Http\Controllers\Ppb\LineAnalystController::class,'swap'])->whereNumber('analyst')->middleware('throttle:20,1')->name('ppb.line-analysts.swap');
 
     // A3 | 2026-11-03 | Operational modules: all actual data stays behind HTTPS + auth.
+    Route::post('/analysts/staff/{staff?}', [StaffPayrollController::class, 'person'])->whereNumber('staff')
+        ->middleware([PpbCan::class.':schedules.view',PpbCan::class.':schedules.manage'])->name('ppb.staff.save');
     Route::get('/analysts', [AnalystController::class, 'index'])->middleware([PpbCan::class.':schedules.view','cache.headers:private;no_store'])->name('ppb.analysts.index');
     Route::get('/analysts/create', [AnalystController::class, 'create'])->middleware(PpbCan::class.':schedules.manage')->name('ppb.analysts.create');
     Route::post('/analysts', [AnalystController::class, 'store'])->middleware([PpbCan::class.':schedules.manage','throttle:20,1'])->name('ppb.analysts.store');
@@ -153,6 +156,14 @@ Route::prefix('admin')->middleware([
             Route::get('/'.$path, [LegacyAdminController::class, 'report'])->defaults('kind', $kind)->defaults('standalone',false)->defaults('rating_path',$path)->name('ppb.rating.'.$path);
             Route::get('/'.$path.'/page', [LegacyAdminController::class, 'report'])->defaults('kind',$kind)->defaults('standalone',true)->defaults('rating_path',$path)->name('ppb.rating.'.$path.'.page');
         }
+        Route::prefix('payroll')->middleware(PpbCan::class.':evaluations.manage')->group(function () {
+            Route::post('/staff', [StaffPayrollController::class,'person'])->name('ppb.payroll.create');
+            Route::post('/columns', [StaffPayrollController::class,'column'])->name('ppb.payroll.column');
+            Route::post('/staff/{staff}', [StaffPayrollController::class,'save'])->whereNumber('staff')->name('ppb.payroll.save');
+        });
+        Route::get('/payroll/staff/{staff}/{kind}', [StaffPayrollController::class,'document'])
+            ->whereNumber('staff')->whereIn('kind',['labor','reward'])->middleware([\App\Http\Middleware\PpbLaborOwner::class,'throttle:30,1'])
+            ->name('ppb.payroll.document');
         Route::prefix('other-fees/{type}/{id}')->whereIn('type',['legacy','v2'])->whereNumber('id')->group(function(){
             Route::get('/',[\App\Http\Controllers\Ppb\SalaryOtherFeeController::class,'index'])->name('ppb.rating.other.index');
             Route::post('/',[\App\Http\Controllers\Ppb\SalaryOtherFeeController::class,'store'])->middleware(PpbCan::class.':evaluations.manage')->name('ppb.rating.other.store');
