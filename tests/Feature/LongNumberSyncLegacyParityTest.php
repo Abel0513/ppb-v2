@@ -153,6 +153,19 @@ return Http::response([$p]);
         return $this->putJson('https://v2.csdatw.xyz/admin/games/1', $extra + ['revision_token' => ScheduleVersion::game(PpbGame::findOrFail(1)), 'lottery_no' => $n, 'play_type' => 1, 'play_value' => '2.5', 'market_type' => 1]);
     }
 
+    public function test_field_baseline_rebases_before_number_sync_without_remote_http_in_transaction(): void
+    {
+        $this->prepare();
+        $game = PpbGame::findOrFail(1);
+        $version = ScheduleVersion::game($game);
+        $baseline = app(\App\Services\Ppb\GameEditRevision::class)->token($game, $version);
+        $this->travel(2)->seconds();
+        DB::table('ppb_submissions')->where('id', 3)->update(['updated_at'=>now()]);
+        $this->save('336', ['revision_token'=>$version, 'edit_baseline'=>$baseline])->assertSessionHasNoErrors()->assertRedirect();
+        self::assertSame('336', $game->fresh()->lotteryNumber());
+        self::assertSame(1, $this->pushes);
+    }
+
     public static function timeCases(): array
     {
         return [
