@@ -594,7 +594,9 @@ class SalaryOtherFeesTest extends TestCase
         $this->staff(owner:false);
         $this->postJson("$base/staff/7/issue",$data)->assertForbidden();
         auth('ppb')->forgetUser();
-        $this->get($public)->assertOk()->assertSee('薪資單')->assertSee('勞保單')->assertSee('簽名');
+        $this->get($public)->assertOk()->assertSeeInOrder(['薪資單','勞報單','簽名'])
+            ->assertSee('<button id="back" type="button" hidden>返回單據選單</button>',false)
+            ->assertDontSee('返回上一頁')->assertDontSee('<h1>薪資單據</h1>',false)->assertDontSee('勞保單');
         self::assertSame($old,$token);
         $this->postJson("$public/open",[])->assertStatus(422);
         $this->postJson("$public/open",['token'=>'bad'])->assertForbidden();

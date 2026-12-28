@@ -13,16 +13,17 @@ button{cursor:pointer;font:inherit;border:0;border-radius:9px;padding:12px}
 header button{margin-left:auto;background:#edf1fa;color:#203e74}
 nav button{display:block;width:100%;margin:14px 0;background:#294887;color:white}
 iframe{width:100%;height:calc(100dvh - 140px);min-height:380px;border:0}
-[hidden]{display:none}
+[hidden],[role=status]:empty{display:none}
 </style></head><body>
 <main><header><img src="{{ asset('Public/ui/images/LOGO3.png') }}" alt=""><strong>CSDA</strong>
-<button id="back" type="button">返回上一頁</button></header>
-<h1>薪資單據</h1><p role="status">正在核對連結…</p>
-<nav hidden><button id="reward">薪資單</button><button id="labor">勞保單</button><button id="sign">簽名</button></nav>
+<button id="back" type="button" hidden>返回單據選單</button></header>
+<h1 hidden></h1><p role="status">正在核對連結…</p>
+<nav hidden><button id="reward">薪資單</button><button id="labor">勞報單</button><button id="sign">簽名</button></nav>
 <iframe title="單據內容" hidden></iframe></main>
 <script>
 (() => {
     const main=document.querySelector('main'), status=document.querySelector('[role=status]');
+    const heading=document.querySelector('h1');
     const nav=document.querySelector('nav'), frame=document.querySelector('iframe'), back=document.getElementById('back');
     let [token,kind]=location.hash.slice(1).split('.');
     let resume=token?null:new URLSearchParams(location.search).get('resume');
@@ -40,7 +41,9 @@ iframe{width:100%;height:calc(100dvh - 140px);min-height:380px;border:0}
         frame.hidden=true;
         frame.contentWindow.location.replace('about:blank');
         if(blob) URL.revokeObjectURL(blob);
-        back.textContent='返回上一頁';
+        back.hidden=true;
+        heading.hidden=true;
+        status.textContent='正在核對連結…';
         nav.hidden=true;
         if(!resume && !token){status.textContent='網址裡沒有憑證，請開啟收到的完整網址。';return;}
         try {
@@ -67,8 +70,10 @@ iframe{width:100%;height:calc(100dvh - 140px);min-height:380px;border:0}
         const current=++generation;
         main.classList.add('reading');
         nav.hidden=true;
-        back.textContent='返回單據選單';
-        status.textContent=button.textContent;
+        back.hidden=false;
+        heading.textContent=button.textContent;
+        heading.hidden=false;
+        status.textContent='';
         try {
             if(button.id==='sign'){
                 frame.contentWindow.location.replace(url);
@@ -84,11 +89,7 @@ iframe{width:100%;height:calc(100dvh - 140px);min-height:380px;border:0}
             frame.hidden=false;
         } catch {status.textContent='單據下載中斷，請檢查網路後再試。';}
     }
-    back.onclick=()=>{
-        if(main.classList.contains('reading')) menu();
-        else if(history.length>1) history.back();
-        else status.textContent='這是第一頁，您可以直接關閉此視窗。';
-    };
+    back.onclick=()=>menu();
     menu(true);
 })();
 </script></body></html>
