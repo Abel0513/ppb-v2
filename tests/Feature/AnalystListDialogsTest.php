@@ -12,6 +12,7 @@ class AnalystListDialogsTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();$this->database();$this->staff();Storage::fake('labor_private');Http::preventStrayRequests();Http::fake();
+        (require database_path('migrations/2026_12_28_000040_add_analyst_schedule_tags.php'))->up();
         DB::statement('ALTER TABLE ppb_analysts ADD COLUMN internal_notes TEXT');
         DB::statement('ALTER TABLE ppb_analysts ADD COLUMN wp_photo INTEGER');
         DB::table('ppb_analysts')->where('id',7)->update(['name'=>'元']);
@@ -22,6 +23,59 @@ class AnalystListDialogsTest extends TestCase
     {
         $dom=new \DOMDocument;@$dom->loadHTML('<?xml encoding="UTF-8">'.$html);return new \DOMXPath($dom);
     }
+    public function test_list_toggle_updates_only_visibility_and_matches_both_profile_forms(): void
+    {
+        $url = self::URL.'/7';
+        $switch = '//tr[td[1]="#7"]/td[4]/input[@role="switch"]';
+        $profile = fn () => (array) DB::table('ppb_analysts')->find(7);
+        $before = $profile();
+        DB::table('ppb_analyst_tag_links')->insert(['analyst_id'=>7,'tag_id'=>3]);
+        $slots = DB::table('ppb_assignments')->orderBy('id')->get()->toJson();
+        $page = $this->xpath($this->get(self::URL)->assertOk()->getContent());
+        self::assertCount(1, $page->query($switch.'[@checked and @data-schedule-url and not(@disabled)]'));
+        $endpoint = $page->evaluate('string('.$switch.'/@data-schedule-url)');
+        $this->patchJson('https://v2.csdatw.xyz'.$endpoint, [
+            'schedule_visible'=>false, 'status'=>'inactive', 'name'=>'不得改名', 'schedule_tags'=>[1],
+        ])->assertOk()->assertExactJson(['schedule_visible'=>false]);
+        self::assertSame(array_replace($before, ['schedule_visible'=>0]), $profile());
+        $this->assertDatabaseHas('ppb_analyst_tag_links', ['analyst_id'=>7,'tag_id'=>3]);
+        $this->assertDatabaseCount('ppb_analyst_tag_links', 1);
+        self::assertSame($slots, DB::table('ppb_assignments')->orderBy('id')->get()->toJson());
+        foreach (['', '?modal=1'] as $query) {
+            $form = $this->xpath($this->get($url.'/edit'.$query)->assertOk()->getContent());
+            self::assertCount(1, $form->query('//input[@role="switch" and not(@checked)]'));
+            self::assertCount(1, $form->query('//select[@name="status"]/option[@value="active" and @selected]'));
+        }
+        $this->staff(owner:false);
+        $list = $this->xpath($this->get(self::URL)->assertOk()->getContent());
+        self::assertCount(1, $list->query($switch.'[not(@checked) and @data-schedule-url]'));
+        $this->put($url, ['name'=>$before['name'], 'status'=>'active','user_type'=>0,
+            'schedule_visible'=>'1','schedule_tags'=>[3],'modal'=>1])->assertOk();
+        $list = $this->xpath($this->get(self::URL)->assertOk()->getContent());
+        self::assertCount(1, $list->query($switch.'[@checked]'));
+        $this->patchJson($url.'/schedule-visibility', ['schedule_visible'=>0])->assertOk();
+        $this->patchJson($url.'/schedule-visibility', ['schedule_visible'=>1])->assertOk();
+        $this->patchJson($url.'/schedule-visibility', ['schedule_visible'=>2])->assertUnprocessable();
+        $this->assertDatabaseHas('ppb_analysts', ['id'=>7,'schedule_visible'=>1]);
+        Http::assertNothingSent();
+    }
+
+    public function test_viewers_cannot_toggle_and_inactive_filter_still_uses_status(): void
+    {
+        DB::table('ppb_analysts')->where('id', 7)->update(['status'=>'inactive']);
+        DB::table('ppb_analysts')->where('id', 8)->update(['schedule_visible'=>0]);
+        $list = $this->get(self::URL.'?filter=inactive')->assertOk()->assertSeeText('停用');
+        $x = $this->xpath($list->getContent());
+        self::assertCount(1, $x->query('//tr[td[1]="#7"]/td[4]/input[@checked]'));
+        self::assertCount(0, $x->query('//tr[td[1]="#8"]'));
+        $this->staff(manage:false, owner:false);
+        $list = $this->get(self::URL)->assertOk()->assertDontSee('data-schedule-url');
+        $x = $this->xpath($list->getContent());
+        self::assertCount(1, $x->query('//tr[td[1]="#8"]/td[4]/input[@disabled and not(@checked)]'));
+        $this->patchJson(self::URL.'/8/schedule-visibility', ['schedule_visible'=>true])->assertForbidden();
+        $this->assertDatabaseHas('ppb_analysts', ['id'=>8,'schedule_visible'=>0]);
+    }
+
     public function test_each_owner_row_opens_its_own_labor_data_and_edit_dialog_without_navigation(): void
     {
         $html=$this->get(self::URL)->assertOk()->getContent();$x=$this->xpath($html);
@@ -90,7 +144,7 @@ class AnalystListDialogsTest extends TestCase
         $before=DB::table('ppb_line_bindings')->orderBy('id')->get()->toJson();
         $html=$this->get(self::URL)->assertOk()->getContent();$x=$this->xpath($html);
         $headers=[];foreach($x->query('//table[@id="analystBindingTable"]/thead/tr/th') as $th)$headers[]=$th->textContent;
-        self::assertSame(['ID','姓名','身份','狀態','編輯','LINE 顯示名稱','綁定狀態','操作'],$headers);
+        self::assertSame(['ID','姓名','身份','賽事排班顯示','編輯','LINE 顯示名稱','綁定狀態','操作'],$headers);
         foreach($x->query('//table[@id="analystBindingTable"]/tbody/tr') as $tr) self::assertSame(8,$tr->getElementsByTagName('td')->length);
         foreach (['','?modal=1'] as $query) {
             $form=$this->xpath($this->get(self::URL.'/7/edit'.$query)->assertOk()->getContent());

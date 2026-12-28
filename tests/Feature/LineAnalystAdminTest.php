@@ -42,7 +42,7 @@ class LineAnalystAdminTest extends TestCase
             $xpath = new \DOMXPath($document);
             $headers = $xpath->query('(//table)[1]/thead/tr/th');
             self::assertSame($columns, $headers->length);
-            self::assertSame('狀態', $headers->item(3)->textContent);
+            self::assertSame('賽事排班顯示', $headers->item(3)->textContent);
             self::assertSame('編輯', $headers->item(4)->textContent);
             if ($owner) self::assertSame('LINE 顯示名稱', $headers->item(5)->textContent);
             self::assertSame($columns, $xpath->query('(//table)[1]/tbody/tr[1]/td')->length);

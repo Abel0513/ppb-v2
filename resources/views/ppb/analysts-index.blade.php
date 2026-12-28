@@ -3,6 +3,13 @@
 @extends('ppb.layout')
 @section('title','分析師資料管理')
 @push('styles')
+@include('ppb.partials.schedule-switch-style')
+<style>
+#analystBindingTable th:nth-child(4),#analystBindingTable td:nth-child(4){text-align:center;white-space:normal}
+#analystBindingTable th:nth-child(4) span{white-space:nowrap}
+#analystBindingTable .schedule-switch{vertical-align:middle}
+#analystBindingTable .schedule-switch[aria-busy=true]{opacity:.6;cursor:progress}
+</style>
 <link rel="stylesheet" href="{{ asset('assets/ppb/ppb-v2-lists.css') }}?v=20261126">
 <style>.admin-content-inner .analyst-edit-link{border:0;background:transparent;padding:0;cursor:pointer;font:inherit}</style>
 @if($lineOwner)
@@ -58,11 +65,22 @@
 @endif
 <button class="action" type="submit">搜尋</button></form>
 @if(auth('ppb')->user()->hasPpbPermission('schedules.manage'))<a class="action" href="{{ route('ppb.analysts.create') }}">＋ 新增分析師</a>@endif</div>
-<div class="table-scroll"><table class="data-table" id="analystBindingTable"><thead><tr><th>ID</th><th>姓名</th><th>身份</th><th>狀態</th><th>編輯</th>
+@php($canManage = auth('ppb')->user()->hasPpbPermission('schedules.manage'))
+@if($canManage)
+<script src="{{ asset('assets/ppb/analyst-visibility.js') }}" data-token="{{ csrf_token() }}" defer></script>
+@endif
+<div class="table-scroll"><table class="data-table" id="analystBindingTable"><thead><tr><th>ID</th><th>姓名</th><th>身份</th><th><span>賽事</span><wbr><span>排班顯示</span></th><th>編輯</th>
 @if($lineOwner)<th>LINE 顯示名稱</th><th>綁定狀態</th><th>操作</th>@endif</tr></thead><tbody>
 @forelse($analysts as $row)
 @php($analyst = $lineOwner ? (object) $row : $row)
-<tr><td>#{{ $analyst->id }}</td><td><strong>{{ \App\Support\Ppb\MaskedLineId::redact($analyst->name) }}</strong></td><td>{{ [0=>'分析師',1=>'核稿＋分析師',2=>'核稿',3=>'主持人'][(int)$analyst->user_type] ?? '未定義' }}</td><td><span class="status {{ $analyst->status === 'active' ? 'enabled' : 'disabled' }}">{{ $analyst->status === 'active' ? '啟用' : '停用' }}</span></td><td>@if(auth('ppb')->user()->hasPpbPermission('schedules.manage'))<button class="link analyst-edit-link" type="button" aria-haspopup="dialog" aria-controls="analystEditDialog" data-analyst-edit="{{ route('ppb.analysts.edit',[$analyst->id,'modal'=>1]) }}">編輯</button>@endif</td>
+<tr><td>#{{ $analyst->id }}</td><td><strong>{{ \App\Support\Ppb\MaskedLineId::redact($analyst->name) }}</strong></td><td>{{ [0=>'分析師',1=>'核稿＋分析師',2=>'核稿',3=>'主持人'][(int)$analyst->user_type] ?? '未定義' }}</td><td>
+<input class="schedule-switch" type="checkbox" role="switch" autocomplete="off"
+    aria-label="{{ \App\Support\Ppb\MaskedLineId::redact($analyst->name) }} 賽事排班顯示"
+    @checked($visibility[$analyst->id] ?? true)
+    @if($canManage && isset($visibility[$analyst->id]))
+        data-schedule-url="{{ route('ppb.analysts.schedule-visibility', $analyst->id, false) }}"
+    @else disabled @endif>
+</td><td>@if(auth('ppb')->user()->hasPpbPermission('schedules.manage'))<button class="link analyst-edit-link" type="button" aria-haspopup="dialog" aria-controls="analystEditDialog" data-analyst-edit="{{ route('ppb.analysts.edit',[$analyst->id,'modal'=>1]) }}">編輯</button>@endif</td>
 @if($lineOwner)
 @include('ppb.partials.analyst-line-cells', ['a' => $row, 'showLaborAction'=>true])
 @endif
