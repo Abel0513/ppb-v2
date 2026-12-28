@@ -17,7 +17,7 @@ final class PpbAutoJudge extends Command
 {
     protected $signature = 'ppb:auto-judge';
 
-    protected $description = 'Settle unjudged V2 recommendations from final JBOT scores';
+    protected $description = 'Settle unjudged V2 recommendations from final JBOT and ESPN NFL scores';
 
     public function handle(JudgingSlots $slots, JbotScoresClient $scores, RecommendationParser $parser, FinalScoreJudge $judge): int
     {
@@ -49,7 +49,9 @@ final class PpbAutoJudge extends Command
                 $reason = $slot['reason'];
                 $game = $slot['context'];
                 if ($reason === null) {
-                    $lookup = $scores->lookup($game);
+                    $lookup = ($game['score_source'] ?? null) === 'espn_nfl'
+                        ? ['score' => $game['espn_score']]
+                        : $scores->lookup($game);
                     $lookups++;
                     if ($lookup['service_error'] ?? false) {
                         $errors++;
@@ -84,7 +86,7 @@ final class PpbAutoJudge extends Command
             $this->warn('手動比對服務異常='.$slots->discoveryErrors());
         }
         if (($errors > 0 && $errors === $lookups) || ($lookups === 0 && $slots->discoveryErrors() > 0)) {
-            $this->error('本批比分查詢全部失敗，請檢查 JBOT 設定、額度及服務狀態。');
+            $this->error('本批比分查詢全部失敗，請檢查比分來源、JBOT 額度及服務狀態。');
 
             return self::FAILURE;
         }
