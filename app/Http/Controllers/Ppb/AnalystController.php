@@ -40,7 +40,8 @@ class AnalystController extends Controller
                 $like = '%'.addcslashes($keyword, '%_\\').'%';
                 $s->where('name', 'like', $like)->orWhere('display_name', 'like', $like);
             }))->orderByDesc('id')->paginate(20)->appends(['q' => $keyword]);
-        return view('ppb.analysts-index', compact('analysts','keyword','lineOwner'));
+        return view('ppb.analysts-index', compact('analysts','keyword','lineOwner'))
+            ->with('visibility', $this->listVisibility($analysts));
     }
 
     private function ownerIndex(Request $request, LineBindingAdmin $admin, LinePendingContacts $pending): View
@@ -68,7 +69,28 @@ class AnalystController extends Controller
         }
 
         return view('ppb.analysts-index', compact('analysts', 'keyword', 'filter', 'linePending', 'blocked', 'unbindBlocked'))
-            ->with('lineOwner', true);
+            ->with('lineOwner', true)->with('visibility', $this->listVisibility($analysts));
+    }
+
+    private function listVisibility(\Illuminate\Contracts\Pagination\LengthAwarePaginator $analysts): array
+    {
+        // Both list variants use the same page of IDs without exposing private analyst fields.
+        if (!Schema::hasColumn('ppb_analysts', 'schedule_visible')) {
+            return [];
+        }
+
+        return DB::table('ppb_analysts')->whereIn('id', collect($analysts->items())->pluck('id'))
+            ->pluck('schedule_visible', 'id')->all();
+    }
+
+    public function scheduleVisibility(Request $request, PpbAnalyst $analyst): \Illuminate\Http\JsonResponse
+    {
+        $data = $request->validate(['schedule_visible' => ['required', 'boolean']]);
+        $visible = (bool) $data['schedule_visible'];
+        // Use the query builder so no other profile field (including updated_at) is touched.
+        DB::table('ppb_analysts')->where('id', $analyst->id)->update(['schedule_visible' => $visible]);
+
+        return response()->json(['schedule_visible' => $visible]);
     }
 
     public function create(): View { return $this->form(null); }

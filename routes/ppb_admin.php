@@ -119,6 +119,8 @@ Route::prefix('admin')->middleware([
         Route::get('/images/{side}', [\App\Http\Controllers\Ppb\AnalystLaborController::class,'image'])->where('side','front|back')->name('ppb.analysts.labor.image');
     });
     Route::get('/analysts/{analyst}/edit', [AnalystController::class, 'edit'])->middleware(PpbCan::class.':schedules.manage')->name('ppb.analysts.edit');
+    Route::patch('/analysts/{analyst}/schedule-visibility', [AnalystController::class, 'scheduleVisibility'])
+        ->middleware(PpbCan::class.':schedules.manage')->name('ppb.analysts.schedule-visibility');
     Route::put('/analysts/{analyst}', [AnalystController::class, 'update'])->middleware([PpbCan::class.':schedules.manage','throttle:20,1'])->name('ppb.analysts.update');
 
     Route::get('/games', [GameController::class, 'index'])->middleware(PpbCan::class.':schedules.view')->name('ppb.games.index');
