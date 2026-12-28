@@ -8,10 +8,8 @@ final class SalaryRewardTemplate
 {
     public function data(string $name,string $targetMonth,array $details): array
     {
-        $analyst=['analyst_name'=>$name];
         $shortStats=$details['short']; $longStats=$details['long'];
         $videoStats=$details['video']; $absenceStats=$details['absence'];
-        $monthText = $this->formatChineseMonth($targetMonth);
 
         $shortRows = array();
         foreach ($shortStats['rows'] as $row) {
@@ -56,13 +54,7 @@ final class SalaryRewardTemplate
             );
         }
 
-        return array(
-            'company_name'  => '中華民國運動彩券發展協會',
-            'salary_month'  => $monthText,
-            'report_title'  => '勞務報酬單',
-            'analyst_name'  => $analyst['analyst_name'],
-            'logo_path'     => public_path('Public/ui/images/LOGO3.png'),
-
+        return $this->headerData($name, $targetMonth) + array(
             'sections' => array(
                 array(
                     'title' => '一、短文分析',
@@ -122,58 +114,25 @@ final class SalaryRewardTemplate
         );
     }
 
-    public function render($data)
+    private function headerData(string $name, string $targetMonth): array
     {
-        $logoHtml = '';
-
-        if (!empty($data['logo_path']) && file_exists($data['logo_path'])) {
-            $logoHtml = '<img class="logo" src="' . $this->e($data['logo_path']) . '">';
-        } else {
-            $logoHtml = '<div class="logo-placeholder">LOGO</div>';
-        }
-
-        $sectionsHtml = '';
-        $grandTotal = 0;
-        $summaryRows = array();
-
-        foreach ($data['sections'] as $section) {
-            $sectionTotal = $this->getSectionTotal($section);
-            $grandTotal += $sectionTotal;
-
-            $summaryRows[] = array(
-                'title'  => $this->cleanSectionTitle($section['title']),
-                'amount' => $sectionTotal,
-            );
-
-            $sectionsHtml .= $this->renderSectionTable($section, $sectionTotal);
-        }
-
-        foreach($data['other_fees']??[] as $fee) {
-            $summaryRows[]=['title'=>$fee['title'].($fee['include_in_labor']?'':'（不記勞報）'),'amount'=>$fee['amount']];
-            $grandTotal+=$fee['amount'];
-        }
-        $summaryRows[] = array(
-            'title'    => '總合計',
-            'amount'   => $grandTotal,
-            'is_total' => true,
+        return array(
+            'company_name'  => '中華民國運動彩券發展協會',
+            'salary_month'  => $this->formatChineseMonth($targetMonth),
+            'report_title'  => '勞務報酬單',
+            'analyst_name'  => $name,
+            'logo_path'     => public_path('Public/ui/images/LOGO3.png'),
         );
-
-        $summaryHtml = $this->renderSummaryTable($summaryRows);
-
-        $html = '
-<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8">
-<style>
-    body {
-        font-family: "Noto Sans CJK TC", "Microsoft JhengHei", sans-serif;
-        font-size: 11px;
-        color: #1f2933;
-        background: #ffffff;
     }
 
-    .page-header {
+    public function staffHeader(string $name, string $month, string $label): string
+    {
+        return '<style>' . $this->headerStyles() . '</style>' . $this->header($this->headerData($name, $month), $label);
+    }
+
+    private function headerStyles(): string
+    {
+        return '    .page-header {
         width: 100%;
         padding-bottom: 14px;
         margin-bottom: 18px;
@@ -236,7 +195,85 @@ final class SalaryRewardTemplate
     .meta-value {
         font-weight: bold;
         color: #111827;
+    }';
     }
+
+    private function header(array $data, string $label = '分析師'): string
+    {
+        $logoHtml = '';
+
+        if (!empty($data['logo_path']) && file_exists($data['logo_path'])) {
+            $logoHtml = '<img class="logo" src="' . $this->e($data['logo_path']) . '">';
+        } else {
+            $logoHtml = '<div class="logo-placeholder">LOGO</div>';
+        }
+
+        return '<div class="page-header">
+    <table class="header-table">
+        <tr>
+            <td class="header-logo-cell">' . $logoHtml . '</td>
+            <td>
+                <div class="company-name">' . $this->e($data['company_name']) . '</div>
+                <div class="meta-box">
+                    <div class="meta-row">
+                        <span class="meta-label">薪資月份：</span>
+                        <span class="meta-value">' . $this->e($data['salary_month'] . $data['report_title']) . '</span>
+                    </div>
+                    <div class="meta-row">
+                        <span class="meta-label">' . $this->e($label) . '：</span>
+                        <span class="meta-value">' . $this->e($data['analyst_name']) . '</span>
+                    </div>
+                </div>
+            </td>
+        </tr>
+    </table>
+</div>';
+    }
+
+    public function render($data)
+    {
+        $sectionsHtml = '';
+        $grandTotal = 0;
+        $summaryRows = array();
+
+        foreach ($data['sections'] as $section) {
+            $sectionTotal = $this->getSectionTotal($section);
+            $grandTotal += $sectionTotal;
+
+            $summaryRows[] = array(
+                'title'  => $this->cleanSectionTitle($section['title']),
+                'amount' => $sectionTotal,
+            );
+
+            $sectionsHtml .= $this->renderSectionTable($section, $sectionTotal);
+        }
+
+        foreach($data['other_fees']??[] as $fee) {
+            $summaryRows[]=['title'=>$fee['title'].($fee['include_in_labor']?'':'（不記勞報）'),'amount'=>$fee['amount']];
+            $grandTotal+=$fee['amount'];
+        }
+        $summaryRows[] = array(
+            'title'    => '總合計',
+            'amount'   => $grandTotal,
+            'is_total' => true,
+        );
+
+        $summaryHtml = $this->renderSummaryTable($summaryRows);
+
+        $html = '
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+    body {
+        font-family: "Noto Sans CJK TC", "Microsoft JhengHei", sans-serif;
+        font-size: 11px;
+        color: #1f2933;
+        background: #ffffff;
+    }
+
+' . $this->headerStyles() . '
 
     .section {
         margin-top: 14px;
@@ -373,26 +410,7 @@ final class SalaryRewardTemplate
 </head>
 <body>
 
-<div class="page-header">
-    <table class="header-table">
-        <tr>
-            <td class="header-logo-cell">' . $logoHtml . '</td>
-            <td>
-                <div class="company-name">' . $this->e($data['company_name']) . '</div>
-                <div class="meta-box">
-                    <div class="meta-row">
-                        <span class="meta-label">薪資月份：</span>
-                        <span class="meta-value">' . $this->e($data['salary_month'] . $data['report_title']) . '</span>
-                    </div>
-                    <div class="meta-row">
-                        <span class="meta-label">分析師：</span>
-                        <span class="meta-value">' . $this->e($data['analyst_name']) . '</span>
-                    </div>
-                </div>
-            </td>
-        </tr>
-    </table>
-</div>
+' . $this->header($data) . '
 
 ' . $sectionsHtml . '
 

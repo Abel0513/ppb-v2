@@ -33,11 +33,17 @@ final class StaffPayrollController
                 DB::table('ppb_staff')->where('id', $id)->update($data + ['updated_at' => now()]);
             });
         } else {
-            DB::table('ppb_staff')->insert($data + ['created_at' => now(), 'updated_at' => now()]);
+            $id = DB::table('ppb_staff')->insertGetId($data + ['created_at' => now(), 'updated_at' => now()]);
         }
 
-        return redirect()->route($fromSalary ? 'ppb.rating.salary.page' : 'ppb.analysts.index',
-            ['category' => $data['category']] + ($fromSalary ? ['month' => $data['first_month']] : []))->with('status', '人員資料已儲存。');
+        $category = $data['category'];
+        if ($fromSalary && ! $request->user('ppb')->hasPpbPermission('schedules.view')) {
+            return redirect()->route('ppb.rating.salary.page', ['category' => $category, 'month' => $data['first_month']])
+                ->with('status', '人員資料已儲存。');
+        }
+
+        return redirect()->to(route('ppb.analysts.index', compact('category')).'#staff-'.$id)
+            ->with('status', '人員資料已儲存。');
     }
 
     public function column(Request $request, StaffPayroll $payroll)
@@ -63,9 +69,9 @@ final class StaffPayrollController
 
     public function save(Request $request, int $staff, StaffPayroll $payroll)
     {
-        $data = $request->validate(['month' => self::MONTH, 'base' => ['required', 'integer', 'between:0,999999999'],
+        $data = $request->validate(['month' => self::MONTH, 'base' => ['sometimes', 'required', 'integer', 'between:0,999999999'],
             'extras' => ['sometimes', 'array'], 'extras.*' => ['nullable', 'integer', 'between:-999999999,999999999']]);
-        $payroll->save($staff, $data['month'], (int) $data['base'], $data['extras'] ?? [], $request->user('ppb')->id);
+        $payroll->save($staff, $data['month'], isset($data['base']) ? (int) $data['base'] : null, $data['extras'] ?? [], $request->user('ppb')->id);
 
         return back()->with('status', '當月薪資已儲存。');
     }
@@ -73,6 +79,20 @@ final class StaffPayrollController
     public function document(Request $request, int $staff, string $kind, StaffPayroll $payroll)
     {
         $month = $request->validate(['month' => self::MONTH])['month'];
+
+        return $this->pdf($payroll, $staff, $month, $kind, false);
+    }
+
+    public function savedDocument(Request $request, int $staff, string $kind, string $action, StaffPayroll $payroll)
+    {
+        $month = $request->validate(['month' => self::MONTH])['month'];
+        abort_unless(DB::table('ppb_staff_pay')->where('staff_id', $staff)->where('salary_month', $month)->exists(), 404);
+
+        return $this->pdf($payroll, $staff, $month, $kind, $action === 'download');
+    }
+
+    private function pdf(StaffPayroll $payroll, int $staff, string $month, string $kind, bool $download)
+    {
         $row = $payroll->staff($month)[$staff] ?? null;
         abort_unless($row, 404);
         if ($kind === 'labor') {
@@ -89,6 +109,6 @@ final class StaffPayrollController
         }
 
         return response($bytes, 200, ['Content-Type' => 'application/pdf', 'Cache-Control' => 'private, no-store',
-            'Content-Disposition' => "inline; filename=\"$kind-$month-$staff.pdf\""]);
+            'Content-Disposition' => ($download ? 'attachment' : 'inline')."; filename=\"$kind-$month-$staff.pdf\""]);
     }
 }

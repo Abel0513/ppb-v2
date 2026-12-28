@@ -4,14 +4,17 @@
     $baseLabels=\App\Services\Ppb\StaffPayroll::BASE;
 @endphp
 <style>
-.payroll{margin:0 auto;max-width:{{ $category==='analyst'?'980px':'1600px' }};padding:24px 20px 16px;font-size:14px}
+.payroll{margin:0 auto;max-width:{{ $category==='sheet'?'1600px':'980px' }};padding:24px 20px 16px;font-size:14px}
 .payroll .bar,.payroll form,.payroll nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .payroll .bar{justify-content:space-between;margin-bottom:14px}
 .payroll a,.payroll button,.payroll summary{cursor:pointer;text-decoration:none;font-weight:600;color:#23497f;font-size:14px}
 .payroll nav a,.payroll button,.payroll input{padding:9px 12px;border:1px solid #d5dfea;border-radius:8px;background:white}
 .payroll nav a[aria-current],.payroll .primary{background:#1e4290;color:white;border-color:#1e4290}
 .payroll details,.payroll .box{background:white;border:1px solid #d9e1eb;border-radius:12px;padding:16px; margin-top:12px}
-.payroll details form{margin-top:12px}
+.payroll dialog{margin:auto;width:min(580px,92vw);max-height:85vh;overflow:auto;padding:20px;border:0;border-radius:12px;color:inherit}
+.payroll dialog::backdrop{background:rgb(15 23 42 / 42%)}
+.payroll dialog form strong{overflow-wrap:anywhere;margin-right:auto}
+.payroll details form,.payroll dialog form{margin-top:12px}
 .payroll .hint{color:#52647b;margin:10px 0;line-height:1.6}
 .payroll .box{overflow:auto;padding:0}
 .payroll table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -47,9 +50,18 @@
 <datalist id="payrollTitles">
 @foreach(array_unique([...array_keys($columns),'累計短文','累計影音']) as $title)<option value="{{ $title }}"></option>@endforeach
 </datalist>
-@if($manage)
+@if($manage && $category!=='analyst')
+@if($category==='admin')
+<button type="button" aria-haspopup="dialog" aria-controls="payrollColumns" onclick="document.getElementById('payrollColumns').showModal()">管理薪資欄位</button>
+<dialog id="payrollColumns" aria-labelledby="payrollColumnsTitle">
+<div class="bar">
+<h3 id="payrollColumnsTitle">管理薪資欄位（{{ count($columns) }}）</h3>
+<button type="button" onclick="this.closest('dialog').close()" aria-label="關閉">×</button>
+</div>
+@else
 <details>
 <summary>管理薪資欄位（{{ count($columns) }}）</summary>
+@endif
 <p class="hint">同月三類共用。固定只保留欄名，金額每月重填。分析師請在「其他」使用相同項目名稱，刪欄後原費用仍列入其他。</p>
 <datalist id="payrollExamples">@foreach(['TSNA','行政費','YAHOO','表格製作','雜項','證照班'] as $sample)<option value="{{ $sample }}"></option>@endforeach</datalist>
 <form method="post" action="{{ route('ppb.payroll.column') }}">
@@ -69,7 +81,11 @@
 <button name="mode" value="removed">刪除</button>
 </form>
 @endforeach
+@if($category==='admin')
+</dialog>
+@else
 </details>
+@endif
 @endif
 </div>
 @if(isset($types[$category]))
@@ -77,7 +93,7 @@
 <div class="bar" style="margin-top:18px">
 <h2>{{ $currentMonth }}　{{ $types[$category] }}</h2>
 @if($manage)
-<form method="post" action="{{ route('ppb.payroll.create') }}">
+<form method="post" action="{{ route('ppb.payroll.create') }}" @if(auth('ppb')->user()->hasPpbPermission('schedules.view')) target="_top" @endif>
 @csrf
 <input type="hidden" name="category" value="{{ $category }}">
 <input type="hidden" name="first_month" value="{{ $currentMonth }}">
@@ -86,16 +102,19 @@
 </form>
 @endif
 </div>
-<p class="hint">新增後從本月起計薪。{{ $baseLabels[$category] }}沿用上次儲存金額。請先儲存，再產生單據。@if($owner) 勞報單帶入姓名及金額，其他個資請列印後補填。@endif</p>
+<p class="hint">新增後從本月起計薪。@if($category==='temporary'){{ $baseLabels[$category] }}沿用上次儲存金額。@endif 請先儲存，再產生單據。@if($owner) 勞報單帶入姓名及金額，其他個資請列印後補填。@endif</p>
 <div class="box"><table>
-<thead><tr><th>成員</th><th>{{ $baseLabels[$category] }}</th>
+<thead><tr><th>成員</th>
+@if($category==='temporary')<th>{{ $baseLabels[$category] }}</th>@endif
 @foreach($columns as $column)<th>{{ $column->title }}</th>@endforeach
 <th>當月總結</th><th>操作</th></tr></thead>
 <tbody>
 @forelse(collect($staff)->where('category',$category) as $row)
 @php $form='pay-'.$row['id']; @endphp
 <tr><td>{{ $row['name'] }}</td>
+@if($category==='temporary')
 <td><input form="{{ $form }}" type="number" name="base" min="0" max="999999999" required value="{{ $row['base'] }}" aria-label="{{ $baseLabels[$category] }}" @disabled(!$manage)></td>
+@endif
 @foreach($columns as $column)
 <td><input form="{{ $form }}" type="number" name="extras[{{ $column->id }}]" aria-label="{{ $column->title }}" value="{{ $row['extras'][$column->title]??'' }}" @disabled(!$manage)></td>
 @endforeach
@@ -106,13 +125,12 @@
 <input type="hidden" name="month" value="{{ $currentMonth }}"><button>儲存</button></form>
 @endif
 @if($owner)
-@foreach(['labor'=>'勞報單','reward'=>'報酬單'] as $kind=>$label)
-<a target="_blank" rel="noopener" href="{{ route('ppb.payroll.document',['staff'=>$row['id'],'kind'=>$kind,'month'=>$currentMonth]) }}">{{ $label }}</a>
-@endforeach
+<a data-labor-preview aria-haspopup="dialog" aria-controls="laborPdfDialog" href="{{ route('ppb.payroll.document',['staff'=>$row['id'],'kind'=>'labor','month'=>$currentMonth]) }}">勞報單</a>
+<a target="_blank" rel="noopener" href="{{ route('ppb.payroll.document',['staff'=>$row['id'],'kind'=>'reward','month'=>$currentMonth]) }}">報酬單</a>
 @endif
 </div></td></tr>
 @empty
-<tr><td colspan="{{ count($columns)+4 }}">本月尚無{{ $types[$category] }}</td></tr>
+<tr><td colspan="{{ count($columns)+($category==='temporary'?4:3) }}">本月尚無{{ $types[$category] }}</td></tr>
 @endforelse
 </tbody></table></div>
 @elseif($category==='sheet')
@@ -140,3 +158,7 @@
 @endif
 @endif
 </div>
+@if(isset($types[$category]) && $owner)
+<style>#laborPdfDialog{margin:auto}</style>
+@include('ppb.labor.preview')
+@endif

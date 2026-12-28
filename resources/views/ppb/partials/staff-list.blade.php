@@ -2,14 +2,23 @@
 <div class="card">
 <h2 class="card-title">{{ \App\Services\Ppb\StaffPayroll::TYPES[$category] }}</h2>
 @if($errors->any())<p role="alert">{{ $errors->first() }}</p>@endif
-@foreach($manage?$people->prepend(null):$people as $person)
-<form class="staff-form" method="post" action="{{ route('ppb.staff.save',$person?->id) }}">
-    @csrf
-    <input type="hidden" name="category" value="{{ $category }}">
-    <label>姓名 <input class="field" name="name" maxlength="80" value="{{ $person?->name }}" required @disabled(!$manage)></label>
-    <label>起薪月 <input class="field" type="month" name="first_month" value="{{ $person?->first_month??now('Asia/Taipei')->format('Y-m') }}" required @disabled(!$manage)></label>
-    <label>最後計薪月（選填） <input class="field" type="month" name="last_month" value="{{ $person?->last_month }}" @disabled(!$manage)></label>
-    @if($manage)<button class="action">{{ $person?'儲存':'新增人員' }}</button>@endif
-</form>
-@endforeach
+@if($manage)
+@include('ppb.partials.staff-form',['person'=>null])
+@endif
+<div class="table-scroll">
+<table class="data-table">
+<thead><tr><th>姓名</th><th>起薪月</th><th>最後計薪月</th>@if($manage)<th>操作</th>@endif</tr></thead>
+<tbody>
+@forelse($people as $person)
+<tr class="staff-row" id="staff-{{ $person->id }}">
+<td>{{ $person->name }}</td><td>{{ $person->first_month }}</td><td>{{ $person->last_month??'—' }}</td>
+@if($manage)
+<td><details><summary>編輯</summary>@include('ppb.partials.staff-form')</details></td>
+@endif
+</tr>
+@empty
+<tr><td colspan="{{ $manage?4:3 }}">目前尚無{{ \App\Services\Ppb\StaffPayroll::TYPES[$category] }}。</td></tr>
+@endforelse
+</tbody></table>
+</div>
 </div>

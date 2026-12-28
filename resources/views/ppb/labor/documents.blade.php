@@ -9,8 +9,12 @@
 <label for="laborMonth">月份</label><select id="laborMonth" name="month" class="admin-user-edit-button">
 @foreach($months as $availableMonth)<option value="{{ $availableMonth }}" @selected($availableMonth === $month)>{{ $availableMonth }}</option>@endforeach
 </select><button type="submit" class="link">查看</button></form>
-<div class="table-scroll"><table class="data-table"><thead><tr><th>分析師</th><th>月份</th><th>建立時間</th><th>發送狀態</th><th>簽名狀態</th><th>操作</th></tr></thead><tbody>
+<div class="table-scroll"><table class="data-table"><thead><tr><th>人員</th><th>月份</th><th>建立時間</th><th>發送狀態</th><th>簽名狀態</th><th>操作</th></tr></thead><tbody>
 @forelse($documents as $d)
+@if(isset($d->staff_id))
+@include('ppb.labor.staff-documents')
+@continue
+@endif
 <tr data-analyst-id="{{ $d->analyst_id }}" data-month="{{ $d->salary_month }}"><td class="labor-identity">{{ $d->display_name ?: $d->name }}</td><td class="labor-identity">{{ $d->salary_month }}</td>
 <td class="labor-date">
 <div>報酬單：{{ $d->salary_created_at ? \Carbon\CarbonImmutable::parse($d->salary_created_at,'UTC')->tz('Asia/Taipei')->format('Y-m-d H:i') : ($d->salary_count > 1 ? '資料重複，請核對' : '尚未產生') }}</div>

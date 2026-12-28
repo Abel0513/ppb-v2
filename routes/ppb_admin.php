@@ -78,6 +78,9 @@ Route::prefix('admin')->middleware([
 ])->group(function () {
     Route::get('/', [AdminController::class, 'dashboard'])->name('ppb.dashboard');
     Route::prefix('labor-reports')->middleware([\App\Http\Middleware\PpbLaborOwner::class])->group(function () {
+        Route::get('/staff/{staff}/{kind}/{action}', [StaffPayrollController::class,'savedDocument'])
+            ->whereNumber('staff')->whereIn('kind',['labor','reward'])->whereIn('action',['preview','download'])
+            ->middleware('throttle:30,1')->name('ppb.labor.staff.document');
         Route::post('/salary', [\App\Http\Controllers\Ppb\SalaryDocumentController::class, 'create'])->middleware('throttle:20,1,salary-create')->name('ppb.labor.salary.create');
         Route::post('/salary/create-all', [\App\Http\Controllers\Ppb\SalaryDocumentController::class, 'createAll'])->middleware('throttle:2,1,salary-create-all')->name('ppb.labor.salary.create-all');
         Route::post('/salary/send-all', [\App\Http\Controllers\Ppb\SalaryDocumentController::class, 'sendAll'])->middleware('throttle:2,1,salary-send-all')->name('ppb.labor.salary.send-all');
