@@ -26,9 +26,6 @@ final class LongNumberDocument
         if (! is_string($p['title']['raw'] ?? null) || ! is_string($p['content']['raw'] ?? null) || ! is_string($p['content']['rendered'] ?? null)) {
             throw new LongNumberException('SWAP_POST_SHAPE');
         }
-        if ($p['content']['raw'] !== '') {
-            throw new LongNumberException('SWAP_RAW_CONTENT');
-        }
         $meta = $p['meta']['_elementor_data'] ?? null;
         if (! is_string($meta) || strlen($meta) > 8000000) {
             throw new LongNumberException('SWAP_META_UNAVAILABLE');
@@ -51,7 +48,7 @@ final class LongNumberDocument
         $this->tree($meta);
 
         return ['id' => $p['id'], 'author' => $p['author'], 'status' => $p['status'], 'slug' => $p['slug'], 'link' => $p['link'],
-            'date' => $p['date'], 'date_gmt' => $p['date_gmt'], 'title' => $p['title']['raw'], 'raw' => '', 'rendered' => $p['content']['rendered'], 'elementor' => $meta, 'page_settings' => [], 'categories' => $p['categories'] ?? [], 'tags' => $p['tags'] ?? []];
+            'date' => $p['date'], 'date_gmt' => $p['date_gmt'], 'title' => $p['title']['raw'], 'raw' => $p['content']['raw'], 'rendered' => $p['content']['rendered'], 'elementor' => $meta, 'page_settings' => [], 'categories' => $p['categories'] ?? [], 'tags' => $p['tags'] ?? []];
     }
 
     public function tree(string $raw): array
@@ -155,7 +152,18 @@ final class LongNumberDocument
             throw new LongNumberException('SWAP_TEMPLATE_MARKER');
         }
 
-        return substr($editor, strlen($prefix), strlen($editor) - strlen($prefix) - strlen($suffix));
+        $content = substr($editor, strlen($prefix), strlen($editor) - strlen($prefix) - strlen($suffix));
+        // Only the verified editor or the exact template replacement may be mirrored in post_content.
+        if ($post['raw'] !== '') {
+            $raw = $this->header($post['raw'], 'SWAP_RAW_CONTENT');
+            $header = $this->header($editor, 'SWAP_RAW_CONTENT');
+            $aligned = substr_replace($post['raw'], $header['number'], $raw['offset'], strlen($raw['number']));
+            if ($aligned !== $editor && $aligned !== $content) {
+                throw new LongNumberException('SWAP_RAW_CONTENT');
+            }
+        }
+
+        return $content;
     }
 
     public function fingerprint(array $post): string
@@ -247,7 +255,19 @@ final class LongNumberDocument
             }
         }
         if ($header['number'] !== $new) $edits[] = [$header['offset'], strlen($header['number']), $new];
-        if (!$edits) return $before;
+        // content() has verified all non-number bytes. Mirror the same header edits,
+        // accounting for the template prefix and any difference in number length.
+        $next = $before;
+        if ($before['raw'] !== '') {
+            $mirror = $this->header($before['raw'], 'SWAP_RAW_CONTENT');
+            $shift = $mirror['offset'] - $header['offset'];
+            $html = substr_replace($before['raw'], $header['number'], $mirror['offset'], strlen($mirror['number']));
+            foreach ($edits as [$offset, $length, $value]) {
+                $html = substr_replace($html, $value, $offset + $shift, $length);
+            }
+            $next['raw'] = $html;
+        }
+        if (!$edits) return $next;
         $nextEditor = $editor;
         $raw = $before['elementor'];
         $matches = [];
@@ -280,7 +300,6 @@ final class LongNumberDocument
             $nextToken = substr_replace($nextToken, $value, $from, $to - $from);
             $nextEditor = substr_replace($nextEditor, $value, $offset, $length);
         }
-        $next = $before;
         $next['elementor'] = substr_replace($raw, $nextToken, $start, strlen($token));
         $next['rendered'] = str_replace($editor, $nextEditor, $before['rendered']);
         if (! $preserveTitle && str_contains($before['title'], '運彩編號')) {

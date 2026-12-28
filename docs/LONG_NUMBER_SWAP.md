@@ -42,7 +42,7 @@ APP_KEY 變動、基線遺失／損壞、不同節點未共享私有儲存均會
 - GET `/wp-json/wp/v2/elementor_library/20855?context=edit`，檢查模板結構與內容佔位。
 - POST `/wp-json/yl/v1/clone-from-template`，帶 template_id=20855、post_type=post、
   原 post_status／post_author／slug、target_post_id 及乾淨 `replacements['{{content}}']`。
-- POST `/wp-json/wp/v2/posts/{id}`，僅在日期變動時回復 `{date,date_gmt}`，再 GET 驗證。
+- POST `/wp-json/wp/v2/posts/{id}`，若原有 content.raw 非空且 clone 後仍是原值，先核對其他內容，再單獨送出 `{content}` 並讀回。日期變動時另行回復 `{date,date_gmt}`，再 GET 驗證。
 
 僅更換 `_elementor_data[1].elements[1]`、id=`2fbce247`、text-editor 的
 `settings.editor` 中以 `/(運彩編號\s*)([0-9]+)(?=\s*[｜|])/u` 找到的唯一標頭，
@@ -60,7 +60,8 @@ APP_KEY 變動、基線遺失／損壞、不同節點未共享私有儲存均會
 任何條件不符即封鎖；audit 只存固定代碼，不存 WP 回應、稿件、身份或密鑰：
 
 - 舊號／V2／可信基線不一致，或不是 8888 佔位且非本機制可清空的編號。
-- content.raw 非空、meta 未暴露為原始 JSON 字串、widget 路徑／id／類型／數量不符。
+- 非空 content.raw 除唯一「運彩編號」標頭數字外，與完整 editor 及去除模板固定前後綴的正文皆不逐位元組相符時，停止並提示人工核對。
+- meta 未暴露為原始 JSON 字串、widget 路徑／id／類型／數量不符。
 - rendered 未包含且僅包含完整原始 editor 一次（保守逐位元組檢查，不猜測 HTML 等價）。
 - 文章與上次基線的非日期雜湊不同，或模板／其他 widget 結構改變。
 - editor 編號標頭不是恰一次、現有號不等於新舊號、位置超過 500 bytes、title 有不明編號標頭、數字編碼不能安全定位。
@@ -73,14 +74,14 @@ Elementor 若會自行正規化 JSON 或渲染 HTML，逐位元組檢查會保�
 
 ## 備份、日期與失敗復原
 
-寫入前先將原始 Elementor、title、date/date_gmt 與基線存入
+寫入前先將原始 Elementor、content.raw、title、date/date_gmt 與基線存入
 `storage/app/private/long-number-backups/`，0600、校驗寫回、最多最新 30 份，
 不進 git 或日誌。使用既有私有 local disk；部署須提供持久／共享私有儲存。
 保留原 publication，另外使用既有 line-UUID uploading claim，成功經 VerifiedWpRecorder
 核對後標 published、解除佔位。外部讀寫全部在 DB transaction 外，無自動重試。
 
 推送後讀回完整比較；date/date_gmt 若變動，僅回復日期並再讀回。
-寫入／驗證失敗時，最多一次以備份 editor/title 補償回寫，再讀回比對；不盲目循環重送。
+寫入／驗證失敗時，最多一次以備份 editor/title 與原始 HTML 補償回寫，再讀回比對；不盲目循環重送。
 復原確定成功才回復本地編號與 published；不明、ID mismatch、日期還原失敗均標 uncertain，
 該次 line-UUID receipt 標 failed，避免 uploading 佔位永久阻塞；manuscript state 的 uncertain 仍阻止自動重送。
 必須先人工核對採用成功，才可再次送出。日期還原失敗不再重試日期。

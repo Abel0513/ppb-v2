@@ -5,7 +5,7 @@ namespace App\Services\Ppb\Line;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 
-/** No guessed meta-write endpoint: only the owner's GET, clone and date-restore endpoints. */
+/** No guessed meta-write endpoint: use clone for Elementor and the WP posts endpoint for raw HTML and dates. */
 class HttpLongNumberWp implements LongNumberWp
 {
     protected function client()
@@ -90,6 +90,18 @@ return $rows[0];
             throw $e;
         } catch (\Throwable $e) {
             throw new LongNumberException('SWAP_PUSH_FAILED');
+        }
+    }
+
+    public function rawContent(int $id, string $html): void
+    {
+        try {
+            $r = $this->client()->post('https://csdatw.com/wp-json/wp/v2/posts/'.$id, ['content' => $html]);
+            if (!$r->successful() || $r->json('id') !== $id) {
+                throw new LongNumberException('SWAP_RAW_WRITE_FAILED');
+            }
+        } catch (\Throwable) {
+            throw new LongNumberException('SWAP_RAW_WRITE_FAILED');
         }
     }
 

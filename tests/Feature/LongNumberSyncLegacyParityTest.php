@@ -104,6 +104,17 @@ return Http::response([$p]);
                 return Http::response($this->post);
             }
             if ($r->method() === 'POST' && str_ends_with($r->url(), '/posts/301')) {
+                if (array_key_exists('content', $r->data())) {
+                    self::assertSame(['content'], array_keys($r->data()));
+                    if ($this->failure === 'raw_failed') return Http::response([], 500);
+                    if ($this->failure === 'raw_ignored') return Http::response($this->post);
+                    $this->post['content']['raw'] = $r['content'];
+                    if ($this->failure === 'raw_timeout') {
+                        $this->failure = '';
+                        throw new ConnectionException('simulated timeout after write');
+                    }
+                    return Http::response($this->post);
+                }
                 if ($this->failure === 'date_failed') {
                     return Http::response([], 500);
                 }
@@ -128,6 +139,8 @@ return Http::response([$p]);
                 $tree[1]['elements'][1]['settings']['editor'] = $content;
                 $this->post['meta']['_elementor_data'] = json_encode($tree);
                 $this->post['content']['rendered'] = $content;
+                if ($this->failure === 'clone_mirrors') $this->post['content']['raw'] = $content;
+                if ($this->failure === 'concurrent_raw') $this->post['content']['raw'] .= '<p>人工修改</p>';
                 if (in_array($this->failure, ['date_changed', 'date_failed'])) {
                     $this->post['date'] = '2026-12-01T11:00:06';
                     $this->post['date_gmt'] = '2026-12-01T03:00:06';
@@ -191,9 +204,11 @@ return Http::response([$p]);
         $tree[1]['elements'][1]['settings']['editor'] = $editor;
         $this->post['meta']['_elementor_data'] = json_encode($tree);
         $this->post['content']['rendered'] = $editor;
+        if ($explicit) $this->post['content']['raw'] = substr($editor, 5, -6);
         $date = $this->post['date'];
         $this->save($number)->assertRedirect()->assertSessionHasNoErrors();
         self::assertSame("<div><p>運彩編號{$number}｜ $away@$home</p><p>賽事時間：12月24日 $local</p>$body</div>", $this->post['content']['rendered']);
+        if ($explicit) self::assertSame(substr($this->post['content']['rendered'], 5, -6), $this->post['content']['raw']);
         self::assertSame($date, $this->post['date']);
         self::assertSame($number, PpbGame::find(1)->lotteryNumber());
     }
@@ -266,6 +281,117 @@ return Http::response([$p]);
             'matchup_mode' => 'manual', 'manual_league' => '', 'manual_matchup' => 'A @ H',
             'short' => [1 => 11, 2 => 12, 3 => 7, 4 => 13, 5 => 14], 'bonus_id' => 8, 'reviewer_analyst_id' => 21,
         ], $overrides);
+    }
+
+    public static function g82Cases(): array
+    {
+        return [[' @ ', '', false], ['　@　', 'clone_mirrors', false], [' @ ', '', true]];
+    }
+
+    #[DataProvider('g82Cases')]
+    public function test_g82_form_syncs_both_copies_despite_spacing(string $separator, string $mode, bool $inner): void
+    {
+        $this->prepare(old: null);
+        $this->failure = $mode;
+        DB::statement('ALTER TABLE ppb_sport_fixtures ADD COLUMN sport TEXT');
+        foreach ([1=>11, 2=>12, 4=>13, 5=>14, 'bonus'=>8] as $slot => $analyst) {
+            DB::table('ppb_assignments')->insert(['game_id'=>1, 'status'=>'active',
+                'kind'=>$slot === 'bonus' ? 'bonus' : 'pick', 'slot_no'=>$slot === 'bonus' ? 1 : $slot,
+                'current_analyst_id'=>$analyst, 'original_analyst_id'=>$analyst]);
+        }
+        $profiles = json_decode(file_get_contents(database_path('data/legacy-import-20261126/analysts.json')), true);
+        foreach ($profiles as $profile) DB::table('ppb_analysts')->where('id', $profile['id'])->update(['name'=>$profile['name']]);
+        DB::table('ppb_games')->update(['league'=>'NFL', 'away_team'=>'紐約巨人', 'home_team'=>'底特律獅',
+            'matchup_text'=>"NFL 紐約巨人{$separator}底特律獅", 'sport'=>'other', 'reviewer_analyst_id'=>21]);
+        $body = '<p>運彩編號8888｜紐約巨人@底特律獅</p><p>正文 8888 不變</p>';
+        $editor = '<div>'.$body.'</div>';
+        $tree = json_decode($this->post['meta']['_elementor_data'], true);
+        $tree[1]['elements'][1]['settings']['editor'] = $editor;
+        $this->post['meta']['_elementor_data'] = json_encode($tree);
+        $this->post['content']['rendered'] = $editor;
+        $this->post['content']['raw'] = str_replace('編號8888', '編號335', $inner ? $body : $editor);
+        $before = $this->post;
+
+        $html = $this->get('https://v2.csdatw.xyz/admin/games/1/edit?modal=1')->assertOk()->getContent();
+        $dom = new \DOMDocument;
+        @$dom->loadHTML('<?xml encoding="UTF-8">'.$html);
+        $x = new \DOMXPath($dom);
+        $field = fn ($name) => $x->evaluate('string(//form[@id="ppbScheduleForm"]//input[@name="'.$name.'"]/@value)');
+        self::assertSame('紐約巨人@底特律獅', $field('manual_matchup'));
+        self::assertNotEmpty($field('edit_baseline'));
+        $pairs = [];
+        foreach ($x->query('//form[@id="ppbScheduleForm"]//*[@name and not(@disabled)]') as $input) {
+            if ($input->getAttribute('type') === 'checkbox' && !$input->hasAttribute('checked')) continue;
+            $value = match ($input->tagName) {
+                'select' => ($x->query('./option[@selected]', $input)->item(0) ?? $input->getElementsByTagName('option')->item(0))->getAttribute('value'),
+                'textarea' => preg_replace('/^\r?\n/', '', $input->textContent),
+                default => $input->getAttribute('value'),
+            };
+            $pairs[] = urlencode($input->getAttribute('name')).'='.urlencode($value);
+        }
+        parse_str(implode('&', $pairs), $data);
+        $data['lottery_no'] = '802';
+        $this->put($x->evaluate('string(//form[@id="ppbScheduleForm"]/@action)'), $data)
+            ->assertSessionHasNoErrors()->assertRedirect();
+        self::assertSame('802', PpbGame::find(1)->lotteryNumber());
+        self::assertSame("NFL 紐約巨人{$separator}底特律獅", PpbGame::find(1)->matchup_text);
+        self::assertSame(1, $this->pushes);
+        $expected = str_replace('編號8888', '編號802', $editor);
+        self::assertSame($expected, json_decode($this->post['meta']['_elementor_data'], true)[1]['elements'][1]['settings']['editor']);
+        self::assertSame($expected, $this->post['content']['rendered']);
+        self::assertSame(str_replace('編號335', '編號802', $before['content']['raw']), $this->post['content']['raw']);
+        foreach (['title', 'date', 'date_gmt', 'link', 'slug', 'author'] as $key) self::assertSame($before[$key], $this->post[$key]);
+        self::assertCount($mode === 'clone_mirrors' ? 0 : 1, Http::recorded(fn ($r) => $r->method() === 'POST' && isset($r['content'])));
+    }
+
+    public function test_manual_raw_edit_blocks_number_sync_before_writes(): void
+    {
+        $this->prepare();
+        $this->post['content']['raw'] = str_replace(['335', 'Body'], ['8888', '人工修改'], $this->post['content']['rendered']);
+        $before = $this->post;
+        $response = $this->save()->assertUnprocessable();
+        self::assertStringContainsString('請人工核對', $response->json('errors.lottery_no.0'));
+        self::assertStringContainsString('SWAP_RAW_CONTENT', $response->json('errors.lottery_no.0'));
+        self::assertSame('335', PpbGame::find(1)->lotteryNumber());
+        self::assertSame($before, $this->post);
+        Http::assertNotSent(fn ($r) => $r->method() !== 'GET');
+    }
+
+    public function test_raw_only_repair_does_not_reclone_editor_already_at_target(): void
+    {
+        $this->prepare();
+        $this->post['content']['raw'] = $this->post['content']['rendered'];
+        $this->post['meta']['_elementor_data'] = str_replace('335', '336', $this->post['meta']['_elementor_data']);
+        $this->post['content']['rendered'] = str_replace('335', '336', $this->post['content']['rendered']);
+        $this->save()->assertRedirect();
+        self::assertSame(0, $this->pushes);
+        self::assertSame($this->post['content']['rendered'], $this->post['content']['raw']);
+        self::assertSame('336', PpbGame::find(1)->lotteryNumber());
+    }
+
+    public static function rawFailures(): array
+    {
+        return [['raw_failed'], ['raw_timeout'], ['raw_ignored'], ['concurrent_raw']];
+    }
+
+    #[DataProvider('rawFailures')]
+    public function test_raw_failure_restores_both_copies_without_overwriting_concurrent_edits(string $failure): void
+    {
+        $this->prepare();
+        $this->post['content']['raw'] = $this->post['content']['rendered'];
+        $before = $this->post;
+        $this->failure = $failure;
+        $this->save()->assertUnprocessable();
+        self::assertSame('335', PpbGame::find(1)->lotteryNumber());
+        if ($failure === 'concurrent_raw') {
+            self::assertSame(1, $this->pushes);
+            self::assertSame($before['content']['raw'].'<p>人工修改</p>', $this->post['content']['raw']);
+            self::assertSame('uncertain', DB::table('ppb_line_manuscript_states')->value('wp_status'));
+        } else {
+            self::assertSame(2, $this->pushes);
+            self::assertSame($before, $this->post);
+            self::assertSame('published', DB::table('ppb_line_manuscript_states')->value('wp_status'));
+        }
     }
 
     public static function emptyLegacyAuthors(): array

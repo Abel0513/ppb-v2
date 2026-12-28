@@ -39,6 +39,13 @@ final class OwnedLongNumberDraft implements LongNumberWp
         return $this->inner->push($id, $before, $content, $title);
     }
 
+    public function rawContent(int $id, string $html): void
+    {
+        $this->post($id);
+        $this->writes++;
+        $this->inner->rawContent($id, $html);
+    }
+
     public function dates(int $id, string $date, string $gmt): void
     {
         $this->post($id);
