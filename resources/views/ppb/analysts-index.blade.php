@@ -13,13 +13,8 @@
 .staff-form label{display:grid;gap:6px;font-size:14px;color:#475569}
 .staff-form .field{width:200px;max-width:100%;padding:8px;border-radius:6px;border:1px solid #cfd8e3}
 #analystBindingTable th:nth-child(4),#analystBindingTable td:nth-child(4){text-align:center;white-space:normal}
-.staff-tabs,.staff-form{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.staff-tabs{margin:16px 0}
-.staff-tabs a{border-radius:8px;background:white;color:#334155;border:1px solid #d5dfea;padding:9px 16px;text-decoration:none;font-weight:600}
-.staff-tabs a[aria-current=page]{background:#1e4290;color:white;border-color:#1e4290}
-.staff-form{border-bottom:1px solid #e4e8ef;padding:12px 0;align-items:end}
-.staff-form label{display:grid;gap:6px;font-size:14px;color:#475569}
-.staff-form .field{width:200px;max-width:100%;padding:8px;border-radius:6px;border:1px solid #cfd8e3}
+.staff-row:target{background:#eaf1ff;scroll-margin-top:90px}
+.staff-row summary{cursor:pointer;color:#23497f}
 #analystBindingTable th:nth-child(4) span{white-space:nowrap}
 #analystBindingTable .schedule-switch{vertical-align:middle}
 #analystBindingTable .schedule-switch[aria-busy=true]{opacity:.6;cursor:progress}

@@ -31,7 +31,7 @@ class AnalystController extends Controller
     {
         $category=$request->validate(['category'=>'sometimes|in:analyst,admin,temporary'])['category']??'analyst';
         if ($category!=='analyst') {
-            $people=DB::table('ppb_staff')->where('category',$category)->orderBy('id')->get();
+            $people=DB::table('ppb_staff')->where('category',$category)->orderByDesc('id')->get();
             return view('ppb.analysts-index',compact('category','people')+['lineOwner'=>false]);
         }
         $lineOwner = $this->lineOwner();

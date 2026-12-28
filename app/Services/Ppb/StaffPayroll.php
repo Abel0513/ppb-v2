@@ -4,6 +4,7 @@ namespace App\Services\Ppb;
 
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
 
 final class StaffPayroll
 {
@@ -53,7 +54,7 @@ final class StaffPayroll
         return $rows;
     }
 
-    public function save(int $id, string $month, int $amount, array $extras, int $actor): void
+    public function save(int $id, string $month, ?int $amount, array $extras, int $actor): void
     {
         DB::transaction(function () use ($id, $month, $amount, $extras, $actor) {
             $person = DB::table('ppb_staff')->where('id', $id)->lockForUpdate()->first();
@@ -61,6 +62,14 @@ final class StaffPayroll
             $columns = collect($this->columns($month))->keyBy('id');
             $key = ['staff_id' => $id, 'salary_month' => $month];
             $old = DB::table('ppb_staff_pay')->where($key)->first();
+            if ($person->category === 'admin') {
+                // Keep the effective base even when an older form submits a stale amount.
+                $amount = $old?->base_amount ?? DB::table('ppb_staff_pay')
+                    ->where('staff_id', $id)->where('salary_month', '<', $month)
+                    ->orderByDesc('salary_month')->value('base_amount') ?? 0;
+            } elseif ($amount === null) {
+                throw ValidationException::withMessages(['base' => '請填寫勞保薪資。']);
+            }
             $values = $old ? json_decode($old->extras, true, 512, JSON_THROW_ON_ERROR) : [];
             foreach ($extras as $columnId => $value) {
                 abort_unless($columns->has($columnId), 409, '薪資欄位已變更，請重新整理。');
