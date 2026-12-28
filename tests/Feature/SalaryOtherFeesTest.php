@@ -311,6 +311,12 @@ class SalaryOtherFeesTest extends TestCase
         $page=$this->get(self::HOST.'/admin/rating/salary/page?month=2026-11&category=sheet')->assertOk();
         $page->assertSee('<table class="salary-sheet">',false)->assertDontSee('管理薪資欄位');
         $html=preg_replace('/>\s+</u','><',$page->getContent());
+        $dom=new \DOMDocument;
+        @$dom->loadHTML($html);
+        $xpath=new \DOMXPath($dom);
+        $other=$xpath->query('//table[@class="salary-sheet"]/tbody[1]/tr[td[1]="子乃花"]/td[7]');
+        self::assertSame(1,$other->length);
+        self::assertSame('0',trim($other->item(0)->textContent));
         foreach (['陳慧娟','行政人員小計'] as $label) {
             self::assertStringContainsString('<td>'.$label.'</td>'.str_repeat('<td>0</td>',6).'<td>6</td><td>6</td>',$html);
         }

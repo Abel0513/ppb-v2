@@ -129,10 +129,7 @@ final class StaffPayroll
             $values = ['短文分析' => $row['short_analysis'], '遲到' => $row['late_amount'], '曠職' => $row['absent_amount'],
                 '長文分析' => $row['long_analysis'], '影音費' => $row['video_fee']];
             $values['行政費'] = $row['admin_fee'];
-            $other = $row['other_amount'] - $row['admin_fee'];
-            if ($other !== 0) {
-                $values['其他'] = $other;
-            }
+            $values['其他'] = $row['other_amount'] - $row['admin_fee'];
             $groups['分析師'][] = ['name' => $row['member_name'], 'values' => $values, 'total' => $row['total_salary']];
         }
         foreach ($staff as $row) {
