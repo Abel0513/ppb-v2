@@ -65,6 +65,35 @@ class ScheduleTimeOrderTest extends TestCase
         return $this->putJson($url.$query, $changes + $data);
     }
 
+    public function test_hidden_writers_remain_selected_only_in_their_own_slots_and_survive_save(): void
+    {
+        (require database_path('migrations/2026_12_28_000040_add_analyst_schedule_tags.php'))->up();
+        $game = $this->add('金州勇士@鳳凰城太陽', '16:00');
+        $this->edit($game, ['has_long_article'=>1, 'long_id'=>12])->assertRedirect();
+        DB::table('ppb_analysts')->whereIn('id', [11, 12, 16, 21])->update(['schedule_visible'=>0]);
+        DB::table('ppb_analyst_tag_links')->insert(['analyst_id'=>13, 'tag_id'=>3]);
+        foreach (['/create','/1/edit','/1/edit?modal=1'] as $path) {
+            $html = $this->get(self::URL.$path)->assertOk()->assertSeeText('全部')->assertSeeText('足球')->getContent();
+            $dom = new \DOMDocument;
+            @$dom->loadHTML($html);
+            $x = new \DOMXPath($dom);
+            self::assertCount(7, $x->query('//select[@data-writer-group]'));
+            self::assertCount(1, $x->query('//select[@name="reviewer_analyst_id"]/option[@value="21"]'));
+            foreach (['short[1]'=>11, 'short[2]'=>12, 'bonus_id'=>16, 'long_id'=>12, 'short[3]'=>13] as $name=>$id) {
+                $options = "//select[@name='$name']/option";
+                self::assertCount(1, $x->query($options."[@value='14']"));
+                self::assertCount(0, $x->query($options."[@value='21']"));
+                if ($path !== '/create') self::assertSame((string)$id, $x->evaluate("string($options"."[@selected]/@value)"));
+                foreach ([11,12,16] as $hidden) {
+                    self::assertCount($path !== '/create' && $id === $hidden ? 1 : 0, $x->query($options."[@value='$hidden']"));
+                }
+            }
+        }
+        $before = $game->assignments()->pluck('current_analyst_id','id')->all();
+        $this->edit($game->fresh(), ['match_time'=>'11:00'])->assertRedirect();
+        self::assertSame($before, $game->assignments()->pluck('current_analyst_id','id')->all());
+    }
+
     private function order(array $ids, int $type = 1): void
     {
         $games = PpbGame::where('game_type', $type)->orderBy('game_number')->get();

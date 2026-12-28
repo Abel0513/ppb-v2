@@ -162,9 +162,17 @@
 <div class="ppb-sched-grid">
 @for($n=1;$n<=5;$n++)
 @if($isEdit)<div class="ppb-analyst-slot">@endif
+<div class="writer-choice" data-assigned="{{ $selected['short'][$n] ?? '' }}">
+@include('ppb.partials.writer-group', ['slotLabel'=>'短文分析師'.$n])
 <label class="field-label">短文-分析師{{ $n }}
 @if(isset($lockedSlots[$n]))<input type="hidden" name="short[{{ $n }}]" value="{{ $lockedSlots[$n] }}">@endif
-<select class="field" name="short[{{ $n }}]" data-short-slot data-current="{{ $selected['short'][$n] ?? '' }}" @disabled($holdSlots || isset($lockedSlots[$n])) @if(isset($lockedSlots[$n])) title="代班進行中，無法修改" @endif required><option value="">請選擇分析師</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)($lockedSlots[$n] ?? old('short.'.$n,$selected['short'][$n]??''))===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
+<select class="field" name="short[{{ $n }}]" data-short-slot data-current="{{ $selected['short'][$n] ?? '' }}" @disabled($holdSlots || isset($lockedSlots[$n])) @if(isset($lockedSlots[$n])) title="代班進行中，無法修改" @endif required><option value="">請選擇分析師</option>
+@include('ppb.partials.writer-options', [
+    'assignedId' => $selected['short'][$n] ?? null,
+    'selectedId' => $lockedSlots[$n] ?? old('short.'.$n,$selected['short'][$n]??'')
+])
+</select></label>
+</div>
 @if($isEdit)
 {{-- D19 / shift_edit_modal.tpl:8,539; ADM:1521-1546,1377-1378: raw prefilled text travels with the same form. --}}
 @php $slotText=$slotContent['pick:'.$n]??[]; @endphp
@@ -174,9 +182,17 @@
 @endif
 @endfor
 @if($isEdit)<div class="ppb-analyst-slot">@endif
+<div class="writer-choice" data-assigned="{{ $selected['bonus'] ?? '' }}">
+@include('ppb.partials.writer-group', ['slotLabel'=>'BONUS 分析師'])
 <label class="field-label">BONUS-分析師
 @if(isset($lockedSlots['bonus']))<input type="hidden" name="bonus_id" value="{{ $lockedSlots['bonus'] }}">@endif
-<select class="field" name="bonus_id" @disabled($holdSlots || isset($lockedSlots['bonus'])) @if(isset($lockedSlots['bonus'])) title="代班進行中，無法修改" @endif required><option value="">請選擇分析師</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)($lockedSlots['bonus'] ?? old('bonus_id',$selected['bonus']??''))===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
+<select class="field" name="bonus_id" @disabled($holdSlots || isset($lockedSlots['bonus'])) @if(isset($lockedSlots['bonus'])) title="代班進行中，無法修改" @endif required><option value="">請選擇分析師</option>
+@include('ppb.partials.writer-options', [
+    'assignedId' => $selected['bonus'] ?? null,
+    'selectedId' => $lockedSlots['bonus'] ?? old('bonus_id',$selected['bonus']??'')
+])
+</select></label>
+</div>
 @if($isEdit)
 @php $bonusText=$slotContent['bonus:1']??[]; @endphp
 <label class="field-label">推薦內容<input class="field" name="recommend_pickb" maxlength="3000" value="{{ old('recommend_pickb',$bonusText['recommend']??'') }}" @disabled($holdSlots)></label>
@@ -186,15 +202,43 @@
 </div>
 @unless($metadataHeld)<input type="hidden" name="has_long_article_present" value="1">@endunless
 <label class="field-label" style="display:flex;flex-direction:row;justify-content:flex-start;gap:8px;align-items:center;margin-top:18px"><input type="checkbox" name="has_long_article" id="hasLong" @disabled($metadataHeld) value="1" @checked((bool)old('has_long_article',$game?->has_long_article ?? false))> 有長文</label>
-<label class="field-label" id="longField">長文-分析師<select class="field" name="long_id" @disabled($holdSlots || ($wpHeld && isset($selected['long']) && !config('ppb_line.wp_delete_enabled'))) @required((bool)old('has_long_article',$game?->has_long_article ?? false))><option value="">請選擇分析師</option>@foreach($analysts as $analyst)<option data-analyst-label="{{ $analyst->display_name ?: $analyst->name }}" value="{{ $analyst->id }}" @selected((string)old('long_id',$selected['long']??'')===(string)$analyst->id)>{{ $analyst->display_name ?: $analyst->name }}{{ isset($absences[$analyst->id]) ? ' ( 當月曠職'.$absences[$analyst->id].'場 )' : '' }}</option>@endforeach</select></label>
+<div class="writer-choice" id="longField" data-assigned="{{ $selected['long'] ?? '' }}">
+@include('ppb.partials.writer-group', ['slotLabel'=>'長文分析師'])
+<label class="field-label">長文-分析師<select class="field" name="long_id" @disabled($holdSlots || ($wpHeld && isset($selected['long']) && !config('ppb_line.wp_delete_enabled'))) @required((bool)old('has_long_article',$game?->has_long_article ?? false))><option value="">請選擇分析師</option>
+@include('ppb.partials.writer-options', [
+    'assignedId' => $selected['long'] ?? null,
+    'selectedId' => old('long_id',$selected['long']??'')
+])
+</select></label>
+</div>
 
 <div class="toolbar" style="margin-top:24px"><button class="action" type="submit" @unless($isEdit) data-create-game @endunless>{{ $isEdit?'確定修改':'確定新增' }}</button><a class="link" data-close-schedule-form href="{{ $isEdit?route('ppb.games.show',$game):route('ppb.games.index') }}">取消</a></div>
 </form>
 </div></div></main></div></div>
-<style>.ppb-sched-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 18px;margin-bottom:16px}.ppb-sched-grid .field-label{min-width:0}.ppb-sched-grid .field{width:100%}.ppb-fieldset{border:1px solid #dce3ed;border-radius:12px;margin:12px 0 24px;padding:16px}.ppb-fieldset legend{padding:0 8px;font-weight:700}.ppb-hr{border:0;border-top:1px solid #e6ebf2;margin:26px 0 20px}.ppb-insert-context{font-size:12px;padding:8px 10px;margin:8px 0 15px;color:#48576c;background:#f6f8fc;border-left:2px solid #7183ab;border-radius:4px}[hidden]{display:none!important}@media(max-width:680px){.ppb-sched-grid{grid-template-columns:1fr}}</style>
+<style>
+.writer-choice:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0}
+.writer-choice:has([data-writer-group]):not([hidden]){grid-template-columns:minmax(90px,1fr) minmax(0,2fr)}
+.writer-choice .field-label,.writer-choice .field{min-width:0;width:100%}
+.ppb-sched-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 18px;margin-bottom:16px}.ppb-sched-grid .field-label{min-width:0}.ppb-sched-grid .field{width:100%}.ppb-fieldset{border:1px solid #dce3ed;border-radius:12px;margin:12px 0 24px;padding:16px}.ppb-fieldset legend{padding:0 8px;font-weight:700}.ppb-hr{border:0;border-top:1px solid #e6ebf2;margin:26px 0 20px}.ppb-insert-context{font-size:12px;padding:8px 10px;margin:8px 0 15px;color:#48576c;background:#f6f8fc;border-left:2px solid #7183ab;border-radius:4px}[hidden]{display:none!important}@media(max-width:680px){.ppb-sched-grid{grid-template-columns:1fr}}</style>
 <script>
 (function(){
 const q=(s)=>document.querySelector(s);
+const writerTags = @json($writerTags ?? []);
+const analystOptions = Array.from(document.querySelectorAll('[data-analyst-label]'));
+for (const group of document.querySelectorAll('[data-writer-group]')) {
+    const pair = group.closest('.writer-choice');
+    const select = pair.querySelector('select[name]');
+    const options = Array.from(select.options);
+    group.disabled = select.disabled;
+    group.addEventListener('change', () => {
+        const previous = select.value;
+        const matches = options.filter(option => !option.value || !group.value ||
+            option.value === pair.dataset.assigned ||
+            (writerTags[option.value] || []).some(id => String(id) === group.value));
+        select.replaceChildren(...matches);
+        select.value = matches.some(option => option.value === previous) ? previous : pair.dataset.assigned;
+    });
+}
 const mode=q('#matchMode'),sport=q('#fixtureSport'),fixture=q('#fixtureSelect');
 function fixtureFilter(){if(!fixture||!sport)return;Array.from(fixture.options).forEach((o,i)=>{if(i===0)return;o.hidden=!!sport.value&&o.dataset.sport!==sport.value});const selected=fixture.selectedOptions[0];if(selected&&selected.hidden)fixture.value='';}
 function matchupMode(){if(!mode||!sport)return;const manual=sport.value==='manual';mode.value=manual?'manual':'fixture';q('#manualSection').hidden=!manual;q('#fixtureSection').hidden=manual||!sport.value;if(fixture)fixture.required=!manual&&!!sport.value;}
@@ -235,7 +279,7 @@ if (fixture) q('#matchDate').addEventListener('change', async (event) => {
     sport.value = [...sport.options].some(option => option.value === previousSport) ? previousSport : '';
     fixture.value = selected;
     q('#fixtureEmpty').hidden = data.fixtures.length > 0;
-    for (const option of document.querySelectorAll('[data-analyst-label]')) {
+    for (const option of analystOptions) {
       const count = data.absences[option.value];
       // ADM:45-47 analysts '( 當月曠職N場 )'; ADM:61-63 reviewers '( 當月曠職 N 場 )'.
       option.textContent = option.dataset.analystLabel + (count ? (option.dataset.absenceStyle === 'reviewer' ? ` ( 當月曠職 ${count} 場 )` : ` ( 當月曠職${count}場 )`) : '');

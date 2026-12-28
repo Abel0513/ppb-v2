@@ -20,6 +20,37 @@ class AnalystProfileFormTest extends TestCase
         DB::statement('ALTER TABLE ppb_analysts ADD COLUMN internal_notes TEXT');
     }
 
+    public function test_schedule_display_and_multiple_tags_are_independent_of_account_status(): void
+    {
+        (require database_path('migrations/2026_12_28_000040_add_analyst_schedule_tags.php'))->up();
+        $url = self::INDEX.'/7';
+        $input = ['name'=>'洛老師', 'status'=>'active', 'user_type'=>0];
+        DB::table('ppb_analysts')->where('id', 7)->update($input);
+        $tags = DB::table('ppb_analyst_tags');
+        self::assertSame(['籃球','棒球','足球'], $tags->orderBy('id')->pluck('name')->all());
+        $this->assertDatabaseCount('ppb_analyst_tag_links', 0);
+        $this->assertDatabaseHas('ppb_analysts', ['id'=>7, 'schedule_visible'=>1]);
+        $this->put($url, $input + ['modal'=>1, 'schedule_visible'=>'0', 'schedule_tags'=>['1','3'], 'new_schedule_tag'=>'網球'])
+            ->assertOk();
+        $this->assertDatabaseHas('ppb_analysts', ['id'=>7, 'schedule_visible'=>0, 'status'=>'active']);
+        foreach (['','?modal=1'] as $suffix) {
+            $html = $this->get($url.'/edit'.$suffix)->assertOk()->assertSeeText('賽事排班顯示')->assertSeeText('網球')->getContent();
+            $dom = new \DOMDocument;
+            @$dom->loadHTML($html);
+            $xpath = new \DOMXPath($dom);
+            self::assertCount(0, $xpath->query('//input[@name="schedule_visible" and @checked]'));
+            self::assertSame(['1','3','4'], array_map(fn ($node) => $node->getAttribute('value'),
+                iterator_to_array($xpath->query('//input[@name="schedule_tags[]" and @checked]'))));
+        }
+        $this->put($url, $input)->assertRedirect(self::INDEX);
+        $this->assertDatabaseCount('ppb_analyst_tag_links', 3);
+        $this->put($url, $input + ['schedule_visible'=>1, 'schedule_tags'=>[999]])->assertSessionHasErrors('schedule_tags.0');
+        $this->assertDatabaseCount('ppb_analyst_tag_links', 3);
+        $this->put($url, $input + ['schedule_visible'=>1])->assertRedirect(self::INDEX);
+        $this->assertDatabaseCount('ppb_analyst_tag_links', 0);
+        $this->assertDatabaseHas('ppb_analysts', ['id'=>7, 'schedule_visible'=>1]);
+    }
+
     public function test_create_and_edit_show_named_levels_and_only_editable_fields(): void
     {
         DB::table('ppb_analysts')->where('id', 7)->update(['user_type' => 3, 'rating_level' => 0, 'analyst_level' => 0]);

@@ -1,6 +1,7 @@
 <?php
 namespace App\Http\Controllers\Ppb;
 
+use App\Services\Ppb\AnalystScheduleTags;
 use App\Services\Ppb\AssignmentEligibility;
 use App\Services\Ppb\Line\ShiftOffers;
 use App\Http\Controllers\Controller;
@@ -330,8 +331,10 @@ class GameController extends Controller
         return view('ppb.games-index',compact('offers','deletionBlocks','pickDisplay','games','month','type','status','matchNo','matchDate','reviewers','insertGaps','longArticleLinks','readOnly'));
     }
     private function formData(?PpbGame $game): array {
+        $scheduleTags = AnalystScheduleTags::options();
         $analysts=PpbAnalyst::query()->where('status','active')->whereIn('user_type',AssignmentEligibility::WRITERS)->orderBy('name')
-            ->get(['id','name','display_name']);
+            ->get($scheduleTags ? ['id','name','display_name','schedule_visible'] : ['id','name','display_name']);
+        $writerTags = $scheduleTags ? AnalystScheduleTags::forAnalysts($analysts->modelKeys()) : [];
         $reviewers=PpbAnalyst::query()->where('status','active')->whereIn('user_type',AssignmentEligibility::REVIEWERS)->orderBy('name')
             ->get(['id','name','display_name']);
         $date = old('match_date') ?? request()->query('match_date');
@@ -358,7 +361,7 @@ class GameController extends Controller
             ->orderBy('game_type')->orderBy('game_number')->limit(1000)->get(['id','game_type','game_number','matchup_text','month_key']);
         // ADM:1521-1546: edit modal prefills the exact current manuscript values.
         $slotContent=$game?app(\App\Services\Ppb\Line\AssignmentManuscripts::class)->forGame($game->id):[];
-        return compact('lockedSlots','analysts','reviewers','fixtures','selected','anchors','absences','slotContent');
+        return compact('scheduleTags','writerTags','lockedSlots','analysts','reviewers','fixtures','selected','anchors','absences','slotContent');
     }
     private function fixturesForDate(CarbonImmutable $date, int $selectedId)
     {

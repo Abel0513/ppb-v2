@@ -14,6 +14,9 @@
 </div>
 </div>
 @if($profileModal ?? false)<p class="analyst-type-note">短文／BONUS／長文可指派給「分析師」或「核稿＋分析師」。核稿可指派給「核稿＋分析師」或「核稿」。主持人不參與分析稿或核稿指派。</p>@endif
+@if(!empty($scheduleTags))
+@include('ppb.partials.analyst-schedule-settings')
+@endif
 <div class="analyst-profile-pair"><div><label class="field-label" for="color">排班文字色（選填）</label><input class="field" id="color" name="color" maxlength="7" pattern="#[0-9a-fA-F]{6}" value="{{ old('color',$analyst?->color) }}">
 </div><div><label class="field-label" for="background">排班背景色（選填）</label><input class="field" id="background" name="background" maxlength="7" pattern="#[0-9a-fA-F]{6}" value="{{ old('background',$analyst?->background) }}">
 </div></div>
