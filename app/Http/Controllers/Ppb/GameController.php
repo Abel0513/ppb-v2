@@ -661,12 +661,11 @@ class GameController extends Controller
         $position=$v['position']??'append';
         $game=$manager->create($data,$slots,$position,!empty($v['anchor_id'])?(int)$v['anchor_id']:null);
         // PPB INS1: insertion returns to PG8's today-forward first page and locates the new card.
-        // Ordinary append keeps the established show-page navigation unchanged.
         if ($position!=='append') {
             return redirect(route('ppb.games.index',['p'=>1]).'#ppb-game-'.$game->id)
                 ->with('status','賽事 '.$game->display_code.' 已插入，已定位至班表。');
         }
-        return redirect()->route('ppb.games.show',$game)->with('status','賽事 '.$game->display_code.' 已建立。');
+        return redirect()->route('ppb.games.index')->with('status','賽事 '.$game->display_code.' 已建立。');
         }, 3);
     }
     private function submittedMatchupText(Request $request,PpbGame $game):string
