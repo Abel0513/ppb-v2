@@ -47,9 +47,11 @@ class RatingPagePresentationTest extends TestCase
             $monthHeaders=['rank_next'=>'12月評級','rank_current'=>'11月評級','score_current'=>'11月評分','score_prev1'=>'10月評分','score_prev2'=>'9月評分'];
             ob_start();eval('?>'.$legacy);$original=ob_get_clean();
             $structure=static function($document)use($page){$d=new \DOMDocument;@$d->loadHTML($document);$xp=new \DOMXPath($d);
-                // The owner-approved salary-only extension adds one column and an isolated modal.
+                // Compare the original analyst table after checking the new category navigation separately.
                 if($page==='salary'&&$xp->query('//dialog[@id="salaryOtherDialog"]')->length){
-                    foreach(iterator_to_array($xp->query('//dialog[@id="salaryOtherDialog"]|//style[contains(text(),"#salaryOtherDialog")]|//meta[@name="csrf-token"]|//table[contains(@class,"salary-table")]//tr/*[position()=7]')) as $n)$n->parentNode->removeChild($n);
+                    self::assertSame(4, $xp->query('//div[@class="payroll"]//nav/a')->length);
+                    self::assertSame(1, $xp->query('//div[@class="payroll"]//nav/a[@aria-current="page"]')->length);
+                    foreach(iterator_to_array($xp->query('//div[@class="payroll"]|//style[contains(text(),".payroll{")]|//dialog[@id="salaryOtherDialog"]|//style[contains(text(),"#salaryOtherDialog")]|//meta[@name="csrf-token"]|//table[contains(@class,"salary-table")]//tr/*[position()=7]')) as $n)$n->parentNode->removeChild($n);
                 }
                 return array_map(fn($n)=>$n->getNodePath(),iterator_to_array($xp->query('//body//*[not(self::script) and not(ancestor::script)]')));};
             self::assertSame($structure($original),$structure($html),'Original body elements must stay in the same order.');
