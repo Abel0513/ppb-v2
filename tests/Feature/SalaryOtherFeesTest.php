@@ -268,14 +268,20 @@ class SalaryOtherFeesTest extends TestCase
         $this->assertDatabaseCount('ppb_analysts',$count);
         $sheet=$this->get($page.'&category=sheet')->assertOk()->assertSee('分析師小計')->assertSee('行政人員小計')->assertSee('臨時人員小計')->assertSee('35,800')
             ->assertSee('max-width:980px;')->assertDontSee('管理薪資欄位')
-            ->assertSee('<thead><tr><th>成員</th><th>短文分析</th><th>遲到</th><th>曠職</th><th>長文分析</th><th>影音費</th><th>其他</th><th>當月總結</th></tr></thead>',false)
+            ->assertSee('<thead><tr><th>成員</th><th>短文分析</th><th>遲到</th><th>曠職</th><th>長文分析</th><th>影音費</th><th>其他</th><th>行政費</th><th>當月總結</th></tr></thead>',false)
             ->assertSee(str_repeat('<td>0</td>',6),false)->assertSee(str_repeat('<td></td>',6),false);
         $summary=$sheet->viewData('sheet');
-        self::assertSame(1000,$summary['grand']['其他']);
+        self::assertSame(500,$summary['grand']['其他']);
+        self::assertSame(1500,$summary['grand']['行政費']);
+        foreach (['分析師','行政人員','臨時人員'] as $group) {
+            self::assertSame(500,$summary['totals'][$group]['行政費']);
+        }
+        self::assertSame(1800,$summary['totals']['分析師']['當月總結']);
         self::assertSame(2000,$summary['totals']['行政人員']['當月總結']);
         self::assertSame(32000,$summary['totals']['臨時人員']['當月總結']);
         $next=$this->get(self::HOST.'/admin/rating/salary/page?month=2026-12&category=sheet')->assertOk()->viewData('sheet');
-        self::assertNotContains('行政費',$next['headers']);
+        self::assertContains('行政費',$next['headers']);
+        self::assertSame(0,$next['grand']['行政費']);
         self::assertNotContains('證照班',$next['headers']);
         self::assertSame(30800,$next['grand']['當月總結']);
         $this->post($url.'/columns',['title'=>'行政費','mode'=>'removed','month'=>'2026-11'])->assertSessionHasErrors('title');
@@ -287,6 +293,32 @@ class SalaryOtherFeesTest extends TestCase
         $this->post($url.'/staff/1',['month'=>'2026-11','base'=>0])->assertForbidden();
         $this->post($url.'/columns',[])->assertForbidden();
         $this->post($url.'/staff',[])->assertForbidden();
+        Http::assertNothingSent();
+    }
+
+    public function test_sheet_shows_saved_admin_fee_and_zeroes_without_adding_it_to_salary_again(): void
+    {
+        $this->payroll();
+        $url=self::HOST.'/admin/rating/payroll';
+        $this->post($url.'/columns',['month'=>'2026-11','title'=>'行政費','mode'=>'once'])->assertRedirect();
+        foreach (['admin'=>'陳慧娟','temporary'=>'莊易霖'] as $category=>$name) {
+            $this->post($url.'/staff',compact('category','name')+['first_month'=>'2026-11'])->assertRedirect();
+        }
+        $this->post($url.'/staff/1',['month'=>'2026-11','extras'=>[1=>6]])->assertRedirect();
+        $page=$this->get(self::HOST.'/admin/rating/salary/page?month=2026-11&category=sheet')->assertOk();
+        $page->assertSee('<table class="salary-sheet">',false)->assertDontSee('管理薪資欄位');
+        $html=preg_replace('/>\s+</u','><',$page->getContent());
+        foreach (['陳慧娟','行政人員小計'] as $label) {
+            self::assertStringContainsString('<td>'.$label.'</td>'.str_repeat('<td>0</td>',6).'<td>6</td><td>6</td>',$html);
+        }
+        $sheet=$page->viewData('sheet');
+        foreach ($sheet['groups'] as $rows) {
+            foreach ($rows as $row) {
+                self::assertSame($row['name']==='陳慧娟'?6:0,$row['values']['行政費']);
+            }
+        }
+        self::assertSame(6,$sheet['grand']['行政費']);
+        self::assertSame(806,$sheet['grand']['當月總結']);
         Http::assertNothingSent();
     }
 

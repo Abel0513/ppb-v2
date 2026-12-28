@@ -87,19 +87,24 @@ final class StaffPayroll
 
     public function sheet(array $analysts, array $staff): array
     {
-        $headers = self::FIXED;
+        // 行政費仍是可管理的自訂欄位，只有合併表固定顯示。
+        $headers = [...self::FIXED, '行政費'];
         $groups = ['分析師' => [], '行政人員' => [], '臨時人員' => []];
         foreach ($analysts as $row) {
             $values = ['短文分析' => $row['short_analysis'], '遲到' => $row['late_amount'], '曠職' => $row['absent_amount'],
                 '長文分析' => $row['long_analysis'], '影音費' => $row['video_fee']];
-            if ($row['other_amount'] !== 0) {
-                $values['其他'] = $row['other_amount'];
+            $values['行政費'] = $row['admin_fee'];
+            $other = $row['other_amount'] - $row['admin_fee'];
+            if ($other !== 0) {
+                $values['其他'] = $other;
             }
             $groups['分析師'][] = ['name' => $row['member_name'], 'values' => $values, 'total' => $row['total_salary']];
         }
         foreach ($staff as $row) {
+            $values = $row['category'] === 'admin' ? array_fill_keys(self::FIXED, 0) : [];
+            $values['行政費'] = $row['extras']['行政費'] ?? 0;
             $groups[self::TYPES[$row['category']]][] = ['name' => $row['name'],
-                'values' => $row['category'] === 'admin' ? array_fill_keys($headers, 0) : [], 'total' => $row['total']];
+                'values' => $values, 'total' => $row['total']];
         }
         $totals = [];
         foreach ($groups as $category => $rows) {

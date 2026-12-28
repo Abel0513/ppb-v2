@@ -28,7 +28,14 @@
 .payroll input[type=number]{width:116px;text-align:right}
 .payroll .actions{display:flex;align-items:center;justify-content:flex-end;gap:12px}
 .payroll .error{color:#b91c1c;padding:12px}
+@media screen{
+.payroll .salary-sheet{border-collapse:separate;border-spacing:0}
+.payroll .salary-sheet thead th:last-child,.payroll .salary-sheet td:last-child{position:sticky;right:0;z-index:1;box-shadow:-1px 0 #d9e1eb}
+.payroll .salary-sheet tbody tr:not(.subtotal) td:last-child{background:white}
+.payroll .salary-sheet .subtotal td:last-child,.payroll .salary-sheet .sum td:last-child{background:inherit}
+}
 @media print{
+.payroll .salary-sheet{table-layout:fixed;overflow-wrap:anywhere}
 @page{size:landscape;margin:8mm}
 .payroll .controls{display:none}.payroll,.payroll .box{padding:0;overflow:visible;border:0;margin:0}
 .payroll table{white-space:normal;font-size:9pt}.payroll th,.payroll td{padding:4px;color:black;border:1px solid #aaa}
@@ -135,7 +142,7 @@
 @if(!$sheet)
 <p class="error">分析師薪資資料不完整，無法產生總計。</p>
 @else
-<div class="box"><table>
+<div class="box"><table class="salary-sheet">
 <thead><tr><th>成員</th>@foreach($sheet['headers'] as $h)<th>{{ $h }}</th>@endforeach<th>當月總結</th></tr></thead>
 @foreach($sheet['groups'] as $group=>$rows)
 <tbody>
