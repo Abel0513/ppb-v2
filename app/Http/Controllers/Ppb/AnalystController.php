@@ -1,6 +1,7 @@
 <?php
 namespace App\Http\Controllers\Ppb;
 
+use App\Services\Ppb\AnalystScheduleTags;
 use App\Services\Ppb\AssignmentEligibility;
 use App\Http\Controllers\Controller;
 use App\Models\PpbAccount;
@@ -81,7 +82,9 @@ class AnalystController extends Controller
             $analyst->syncOriginal();
         }
 
-        return view($analyst && request()->boolean('modal') ? 'ppb.analysts-edit-modal' : 'ppb.analysts-form', compact('analyst'));
+        $scheduleTags = AnalystScheduleTags::options();
+        $checkedTags = $analyst && $scheduleTags ? (AnalystScheduleTags::forAnalysts([$analyst->id])[$analyst->id] ?? []) : [];
+        return view($analyst && request()->boolean('modal') ? 'ppb.analysts-edit-modal' : 'ppb.analysts-form', compact('analyst', 'scheduleTags', 'checkedTags'));
     }
 
     public function store(Request $request): RedirectResponse
@@ -92,7 +95,8 @@ class AnalystController extends Controller
         $identityReady=\Illuminate\Support\Facades\Schema::hasTable('ppb_public_analyst_ids');
         $profiles=$identityReady?app(\App\Services\Ppb\Evaluation\PublicAnalystIdentity::class)->reservations():[];
         try{$analyst = $this->write(function () use ($request, $data,$identityReady,$profiles) {
-            $analyst = PpbAnalyst::create(\Illuminate\Support\Arr::except($data,['line_id']));
+            $analyst = PpbAnalyst::create(\Illuminate\Support\Arr::except($data,['line_id','schedule_visible','schedule_tags','new_schedule_tag']));
+            AnalystScheduleTags::save($analyst->id, $data);
             $this->lineWrite($data,$analyst);
             if($identityReady)app(\App\Services\Ppb\Evaluation\PublicAnalystIdentity::class)->allocate($profiles);
             $this->audit($request, 'analyst.created#'.$analyst->id);
@@ -114,7 +118,8 @@ class AnalystController extends Controller
                 $this->checkFutureDuties($analyst, $inactive, $data['user_type']);
             }
             $this->lineWrite($data,$analyst);
-            $analyst->update(\Illuminate\Support\Arr::except($data,['line_id']));
+            $analyst->update(\Illuminate\Support\Arr::except($data,['line_id','schedule_visible','schedule_tags','new_schedule_tag']));
+            AnalystScheduleTags::save($analyst->id, $data);
             if (in_array($data['user_type'], [0, 1], true) && Schema::hasTable('ppb_public_analyst_ids')) {
                 $identity = app(PublicAnalystIdentity::class);
                 $subject = app(EvaluationSubjects::class)->forNative((int) $analyst->id);
@@ -190,6 +195,10 @@ class AnalystController extends Controller
         };
         $data = $request->validate([
             'id'=>['missing'],
+            'schedule_visible'=>['sometimes','boolean'],
+            'schedule_tags'=>['sometimes','array'],
+            'schedule_tags.*'=>[$strictInteger,'integer','distinct','exists:ppb_analyst_tags,id'],
+            'new_schedule_tag'=>['nullable','string','max:40','not_in:全部','not_regex:/[\x00-\x1F\x7F]/'],
             'color'=>['sometimes','nullable','string','regex:/^#[0-9a-fA-F]{6}$/D'],
             'background'=>['sometimes','nullable','string','regex:/^#[0-9a-fA-F]{6}$/D'],
             'wp_photo'=>['sometimes','nullable',$strictInteger,'integer','min:1','max:'.PHP_INT_MAX],
