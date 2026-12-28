@@ -1128,6 +1128,12 @@ final class FakeLongNumberWp implements LongNumberWp
         return $id;
     }
 
+    public function rawContent(int $id, string $html): void
+    {
+        $this->outside();
+        $this->p['content']['raw'] = $html;
+    }
+
     public function dates(int $id, string $date, string $gmt): void
     {
         $this->outside();

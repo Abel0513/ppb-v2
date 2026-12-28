@@ -55,7 +55,12 @@ class LongNumberPublisher
     public function backup(array $prepared): string
     {
         $path = 'long-number-backups/'.now()->format('Ymd-His-u').'-'.Str::uuid().'.json';
-        $this->privateFile($path, json_encode(['before' => $prepared['before'], 'base' => $prepared['base']], JSON_THROW_ON_ERROR));
+        $saved = ['before' => $prepared['before'], 'base' => $prepared['base']];
+        if (($prepared['before']['raw'] ?? '') !== '') {
+            $saved['expected_raw'] = $prepared['after']['raw'];
+            $saved['expected_hash'] = $this->doc->fingerprint($prepared['after']);
+        }
+        $this->privateFile($path, json_encode($saved, JSON_THROW_ON_ERROR));
         $disk = Storage::disk('local');
         $files = array_values(array_diff($disk->files('long-number-backups'), [$path]));
         sort($files, SORT_STRING);
@@ -84,6 +89,30 @@ class LongNumberPublisher
         }
     }
 
+    /** Clone may have already mirrored the HTML. Never overwrite an unexpected third version. */
+    private function writeDocument(array $before, array $after, array $template, ?callable $beforeSend = null): array
+    {
+        $id = $after['id'];
+        $actual = $before;
+        $intermediate = array_replace($after, ['raw' => $before['raw']]);
+        if (!$this->doc->matches($before, $intermediate, false)) {
+            if ($beforeSend) $beforeSend();
+            $this->wp->push($id, $before, $this->doc->content($after, $template), $after['title']);
+            $actual = $this->doc->snapshot($this->wp->post($id), $after['status']);
+        }
+        if ($actual['raw'] !== $after['raw']) {
+            if ($before['raw'] === '' || $actual['raw'] !== $before['raw'] ||
+                !$this->doc->matches($actual, $intermediate, false)) {
+                throw new LongNumberException('SWAP_RAW_CONTENT');
+            }
+            if ($beforeSend) $beforeSend();
+            $this->wp->rawContent($id, $after['raw']);
+            $actual = $this->doc->snapshot($this->wp->post($id), $after['status']);
+        }
+
+        return $actual;
+    }
+
     public function perform(array $prepared, ?callable $beforeSend = null): array
     {
         if (DB::transactionLevel() !== 0) {
@@ -97,11 +126,7 @@ class LongNumberPublisher
         if ($prepared['noop']) {
             return ['post' => $latest, 'date_restore_writes' => 0];
         }
-        if ($beforeSend) {
-            $beforeSend();
-        }
-        $this->wp->push($before['id'], $before, $this->doc->content($after, $template), $after['title']);
-        $actual = $this->doc->snapshot($this->wp->post($before['id']), $before['status']);
+        $actual = $this->writeDocument($before, $after, $template, $beforeSend);
         $dateWrites = 0;
         if ([$actual['date'], $actual['date_gmt']] !== [$before['date'], $before['date_gmt']]) {
             try {
@@ -129,8 +154,17 @@ class LongNumberPublisher
         try {
             $saved = json_decode(Storage::disk('local')->get($backup), true, 128, JSON_THROW_ON_ERROR);
             $original = $saved['before'];
-            $this->wp->push($original['id'], $original, $this->doc->content($original, $saved['base']['template']), $original['title']);
-            $rest = $this->doc->snapshot($this->wp->post($original['id']), $original['status']);
+            if ($original['raw'] !== '') {
+                $current = $this->doc->snapshot($this->wp->post($original['id']), $original['status']);
+                if (!in_array($current['raw'], [$original['raw'], $saved['expected_raw']], true)) return false;
+                $expected = array_replace($current, ['raw' => $saved['expected_raw']]);
+                if (!$this->doc->matches($current, $original, false)
+                    && !hash_equals($saved['expected_hash'], $this->doc->fingerprint($expected))) return false;
+                $rest = $this->writeDocument($current, $original, $saved['base']['template']);
+            } else {
+                $this->wp->push($original['id'], $original, $this->doc->content($original, $saved['base']['template']), $original['title']);
+                $rest = $this->doc->snapshot($this->wp->post($original['id']), $original['status']);
+            }
             if (! $skipDates && [$rest['date'], $rest['date_gmt']] !== [$original['date'], $original['date_gmt']]) {
                 $this->wp->dates($original['id'], $original['date'], $original['date_gmt']);
                 $rest = $this->doc->snapshot($this->wp->post($original['id']), $original['status']);

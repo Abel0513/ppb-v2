@@ -11,5 +11,7 @@ interface LongNumberWp
 
     public function push(int $id, array $before, string $content, string $title): int;
 
+    public function rawContent(int $id, string $html): void;
+
     public function dates(int $id, string $date, string $gmt): void;
 }

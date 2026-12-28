@@ -746,7 +746,11 @@ class GameController extends Controller
             $source=$sync->source($game);
             // ADM:1430: an empty legacy form author is not a request to replace the published author.
             $combined=$visibility&&filled($request->input('long_id'))&&(int)$request->input('long_id')!==$source['analyst_id'];
-            if(array_intersect(['fixture_id','manual_league','manual_matchup'],array_keys($request->all()))&&$this->submittedMatchupText($request,$game)!==$game->matchup_text)$combined=true;
+            if (array_intersect(['fixture_id','manual_league','manual_matchup'], array_keys($request->all()))) {
+                // Manual edit fields recompose away@home without the original spaces.
+                $compact = static fn (string $text): string => preg_replace('/[\s\p{Z}]+/u', '', $text) ?? $text;
+                if ($compact($this->submittedMatchupText($request, $game)) !== $compact((string) $game->matchup_text)) $combined = true;
+            }
             if($combined)throw ValidationException::withMessages(['lottery_no'=>'長文已發布：請分開處理賽事／作者變更與編號同步']);
             // ADM:1446-1452 and owner decision: both V2 and imported legacy publications, no LINE flags.
             $validateBeforeSave=null;
