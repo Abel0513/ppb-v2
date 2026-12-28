@@ -5,7 +5,9 @@ namespace Tests\Feature;
 use App\Services\Ppb\Judging\JudgingSlots;
 use App\Services\Ppb\LegacyUnsettledCount;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\LineBusinessFixture;
@@ -63,19 +65,17 @@ final class AutoJudgeNflTest extends TestCase
     public function test_manual_cross_day_discovery_and_spread_do_not_bind_or_call_jbot(): void
     {
         $this->scoreboard([$this->event()]);
-        $this->artisan('ppb:auto-judge')->assertSuccessful();
-        $this->assertDatabaseCount('ppb_pick_results', 0);
-        $this->travel(4)->hours();
         $before = DB::table('ppb_games')->first();
         $this->artisan('ppb:auto-judge')->expectsOutputToContain('已判=1')->assertSuccessful();
         $this->assertDatabaseHas('ppb_pick_results', ['game_id' => 1, 'result_state' => 2]);
         self::assertEquals($before, DB::table('ppb_games')->first());
         $this->artisan('ppb:auto-judge')->assertSuccessful();
-        Http::assertSentCount(30);
+        Http::assertSentCount(15);
     }
 
     public function test_bound_fixture_uses_exact_kickoff_and_total(): void
     {
+        $this->travelTo(CarbonImmutable::parse('2026-12-31 05:59:59', 'UTC'));
         DB::table('ppb_sport_fixtures')->insert(['id' => 7, 'starts_at' => '2026-12-31 01:00:00', 'sport' => '美式足球',
             'league' => '美國 NFL', 'away_team' => '芝加哥熊', 'home_team' => '綠灣包裝工']);
         DB::table('ppb_games')->update(['fixture_id' => 7, 'league' => '美國 NFL', 'matchup_mode' => 'fixture']);
@@ -83,11 +83,12 @@ final class AutoJudgeNflTest extends TestCase
         $this->scoreboard([$this->event()]);
         $this->artisan('ppb:auto-judge')->assertSuccessful();
         $this->assertDatabaseCount('ppb_pick_results', 0);
+        Http::assertNothingSent();
         self::assertSame('12/31 09:00', app(LegacyUnsettledCount::class)->snapshot()['games'][0]['at']);
-        $this->travel(4)->hours();
+        $this->travel(1)->second();
         $this->artisan('ppb:auto-judge')->assertSuccessful();
         $this->assertDatabaseHas('ppb_pick_results', ['game_id' => 1, 'result_state' => 1]);
-        Http::assertSentCount(2);
+        Http::assertSentCount(1);
     }
 
     public static function rejected(): array
@@ -138,8 +139,6 @@ final class AutoJudgeNflTest extends TestCase
     public function test_changed_pick_prevents_write_without_another_network_request(): void
     {
         $this->scoreboard([$this->event()]);
-        $this->artisan('ppb:auto-judge')->assertSuccessful();
-        $this->travel(4)->hours();
         $slots = app(JudgingSlots::class);
         $snapshot = $slots->snapshot(1);
         $id = collect($snapshot)->search(fn ($slot) => $slot['reason'] === null);
@@ -147,29 +146,68 @@ final class AutoJudgeNflTest extends TestCase
         DB::table('ppb_submissions')->where('id', 3)->update(['recommend_pick' => '推 全場大小46.5小']);
         self::assertFalse($slots->store(1, $id, $snapshot[$id], 1));
         $this->assertDatabaseCount('ppb_pick_results', 0);
-        Http::assertSentCount(30);
+        Http::assertSentCount(15);
     }
 
-    public function test_withdrawn_final_requires_four_new_hours_even_with_a_known_kickoff(): void
+    public function test_remote_kickoff_waits_exactly_five_hours_even_when_final_and_cache_is_cleared(): void
     {
-        DB::table('ppb_games')->update(['starts_at' => '2026-12-31 01:00:00']);
+        Log::spy();
+        $this->travelTo(CarbonImmutable::parse('2026-12-31 05:59:59', 'UTC'));
+        $this->scoreboard([$this->event()]);
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        $this->assertDatabaseCount('ppb_pick_results', 0);
+        Log::shouldHaveReceived('info')->with('ppb.auto_judge', ['gid' => 1, 'reason' => 'NFL 開賽未滿 5 小時'])->once();
+        Log::shouldNotHaveReceived('info', ['ppb.auto_judge', ['gid' => 1, 'reason' => '賽事已異動或無可判席位，略過']]);
+        Cache::flush();
+        $this->travel(1)->second();
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        $this->assertDatabaseHas('ppb_pick_results', ['game_id' => 1, 'result_state' => 2]);
+    }
+
+    public function test_g82_manual_nfl_alias_uses_local_fixture_and_retries_non_final_next_hour(): void
+    {
+        Log::spy();
+        $this->travelTo(CarbonImmutable::parse('2026-12-29 06:00:00', 'UTC'));
+        DB::table('ppb_games')->update(['league' => 'NFL', 'recommended_at' => '2026-12-28 03:00:00',
+            'matchup_text' => 'NFL 紐約巨人@底特律獅', 'away_team' => '紐約巨人', 'home_team' => '底特律獅']);
+        DB::table('ppb_submissions')->where('id', 3)->update(['recommend_pick' => '推 全場大小44.5大']);
+        DB::table('ppb_sport_fixtures')->insert(['id' => 1101, 'starts_at' => '2026-12-29 01:15:00',
+            'league' => '國家美式足球聯盟', 'away_team' => '紐約巨人', 'home_team' => '底特律獅']);
         $event = $this->event();
+        $event['date'] = '2026-12-29T01:15Z';
+        $event['competitions'][0]['competitors'][0]['team']['displayName'] = 'Detroit Lions';
+        $event['competitions'][0]['competitors'][1]['team']['displayName'] = 'New York Giants';
+        $event['status']['type'] = ['name' => 'STATUS_IN_PROGRESS', 'completed' => false];
         Http::fake(function ($request) use (&$event) {
-            self::assertSame(self::URL.'20261230', $request->url());
+            self::assertSame(self::URL.'20261228', $request->url());
 
             return Http::response(['events' => [$event]]);
         });
         $this->artisan('ppb:auto-judge')->assertSuccessful();
-        $this->travel(3)->hours();
-        $event['status']['type']['name'] = 'STATUS_IN_PROGRESS';
+        Http::assertNothingSent();
+        Log::shouldHaveReceived('info')->with('ppb.auto_judge', ['gid' => 1, 'reason' => 'NFL 開賽未滿 5 小時'])->once();
+        $this->travel(1)->hour();
         $this->artisan('ppb:auto-judge')->assertSuccessful();
-        $this->travel(1)->hours();
-        $event['status']['type']['name'] = 'STATUS_FINAL';
-        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        Log::shouldHaveReceived('info')->with('ppb.auto_judge', ['gid' => 1, 'reason' => 'ESPN NFL not final'])->once();
         $this->assertDatabaseCount('ppb_pick_results', 0);
-        $this->travel(4)->hours();
+        $this->travel(1)->hour();
+        $event['status']['type'] = ['name' => 'STATUS_FINAL', 'completed' => true];
         $this->artisan('ppb:auto-judge')->assertSuccessful();
-        $this->assertDatabaseHas('ppb_pick_results', ['game_id' => 1, 'result_state' => 2]);
+        $this->assertDatabaseHas('ppb_pick_results', ['game_id' => 1, 'result_state' => 1]);
+        Http::assertSentCount(2);
+    }
+
+    public function test_alias_spelling_cannot_break_a_tie_between_local_fixtures(): void
+    {
+        DB::table('ppb_games')->update(['matchup_text' => '國家美式足球聯盟 芝加哥熊@綠灣包裝工']);
+        foreach (['NFL', '國家美式足球聯盟'] as $league) {
+            DB::table('ppb_sport_fixtures')->insert(['league' => $league, 'starts_at' => '2026-12-31 01:00:00',
+                'away_team' => '芝加哥熊', 'home_team' => '綠灣包裝工']);
+        }
+        $this->scoreboard([$this->event()]);
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        Http::assertNothingSent();
+        $this->assertDatabaseCount('ppb_pick_results', 0);
     }
 
     public static function decemberGames(): array
@@ -182,11 +220,10 @@ final class AutoJudgeNflTest extends TestCase
     }
 
     #[DataProvider('decemberGames')]
-    public function test_first_final_observation_starts_wait_and_supplies_missing_dropdown_time(
+    public function test_first_lookup_after_five_hours_settles_and_supplies_missing_dropdown_time(
         $id, $number, $lottery, $day, $away, $home, $awayName, $homeName, $utc, $taipei, $awayScore, $homeScore, $line
     ): void {
-        $first = CarbonImmutable::parse('2026-12-28 08:00:00', 'UTC');
-        $this->travelTo($first);
+        $this->travelTo(CarbonImmutable::parse($utc)->addHours(5)->subSecond());
         $matchup = "國家美式足球聯盟 $away@$home";
         DB::table('ppb_games')->update(['id' => $id, 'game_number' => $number, 'active_number' => $number,
             'recommended_at' => "2026-12-$day 08:00:00", 'matchup_text' => $matchup, 'away_team' => $away,
@@ -214,10 +251,8 @@ final class AutoJudgeNflTest extends TestCase
         $this->assertDatabaseCount('ppb_pick_results', 0);
         $before['games'][0]['at'] = $taipei;
         self::assertSame($before, $list->snapshot());
-        $this->travelTo($first->addHours(4)->subSecond());
-        $this->artisan('ppb:auto-judge')->assertSuccessful();
-        $this->assertDatabaseCount('ppb_pick_results', 0);
-        $this->travelTo($first->addHours(4));
+        $this->travelTo(CarbonImmutable::parse('2026-12-28 08:00:00', 'UTC'));
+        Cache::flush();
         $this->artisan('ppb:auto-judge')->assertSuccessful();
         $this->assertDatabaseHas('ppb_pick_results', ['game_id' => $id, 'result_state' => 1]);
     }

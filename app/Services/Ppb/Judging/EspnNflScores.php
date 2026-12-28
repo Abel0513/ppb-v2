@@ -13,6 +13,8 @@ use Illuminate\Support\Facades\Http;
 
 final class EspnNflScores
 {
+    private const TOO_EARLY = 'NFL 開賽未滿 5 小時';
+
     private const URL = 'https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard';
 
     private const TEAMS = [
@@ -71,6 +73,10 @@ final class EspnNflScores
             return ['error' => 'ESPN NFL missing identity'];
         }
         $now = CarbonImmutable::now('UTC');
+        $cutoff = $now->subHours(5);
+        if ($kickoff && $kickoff->gt($cutoff)) {
+            return ['error' => self::TOO_EARLY];
+        }
         $matches = [];
         // NFL scoreboards are indexed by US calendar date, not the Taipei recommendation day.
         $zone = 'America/New_York';
@@ -100,12 +106,12 @@ final class EspnNflScores
             return ['error' => 'ESPN NFL no exact match'];
         }
         $match = reset($matches);
+        // With no local kickoff, check the window only after establishing a unique event.
+        if (! $kickoff && CarbonImmutable::parse($match['start'], 'UTC')->gt($cutoff)) {
+            return ['error' => self::TOO_EARLY, 'start' => $match['start']];
+        }
         foreach ([$match['status'], $match['competition_status']] as $status) {
             if (($status['name'] ?? null) !== 'STATUS_FINAL' || ($status['completed'] ?? true) !== true) {
-                if (! $cachedOnly) {
-                    Cache::forget(self::finalKey($match));
-                }
-
                 return ['error' => 'ESPN NFL not final', 'start' => $match['start']];
             }
         }
@@ -119,24 +125,6 @@ final class EspnNflScores
         }
 
         return ['start' => $match['start'], 'event_id' => $match['event_id'], 'score' => $score];
-    }
-
-    private static function finalKey(array $event): string
-    {
-        return 'ppb:nfl:final:'.$event['event_id'].':'.$event['start'];
-    }
-
-    // Scoreboard date is kickoff. Without a final whistle timestamp, never backdate the wait.
-    public function ready(array $event, bool $cachedOnly): bool
-    {
-        $key = self::finalKey($event);
-        $now = CarbonImmutable::now('UTC')->timestamp;
-        if (! $cachedOnly) {
-            Cache::add($key, $now, now()->addDays(15));
-        }
-        $firstFinal = Cache::get($key);
-
-        return is_int($firstFinal) && $now - $firstFinal >= 4 * 3600;
     }
 
     private static function kickoffKey(PpbGame $game): string

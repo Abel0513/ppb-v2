@@ -59,23 +59,41 @@ final class FixtureLookup
         $rows = DB::table('ppb_sport_fixtures')->where('away_team', $away)->where('home_team', $home)
             ->where('starts_at', '>', $recommended)
             ->when($lock, fn ($query) => $query->lockForUpdate())->get();
-        $fixture = self::choose($rows, $recommended, (string) $game->matchup_text, $judging);
+        $matchup = (string) $game->matchup_text;
+        $nfl = $judging && self::judgingLeague($league) === 'NFL';
+        $fixture = self::choose($rows, $recommended, $matchup, $judging, $nfl);
         if (!$judging) return $fixture;
-        if (!$fixture || ($league !== '' && $league !== $fixture->league)) return null;
+        if (!$fixture || ($league !== '' && self::judgingLeague($league) !== self::judgingLeague($fixture->league))) return null;
         if ($game->starts_at && $game->starts_at->toImmutable()->utc()->toDateTimeString() !== $fixture->starts_at) return null;
 
         return $fixture;
     }
 
-    private static function choose(iterable $rows, string $recommended, string $matchup, bool $binding): ?object
+    private static function judgingLeague(?string $league): ?string
     {
+        return match (strtoupper(trim((string) $league))) {
+            'NFL', '國家美式足球聯盟' => 'NFL',
+            default => $league,
+        };
+    }
+
+    private static function nflMatchup(string $matchup): string
+    {
+        [$prefix, $teams] = array_pad(explode(' ', trim($matchup), 2), 2, '');
+        return trim(self::judgingLeague($prefix).' '.$teams);
+    }
+
+    private static function choose(iterable $rows, string $recommended, string $matchup, bool $binding, bool $nfl = false): ?object
+    {
+        // Rank aliases equally so duplicate identities cannot win by spelling alone.
+        $matchup = $nfl ? self::nflMatchup($matchup) : trim($matchup);
         $best = null;
         $bestRank = null;
         $ambiguous = false;
         foreach ($rows as $row) {
             if ($row->starts_at <= $recommended) continue;
             $full = trim(($row->league ?? '').' '.$row->away_team.'@'.$row->home_team);
-            $rank = [$full !== trim($matchup), $row->starts_at];
+            $rank = [($nfl ? self::nflMatchup($full) : $full) !== $matchup, $row->starts_at];
             if ($best === null || $rank < $bestRank) {
                 $best = $row;
                 $bestRank = $rank;

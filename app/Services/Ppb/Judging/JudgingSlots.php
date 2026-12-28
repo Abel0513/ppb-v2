@@ -145,14 +145,15 @@ final class JudgingSlots
         Log::info('ppb.auto_judge', ['gid' => $id, 'reason' => $failure['error']]);
     }
 
-    public function snapshot(int $id, bool $lock = false): array
+    public function snapshot(int $id, bool $lock = false, ?string &$nflReason = null): array
     {
+        $nflReason = null;
         $game = PpbGame::find($id);
 
-        return $game ? $this->readSnapshot($game, $lock) : [];
+        return $game ? $this->readSnapshot($game, $lock, $nflReason) : [];
     }
 
-    private function readSnapshot(PpbGame $game, bool $lock): array
+    private function readSnapshot(PpbGame $game, bool $lock, ?string &$nflReason = null): array
     {
         $clock = app(GameStartTime::class);
         if ($game->status === 'cancelled') {
@@ -179,6 +180,9 @@ final class JudgingSlots
             $match = $this->manualMatch($game, $lock);
             if (isset($match['error'])) {
                 if (! $lock) {
+                    if (($match['sport'] ?? null) === 'NFL') {
+                        $nflReason = $match['error'];
+                    }
                     $this->recordFailure($game->id, $match);
                 }
 
@@ -233,12 +237,10 @@ final class JudgingSlots
             $event = $match ?? $this->nfl->lookup($context, $start, $lock);
             if (isset($event['error'])) {
                 if (! $lock) {
+                    $nflReason = $event['error'];
                     $this->recordFailure($id, $event);
                 }
 
-                return [];
-            }
-            if (! $this->nfl->ready($event, $lock)) {
                 return [];
             }
             $context += ['score_source' => 'espn_nfl', 'event_id' => $event['event_id'], 'espn_score' => $event['score'],
