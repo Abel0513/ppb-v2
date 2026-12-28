@@ -22,6 +22,10 @@ class LaborController
         $list=app(\App\Services\Ppb\Labor\LaborDocumentList::class);
         $months=$list->months($salaryReady)->push($previousMonth)->push($month)->unique()->sortDesc()->values();
         $documents=$list->page($month,$salaryReady);
+        $periods=\App\Services\Ppb\Labor\PayrollMonths::ready()
+            ? DB::table('ppb_payroll_months')->select('kind','person_id','first_month','salary_month','accrued','sent_at','expires_at','token_hash')
+                ->where('salary_month',$month)->get()->keyBy(fn($p)=>$p->kind.':'.$p->person_id)
+            : collect();
         $staffDelivery=[];
         $staffIds=$documents->pluck('staff_id')->filter();
         if ($staffIds->isNotEmpty() && \Illuminate\Support\Facades\Schema::hasTable('ppb_staff_document_links')) {
@@ -35,15 +39,17 @@ class LaborController
                 $contact=$contacts->get($id);
                 $hash=app(\App\Services\Ppb\Labor\StaffDocuments::class)->fingerprint($rows[$id],$month);
                 $current=$links->get($id,collect())->whereStrict('content_hash',$hash);
+                $shared=$periods->get('staff:'.$id);
                 $staffDelivery[$id]=[
+                    'carry'=>$rows[$id]['carry']??null,
                     'revision'=>$contact ? app(\App\Services\Ppb\Line\LinePendingContacts::class)->version($contact) : null,
                     'signed'=>$current->whereNotNull('signed_at')->isNotEmpty(),
-                    'active'=>$current->whereNotNull('token_hash')->where('expires_at','>',now()->toDateTimeString())->first(),
+                    'active'=>$shared?->token_hash && now()->lt($shared->expires_at) ? $shared : $current->whereNotNull('token_hash')->where('expires_at','>',now()->toDateTimeString())->first(),
                 ];
             }
         }
         $analysts=PpbAnalyst::where('status','active')->orderBy('id')->get(['id','name','display_name']);
-        return view('ppb.labor.index',compact('staffDelivery','analysts','documents','salaryReady','month','months','previousMonth'));
+        return view('ppb.labor.index',compact('periods','staffDelivery','analysts','documents','salaryReady','month','months','previousMonth'));
     }
 
     public function create(Request $request,LaborReports $reports)

@@ -51,6 +51,62 @@ class SalaryDocumentTest extends TestCase
         $this->from(self::ADMIN)->post(self::ADMIN.'/salary',['analyst_id'=>7,'month'=>'2099-01'])->assertRedirect(self::ADMIN);
         return DB::table('ppb_salary_documents')->orderByDesc('id')->first();
     }
+    public function test_monthly_card_reuses_access_and_keeps_the_signed_analyst_document(): void
+    {
+        $this->setupSalary();
+        (require database_path('migrations/2026_12_27_000039_create_ppb_labor_signature_events.php'))->up();
+        (require database_path('migrations/2026_12_29_000044_create_payroll_months.php'))->up();
+        $this->createDocument();
+        $send=function () {
+            $salary=DB::table('ppb_salary_documents')->sole();
+            $this->from(self::ADMIN)->post(self::ADMIN.'/salary/'.$salary->id.'/send',['revision'=>$salary->revision])->assertRedirect(self::ADMIN);
+            return array_column(array_column(Http::recorded()->last()[0]->data()['messages'][0]['contents']['footer']['contents'],'action'),'uri');
+        };
+        $actions=$send();
+        [$token,$kind]=explode('.',parse_url($actions[0],PHP_URL_FRAGMENT));
+        self::assertSame('reward',$kind);
+        self::assertSame(array_map(fn($k)=>'https://v2.csdatw.xyz/labor-report/staff#'.$token.'.'.$k,['reward','labor','sign']),$actions);
+        $open='https://v2.csdatw.xyz/labor-report/staff/open';
+        $urls=$this->postJson($open,compact('token'))->assertOk()->json('urls');
+        $this->get($urls['reward'])->assertOk()->assertHeader('content-type','application/pdf');
+        $page=$this->get($urls['sign'])->assertOk();
+        preg_match('/data-submit="([^"]+)"/',$page->getContent(),$m);
+        $this->postJson($m[1],['strokes'=>[[[50,150],[150,60],[100,230],[250,100],[370,190],[530,80],[700,170]]]])->assertOk();
+        self::assertSame($actions,$send());
+        $this->get($urls['sign'])->assertOk()->assertSee('已完成簽名')->assertDontSee('laborCanvas');
+        $this->get($urls['labor'])->assertOk()->assertHeader('content-type','application/pdf');
+        $this->assertDatabaseCount('ppb_labor_signature_events',1);
+    }
+
+    public function test_analyst_salary_only_card_gains_labor_on_regeneration_without_changing_url(): void
+    {
+        $this->setupSalary();
+        (require database_path('migrations/2026_12_29_000044_create_payroll_months.php'))->up();
+        $normal=app(SalaryRewardData::class);
+        $small=$this->snapshot();
+        $details=array_fill_keys(['short','long','video','absence'],['rows'=>[]]);
+        $details['video']['rows']=[['date'=>'11/22','week'=>'第三周','pay'=>400]];
+        $small['data']=app(SalaryRewardTemplate::class)->data('元','2026-11',$details);
+        $mock=Mockery::mock(SalaryRewardData::class)->makePartial();
+        $mock->shouldReceive('build')->andReturn($small);
+        $mock->shouldReceive('notice')->andReturn($small['notice']);
+        $this->app->instance(SalaryRewardData::class,$mock);
+        $salary=$this->createDocument();
+        $this->assertDatabaseCount('ppb_labor_reports',0);
+        $this->get(self::ADMIN)->assertSee('不需簽名')->assertDontSee('data-document="labor"',false);
+        $this->from(self::ADMIN)->post(self::ADMIN.'/salary/'.$salary->id.'/send',['revision'=>$salary->revision])->assertRedirect(self::ADMIN);
+        $actions=Http::recorded()->last()[0]->data()['messages'][0]['contents']['footer']['contents'];
+        self::assertCount(1,$actions);
+        [$token]=explode('.',parse_url($actions[0]['action']['uri'],PHP_URL_FRAGMENT));
+        $open='https://v2.csdatw.xyz/labor-report/staff/open';
+        $reply=$this->postJson($open,compact('token'))->assertOk();
+        self::assertSame(['reward'],array_keys($reply->json('urls')));
+        $this->app->instance(SalaryRewardData::class,$normal);
+        $this->createDocument();
+        self::assertSame(['reward','labor','sign'],array_keys($this->postJson($open,compact('token'))->assertOk()->json('urls')));
+        $this->assertDatabaseCount('ppb_labor_reports',1);
+    }
+
     private function sendDocument(object $r): string
     {
         $this->from(self::ADMIN)->post(self::ADMIN.'/salary/'.$r->id.'/send',['revision'=>$r->revision])->assertRedirect(self::ADMIN);

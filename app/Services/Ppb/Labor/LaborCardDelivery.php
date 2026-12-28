@@ -29,10 +29,10 @@ final class LaborCardDelivery
         $base=parse_url((string)config('app.url'));
         abort_unless(is_array($base)&&($base['scheme']??'')==='https'&&!empty($base['host'])
             &&!isset($base['user'])&&!isset($base['pass'])&&!isset($base['query'])&&!isset($base['fragment']),422,'文件網址必須使用自有 HTTPS 網域。');
-        $readToken=bin2hex(random_bytes(32));$signToken=bin2hex(random_bytes(32));$claim=(string)Str::uuid();
+        $claim=(string)Str::uuid();
         // Notice is computed at send time as before; no external HTTP inside this transaction.
         $notice=app(SalaryRewardData::class)->notice((int)$row->analyst_id,$row->salary_month);
-        $claimed=DB::transaction(function()use($row,$salaryRevision,$reportId,$reportRevision,$claim){
+        $claimed=DB::transaction(function()use($row,$salaryRevision,$reportId,$reportRevision,$claim,$user){
             DB::table('ppb_analysts')->where('id',$row->analyst_id)->lockForUpdate()->first();
             $salary=DB::table('ppb_salary_documents')->where('id',$row->id)->lockForUpdate()->first();abort_unless($salary,404);
             abort_unless($salary->analyst_id===$row->analyst_id && $salary->salary_month===$row->salary_month,409,'報酬單狀態已變更，請重新整理。');
@@ -41,46 +41,68 @@ final class LaborCardDelivery
             $reports=DB::table('ppb_labor_reports')->where('analyst_id',$salary->analyst_id)->where('salary_month',$salary->salary_month)->orderBy('id')->lockForUpdate()->limit(2)->get();
             abort_if($reports->count()>1,409,'同月份勞報單已有多筆紀錄，請核對後再發送。');
             $report=$reports->first();
-            if(!$report) {
+            $monthly=PayrollMonths::ready();
+            $snapshot=json_decode($salary->snapshot_json,true,512,JSON_THROW_ON_ERROR);
+            $period=$snapshot['data']['carry']??null;
+            if ($monthly && !$period) {
+                // A pre-migration issued document may already be signed. Do not re-settle its history.
+                $amount=app(SalaryRewardTemplate::class)->laborTotal($snapshot['data']);
+                $period=['first_month'=>$salary->salary_month,'salary_month'=>$salary->salary_month,'amount'=>$amount,'accrued'=>$amount];
+                PayrollMonths::record('analyst',$salary->analyst_id,$period);
+            }
+            $salaryOnly=$monthly && $period['accrued']<PayrollMonths::LIMIT;
+            if ($salaryOnly) $report=null;
+            if(!$report && !$salaryOnly) {
                 abort_if($reportId!==null,409,'簽名狀態已變更，請重新整理。');
                 $snapshot=json_decode($salary->snapshot_json,true,512,JSON_THROW_ON_ERROR);
                 abort_unless(($snapshot['month']??null)===$salary->salary_month,503,'報酬單資料月份無法核對。');
-                $id=app(LaborReports::class)->createWithDefaults((int)$salary->analyst_id,(int)$salary->created_by_account_id,$salary->salary_month,app(SalaryRewardTemplate::class)->laborTotal($snapshot['data']))['id'];
+                $id=app(LaborReports::class)->createWithDefaults((int)$salary->analyst_id,(int)$salary->created_by_account_id,$salary->salary_month,$period['accrued']??app(SalaryRewardTemplate::class)->laborTotal($snapshot['data']))['id'];
                 $report=DB::table('ppb_labor_reports')->where('id',$id)->lockForUpdate()->first();
             }
-            if($reportId!==null)abort_unless((int)$report->id===$reportId && (int)$report->revision===$reportRevision,409,'簽名狀態已變更，請重新整理。');
-            $this->notBusy($report);
-            app(SalaryDocuments::class)->file($salary);app(LaborReports::class)->viewFile($report);
+            if($reportId!==null)abort_unless($report && (int)$report->id===$reportId && (int)$report->revision===$reportRevision,409,'簽名狀態已變更，請重新整理。');
+            if($report) $this->notBusy($report);
+            if ($monthly) abort_unless($user===app(LaborRecipient::class)->forAnalyst($salary->analyst_id),409,'綁定已變更，請重新整理。');
+            $link=$monthly?PayrollMonths::issue('analyst',$salary->analyst_id,$salary->salary_month,$salary->created_by_account_id):null;
+            app(SalaryDocuments::class)->file($salary);if($report) app(LaborReports::class)->viewFile($report);
             $values=['send_request_id'=>$claim,'send_started_at'=>now(),'token_hash'=>null,'expires_at'=>null,'sent_at'=>null,'updated_at'=>now()];
             DB::table('ppb_salary_documents')->where('id',$salary->id)->update($values+['send_status'=>'processing','revision'=>$salary->revision+1]);
             // Keep the previous signature intact until LINE and both claims confirm delivery.
-            DB::table('ppb_labor_reports')->where('id',$report->id)->update($values+['revision'=>$report->revision+1]);
-            return ['salary'=>$salary,'report'=>$report];
+            if($report) DB::table('ppb_labor_reports')->where('id',$report->id)->update($values+['revision'=>$report->revision+1]);
+            return ['salary'=>$salary,'report'=>$report,'link'=>$link];
         },1);
-        $salary=$claimed['salary'];$report=$claimed['report'];
+        $salary=$claimed['salary'];$report=$claimed['report'];$link=$claimed['link'];
+        $readToken=$link?null:bin2hex(random_bytes(32));
+        $signToken=$link?null:bin2hex(random_bytes(32));
         $ok=false;$confirmed=false;
         try {
             $snapshot=json_decode($salary->snapshot_json,true,512,JSON_THROW_ON_ERROR);
             $root=rtrim((string)config('app.url'),'/');
             $card=app(SalaryRewardCard::class)->message($snapshot['data']['analyst_name'],$salary->salary_month,$notice,
-                $root.'/labor-salary#'.$readToken,$root.'/labor-report#'.app(LaborReportView::class)->token((int)$salary->id,hash('sha256',$readToken),(int)$report->id,hash('sha256',$signToken)),$root.'/labor-sign#'.$signToken);
+                $link?$link[1].'.reward':$root.'/labor-salary#'.$readToken,
+                $link?$link[1].'.labor':$root.'/labor-report#'.app(LaborReportView::class)->token((int)$salary->id,hash('sha256',$readToken),(int)$report->id,hash('sha256',$signToken)) ,$link?$link[1].'.sign':$root.'/labor-sign#'.$signToken);
+            if (!$report) $card['contents']['footer']['contents']=array_slice($card['contents']['footer']['contents'],0,1);
             $ok=app(LineMessaging::class)->pushPrivateFlex($user,$card);
         } finally {
-            $confirmed=DB::transaction(function()use($salary,$report,$claim,$ok,$readToken,$signToken){
+            $confirmed=DB::transaction(function()use($salary,$report,$claim,$ok,$readToken,$signToken,$link){
                 DB::table('ppb_analysts')->where('id',$salary->analyst_id)->lockForUpdate()->first();
                 $s=DB::table('ppb_salary_documents')->where('id',$salary->id)->lockForUpdate()->first();
-                $r=DB::table('ppb_labor_reports')->where('id',$report->id)->lockForUpdate()->first();
-                $both=$s && $r && $s->send_request_id===$claim && $r->send_request_id===$claim;
+                $r=$report?DB::table('ppb_labor_reports')->where('id',$report->id)->lockForUpdate()->first():null;
+                $both=$s && $s->send_request_id===$claim && (!$report || ($r && $r->send_request_id===$claim));
                 $delivered=$ok && $both;
-                $values=['sent_at'=>$delivered?now():null,'expires_at'=>$delivered?now()->addDays(LaborReports::LINK_DAYS):null,
+                if ($link && $delivered) {
+                    $shared=DB::table('ppb_payroll_months')->where('id',$link[0])->lockForUpdate()->first();
+                    $delivered=$shared && hash_equals((string)$shared->token_hash,hash('sha256',parse_url($link[1],PHP_URL_FRAGMENT)));
+                    if ($delivered) DB::table('ppb_payroll_months')->where('id',$link[0])->update(['sent_at'=>now()]);
+                }
+                $values=['sent_at'=>$delivered?now():null,'expires_at'=>$delivered?($shared->expires_at??now()->addDays(LaborReports::LINK_DAYS)):null,
                     'send_request_id'=>null,'send_started_at'=>null,'updated_at'=>now()];
                 // A lost/replaced claim never publishes half of a delivery's credentials.
                 DB::table('ppb_salary_documents')->where('id',$salary->id)->where('send_request_id',$claim)
-                    ->update($values+['send_status'=>$delivered?'sent':'unconfirmed','token_hash'=>$delivered?hash('sha256',$readToken):null]);
-                DB::table('ppb_labor_reports')->where('id',$report->id)->where('send_request_id',$claim)
-                    ->update($values+['token_hash'=>$delivered?hash('sha256',$signToken):null,
+                    ->update($values+['send_status'=>$delivered?'sent':'unconfirmed','token_hash'=>$delivered && !$link?hash('sha256',$readToken):null]);
+                if($report) DB::table('ppb_labor_reports')->where('id',$report->id)->where('send_request_id',$claim)
+                    ->update($values+['token_hash'=>$delivered && !$link?hash('sha256',$signToken):null,
                         // Successful resend reopens this row; retain the previous PDF/PNG until re-signing.
-                        ...($delivered?['signed_at'=>null]:[])]);
+                        ...($delivered && !$link?['signed_at'=>null]:[])]);
                 return $delivered;
             },1);
         }

@@ -24,6 +24,9 @@ class SalaryDocuments
         $snapshot=$preserved?json_decode($existing->snapshot_json,true,512,JSON_THROW_ON_ERROR):app(SalaryRewardData::class)->build($analyst,$month);
         abort_unless($snapshot['month']===$month,503,'報酬單資料月份無法核對。');
         $template=app(SalaryRewardTemplate::class);
+        if (!$preserved && PayrollMonths::ready()) {
+            $snapshot['data']['carry']=PayrollMonths::period('analyst',$analyst,$month,$template->laborTotal($snapshot['data']));
+        }
         $sameSalary=$existing && !$preserved && $template->render(json_decode($existing->snapshot_json,true,512,JSON_THROW_ON_ERROR)['data'])===$template->render($snapshot['data']);
         // Bind reused PDF bytes to this preflight snapshot, not a later writer's document.
         $pdf=$preserved?null:($sameSalary?file_get_contents($this->file($existing)):app(SalaryRewardPdf::class)->render($snapshot['data']));
@@ -82,6 +85,20 @@ class SalaryDocuments
     {
         abort_unless(($snapshot['month']??null)===$month,503,'報酬單資料月份無法核對。');
         $amount=app(SalaryRewardTemplate::class)->laborTotal($snapshot['data']);
+        $period=$snapshot['data']['carry']??null;
+        if ($period) {
+            abort_unless(PayrollMonths::period('analyst',$analyst,$month,$amount)==$period,409,'前期累計已變更，請重新產生。');
+            PayrollMonths::record('analyst',$analyst,$period);
+            $amount=$period['accrued'];
+            if ($amount<PayrollMonths::LIMIT) {
+                $old=$this->reportForMonth($analyst,$month,true);
+                if ($old) {
+                    abort_if($old->signed_at || $old->send_request_id,409,'已有簽名或發送中的勞報單，請先核對。');
+                    DB::table('ppb_labor_reports')->where('id',$old->id)->update(['token_hash'=>null,'expires_at'=>null]);
+                }
+                return ['id'=>$id,'report'=>['id'=>null,'created'=>false,'updated'=>false,'unchanged'=>true,'carry'=>$period,'missing'=>[]]];
+            }
+        }
         $report=app(LaborReports::class)->createWithDefaults($analyst,$owner,$month,$amount);
         return ['id'=>$id,'report'=>$report];
     }

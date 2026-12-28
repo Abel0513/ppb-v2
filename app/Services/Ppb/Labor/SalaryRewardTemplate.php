@@ -415,6 +415,7 @@ final class SalaryRewardTemplate
 ' . $sectionsHtml . '
 
 ' . $summaryHtml . '
+' . (isset($data['carry']) ? '<p>'.$this->e(PayrollMonths::label($data['carry'])).'</p>' : '') . '
 
 <div class="footer-note">
     本報酬單由系統自動產生

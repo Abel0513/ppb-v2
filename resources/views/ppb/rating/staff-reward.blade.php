@@ -16,3 +16,6 @@ body{font-family:sun-exta;color:#1e293b;font-size:13pt}
 @endforeach
 <tr><th>合計</th><th class="amount">{{ number_format($row['total']) }}</th></tr>
 </table>
+@isset($row['carry'])
+<p>{{ \App\Services\Ppb\Labor\PayrollMonths::label($row['carry']) }}</p>
+@endisset

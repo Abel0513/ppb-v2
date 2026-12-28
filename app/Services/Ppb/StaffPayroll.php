@@ -2,6 +2,7 @@
 
 namespace App\Services\Ppb;
 
+use App\Services\Ppb\Labor\PayrollMonths;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -38,17 +39,44 @@ final class StaffPayroll
             ->where(fn ($q) => $q->whereNull('last_month')->orWhere('last_month', '>=', $month))
             ->orderBy('id')->get();
         $payments = DB::table('ppb_staff_pay')->where('salary_month', '<=', $month)
-            ->whereIn('staff_id', $people->pluck('id'))->orderBy('salary_month')->get()->keyBy('staff_id');
+            ->whereIn('staff_id', $people->pluck('id'))->orderBy('salary_month')->get()->groupBy('staff_id');
+        $track = PayrollMonths::ready();
         $rows = [];
         foreach ($people as $person) {
-            $pay = $payments->get($person->id);
+            $history = $payments->get($person->id, collect());
+            $pay = $history->last();
             $extras = $pay?->salary_month === $month ? json_decode($pay->extras, true, 512, JSON_THROW_ON_ERROR) : [];
             $base = $person->category === 'temporary' ? (int) ($pay?->base_amount ?? 0) : 0;
             $rows[$person->id] = ['id' => $person->id, 'category' => $person->category, 'name' => $person->name,
                 'base' => $base, 'extras' => $extras, 'total' => $base + array_sum($extras)];
+            if ($track) {
+                $periods = $this->periods($person, $history);
+                $rows[$person->id]['carry'] = $periods[$month] ?? null;
+            }
         }
 
         return $rows;
+    }
+
+    // Staff PDFs are rendered on demand. Replay only saved months, never projected pay.
+    private function periods(object $person, iterable $payments): array
+    {
+        $periods = [];
+        $first = null;
+        $sum = 0;
+        foreach ($payments as $pay) {
+            $first ??= $pay->salary_month;
+            $amount = ($person->category === 'temporary' ? (int) $pay->base_amount : 0)
+                + array_sum(json_decode($pay->extras, true, 512, JSON_THROW_ON_ERROR));
+            $sum += $amount;
+            $periods[$pay->salary_month] = ['first_month' => $first, 'salary_month' => $pay->salary_month, 'amount' => $amount, 'accrued' => $sum];
+            if ($sum >= PayrollMonths::LIMIT) {
+                $first = null;
+                $sum = 0;
+            }
+        }
+
+        return $periods;
     }
 
     public function save(int $id, string $month, array $extras, int $actor): void
@@ -82,6 +110,12 @@ final class StaffPayroll
                 'base_amount' => $amount, 'extras' => json_encode($values, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
                 'updated_by_account_id' => $actor, 'created_at' => $old?->created_at ?? now(), 'updated_at' => now(),
             ]);
+            if (PayrollMonths::ready()) {
+                $payments = DB::table('ppb_staff_pay')->where('staff_id', $id)->orderBy('salary_month')->get();
+                foreach ($this->periods($person, $payments) as $period) {
+                    PayrollMonths::record('staff', $id, $period);
+                }
+            }
         });
     }
 

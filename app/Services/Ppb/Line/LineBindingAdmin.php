@@ -54,6 +54,7 @@ class LineBindingAdmin
     }
     private function history(int $id,int $actor,string $action,?string $old,?string $new,?string $event=null):void
     {
+        \App\Services\Ppb\Labor\PayrollMonths::revoke('analyst',$id);
         DB::table('ppb_line_binding_history')->insert(['analyst_id'=>$id,'actor_id'=>$actor,'action'=>$action,'mode'=>config('ppb_line.mode'),
             'realm_hash'=>$this->webhook->realm(),'old_user_hash'=>$old,'new_user_hash'=>$new,'created_at'=>now()]);
         DB::table('ppb_auth_audits')->insert(['account_id'=>$actor,'event'=>$event??'line-admin:'.$action.'#'.$id,'ip'=>null,'user_agent'=>null,'created_at'=>now()]);
@@ -209,6 +210,7 @@ class LineBindingAdmin
                 abort_if($analysts->lockForUpdate()->exists() || $row->id === ($old?->id),409,'LINE_PENDING_BIND_CONFLICT');
                 (clone $contacts)->where('id',$row->id)->update(['staff_id'=>$id,'status'=>'resolved','updated_at'=>now()]);
             }
+            \App\Services\Ppb\Labor\PayrollMonths::revoke('staff',$id);
             DB::table('ppb_staff_document_links')->where('staff_id',$id)->update(['token_hash'=>null]);
             DB::table('ppb_auth_audits')->insert(['account_id'=>$actor,'event'=>"staff-line:$action#$id",
                 'ip'=>null,'user_agent'=>null,'created_at'=>now()]);
