@@ -19,6 +19,10 @@ final class StaffDocuments
 
     public function fingerprint(array $row, string $month): string
     {
+        // Keep existing signatures when no earlier amount is being carried in.
+        if (($row['carry']['first_month'] ?? $month) === $month) {
+            unset($row['carry']);
+        }
         ksort($row['extras']);
 
         return hash('sha256', json_encode([$row, $month, config('ppb_labor.sheet_amount_limit')], JSON_THROW_ON_ERROR));
@@ -36,11 +40,14 @@ final class StaffDocuments
 
     public function bytes(array $row, string $month, string $kind): string
     {
+        if ($kind === 'labor' && PayrollMonths::ready()) {
+            abort_unless(($row['carry']['accrued'] ?? 0) >= PayrollMonths::LIMIT, 422, '勞報累計未滿 500 元，僅提供報酬單。');
+        }
         if ($kind === 'labor' && ($signed = $this->signed($row, $month))) {
             return Storage::disk('labor_private')->get($signed->signed_path);
         }
         if ($kind === 'labor') {
-            $settlement = app(LaborSettlement::class)->build($month, $row['total']);
+            $settlement = app(LaborSettlement::class)->build($month, $row['carry']['accrued'] ?? $row['total']);
             $bytes = app(LaborPdf::class)->withDefaults(['has_profile' => true, 'fields' => ['name' => $row['name']], 'settlement' => $settlement]);
         } else {
             $dir = storage_path('app/private/labor/mpdf');

@@ -68,13 +68,15 @@ Route::prefix('labor-report')->middleware([PpbRequireSecureHost::class])->group(
 Route::prefix('labor-report/staff')->middleware([PpbRequireSecureHost::class,'throttle:30,1,staff-doc'])->group(function () {
     Route::view('/', 'ppb.labor.staff-link')->name('ppb.staff-doc.link');
     Route::post('/open', [StaffDocumentController::class,'open'])->name('ppb.staff-doc.open');
-    Route::get('/{link}/{kind}', [StaffDocumentController::class,'show'])->whereNumber('link')
+    Route::get('/{link}/{kind}', [StaffDocumentController::class,'show'])->where('link','m?[0-9]+')
         ->whereIn('kind',['reward','labor','sign'])->name('ppb.staff-doc.show');
-    Route::post('/{link}/sign', [StaffDocumentController::class,'sign'])->whereNumber('link')->middleware('throttle:10,1,staff-sign')->name('ppb.staff-doc.sign');
+    Route::post('/{link}/sign', [StaffDocumentController::class,'sign'])->where('link','m?[0-9]+')->middleware('throttle:10,1,staff-sign')->name('ppb.staff-doc.sign');
 });
 
 Route::prefix('labor-sign')->middleware([PpbRequireSecureHost::class])->group(function () {
     Route::get('/', [\App\Http\Controllers\Ppb\LaborSignController::class, 'show'])->name('ppb.labor-sign.show');
+    // Direct navigation to the legacy exchange URL must never grant access.
+    Route::get('/open', [\App\Http\Controllers\Ppb\LaborSignController::class, 'show']);
     Route::post('/open', [\App\Http\Controllers\Ppb\LaborSignController::class, 'open'])->middleware('throttle:30,1')->name('ppb.labor-sign.open');
     Route::get('/document', [\App\Http\Controllers\Ppb\LaborSignController::class, 'document'])->name('ppb.labor-sign.document');
     Route::post('/submit', [\App\Http\Controllers\Ppb\LaborSignController::class, 'submit'])->middleware('throttle:10,1')->name('ppb.labor-sign.submit');

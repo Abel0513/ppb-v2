@@ -30,7 +30,7 @@
 .payroll .error{color:#b91c1c;padding:12px}
 @media screen{
 .payroll .salary-sheet{border-collapse:separate;border-spacing:0}
-.payroll .salary-sheet thead th:last-child,.payroll .salary-sheet td:last-child{position:sticky;right:0;z-index:1;box-shadow:-1px 0 #d9e1eb}
+.payroll .salary-sheet th:last-child,.payroll .salary-sheet td:last-child{position:sticky;right:0;z-index:1;box-shadow:-1px 0 #d9e1eb}
 .payroll .salary-sheet tbody tr:not(.subtotal) td:last-child{background:white}
 .payroll .salary-sheet .subtotal td:last-child,.payroll .salary-sheet .sum td:last-child{background:inherit}
 }
@@ -120,14 +120,16 @@
 @foreach($tableColumns as $column)
 <td><input form="{{ $form }}" type="number" name="extras[{{ $column->id }}]" aria-label="{{ $column->title }}" value="{{ $row['extras'][$column->title]??'' }}" @disabled(!$manage)></td>
 @endforeach
-<td><strong>{{ number_format($row['total']) }}</strong></td>
+<td><strong>{{ number_format($row['total']) }}</strong>@isset($row['carry'])<div>{{ \App\Services\Ppb\Labor\PayrollMonths::label($row['carry']) }}</div>@endisset</td>
 <td><div class="actions">
 @if($manage)
 <form id="{{ $form }}" method="post" action="{{ route('ppb.payroll.save',$row['id']) }}">@csrf
 <input type="hidden" name="month" value="{{ $currentMonth }}"><button>儲存</button></form>
 @endif
 @if($owner)
+@if(!array_key_exists('carry',$row) || ($row['carry']['accrued']??0)>=500)
 <a data-labor-preview aria-haspopup="dialog" aria-controls="laborPdfDialog" href="{{ route('ppb.payroll.document',['staff'=>$row['id'],'kind'=>'labor','month'=>$currentMonth]) }}">勞報單</a>
+@endif
 <a target="_blank" rel="noopener" href="{{ route('ppb.payroll.document',['staff'=>$row['id'],'kind'=>'reward','month'=>$currentMonth]) }}">報酬單</a>
 @endif
 </div></td></tr>
@@ -143,10 +145,9 @@
 <p class="error">分析師薪資資料不完整，無法產生總計。</p>
 @else
 <div class="box"><table class="salary-sheet">
-<thead><tr><th>成員</th>@foreach($sheet['headers'] as $h)<th>{{ $h }}</th>@endforeach<th>當月總結</th></tr></thead>
 @foreach($sheet['groups'] as $group=>$rows)
 <tbody>
-<tr><th colspan="{{ count($sheet['headers'])+2 }}">{{ $group }}</th></tr>
+<tr><th scope="col">{{ $group }}</th>@foreach($sheet['headers'] as $h)<th scope="col">{{ $h }}</th>@endforeach<th scope="col">當月總結</th></tr>
 @foreach($rows as $row)
 <tr><td>{{ $row['name'] }}</td>
 @foreach($sheet['headers'] as $h)<td>{{ isset($row['values'][$h])?number_format($row['values'][$h]):'' }}</td>@endforeach

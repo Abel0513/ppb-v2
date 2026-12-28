@@ -76,6 +76,7 @@ class LaborReports
     }
     public function generationMessage(array $result): string
     {
+        if (isset($result['carry'])) return PayrollMonths::label($result['carry']);
         $message=$result['created']?'勞報單已產生。':($result['updated']?'已依最新勞報資料更新這張勞報單。':(($result['unchanged']??false)?'勞報內容相同，文件與簽名連結維持不變，不需重新發送。':'此筆勞報已簽署，沒有更新。'));
         if($result['updated'] && $result['link_invalidated']) $message.="\n舊簽名連結已失效，請重新發送簽名連結。";
         if($result['created'] || $result['updated']) {
@@ -113,6 +114,13 @@ class LaborReports
     public function authorized(array $grant, bool $lock=false): object
     {
         $r=DB::table('ppb_labor_reports')->where('id',$grant['id']??0)->when($lock,fn($q)=>$q->lockForUpdate())->first();
+        if (isset($grant['monthly'])) {
+            $period=PayrollMonths::authorized($grant['monthly'],$grant['hash']);
+            abort_unless($r && $period->kind==='analyst' && $period->sent_at && $period->accrued>=PayrollMonths::LIMIT
+                && $period->person_id===$r->analyst_id && $period->salary_month===$r->salary_month,403,'此網址無法簽署該份勞報單。');
+            abort_if($r->signed_at || $r->send_request_id || $r->template_sha256!==$grant['version'],409,'勞報單已簽名或內容已更新，請返回重新查看。');
+            return $r;
+        }
         abort_unless($r && is_string($grant['hash']??null) && is_string($r->token_hash) && hash_equals($r->token_hash,$grant['hash']),404,'簽名連結無效。');
         $this->available($r); return $r;
     }

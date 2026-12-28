@@ -268,8 +268,11 @@ class SalaryOtherFeesTest extends TestCase
         $this->assertDatabaseCount('ppb_analysts',$count);
         $sheet=$this->get($page.'&category=sheet')->assertOk()->assertSee('分析師小計')->assertSee('行政人員小計')->assertSee('臨時人員小計')->assertSee('35,800')
             ->assertSee('max-width:980px;')->assertDontSee('管理薪資欄位')
-            ->assertSee('<thead><tr><th>成員</th><th>短文分析</th><th>遲到</th><th>曠職</th><th>長文分析</th><th>影音費</th><th>其他</th><th>行政費</th><th>當月總結</th></tr></thead>',false)
+            ->assertDontSee('<th>成員</th>',false)
             ->assertSee(str_repeat('<td>0</td>',6),false)->assertSee(str_repeat('<td></td>',6),false);
+        foreach(['分析師','行政人員','臨時人員'] as $label) {
+            $sheet->assertSee('<tr><th scope="col">'.$label.'</th><th scope="col">短文分析</th><th scope="col">遲到</th><th scope="col">曠職</th><th scope="col">長文分析</th><th scope="col">影音費</th><th scope="col">其他</th><th scope="col">行政費</th><th scope="col">當月總結</th></tr>',false);
+        }
         $summary=$sheet->viewData('sheet');
         self::assertSame(500,$summary['grand']['其他']);
         self::assertSame(1500,$summary['grand']['行政費']);
@@ -409,6 +412,9 @@ class SalaryOtherFeesTest extends TestCase
         }
         $page=$this->get($base)->assertOk()->assertSee('廖韋倫')->assertSee('莊易霖');
         self::assertSame(['2026-11','2026-10'],$page->viewData('months')->all());
+        foreach (['分析師','行政人員','臨時人員'] as $group) {
+            $page->assertSee('<tr class="labor-group"><th>'.$group.'</th><th>月份</th><th>建立時間</th><th>發送狀態</th><th>簽名狀態</th><th>操作</th></tr>',false);
+        }
         self::assertSame(3,$page->viewData('documents')->total());
         self::assertSame(2,$this->get($base.'?month=2026-10')->viewData('documents')->total());
         $doc=new \DOMDocument; @$doc->loadHTML($page->getContent()); $x=new \DOMXPath($doc);
@@ -430,10 +436,53 @@ class SalaryOtherFeesTest extends TestCase
         $this->get($base.'/staff/7/reward/preview?month=2026-11')->assertForbidden();
         Http::assertNothingSent();
     }
+    public function test_analyst_months_close_at_500_without_double_counting(): void
+    {
+        $this->setupFees(0);
+        (require database_path('migrations/2026_12_29_000044_create_payroll_months.php'))->up();
+        $docs=app(SalaryDocuments::class);
+        foreach (['2026-09'=>100,'2026-10'=>300,'2026-11'=>500,'2026-12'=>100] as $month=>$expected) {
+            $this->add('獎金',in_array($month,['2026-10','2026-11'])?200:100,true,$month);
+            $id=$docs->create(7,71,$month);
+            self::assertSame($id,$docs->create(7,71,$month));
+            $this->assertDatabaseHas('ppb_payroll_months',['kind'=>'analyst','person_id'=>7,'salary_month'=>$month,'accrued'=>$expected]);
+            $this->assertDatabaseCount('ppb_labor_reports',$month<'2026-11'?0:1);
+        }
+        $text=(new Process(['pdftotext','-raw',$docs->file($docs->row($id)),'-']))->mustRun()->getOutput();
+        self::assertStringContainsString('勞報累計', $text);
+        $report=DB::table('ppb_labor_reports')->sole();
+        self::assertSame('2026-11',$report->salary_month);
+        self::assertSame(500,json_decode($report->settlement_json,true)['total']);
+        Http::assertNothingSent();
+    }
+
+    public function test_staff_carry_controls_public_menu_and_reports_for_both_categories(): void
+    {
+        $this->staffLinks();
+        $url=self::HOST.'/admin/rating/payroll';
+        $this->post($url.'/columns',['title'=>'津貼','month'=>'2026-12','mode'=>'fixed'])->assertRedirect();
+        foreach ([7,8] as $staff) {
+            DB::table('ppb_staff_pay')->where('staff_id',$staff)->update(['base_amount'=>0]);
+            foreach (['2026-12'=>[100,100],'2027-01'=>[200,300],'2027-02'=>[200,500],'2027-03'=>[10,10]] as $month=>[$amount,$expected]) {
+                $this->post("$url/staff/$staff",['month'=>$month,'extras'=>[1=>$amount]])->assertRedirect()->assertSessionHasNoErrors();
+                $this->assertDatabaseHas('ppb_payroll_months',['kind'=>'staff','person_id'=>$staff,'salary_month'=>$month,
+                    'accrued'=>$expected,'first_month'=>$month==='2027-03'?$month:'2026-12']);
+                $token=parse_url($this->postJson(self::HOST."/admin/labor-reports/staff/$staff/issue",['month'=>$month,'delivery'=>'copy'])->assertOk()->json('url'),PHP_URL_FRAGMENT);
+                $reply=$this->postJson(self::HOST.'/labor-report/staff/open',compact('token'))->assertOk();
+                self::assertSame($expected===500?['reward','labor','sign']:['reward'],array_keys($reply->json('urls')));
+                $labor=self::HOST.'/labor-report/staff/'.$reply->json('resume').'/labor';
+                if ($expected===500) $this->get($labor)->assertOk();
+                else $this->get($labor)->assertForbidden();
+            }
+        }
+        Http::assertNothingSent();
+    }
+
     private function staffLinks(): void
     {
         $this->payroll();
         (require database_path('migrations/2026_12_29_000043_add_staff_line_and_document_links.php'))->up();
+        (require database_path('migrations/2026_12_29_000044_create_payroll_months.php'))->up();
         foreach ([7=>['admin','陳慧娟'],8=>['temporary','莊易霖']] as $id=>[$category,$name]) {
             DB::table('ppb_staff')->insert(compact('id','category','name')+['first_month'=>'2026-10']);
             DB::table('ppb_staff_pay')->insert(['staff_id'=>$id,'salary_month'=>'2026-11',
@@ -474,13 +523,26 @@ class SalaryOtherFeesTest extends TestCase
         $issue=self::HOST.'/admin/labor-reports/staff/8/issue';
         $this->postJson($issue,['month'=>'2026-11','delivery'=>'copy'])->assertConflict();
         $list=$this->get(self::HOST.'/admin/labor-reports?month=2026-11')->assertOk()->assertSee('LINE 發送報酬單卡片');
-        $this->mock(\App\Services\Ppb\Line\LineMessaging::class)->shouldReceive('pushPrivateFlex')->once()
-            ->with($user,Mockery::on(fn($card)=>array_column(array_column(array_slice($card['contents']['body']['contents'],1),'action'),'label')===['查看報酬單','查看勞報單','勞報簽名']))->andReturn(true);
-        $this->postJson($issue,['month'=>'2026-11','delivery'=>'line','confirm'=>1,'contact_revision'=>$list->viewData('staffDelivery')[8]['revision']])->assertRedirect();
+        $sent=[];
+        $this->mock(\App\Services\Ppb\Line\LineMessaging::class)->shouldReceive('pushPrivateFlex')->twice()
+            ->with($user,Mockery::type('array'))->andReturnUsing(function($recipient,$card)use(&$sent){
+                $actions=array_column(array_slice($card['contents']['body']['contents'],1),'action');
+                self::assertSame(['查看報酬單','查看勞報單','勞報簽名'],array_column($actions,'label'));
+                $sent[]=array_column($actions,'uri');
+                return true;
+            });
+        $revision=$list->viewData('staffDelivery')[8]['revision'];
+        for($i=0;$i<2;$i++) $this->postJson($issue,['month'=>'2026-11','delivery'=>'line','confirm'=>1,'contact_revision'=>$revision])->assertRedirect();
+        self::assertSame($sent[0],$sent[1]);
+        $token=explode('.',parse_url($sent[0][0],PHP_URL_FRAGMENT))[0];
+        $public=self::HOST.'/labor-report/staff/open';
+        $this->postJson($public,compact('token'))->assertOk();
+        $this->postJson("$url/8/unbind",['category'=>'temporary','revision_token'=>$revision,'confirm'=>1])->assertRedirect();
+        $this->postJson($public,compact('token'))->assertForbidden();
         Http::assertNothingSent();
     }
 
-    public function test_private_staff_urls_are_scoped_rotated_expiring_and_sign_only_the_matching_staff_pdf(): void
+    public function test_private_staff_urls_are_scoped_stable_expiring_and_sign_only_the_matching_staff_pdf(): void
     {
         $this->staffLinks();
         $base=self::HOST.'/admin/labor-reports';
@@ -496,10 +558,16 @@ class SalaryOtherFeesTest extends TestCase
         $this->postJson("$base/staff/7/issue",$data)->assertForbidden();
         auth('ppb')->forgetUser();
         $this->get($public)->assertOk()->assertSee('薪資單')->assertSee('勞保單')->assertSee('簽名');
-        $this->postJson("$public/open",['token'=>$old])->assertForbidden();
+        self::assertSame($old,$token);
+        $this->postJson("$public/open",[])->assertStatus(422);
+        $this->postJson("$public/open",['token'=>'bad'])->assertForbidden();
+        $resume=$this->postJson("$public/open",['token'=>$old])->assertOk()->json('resume');
+        $this->postJson("$public/open",compact('resume'))->assertOk();
+        self::assertNotSame($old,DB::table('ppb_payroll_months')->value('encrypted_token'));
         $urls=$this->postJson("$public/open",compact('token'))->assertOk()->json('urls');
-        $this->get("$public/3/reward")->assertForbidden();
-        $this->get($urls['sign'])->assertOk()->assertSee('陳慧娟')->assertSee('laborCanvas');
+        $this->get("$public/m2/reward")->assertForbidden();
+        $sign=$this->get($urls['sign'])->assertOk()->assertSee('陳慧娟')->assertSee('laborCanvas')->assertSee('查看勞報單');
+        preg_match('/data-submit="([^"]+)"/',$sign->getContent(),$match);
         foreach (['reward','labor'] as $kind) {
             $pdf=$this->get($urls[$kind])->assertOk()->assertHeader('content-type','application/pdf')->getContent();
             $text=preg_replace('/\s+/u','',(new Process(['pdftotext','-','-'],null,null,$pdf))->mustRun()->getOutput());
@@ -507,17 +575,20 @@ class SalaryOtherFeesTest extends TestCase
             self::assertStringNotContainsString('莊易霖',$text);
         }
         $pen=['strokes'=>[[[50,150],[150,60],[100,230],[250,100],[370,190],[530,80],[700,170]]]];
-        $this->postJson($urls['sign'],$pen)->assertOk();
-        $this->postJson($urls['sign'],$pen)->assertConflict();
-        $file=DB::table('ppb_staff_document_links')->find(2)->signed_path;
+        $this->postJson($match[1],$pen)->assertOk();
+        $this->postJson($match[1],$pen)->assertConflict();
+        $file=DB::table('ppb_staff_document_links')->sole()->signed_path;
         self::assertSame(Storage::disk('labor_private')->get($file),$this->get($urls['labor'])->assertOk()->getContent());
         $this->assertDatabaseCount('ppb_labor_reports',0);
         $other=$this->postJson("$public/open",['token'=>$temporary])->assertOk()->json('urls');
         $this->get($other['sign'])->assertOk()->assertSee('莊易霖');
         DB::table('ppb_staff_pay')->where('staff_id',8)->update(['extras'=>'{}']);
-        $this->get($other['reward'])->assertForbidden();
+        $this->get($other['reward'])->assertOk();
+        $this->get($urls['sign'])->assertSee('已完成簽名')->assertDontSee('laborCanvas');
+        $this->get(self::HOST.'/labor-sign/open')->assertOk();
+        $this->assertDatabaseHas('ppb_payroll_months',['token_hash'=>hash('sha256',$token)]);
         $this->travel(8)->days();
-        $this->get($urls['reward'])->assertForbidden();
+        $this->get($urls['reward'])->assertStatus(410);
         Http::assertNothingSent();
     }
 
