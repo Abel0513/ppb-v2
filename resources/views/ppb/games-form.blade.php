@@ -66,7 +66,6 @@
   $metadataHeld = $game && $game->hasUnresolvedWp();
   $holdSlots = $metadataHeld;
 @endphp
-@if($wpHeld)<p class="notice">賽事編號仍依發布狀態與補號規則檢查；其他欄位可編輯，WP 狀態待查時暫停變更。</p>@endif
 <form method="post" action="{{ $isEdit ? route('ppb.games.update',[$game,'modal'=>request()->query('modal')==='1' ? '1' : null]) : route('ppb.games.store') }}" id="ppbScheduleForm">@csrf @if($isEdit)@method('PUT')@endif
 @if($isEdit)
 @php
