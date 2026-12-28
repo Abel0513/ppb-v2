@@ -10,6 +10,20 @@ use Illuminate\Validation\ValidationException;
 
 class LaborController
 {
+    public function bundle(Request $request, \App\Services\Ppb\Labor\SignedLaborBundle $bundle)
+    {
+        $month = $request->validate(['month' => 'required|date_format:Y-m'])['month'];
+        $selection = $bundle->select($month);
+        if (!$request->boolean('download')) {
+            return response()->json(['count' => count($selection['signed']), 'pending' => $selection['pending']]);
+        }
+
+        return response($bundle->pdf($selection['signed']), 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'attachment; filename="labor-'.$month.'.pdf"',
+        ]);
+    }
+
     public function index(Request $request)
     {
         abort_unless(\Illuminate\Support\Facades\Schema::hasTable('ppb_labor_reports'),503,'勞報簽名資料表尚未建立，請依既有 migration 閘門處理。');

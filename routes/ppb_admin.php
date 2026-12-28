@@ -100,6 +100,7 @@ Route::prefix('admin')->middleware([
         Route::post('/salary/{document}/send', [\App\Http\Controllers\Ppb\SalaryDocumentController::class, 'send'])->whereNumber('document')->middleware('throttle:10,1,salary-send')->name('ppb.labor.salary.send');
         Route::get('/salary/{document}/preview', [\App\Http\Controllers\Ppb\SalaryDocumentController::class, 'preview'])->whereNumber('document')->name('ppb.labor.salary.preview');
         Route::get('/salary/{document}/download', [\App\Http\Controllers\Ppb\SalaryDocumentController::class, 'download'])->whereNumber('document')->name('ppb.labor.salary.download');
+        Route::get('/bundle', [\App\Http\Controllers\Ppb\LaborController::class, 'bundle'])->name('ppb.labor.bundle');
         Route::get('/', [\App\Http\Controllers\Ppb\LaborController::class, 'index'])->name('ppb.labor.index');
         Route::post('/', [\App\Http\Controllers\Ppb\LaborController::class, 'create'])->middleware('throttle:20,1')->name('ppb.labor.create');
         Route::post('/{report}/send', [\App\Http\Controllers\Ppb\LaborController::class, 'send'])->whereNumber('report')->middleware('throttle:10,1')->name('ppb.labor.send');

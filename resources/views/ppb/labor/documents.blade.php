@@ -25,10 +25,10 @@
 $carry=$periods->get('analyst:'.$d->analyst_id);
 $due=!$carry || $carry->accrued>=500;
 @endphp
-<tr data-analyst-id="{{ $d->analyst_id }}" data-month="{{ $d->salary_month }}"><td class="labor-identity">{{ $d->display_name ?: $d->name }}</td><td class="labor-identity">{{ $d->salary_month }}</td>
+<tr data-analyst-id="{{ $d->analyst_id }}" data-month="{{ $d->salary_month }}"><td class="labor-identity">{{ $d->display_name ?: $d->name }}{{ \App\Services\Ppb\Labor\PayrollMonths::besideName($carry) }}</td><td class="labor-identity">{{ $d->salary_month }}</td>
 <td class="labor-date">
 <div>報酬單：{{ $d->salary_created_at ? \Carbon\CarbonImmutable::parse($d->salary_created_at,'UTC')->tz('Asia/Taipei')->format('Y-m-d H:i') : ($d->salary_count > 1 ? '資料重複，請核對' : '尚未產生') }}</div>
-@if($carry)<div>{{ \App\Services\Ppb\Labor\PayrollMonths::label($carry) }}</div>@endif
+
 @if($due)<div>勞報：{{ $d->report_created_at ? \Carbon\CarbonImmutable::parse($d->report_created_at,'UTC')->tz('Asia/Taipei')->format('Y-m-d H:i') : ($d->report_count > 1 ? '資料重複，請核對' : '尚未產生') }}</div>@endif</td>
 <td class="labor-status">@if($d->send_status === 'processing' || $d->report_send_started_at)發送處理中
 @elseif($d->send_status === 'sent' || $d->report_sent_at)已發送

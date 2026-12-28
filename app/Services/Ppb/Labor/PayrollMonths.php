@@ -34,6 +34,17 @@ final class PayrollMonths
             'amount' => $amount, 'accrued' => $amount + ($carry ? $previous->accrued : 0)];
     }
 
+    public static function besideName(array|object|null $period): string
+    {
+        $p = (object) $period;
+        if (($p->salary_month ?? '') < self::FIRST_MONTH || $p->accrued <= 0) {
+            return '';
+        }
+
+        return ' (累計 '.number_format($p->accrued)
+            .($p->accrued < self::LIMIT ? '，未滿 500 元，結轉下月)' : '，本期結清)');
+    }
+
     public static function label(array|object $period): string
     {
         $p = (object) $period;

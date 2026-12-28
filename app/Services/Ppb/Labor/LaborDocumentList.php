@@ -18,6 +18,11 @@ final class LaborDocumentList
     }
     public function page(string $month,bool $salaryReady)
     {
+        return $this->query($month,$salaryReady)->paginate(20)->appends(['month'=>$month]);
+    }
+
+    public function query(string $month,bool $salaryReady)
+    {
         $keys=DB::table('ppb_labor_reports')->distinct()->select('analyst_id','salary_month')->where('salary_month',$month);
         if($salaryReady)$keys->union(DB::table('ppb_salary_documents')->select('analyst_id','salary_month')->where('salary_month',$month));
         // Keep the two ID spaces disjoint, including when staff_id equals an analyst_id.
@@ -51,6 +56,6 @@ final class LaborDocumentList
                 ->orderByRaw('COALESCE(r.created_at,k.staff_created_at) DESC');
         }
         // Ambiguous legacy duplicates remain a single warning row; never pick an arbitrary PDF.
-        return $query->orderBy('k.analyst_id')->orderBy('k.staff_id')->paginate(20)->appends(['month'=>$month]);
+        return $query->orderBy('k.analyst_id')->orderBy('k.staff_id');
     }
 }
