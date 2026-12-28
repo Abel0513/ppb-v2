@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace App\Services\Ppb\Judging;
 
+use App\Models\PpbGame;
+use App\Services\Ppb\LegacyUnsettledCount;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 
 final class EspnNflScores
@@ -59,27 +62,26 @@ final class EspnNflScores
         return $this->days[$date] = is_array($events) && array_is_list($events) ? ['events' => $events] : $error;
     }
 
-    /** A local fixture fixes the instant. Otherwise search the entire eligible recommendation history. */
-    public function lookup(array $identity, ?CarbonImmutable $recommended, ?CarbonImmutable $kickoff, bool $cachedOnly = false): array
+    /** A local fixture fixes the instant. Otherwise search the previous 14 days of kickoffs. */
+    public function lookup(array $identity, ?CarbonImmutable $kickoff, bool $cachedOnly = false): array
     {
         $away = self::TEAMS[trim($identity['away'])] ?? null;
         $home = self::TEAMS[trim($identity['home'])] ?? null;
-        if (! $away || ! $home || $away === $home || (! $kickoff && ! $recommended)) {
+        if (! $away || ! $home || $away === $home) {
             return ['error' => 'ESPN NFL missing identity'];
         }
         $now = CarbonImmutable::now('UTC');
-        $latest = $now->subHours(4);
         $matches = [];
         // NFL scoreboards are indexed by US calendar date, not the Taipei recommendation day.
         $zone = 'America/New_York';
-        $last = ($kickoff ?? $latest)->tz($zone)->startOfDay();
-        for ($day = ($kickoff ?? $recommended)->tz($zone)->startOfDay(); $day->lte($last); $day = $day->addDay()) {
+        $last = ($kickoff ?? $now)->tz($zone)->startOfDay();
+        for ($day = ($kickoff ?? $now->subDays(14))->tz($zone)->startOfDay(); $day->lte($last); $day = $day->addDay()) {
             $data = $this->day($day->format('Ymd'), $cachedOnly);
             if (isset($data['error'])) {
                 return $data;
             }
             foreach ($data['events'] as $event) {
-                $row = $this->candidate($event, $away, $home, $recommended, $kickoff, $now);
+                $row = $this->candidate($event, $away, $home, $kickoff, $now);
                 if ($row === null) {
                     continue;
                 }
@@ -100,7 +102,11 @@ final class EspnNflScores
         $match = reset($matches);
         foreach ([$match['status'], $match['competition_status']] as $status) {
             if (($status['name'] ?? null) !== 'STATUS_FINAL' || ($status['completed'] ?? true) !== true) {
-                return ['error' => 'ESPN NFL not final'];
+                if (! $cachedOnly) {
+                    Cache::forget(self::finalKey($match));
+                }
+
+                return ['error' => 'ESPN NFL not final', 'start' => $match['start']];
             }
         }
         $score = ['status' => 'Final'];
@@ -115,10 +121,49 @@ final class EspnNflScores
         return ['start' => $match['start'], 'event_id' => $match['event_id'], 'score' => $score];
     }
 
-    private function candidate(mixed $event, string $away, string $home, ?CarbonImmutable $recommended,
-        ?CarbonImmutable $kickoff, CarbonImmutable $now): ?array
+    private static function finalKey(array $event): string
     {
-        $latest = $now->subHours(4);
+        return 'ppb:nfl:final:'.$event['event_id'].':'.$event['start'];
+    }
+
+    // Scoreboard date is kickoff. Without a final whistle timestamp, never backdate the wait.
+    public function ready(array $event, bool $cachedOnly): bool
+    {
+        $key = self::finalKey($event);
+        $now = CarbonImmutable::now('UTC')->timestamp;
+        if (! $cachedOnly) {
+            Cache::add($key, $now, now()->addDays(15));
+        }
+        $firstFinal = Cache::get($key);
+
+        return is_int($firstFinal) && $now - $firstFinal >= 4 * 3600;
+    }
+
+    private static function kickoffKey(PpbGame $game): string
+    {
+        return 'ppb:nfl:kickoff:'.$game->id.':'.hash('sha256', serialize($game->only([
+            'league', 'away_team', 'home_team', 'matchup_text', 'recommended_at', 'fixture_id',
+        ])));
+    }
+
+    public static function rememberKickoff(PpbGame $game, string $utc): void
+    {
+        $key = self::kickoffKey($game);
+        if (Cache::get($key) !== $utc) {
+            Cache::put($key, $utc, now()->addDays(30));
+            LegacyUnsettledCount::forgetToday();
+        }
+    }
+
+    public static function knownKickoff(PpbGame $game): ?CarbonImmutable
+    {
+        $utc = Cache::get(self::kickoffKey($game));
+
+        return $utc ? CarbonImmutable::parse($utc, 'UTC')->tz('Asia/Taipei') : null;
+    }
+
+    private function candidate(mixed $event, string $away, string $home, ?CarbonImmutable $kickoff, CarbonImmutable $now): ?array
+    {
         $competition = $event['competitions'][0] ?? [];
         $teams = $competition['competitors'] ?? null;
         if (! is_array($teams) || count($teams) !== 2 || count($event['competitions']) !== 1) {
@@ -146,8 +191,8 @@ final class EspnNflScores
         if (isset($competition['date']) && $competition['date'] !== $date) {
             return ['error' => 'ESPN NFL conflicting kickoff'];
         }
-        if (($recommended && $start->lte($recommended)) || ($kickoff && ! $kickoff->equalTo($start))
-            || ! $start->betweenIncluded($now->subDays(14), $latest)) {
+        if (($kickoff && ! $kickoff->equalTo($start))
+            || ! $start->betweenIncluded($now->subDays(14), $now)) {
             return null;
         }
         $status = $event['status']['type'] ?? $competition['status']['type'] ?? [];

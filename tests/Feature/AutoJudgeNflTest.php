@@ -3,13 +3,15 @@
 namespace Tests\Feature;
 
 use App\Services\Ppb\Judging\JudgingSlots;
+use App\Services\Ppb\LegacyUnsettledCount;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\LineBusinessFixture;
 use Tests\TestCase;
 
-/** Offline contract tests on a separate matchup. See tests/Live for the three real score checks. */
+/** Offline replay of supplied ESPN fields and independent rejection cases. */
 final class AutoJudgeNflTest extends TestCase
 {
     use LineBusinessFixture;
@@ -48,7 +50,7 @@ final class AutoJudgeNflTest extends TestCase
     {
         Http::fake(function ($request) use ($events, $failSecond) {
             self::assertSame(0, DB::transactionLevel());
-            self::assertContains($request->url(), [self::URL.'20261230', self::URL.'20261231']);
+            self::assertStringStartsWith(self::URL, $request->url());
             self::assertFalse($request->hasHeader('Authorization'));
             if ($failSecond && $request->url() === self::URL.'20261231') {
                 return Http::response([], 503);
@@ -61,12 +63,15 @@ final class AutoJudgeNflTest extends TestCase
     public function test_manual_cross_day_discovery_and_spread_do_not_bind_or_call_jbot(): void
     {
         $this->scoreboard([$this->event()]);
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        $this->assertDatabaseCount('ppb_pick_results', 0);
+        $this->travel(4)->hours();
         $before = DB::table('ppb_games')->first();
         $this->artisan('ppb:auto-judge')->expectsOutputToContain('已判=1')->assertSuccessful();
         $this->assertDatabaseHas('ppb_pick_results', ['game_id' => 1, 'result_state' => 2]);
         self::assertEquals($before, DB::table('ppb_games')->first());
         $this->artisan('ppb:auto-judge')->assertSuccessful();
-        Http::assertSentCount(2);
+        Http::assertSentCount(30);
     }
 
     public function test_bound_fixture_uses_exact_kickoff_and_total(): void
@@ -77,13 +82,17 @@ final class AutoJudgeNflTest extends TestCase
         DB::table('ppb_submissions')->where('id', 3)->update(['recommend_pick' => '推 全場大小44.5大']);
         $this->scoreboard([$this->event()]);
         $this->artisan('ppb:auto-judge')->assertSuccessful();
+        $this->assertDatabaseCount('ppb_pick_results', 0);
+        self::assertSame('12/31 09:00', app(LegacyUnsettledCount::class)->snapshot()['games'][0]['at']);
+        $this->travel(4)->hours();
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
         $this->assertDatabaseHas('ppb_pick_results', ['game_id' => 1, 'result_state' => 1]);
-        Http::assertSentCount(1);
+        Http::assertSentCount(2);
     }
 
     public static function rejected(): array
     {
-        return array_map(fn ($case) => [$case], ['not final', 'incomplete', 'conflicting status', 'conflicting date', 'missing score', 'invalid score', 'reverse', 'duplicate', 'kickoff', 'too early', 'before recommendation', 'bad date', 'partial history']);
+        return array_map(fn ($case) => [$case], ['not final', 'incomplete', 'conflicting status', 'conflicting date', 'missing score', 'invalid score', 'reverse', 'duplicate', 'kickoff', 'future', 'before recommendation', 'bad date', 'partial history']);
     }
 
     #[DataProvider('rejected')]
@@ -112,7 +121,7 @@ final class AutoJudgeNflTest extends TestCase
                 break;
             case 'kickoff': DB::table('ppb_games')->update(['starts_at' => '2026-12-31 02:00:00']);
                 break;
-            case 'too early': $event['date'] = '2026-12-31T11:01Z';
+            case 'future': $event['date'] = '2026-12-31T23:01Z';
                 break;
             case 'before recommendation': $event['date'] = '2026-12-30T08:00Z';
                 break;
@@ -121,12 +130,16 @@ final class AutoJudgeNflTest extends TestCase
         }
         $this->scoreboard([$event, ...$other], $case === 'partial history');
         $this->artisan('ppb:auto-judge')->assertExitCode($case === 'partial history' ? 1 : 0);
+        $this->travel(4)->hours();
+        $this->artisan('ppb:auto-judge')->assertExitCode($case === 'partial history' ? 1 : 0);
         $this->assertDatabaseCount('ppb_pick_results', 0);
     }
 
     public function test_changed_pick_prevents_write_without_another_network_request(): void
     {
         $this->scoreboard([$this->event()]);
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        $this->travel(4)->hours();
         $slots = app(JudgingSlots::class);
         $snapshot = $slots->snapshot(1);
         $id = collect($snapshot)->search(fn ($slot) => $slot['reason'] === null);
@@ -134,6 +147,78 @@ final class AutoJudgeNflTest extends TestCase
         DB::table('ppb_submissions')->where('id', 3)->update(['recommend_pick' => '推 全場大小46.5小']);
         self::assertFalse($slots->store(1, $id, $snapshot[$id], 1));
         $this->assertDatabaseCount('ppb_pick_results', 0);
-        Http::assertSentCount(2);
+        Http::assertSentCount(30);
+    }
+
+    public function test_withdrawn_final_requires_four_new_hours_even_with_a_known_kickoff(): void
+    {
+        DB::table('ppb_games')->update(['starts_at' => '2026-12-31 01:00:00']);
+        $event = $this->event();
+        Http::fake(function ($request) use (&$event) {
+            self::assertSame(self::URL.'20261230', $request->url());
+
+            return Http::response(['events' => [$event]]);
+        });
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        $this->travel(3)->hours();
+        $event['status']['type']['name'] = 'STATUS_IN_PROGRESS';
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        $this->travel(1)->hours();
+        $event['status']['type']['name'] = 'STATUS_FINAL';
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        $this->assertDatabaseCount('ppb_pick_results', 0);
+        $this->travel(4)->hours();
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        $this->assertDatabaseHas('ppb_pick_results', ['game_id' => 1, 'result_state' => 2]);
+    }
+
+    public static function decemberGames(): array
+    {
+        return [
+            [787, 71, '802', 24, '休士頓德州人', '費城老鷹', 'Houston Texans', 'Philadelphia Eagles', '2026-12-25T01:15Z', '12/25 09:15', 17, 13, '+7.5'],
+            [790, 74, '804', 25, '洛杉磯公羊', '西雅圖海鷹', 'Los Angeles Rams', 'Seattle Seahawks', '2026-12-26T01:15Z', '12/26 09:15', 13, 20, '-3.5'],
+            [797, 80, '814', 27, '舊金山四九人', '堪薩斯酋長', 'San Francisco 49ers', 'Kansas City Chiefs', '2026-12-27T21:25Z', '12/28 05:25', 9, 20, '+2.5'],
+        ];
+    }
+
+    #[DataProvider('decemberGames')]
+    public function test_first_final_observation_starts_wait_and_supplies_missing_dropdown_time(
+        $id, $number, $lottery, $day, $away, $home, $awayName, $homeName, $utc, $taipei, $awayScore, $homeScore, $line
+    ): void {
+        $first = CarbonImmutable::parse('2026-12-28 08:00:00', 'UTC');
+        $this->travelTo($first);
+        $matchup = "國家美式足球聯盟 $away@$home";
+        DB::table('ppb_games')->update(['id' => $id, 'game_number' => $number, 'active_number' => $number,
+            'recommended_at' => "2026-12-$day 08:00:00", 'matchup_text' => $matchup, 'away_team' => $away,
+            'home_team' => $home, 'play_value' => $line, 'notes' => json_encode(['lottery_no' => $lottery])]);
+        DB::table('ppb_assignments')->update(['game_id' => $id]);
+        DB::table('ppb_submissions')->update(['game_id' => $id]);
+        // Control pick for the home spread, not a production analyst's text.
+        DB::table('ppb_submissions')->where('id', 3)->update(['recommend_pick' => "推 全場讓分 $home$line"]);
+        $event = $this->event();
+        $event['date'] = $utc;
+        $event['competitions'][0]['competitors'] = [
+            ['homeAway' => 'home', 'team' => ['displayName' => $homeName], 'score' => (string) $homeScore],
+            ['homeAway' => 'away', 'team' => ['displayName' => $awayName], 'score' => (string) $awayScore],
+        ];
+        $date = CarbonImmutable::parse($utc)->tz('America/New_York')->format('Ymd');
+        Http::fake(function ($request) use ($date, $event) {
+            self::assertStringStartsWith(self::URL, $request->url());
+
+            return Http::response(['events' => $request->url() === self::URL.$date ? [$event] : []]);
+        });
+        $list = app(LegacyUnsettledCount::class);
+        $before = $list->snapshot();
+        self::assertSame('—', $before['games'][0]['at']);
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        $this->assertDatabaseCount('ppb_pick_results', 0);
+        $before['games'][0]['at'] = $taipei;
+        self::assertSame($before, $list->snapshot());
+        $this->travelTo($first->addHours(4)->subSecond());
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        $this->assertDatabaseCount('ppb_pick_results', 0);
+        $this->travelTo($first->addHours(4));
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        $this->assertDatabaseHas('ppb_pick_results', ['game_id' => $id, 'result_state' => 1]);
     }
 }

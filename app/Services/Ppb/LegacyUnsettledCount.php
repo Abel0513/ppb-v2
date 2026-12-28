@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Ppb;
 
 use App\Models\PpbGame;
+use App\Services\Ppb\Judging\EspnNflScores;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
 
@@ -19,7 +20,7 @@ class LegacyUnsettledCount
     private const WINDOW_START = '2026-10-15 00:00:00';
     // Badge and dropdown only. Display codes can be reassigned or reused across months.
     private const HIDDEN_GAME_IDS = [713, 636, 639];
-    private const CACHE_PREFIX = 'ppb:legacy-unsettled:v6:';
+    private const CACHE_PREFIX = 'ppb:legacy-unsettled:v7:';
     private const LAST_KEY = 'ppb:legacy-unsettled:last:v3';
 
     public function __construct(private SchedulePickDisplay $display) {}
@@ -87,9 +88,14 @@ class LegacyUnsettledCount
                     foreach ($display['archived'][$game->id] ?? [] as $slot) $states[] = $slot['preview']['is_win'] ?? null;
                     foreach ($display['unlinked'][$game->id]['pick'] ?? [] as $slot) $states[] = $slot['preview']['is_win'] ?? null;
                     if ($states !== [] && collect($states)->contains(fn ($state) => !in_array((int) $state, [1, 2], true))) {
+                        $kickoff = app(GameStartTime::class)->actual($game);
+                        if (! $kickoff && EspnNflScores::supports((string) $game->league)) {
+                            $kickoff = EspnNflScores::knownKickoff($game);
+                        }
                         $out[] = [
                             'code' => $game->display_code,
-                            'at' => $game->recommended_at->toImmutable()->timezone('Asia/Taipei'),
+                            'sort' => $game->recommended_at,
+                            'at' => $kickoff?->format('m/d H:i') ?? '—',
                             'matchup' => $game->matchup_text ?: $game->away_team.' @ '.$game->home_team,
                             'url' => route('ppb.games.index', ['game_id' => $game->id], false).'#ppb-game-'.$game->id,
                         ];
@@ -102,9 +108,9 @@ class LegacyUnsettledCount
 
     private function format(array $games): array
     {
-        usort($games, fn ($left, $right) => $left['at'] <=> $right['at']);
+        usort($games, fn ($left, $right) => $left['sort'] <=> $right['sort']);
         foreach ($games as &$game) {
-            $game['at'] = $game['at']->format('m/d H:i');
+            unset($game['sort']);
         }
 
         return $games;

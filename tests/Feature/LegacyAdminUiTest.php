@@ -877,9 +877,9 @@ class LegacyAdminUiTest extends TestCase
         DB::table('ppb_submissions')->where('legacy_source_pick_id',9001)->update(['content_body'=>null]);
 
         $games = [
-            ['code' => 'E24', 'at' => '10/22 16:00', 'matchup' => '奧蘭多魔術@鳳凰城太陽', 'url' => '/admin/games?game_id=116#ppb-game-116'],
-            ['code' => 'G19', 'at' => '10/24 11:00', 'matchup' => 'Unrelated V2 game', 'url' => '/admin/games?game_id=19#ppb-game-19'],
-            ['code' => 'G15', 'at' => '10/27 11:00', 'matchup' => 'Fixture', 'url' => '/admin/games?game_id=15#ppb-game-15'],
+            ['code' => 'E24', 'at' => '—', 'matchup' => '奧蘭多魔術@鳳凰城太陽', 'url' => '/admin/games?game_id=116#ppb-game-116'],
+            ['code' => 'G19', 'at' => '—', 'matchup' => 'Unrelated V2 game', 'url' => '/admin/games?game_id=19#ppb-game-19'],
+            ['code' => 'G15', 'at' => '—', 'matchup' => 'Fixture', 'url' => '/admin/games?game_id=15#ppb-game-15'],
         ];
         $expected = ['count' => count($games), 'games' => $games];
         $this->getJson($url)->assertOk()->assertExactJson($expected);
@@ -929,7 +929,7 @@ class LegacyAdminUiTest extends TestCase
         self::assertNull(\App\Services\Ppb\LegacyUnsettledCount::lastKnown());
         $this->getJson(self::HOST.'/admin/games/unsettled-count')->assertOk()->assertExactJson([
             'count' => 1, 'games' => [[
-                'code' => 'G11', 'at' => '12/04 16:00', 'matchup' => '美國職籃 金州勇士@洛杉磯快艇',
+                'code' => 'G11', 'at' => '—', 'matchup' => '美國職籃 金州勇士@洛杉磯快艇',
                 'url' => '/admin/games?game_id=785#ppb-game-785',
             ]],
         ]);
@@ -2052,7 +2052,7 @@ class LegacyAdminUiTest extends TestCase
         DB::table('ppb_assignments')->insert(['game_id' => 32, 'kind' => 'pick', 'slot_no' => 1, 'original_analyst_id' => 12, 'current_analyst_id' => 12]);
         $count = self::HOST.'/admin/games/unsettled-count';
         $this->getJson($count)->assertOk()->assertExactJson(['count' => 1, 'games' => [
-            ['code' => 'G3', 'at' => '10/30 11:00', 'matchup' => 'Native match', 'url' => '/admin/games?game_id=30#ppb-game-30'],
+            ['code' => 'G3', 'at' => '—', 'matchup' => 'Native match', 'url' => '/admin/games?game_id=30#ppb-game-30'],
         ]]);
         $this->postJson(self::HOST.'/admin/games/30/assignments/'.$pick.'/result')->assertOk()->assertJson(['is_win' => 1]);
         self::assertSame(['assignment', $pick], [DB::table('ppb_pick_results')->value('source_type'), (int) DB::table('ppb_pick_results')->value('source_id')]);
@@ -2081,8 +2081,8 @@ class LegacyAdminUiTest extends TestCase
         }
 
         $this->getJson(self::HOST.'/admin/games/unsettled-count')->assertOk()->assertExactJson(['count' => 2, 'games' => [
-            ['code' => 'G41', 'at' => '10/21 16:00', 'matchup' => 'Imported', 'url' => '/admin/games?game_id=41#ppb-game-41'],
-            ['code' => 'G3', 'at' => '10/30 11:00', 'matchup' => 'Native match', 'url' => '/admin/games?game_id=30#ppb-game-30'],
+            ['code' => 'G41', 'at' => '—', 'matchup' => 'Imported', 'url' => '/admin/games?game_id=41#ppb-game-41'],
+            ['code' => 'G3', 'at' => '—', 'matchup' => 'Native match', 'url' => '/admin/games?game_id=30#ppb-game-30'],
         ]]);
     }
 
