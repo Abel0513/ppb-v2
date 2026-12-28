@@ -452,6 +452,9 @@ class LineWebhookTest extends TestCase
         }
         config(['ppb_schedule.jbot_enabled'=>true,'ppb_schedule.jbot_token'=>'synthetic-test-only']);
         $attempts=0;Http::fake(function()use($result,&$attempts){$attempts++;self::assertSame(0,DB::transactionLevel());if($result==='timeout')throw new \Illuminate\Http\Client\ConnectionException('synthetic');return Http::response(['data'=>[['id'=>'335','away'=>'A','home'=>'H','time'=>now('Asia/Taipei')->addHours(2)->toDateTimeString()]]]);});
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Foundation\Http\Events\RequestHandled::class, function () use (&$attempts) {
+            self::assertSame(0, $attempts, 'The webhook must respond before the lottery lookup starts.');
+        });
         $this->send([$this->event()])->assertOk();$this->click($this->option());
         self::assertSame('SAVED',$this->code());self::assertSame($result==='timeout'?null:'335',\App\Models\PpbGame::find(1)->lotteryNumber());
         self::assertStringContainsString('上傳成功。✅',end($this->messaging->replies)['text']);self::assertSame(1,$attempts);

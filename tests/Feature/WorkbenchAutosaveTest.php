@@ -8,6 +8,21 @@ class WorkbenchAutosaveTest extends TestCase
 {
     use LineBusinessFixture;
     private function save(array $extra=[]){return $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',$extra+['revision_token'=>$this->token(3),'pick_id'=>3,'recommend_pick'=>' 推薦 ','short_analysis'=>" \n第一段\n\n第二段 \n"]);}
+    public function test_number_only_change_preserves_revision_but_game_and_admin_edits_still_conflict(): void
+    {
+        $this->businessDatabase();
+        $revision = $this->token(3);
+        DB::table('ppb_games')->where('id', 1)->update(['notes' => '{"lottery_no":"364"}', 'updated_at' => now()]);
+        $saved = $this->save(['revision_token' => $revision])->assertOk()->json('revision_token');
+        DB::table('ppb_games')->where('id', 1)->update(['home_team' => '更正主隊']);
+        $this->save(['revision_token' => $saved])->assertConflict();
+
+        $fresh = $this->token(3);
+        DB::table('ppb_submissions')->where('assignment_id', 3)->update(['analysis_text' => '後台更正']);
+        $this->save(['revision_token' => $fresh])->assertConflict();
+        self::assertSame('後台更正', DB::table('ppb_submissions')->where('assignment_id', 3)->value('analysis_text'));
+    }
+
     public function test_d18_writes_both_official_fields_before_kickoff_and_scores_only_nonblank_body_changes():void
     {
         $this->businessDatabase();DB::table('ppb_games')->where('id',1)->update(['starts_at'=>now('UTC')->addHours(2),'recommended_at'=>now('UTC')->addHour(),'wp_locked_at'=>now()]);

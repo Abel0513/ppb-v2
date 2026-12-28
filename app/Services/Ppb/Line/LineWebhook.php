@@ -229,7 +229,7 @@ class LineWebhook
             $this->messaging->reply($reply, ['type'=>'text', 'text'=>$this->successText($a)]));
         $link=null;
         try{$link=app(LineManuscriptEffects::class)->run($a->id,$state['kind'],true);}catch(\Throwable $e){try{LineAudit::event($a->game_id,'line.effects_unavailable',['assignment_id'=>$a->id]);}catch(\Throwable $ignored){/* No raw error logging. */}}
-        app(\App\Services\Ppb\Schedule\UploadLotteryNumber::class)->fill((int)$a->game_id);
+        app(\App\Services\Ppb\Schedule\UploadLotteryNumber::class)->fillAfterResponse((int)$a->game_id);
         if($state['kind']==='long'){
             if(config('ppb_line.mode')!=='production' || !config('ppb_line.wp_publish_enabled'))$link=null;
             $acknowledged = $this->messaging->push($user,$this->successText($a,$link));

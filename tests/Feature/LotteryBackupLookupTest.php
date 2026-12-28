@@ -31,6 +31,58 @@ class LotteryBackupLookupTest extends TestCase
             'ppb_schedule.lottery_backup_url' => self::BACKUP, 'ppb_schedule.lottery_backup_token' => 'synthetic-backup-token']);
     }
 
+    public static function autosaves(): array
+    {
+        return [['/liff/upload/autosave', '原備註'], ['/analyst/autosave', '{"lottery_no":"8888","keep":"原備註"}']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('autosaves')]
+    public function test_autosave_returns_revision_before_slow_backup_and_survives_later_fill(string $path, string $notes): void
+    {
+        $this->prepare('10 minutes');
+        config(['app.url' => 'https://ppbaos.com']);
+        DB::table('ppb_games')->where('id', 1)->update([
+            'fixture_id' => null, 'starts_at' => null, 'matchup_mode' => 'manual',
+            'sport' => 'other', 'league' => '未對照聯盟', 'notes' => $notes,
+        ]);
+        $responses = [];
+        $calls = [];
+        // HTTP tests run termination before postJson returns. Observe the response at the kernel boundary.
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Foundation\Http\Events\RequestHandled::class,
+            function ($event) use (&$responses) {
+                $responses[] = $event->response->getContent();
+            });
+        Http::fake([self::BACKUP.'/*' => function () use (&$calls, &$responses) {
+            $calls[] = count($responses);
+            $this->travel(30)->seconds();
+            if (count($calls) === 1) throw new \Illuminate\Http\Client\ConnectionException('timeout');
+            return Http::response(['ok' => true, 'numbered_games' => [[
+                'lottery_no' => '802', 'away' => 'A', 'home' => 'H',
+                'kickoff' => now('Asia/Taipei')->addHours(5)->toIso8601String(),
+            ]]]);
+        }]);
+
+        $save = fn ($revision, $text) => $this->postJson('https://ppbaos.com'.$path, [
+            'pick_id' => 3, 'revision_token' => $revision, 'recommend_pick' => '推主隊', 'short_analysis' => $text,
+        ]);
+        $initial = $this->token(3);
+        $first = $save($initial, '第一版')->assertOk()->json('revision_token');
+        self::assertNotSame($initial, $first);
+        self::assertSame($first, json_decode($responses[0], true)['revision_token']);
+        self::assertSame([1], $calls);
+        self::assertSame($notes, PpbGame::find(1)->notes);
+
+        $second = $save($first, '第二版')->assertOk()->json('revision_token');
+        self::assertSame([1, 2], $calls);
+        self::assertSame('802', PpbGame::find(1)->lotteryNumber());
+        $third = $save($second, '第三版')->assertOk()->json('revision_token');
+        self::assertSame([1, 2], $calls);
+        $save($second, '過期稿')->assertConflict();
+        DB::table('ppb_games')->where('id', 1)->update(['notes' => '{"lottery_no":"802","keep":"後台修改"}']);
+        $save($third, '覆寫')->assertConflict();
+        self::assertSame('第三版', DB::table('ppb_submissions')->where('assignment_id', 3)->value('analysis_text'));
+    }
+
     private function fake(array $jbotRows): void
     {
         Http::fake([

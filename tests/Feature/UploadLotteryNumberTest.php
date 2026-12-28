@@ -35,11 +35,16 @@ class UploadLotteryNumberTest extends TestCase
         $this->prepare();$assignments=DB::table('ppb_assignments')->orderBy('id')->get()->toJson();
         Http::fake(function($r){self::assertSame(0,DB::transactionLevel());self::assertSame('submitted',DB::table('ppb_submissions')->where('id',$this->uploadId)->value('status'));return Http::response(['data'=>[$this->match()]]);});
         $this->uploadId=$path==='long'?1:3;
+        $lookupCounts = [];
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Foundation\Http\Events\RequestHandled::class, function () use (&$lookupCounts) {
+            $lookupCounts[] = Http::recorded()->count();
+        });
         $response=$this->save($path)->assertOk();
         self::assertSame('335',PpbGame::find(1)->lotteryNumber());self::assertSame('preserved',json_decode(PpbGame::find(1)->notes,true)['keep']);
         self::assertSame($assignments,DB::table('ppb_assignments')->orderBy('id')->get()->toJson());
         if($path==='autosave')self::assertSame($this->token(3),$response->json('revision_token'));
         $this->save($path)->assertOk();Http::assertSentCount(1);
+        self::assertSame([0, 1], $lookupCounts);
     }
     private int $uploadId=3;
     public static function noFill():array{return [['none'],['many'],['other_team'],['outside'],['missing_time'],['invalid_time'],['timeout'],['http_error'],['quota'],['disabled'],['manual_number'],['missing_fixture'],['actual_time_differs']];}

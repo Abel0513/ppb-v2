@@ -4,7 +4,6 @@ namespace App\Services\Ppb\Line;
 
 use App\Services\Ppb\AssignmentEligibility;
 use App\Models\PpbAssignment;
-use App\Models\PpbGame;
 use App\Services\Ppb\GameStartTime;
 use App\Services\Ppb\Schedule\UploadLotteryNumber;
 use Illuminate\Database\QueryException;
@@ -19,7 +18,7 @@ final class WorkbenchAutosave
         abort_unless($hint->status === 'active' && (int) $hint->current_analyst_id === $analyst && in_array($hint->kind, ['pick', 'bonus'], true), 404);
         $hint->loadMissing('game');
         try {
-            [$assignment, $saved, $changed] = DB::transaction(function () use ($hint, $analyst, $data, $workbench) {
+            [$assignmentId, $revision, $changed] = DB::transaction(function () use ($hint, $analyst, $data, $workbench) {
                 $game = app(GameStartTime::class)->lockGame($hint->game);
                 $a = PpbAssignment::whereKey($hint->id)->lockForUpdate()->firstOrFail();
                 abort_unless($a->status === 'active' && (int) $a->current_analyst_id === $analyst && in_array($a->kind, ['pick', 'bonus'], true), 404);
@@ -48,23 +47,26 @@ final class WorkbenchAutosave
                 $portal->syncState($a, $row, $state, $values['analysis_text']);
                 DB::table('ppb_manuscript_drafts')->where('assignment_id', $a->id)->where('analyst_id', $analyst)->delete();
 
-                return [$a, DB::table('ppb_submissions')->where('assignment_id', $a->id)->sole(),
+                // Issue the revision for exactly the locked state we saved, before any external effects.
+                $saved = DB::table('ppb_submissions')->where('assignment_id', $a->id)->sole();
+                return [(int) $a->id, $portal->version($a, $saved, $game, false),
                     $values['analysis_text'] !== '' && $values['analysis_text'] !== (string) $row?->analysis_text];
             }, 3);
         } catch (QueryException $e) {
             abort(503, 'LINE_AUTOSAVE_UNAVAILABLE');
         }
         if ($changed) {
-            try {
-                app(LineManuscriptEffects::class)->run((int) $assignment->id, 'short');
-            } catch (\Throwable) {
-                // The write already committed. Scoring is recoverable via ppb:retry-manuscript-score.
-                \Illuminate\Support\Facades\Log::warning('自動儲存已完成，稿件評分待補評。', ['assignment_id' => $assignment->id]);
-            }
+            defer(static function () use ($assignmentId) {
+                try {
+                    app(LineManuscriptEffects::class)->run($assignmentId, 'short');
+                } catch (\Throwable) {
+                    // The write already committed. Scoring is recoverable via ppb:retry-manuscript-score.
+                    \Illuminate\Support\Facades\Log::warning('自動儲存已完成，稿件評分待補評。', ['assignment_id' => $assignmentId]);
+                }
+            }, always: true);
         }
-        app(UploadLotteryNumber::class)->fill((int) $hint->game_id);
+        app(UploadLotteryNumber::class)->fillAfterResponse((int) $hint->game_id);
 
-        // Number auto-fill may update the game. Never hand out a concurrent editor's manuscript token.
-        return app(AnalystPortal::class)->version($assignment, $saved, $assignment->game);
+        return $revision;
     }
 }

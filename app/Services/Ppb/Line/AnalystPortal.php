@@ -12,9 +12,17 @@ class AnalystPortal
 {
     public function version(PpbAssignment $assignment, ?object $row, PpbGame $game, ?bool $open = null): string
     {
+        // Mirror ScheduleManager's wrapping of plain notes when it adds lottery_no.
+        $attributes = $game->getAttributes();
+        $notes = json_decode((string) $game->notes, true);
+        if (!is_array($notes)) $notes = ['notes' => $game->notes];
+        unset($notes['lottery_no'], $attributes['updated_at']);
+        if (in_array($notes['notes'] ?? null, [null, ''], true)) unset($notes['notes']);
+        $attributes['notes'] = $notes;
+
         return hash('sha256', json_encode([
             'line-manuscript-v2', $open ?? $this->open($assignment), $assignment->getAttributes(), $row,
-            $game->getAttributes(),
+            $attributes,
         ], JSON_THROW_ON_ERROR));
     }
 
