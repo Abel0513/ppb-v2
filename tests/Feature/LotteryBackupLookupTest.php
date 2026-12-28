@@ -31,6 +31,49 @@ class LotteryBackupLookupTest extends TestCase
             'ppb_schedule.lottery_backup_url' => self::BACKUP, 'ppb_schedule.lottery_backup_token' => 'synthetic-backup-token']);
     }
 
+    public static function skippedLookups(): array
+    {
+        return [
+            'connection failure' => ['connection', 'UNAVAILABLE'],
+            'timeout' => ['timeout', 'UNAVAILABLE'],
+            'HTTP error' => ['http', 'UNAVAILABLE'],
+            'invalid JSON' => ['json', 'UNAVAILABLE'],
+            'unsuccessful response' => ['failed', 'UNAVAILABLE'],
+            'missing list' => ['missing', 'UNAVAILABLE'],
+            'object instead of list' => ['object', 'UNAVAILABLE'],
+            'empty list' => ['empty', 'NO_MATCH'],
+            'different teams' => ['different', 'NO_MATCH'],
+            'multiple matching numbers' => ['ambiguous', 'NO_MATCH'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('skippedLookups')]
+    public function test_backup_audit_distinguishes_unavailable_list_from_no_unique_match(string $case, string $reason): void
+    {
+        $this->prepare('10 minutes');
+        config(['ppb_schedule.jbot_enabled' => false]);
+        $before = PpbGame::findOrFail(1)->getAttributes();
+        $game = ['away' => 'A', 'home' => 'H', 'kickoff' => now('Asia/Taipei')->addHours(5)->toIso8601String()];
+        Http::fake([self::BACKUP.'/*' => fn () => match ($case) {
+            'connection', 'timeout' => throw new \Illuminate\Http\Client\ConnectionException($case.' synthetic-backup-token'),
+            'http' => Http::response('private response', 503),
+            'json' => Http::response('invalid JSON'),
+            'failed' => Http::response(['ok' => false, 'numbered_games' => []]),
+            'missing' => Http::response(['ok' => true]),
+            'object' => Http::response('{"ok":true,"numbered_games":{}}'),
+            'empty' => Http::response(['ok' => true, 'numbered_games' => []]),
+            'different' => Http::response(['ok' => true, 'numbered_games' => [['away' => 'X', 'lottery_no' => '802'] + $game]]),
+            'ambiguous' => Http::response(['ok' => true, 'numbered_games' => [
+                ['lottery_no' => '802'] + $game, ['lottery_no' => '803'] + $game,
+            ]]),
+        }]);
+
+        self::assertFalse(app(UploadLotteryNumber::class)->fill(1));
+        self::assertSame($before, PpbGame::findOrFail(1)->getAttributes());
+        $event = DB::table('ppb_schedule_events')->where('game_id', 1)->where('event', 'line.lottery_backup_skipped')->sole();
+        self::assertSame(['code' => 'LOTTERY_BACKUP_BACKUP_'.$reason], json_decode($event->detail_json, true));
+    }
+
     public static function autosaves(): array
     {
         return [['/liff/upload/autosave', '原備註'], ['/analyst/autosave', '{"lottery_no":"8888","keep":"原備註"}']];
