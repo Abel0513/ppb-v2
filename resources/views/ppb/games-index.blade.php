@@ -348,7 +348,6 @@
         frame.addEventListener('load',()=>{
           try {
             const loc=frame.contentWindow.location;
-            // V2 form POST redirects to a protected game details page on success.
             if(loc.origin!==window.location.origin)return;
             frame.contentDocument.querySelector('[data-close-schedule-form]')?.addEventListener('click',event=>{
               event.preventDefault();
@@ -359,8 +358,9 @@
             if(/^\/admin\/games\/\d+\/?$/.test(loc.pathname)){
               window.location.assign(loc.href);
             } else if(loc.pathname==='/admin/games'){
-              // PPB INS1: keep the #ppb-game-ID fragment after safe insertion.
-              window.location.assign(loc.href);
+              // Insert locates the new card. Append refreshes the current list and filters.
+              if (loc.hash) window.location.assign(loc.href);
+              else window.location.reload();
             }
           } catch (_) { /* A non-local frame will not be navigated. */ }
         });

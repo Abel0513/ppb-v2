@@ -158,7 +158,10 @@ class MatchFixtureParityTest extends TestCase
         foreach(['/admin/games/create?match_date=2026-12-10','/admin/games/'.$game->id.'/edit']as$url){$isEdit=str_ends_with($url,'/edit');
             $html=$this->get(self::HOST.$url)->assertOk()->getContent();$dom=new \DOMDocument;@$dom->loadHTML($html);$x=new \DOMXPath($dom);
             foreach($expected as$id=>$label){$option=$x->query('//select[@id="fixtureSelect"]/option[@value="'.$id.'"]')->item(0);self::assertSame($label,trim($option->textContent));self::assertSame(\App\Services\Ppb\Schedule\FixtureIdentity::stamp(DB::table('ppb_sport_fixtures')->where('id',$id)->first()),$option->getAttribute('data-stamp'));}
-            $times=[];foreach($x->query($isEdit?'//input[@type="hidden" and @name="match_time"]':'//select[@name="match_time"]/option')as$o)$times[]=$o->getAttribute('value');self::assertSame($isEdit?['11:00']:['','11:00','16:00'],$times); // M2: the old edit dialog has no slot field; the stored slot travels hidden.
+            $times=[];
+            foreach ($x->query('//select[@name="match_time"]/option') as $option) $times[]=$option->getAttribute('value');
+            self::assertSame(['','11:00','16:00'], $times);
+            if ($isEdit) self::assertSame('11:00', $x->evaluate('string(//select[@name="match_time"]/option[@selected]/@value)'));
         }
     }
 

@@ -124,6 +124,47 @@ class ScheduleManager
             $this->event($next->id,'renumber.compact',['old'=>$old,'new'=>$target]);
         }
     }
+    /** Called with the month/type scope locked. Keep the existing order within each time slot. */
+    private function reorderForTime(PpbGame $edited): void
+    {
+        $month = $edited->month_key;
+        $type = $edited->game_type;
+        if (!$edited->active_number) $this->reject('歷史賽事沒有現行編號，無法安全重排。');
+
+        $games = $this->active($month, $type)->orderBy('active_number')->lockForUpdate()->get();
+        $numbers = $games->pluck('active_number');
+        // Use the pending time for the edited row and the locked database values for all others.
+        $ordered = $games->map(fn ($game) => $game->is($edited) ? $edited : $game)
+            ->sortBy(fn ($game) => $game->recommended_at?->getTimestamp())->values();
+
+        $moves = [];
+        foreach ($ordered as $index => $game) {
+            $target = $numbers[$index];
+            if ($game->active_number === $target) continue;
+            if ($game->game_number !== $game->active_number || !$game->recommended_at || $game->status === 'cancelled') {
+                $this->reject("{$game->display_code} 的編號或推薦時間無法確認，無法安全重排。");
+            }
+            if ($this->verifiedWp($game) || $this->unresolvedWp($game) || $this->attachedHistory($game)) {
+                $this->reject("{$game->display_code} 已有投稿、代班、發布或歷史紀錄，無法安全重排，推薦時間未變更。");
+            }
+            $moves[$game->id] = [$game, $target];
+        }
+        if (!$moves) return;
+        $targets = array_column($moves, 1);
+        if ($this->reservedNumbers($month, $type)->whereNull('active_number')
+            ->whereIn('game_number', $targets)->lockForUpdate()->first(['id'])) {
+            $this->reject('重排涉及歷史保留編號，推薦時間未變更。');
+        }
+
+        // Release only the moving rows inside this transaction to satisfy the unique active index.
+        PpbGame::whereKey(array_keys($moves))->update(['active_number' => null]);
+        foreach ($moves as [$game, $target]) {
+            $old = $game->game_number;
+            $game->update(['game_number' => $target, 'active_number' => $target]);
+            $this->event($game->id, 'renumber.time', ['old' => $old, 'new' => $target]);
+        }
+    }
+
     private function nextNumber(string $month,int $type): int {
         $last=$this->reservedNumbers($month,$type)->orderByDesc('game_number')->lockForUpdate()->first(['game_number']);
         return 1+(int)($last?->game_number ?? 0);
@@ -163,6 +204,14 @@ class ScheduleManager
             $children=$locked->assignments()->orderBy('id')->lockForUpdate()->get();
             ScheduleVersion::assert($expectedVersion,ScheduleVersion::game($locked,$children, lock: true));
             if ($locked->status==='cancelled') $this->reject('已取消的賽事只能查看歷史。');
+            if (($data['month_key'] ?? $locked->month_key) !== $locked->month_key ||
+                ($data['game_type'] ?? $locked->game_type) !== $locked->game_type) {
+                $this->reject('既有賽事不可直接跨月份或 G/E 類型搬移，請使用取消與重新建立。');
+            }
+            if (isset($data['recommended_at'])) {
+                $locked->recommended_at = $data['recommended_at'];
+                if ($locked->isDirty('recommended_at')) $this->reorderForTime($locked);
+            }
             $written = $children->where('status','active')->whereIn('kind',['pick','bonus']);
             $existing = empty($slots['_content']) ? collect() : app(\App\Services\Ppb\Line\AssignmentManuscripts::class)->batch($written, true);
             if(!empty($slots['_content']))foreach($written as $a){
@@ -258,9 +307,6 @@ class ScheduleManager
                 app(FormManuscripts::class)->apply($locked,$slots['_content']??[]);
                 $this->event($locked->id, 'game.updated', ['number' => $locked->display_code, 'wp_metadata_only' => true]);
                 return $locked;
-            }
-            if ($data['month_key']!==$locked->month_key || $data['game_type']!==$locked->game_type) {
-                $this->reject('既有賽事不可直接跨月份或 G/E 類型搬移，請使用取消與重新建立。');
             }
             // ADM:1446-1452: an existing long post retains #177's number-only synchronization gate.
             if(!$numberSynchronized && $verified && array_key_exists('lottery_no',$data) && $data['lottery_no']!==$locked->lotteryNumber())
