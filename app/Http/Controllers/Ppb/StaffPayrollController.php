@@ -2,9 +2,12 @@
 
 namespace App\Http\Controllers\Ppb;
 
+use App\Services\Ppb\Labor\PayrollMonths;
+use App\Services\Ppb\Line\LineBindingAdmin;
 use App\Services\Ppb\StaffPayroll;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 
 final class StaffPayrollController
@@ -41,6 +44,45 @@ final class StaffPayrollController
 
         return redirect()->to(route('ppb.analysts.index', compact('category')).'#staff-'.$id)
             ->with('status', '人員資料已儲存。');
+    }
+
+    public function destroy(Request $request, int $staff, LineBindingAdmin $bindings)
+    {
+        $category = $request->validate([
+            'category' => ['required', 'string', Rule::in(array_keys(StaffPayroll::TYPES))],
+        ])['category'];
+        $actor = $request->user('ppb');
+
+        $error = DB::transaction(function () use ($staff, $category, $actor, $bindings) {
+            // Salary saves, link issuance and LINE changes lock the same parent first.
+            $person = DB::table('ppb_staff')->where('id', $staff)->lockForUpdate()->first();
+            abort_unless($person && $person->category === $category, 404);
+
+            if (DB::table('ppb_staff_pay')->where('staff_id', $staff)->exists()
+                || (Schema::hasTable('ppb_staff_document_links') && DB::table('ppb_staff_document_links')->where('staff_id', $staff)->exists())
+                || (PayrollMonths::ready() && PayrollMonths::person('staff', $staff)->exists())) {
+                return "「{$person->name}」已有歷史薪資或勞報單紀錄，無法刪除。請編輯人員並設定「最後計薪月」。";
+            }
+
+            if (Schema::hasColumn('ppb_line_pending_contacts', 'staff_id')) {
+                $contacts = DB::table('ppb_line_pending_contacts')->where('staff_id', $staff);
+                if ($contacts->exists()) {
+                    if (! $actor->roles()->where('code', 'owner')->exists() || $bindings->blocked(false)) {
+                        return '此人員已綁定 LINE，請由有權限的管理員解除綁定後再刪除。';
+                    }
+                    $contacts->update(['staff_id' => null, 'status' => 'pending', 'updated_at' => now()]);
+                    DB::table('ppb_auth_audits')->insert(['account_id' => $actor->id, 'event' => "staff-line:unbind#$staff",
+                        'ip' => null, 'user_agent' => null, 'created_at' => now()]);
+                }
+            }
+            DB::table('ppb_staff')->where('id', $staff)->delete();
+
+            return null;
+        });
+
+        $redirect = redirect()->route('ppb.analysts.index', compact('category'));
+
+        return $error ? $redirect->withErrors(['staff' => $error]) : $redirect->with('status', '人員已刪除。');
     }
 
     public function column(Request $request, StaffPayroll $payroll)
