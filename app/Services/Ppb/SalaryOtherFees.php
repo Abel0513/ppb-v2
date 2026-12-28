@@ -17,7 +17,8 @@ final class SalaryOtherFees
     {
         if(!$this->ready())return [];
         return DB::table('ppb_salary_other_fees')->where('salary_month',$month)->groupBy('analyst_id')
-            ->selectRaw('analyst_id, SUM(amount) AS total')->pluck('total','analyst_id')->map(fn($n)=>(int)$n)->all();
+            ->selectRaw('analyst_id, SUM(amount) AS total, SUM(CASE WHEN title = ? THEN amount ELSE 0 END) AS admin_fee', ['行政費'])
+            ->get()->keyBy('analyst_id')->all();
     }
     public function salaryRow(array $row,array $subject,int $total): array
     {

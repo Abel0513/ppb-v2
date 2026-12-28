@@ -200,7 +200,9 @@ class LegacyAdminController extends Controller
                 $other=app(\App\Services\Ppb\SalaryOtherFees::class);$otherTotals=$other->totals($month);
                 $list=$roster->map(function($subject)use($values,$month,$other,$otherTotals){
                     $row=\App\Services\Ppb\RatingPagePresenter::row($subject,$values->get($subject['type'].':'.$subject['id']),$month);
-                    return $other->salaryRow($row,$subject,$otherTotals[$subject['native_id']??0]??0)+['native_id'=>$subject['native_id']??null];
+                    $fees=$otherTotals[$subject['native_id']??0]??null;
+                    return $other->salaryRow($row,$subject,(int)($fees->total??0))
+                        + ['native_id'=>$subject['native_id']??null,'admin_fee'=>(int)($fees->admin_fee??0)];
                 })->all();
                 $payroll=app(\App\Services\Ppb\StaffPayroll::class);
                 $columns=$payroll->columns($month);
