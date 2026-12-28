@@ -3,6 +3,7 @@
 use App\Http\Controllers\Ppb\AttendanceDeleteController;
 use App\Http\Controllers\Ppb\AdminController;
 use App\Http\Controllers\Ppb\StaffPayrollController;
+use App\Http\Controllers\Ppb\StaffDocumentController;
 use App\Http\Controllers\Ppb\AccountController;
 use App\Http\Controllers\Ppb\RoleController;
 use App\Http\Controllers\Ppb\AnalystController;
@@ -64,6 +65,14 @@ Route::prefix('labor-report')->middleware([PpbRequireSecureHost::class])->group(
     Route::get('/document', [\App\Http\Controllers\Ppb\LaborReportViewController::class, 'document'])->name('ppb.labor-report.document');
 });
 
+Route::prefix('labor-report/staff')->middleware([PpbRequireSecureHost::class,'throttle:30,1,staff-doc'])->group(function () {
+    Route::view('/', 'ppb.labor.staff-link')->name('ppb.staff-doc.link');
+    Route::post('/open', [StaffDocumentController::class,'open'])->name('ppb.staff-doc.open');
+    Route::get('/{link}/{kind}', [StaffDocumentController::class,'show'])->whereNumber('link')
+        ->whereIn('kind',['reward','labor','sign'])->name('ppb.staff-doc.show');
+    Route::post('/{link}/sign', [StaffDocumentController::class,'sign'])->whereNumber('link')->middleware('throttle:10,1,staff-sign')->name('ppb.staff-doc.sign');
+});
+
 Route::prefix('labor-sign')->middleware([PpbRequireSecureHost::class])->group(function () {
     Route::get('/', [\App\Http\Controllers\Ppb\LaborSignController::class, 'show'])->name('ppb.labor-sign.show');
     Route::post('/open', [\App\Http\Controllers\Ppb\LaborSignController::class, 'open'])->middleware('throttle:30,1')->name('ppb.labor-sign.open');
@@ -78,6 +87,8 @@ Route::prefix('admin')->middleware([
 ])->group(function () {
     Route::get('/', [AdminController::class, 'dashboard'])->name('ppb.dashboard');
     Route::prefix('labor-reports')->middleware([\App\Http\Middleware\PpbLaborOwner::class])->group(function () {
+        Route::post('/staff/{staff}/issue', [StaffDocumentController::class,'issue'])
+            ->whereNumber('staff')->middleware('throttle:10,1,staff-issue')->name('ppb.labor.staff.issue');
         Route::get('/staff/{staff}/{kind}/{action}', [StaffPayrollController::class,'savedDocument'])
             ->whereNumber('staff')->whereIn('kind',['labor','reward'])->whereIn('action',['preview','download'])
             ->middleware('throttle:30,1')->name('ppb.labor.staff.document');
@@ -112,6 +123,9 @@ Route::prefix('admin')->middleware([
     Route::post('/line-analysts/contacts/{contact}/bind',[\App\Http\Controllers\Ppb\LineAnalystController::class,'bind'])->whereNumber('contact')->middleware('throttle:20,1')->name('ppb.line-analysts.bind');
     Route::post('/line-analysts/{analyst}/unbind',[\App\Http\Controllers\Ppb\LineAnalystController::class,'unbind'])->whereNumber('analyst')->middleware('throttle:20,1')->name('ppb.line-analysts.unbind');
     Route::post('/line-analysts/{analyst}/swap',[\App\Http\Controllers\Ppb\LineAnalystController::class,'swap'])->whereNumber('analyst')->middleware('throttle:20,1')->name('ppb.line-analysts.swap');
+
+    Route::post('/line-staff/{staff}/{action}', [\App\Http\Controllers\Ppb\LineAnalystController::class,'staff'])
+        ->whereNumber('staff')->whereIn('action',['bind','swap','unbind'])->middleware('throttle:20,1,staff-bind')->name('ppb.staff.line');
 
     // A3 | 2026-11-03 | Operational modules: all actual data stays behind HTTPS + auth.
     Route::post('/analysts/staff/{staff?}', [StaffPayrollController::class, 'person'])->whereNumber('staff')

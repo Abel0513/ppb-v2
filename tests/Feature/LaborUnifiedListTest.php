@@ -46,7 +46,7 @@ class LaborUnifiedListTest extends TestCase
         self::assertSame($soloSalary,$rows[8]->salary_id);self::assertNull($rows[8]->report_id);self::assertSame($soloReport,$rows[35]->report_id);self::assertNull($rows[35]->salary_id);
         if($dir=getenv('LABOR_LIST_EVIDENCE_DIR'))file_put_contents($dir.'/page.html',$page->getContent());
         $x=$this->xpath($page->getContent());self::assertSame(1,$x->query('//table')->length);self::assertSame(1,$x->query('//form[@method="get"]')->length);
-        self::assertSame(3,$x->query('//tbody/tr')->length);$paired='//tbody/tr[@data-analyst-id="7"]';
+        self::assertSame(3,$x->query('//tbody/tr[@data-analyst-id]')->length);$paired='//tbody/tr[@data-analyst-id="7"]';
         self::assertStringContainsString('已發送',$x->query($paired)->item(0)->textContent);self::assertStringContainsString('已簽名',$x->query($paired)->item(0)->textContent);
         self::assertSame(4,$x->query($paired.'//a')->length);self::assertSame(1,$x->query($paired.'//form')->length);
         self::assertStringContainsString('/admin/labor-reports/'.$report.'/send',$x->query($paired.'//form')->item(0)->getAttribute('action'));

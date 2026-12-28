@@ -174,6 +174,35 @@ class SalaryOtherFeesTest extends TestCase
         (require database_path('migrations/2026_12_29_000041_create_ppb_staff_payroll.php'))->up();
     }
 
+    public function test_cleanup_only_zeroes_administrative_base_across_months(): void
+    {
+        $this->payroll();
+        $this->add('累計短文',250);
+        $fees=DB::table('ppb_salary_other_fees')->get()->all();
+        $extras='{"行政費":500,"證照班":-100}';
+        foreach([1=>'admin',2=>'temporary'] as $id=>$category){
+            DB::table('ppb_staff')->insert(compact('id','category')+['name'=>$id===1?'陳羽潔':'張志宏','first_month'=>'2026-10']);
+            foreach(['2026-10'=>30000,'2026-11'=>31000] as $month=>$amount){
+                DB::table('ppb_staff_pay')->insert(['staff_id'=>$id,'salary_month'=>$month,
+                    'base_amount'=>$amount,'extras'=>$extras,'updated_by_account_id'=>71]);
+            }
+        }
+        $payroll=app(\App\Services\Ppb\StaffPayroll::class);
+        self::assertSame(400,$payroll->staff('2026-11')[1]['total']);
+        $cleanup=require database_path('migrations/2026_12_29_000042_clear_admin_fixed_salary.php');
+        $cleanup->up();
+        $cleanup->up();
+        $this->assertDatabaseCount('ppb_staff',2);
+        $this->assertDatabaseCount('ppb_staff_pay',4);
+        foreach(['2026-10'=>30000,'2026-11'=>31000] as $month=>$amount){
+            foreach([1=>0,2=>$amount] as $id=>$base){
+                $this->assertDatabaseHas('ppb_staff_pay',['staff_id'=>$id,'salary_month'=>$month,
+                    'base_amount'=>$base,'extras'=>$extras]);
+            }
+        }
+        self::assertEquals($fees,DB::table('ppb_salary_other_fees')->get()->all());
+    }
+
     public function test_staff_monthly_pay_and_combined_sheet_and_both_pdfs_without_analyst_accounts(): void
     {
         $this->payroll();
@@ -187,32 +216,32 @@ class SalaryOtherFeesTest extends TestCase
         $this->post($url.'/columns',['title'=>'證照班','mode'=>'once','month'=>'2026-11'])->assertRedirect();
         $this->add('行政費',500);
         $this->add('累計影音',400);
-        $this->add('其他加給',100);
+        $this->add('其他加給',60);
+        $this->add('累計短文',40);
         foreach(['admin'=>'固定薪資','temporary'=>'勞保薪資'] as $category=>$label){
             $name=$category==='admin'?'陳羽潔':'張志宏';
             $this->post($url.'/staff',compact('name','category')+['first_month'=>'2026-11'])->assertRedirect();
             $id=DB::table('ppb_staff')->where('category',$category)->value('id');
-            $pay=['month'=>'2026-11','extras'=>[1=>500,2=>1500]];
-            if ($category==='admin') {
-                DB::table('ppb_staff_pay')->insert(['staff_id'=>$id,'salary_month'=>'2026-11',
-                    'base_amount'=>30000,'extras'=>'{}','updated_by_account_id'=>71]);
-            } else {
-                $this->postJson($url.'/staff/'.$id,$pay)->assertJsonValidationErrors('base');
-                $pay['base']=30000;
-            }
+            DB::table('ppb_staff_pay')->insert(['staff_id'=>$id,'salary_month'=>'2026-11',
+                'base_amount'=>30000,'extras'=>'{"行政費":500}','updated_by_account_id'=>71]);
+            $pay=['month'=>'2026-11','extras'=>[2=>1500]];
+            if ($category==='admin') $pay['extras'][1]=500;
+            $total=$category==='admin'?'2,000':'32,000';
             $this->post($url.'/staff/'.$id,$pay)->assertRedirect();
             $resp=$this->get($page.'&category='.$category)->assertOk()->assertSee($name)
                 ->assertSee('管理薪資欄位')->assertSee('max-width:980px;')
                 ->assertSee('data-labor-preview',false)->assertSee('id="laborPdfDialog"',false)
-                ->assertSee('新增人員')->assertSee('32,000')->assertSee('勞報單')->assertSee('報酬單');
+                ->assertSee('新增人員')->assertSee('<strong>'.$total.'</strong>',false)->assertSee('勞報單')->assertSee('報酬單')
+                ->assertDontSee($label)->assertDontSee('name="base"',false)
+                ->assertSee('<dialog id="payrollColumns"',false)->assertDontSee('<details>',false)
+                ->assertSeeInOrder(['class="staff-heading"','</h2>','aria-controls="payrollColumns"'],false);
             if ($category==='admin') {
-                $resp->assertDontSee($label)->assertDontSee('name="base"',false)
-                    ->assertSee('<dialog id="payrollColumns"',false)->assertDontSee('<details>',false);
-                $this->post($url.'/staff/'.$id,['month'=>'2026-12','base'=>0])->assertRedirect();
-                $this->assertDatabaseHas('ppb_staff_pay',['staff_id'=>$id,'salary_month'=>'2026-12','base_amount'=>30000]);
+                $resp->assertSee('<th>行政費</th>',false);
+                $this->post($url.'/staff/'.$id,['month'=>'2026-12','base'=>30000])->assertRedirect();
+                $this->assertDatabaseHas('ppb_staff_pay',['staff_id'=>$id,'salary_month'=>'2026-12','base_amount'=>0]);
             } else {
-                $resp->assertSee($label)->assertSee('name="base"',false)
-                    ->assertSee('<details>',false)->assertDontSee('id="payrollColumns"',false);
+                $resp->assertDontSee('<th>行政費</th>',false)->assertDontSee('name="extras[1]"',false);
+                $this->post($url.'/staff/'.$id,['month'=>'2026-11','base'=>0,'extras'=>[1=>0]])->assertRedirect();
             }
             foreach(['labor','reward'] as $kind){
                 $pdf=$this->get("$url/staff/$id/$kind?month=2026-11")->assertOk()->assertHeader('content-type','application/pdf')->getContent();
@@ -223,8 +252,13 @@ class SalaryOtherFeesTest extends TestCase
                 if($kind==='reward'){
                     $images=(new Process(['pdfimages','-list','-'],null,null,$pdf))->mustRun()->getOutput();
                     self::assertMatchesRegularExpression('/^\s*1\s+0\s+image/m',$images);
-                    foreach(['中華民國運動彩券發展協會','11月份勞務報酬單',$label,'行政費','證照班','32,000'] as $word)self::assertStringContainsString($word,$text);
+                    foreach(['中華民國運動彩券發展協會','11月份勞務報酬單','行政費','證照班',$total] as $word)self::assertStringContainsString($word,$text);
+                    self::assertStringNotContainsString('固定薪資',$text);
+                    if($category==='temporary') self::assertStringContainsString('勞保薪資',$text);
                     foreach(['短文分析','長文分析','影音費','遲到','曠職'] as $word)self::assertStringNotContainsString($word,$text);
+                }elseif($category==='admin'){
+                    self::assertStringContainsString('2,000',$text);
+                    self::assertStringNotContainsString('19,999',$text);
                 }else{
                     self::assertStringContainsString('19,999',$text);
                     self::assertStringContainsString('12,001',$text);
@@ -232,15 +266,18 @@ class SalaryOtherFeesTest extends TestCase
             }
         }
         $this->assertDatabaseCount('ppb_analysts',$count);
-        $sheet=$this->get($page.'&category=sheet')->assertOk()->assertSee('分析師小計')->assertSee('行政人員小計')->assertSee('臨時人員小計')->assertSee('65,800')->assertSee('max-width:1600px;');
+        $sheet=$this->get($page.'&category=sheet')->assertOk()->assertSee('分析師小計')->assertSee('行政人員小計')->assertSee('臨時人員小計')->assertSee('35,800')
+            ->assertSee('max-width:980px;')->assertDontSee('管理薪資欄位')
+            ->assertSee('<thead><tr><th>成員</th><th>短文分析</th><th>遲到</th><th>曠職</th><th>長文分析</th><th>影音費</th><th>其他</th><th>當月總結</th></tr></thead>',false)
+            ->assertSee(str_repeat('<td>0</td>',6),false)->assertSee(str_repeat('<td></td>',6),false);
         $summary=$sheet->viewData('sheet');
-        self::assertSame(400,$summary['grand']['累計影音']);
-        self::assertSame(1500,$summary['grand']['行政費']);
-        self::assertSame(100,$summary['grand']['其他']);
+        self::assertSame(1000,$summary['grand']['其他']);
+        self::assertSame(2000,$summary['totals']['行政人員']['當月總結']);
+        self::assertSame(32000,$summary['totals']['臨時人員']['當月總結']);
         $next=$this->get(self::HOST.'/admin/rating/salary/page?month=2026-12&category=sheet')->assertOk()->viewData('sheet');
-        self::assertContains('行政費',$next['headers']);
+        self::assertNotContains('行政費',$next['headers']);
         self::assertNotContains('證照班',$next['headers']);
-        self::assertSame(60800,$next['grand']['當月總結']);
+        self::assertSame(30800,$next['grand']['當月總結']);
         $this->post($url.'/columns',['title'=>'行政費','mode'=>'removed','month'=>'2026-11'])->assertSessionHasErrors('title');
         $this->post($url.'/columns',['title'=>'行政費','mode'=>'removed','month'=>'2026-12'])->assertRedirect();
         $payroll=app(\App\Services\Ppb\StaffPayroll::class);
@@ -260,8 +297,12 @@ class SalaryOtherFeesTest extends TestCase
         $this->post($url.'/staff',['name'=>'林秀英','category'=>'temporary','first_month'=>'2026-11'])->assertRedirect();
         $this->post($url.'/columns',['title'=>'YAHOO','month'=>'2026-11','mode'=>'once'])->assertRedirect();
         $this->post($url.'/columns',['title'=>'YAHOO','month'=>'2026-11','mode'=>'fixed'])->assertRedirect();
-        $this->post($url.'/staff/1',['month'=>'2026-11','base'=>22000,'extras'=>[1=>1000]])->assertRedirect();
-        $this->post($url.'/staff/1',['month'=>'2027-01','base'=>26000,'extras'=>[1=>-200]])->assertRedirect();
+        foreach(['2026-11'=>22000,'2027-01'=>26000] as $month=>$amount){
+            DB::table('ppb_staff_pay')->insert(['staff_id'=>1,'salary_month'=>$month,'base_amount'=>$amount,
+                'extras'=>'{}','updated_by_account_id'=>71]);
+        }
+        $this->post($url.'/staff/1',['month'=>'2026-11','extras'=>[1=>1000]])->assertRedirect();
+        $this->post($url.'/staff/1',['month'=>'2027-01','extras'=>[1=>-200]])->assertRedirect();
         $this->post($url.'/columns',['title'=>'YAHOO','month'=>'2026-12','mode'=>'removed'])->assertRedirect();
         $payroll=app(\App\Services\Ppb\StaffPayroll::class);
         self::assertSame(23000,$payroll->staff('2026-11')[1]['total']);
@@ -309,6 +350,9 @@ class SalaryOtherFeesTest extends TestCase
                 $page->assertSee('id="staff-'.$id.'"',false)->assertSee('<td>'.$name.'</td>',false);
                 $this->get($directory.'?category='.($category==='admin'?'temporary':'admin'))->assertDontSee($name);
             }
+            $title=$category==='admin'?'行政人員':'臨時人員';
+            $page->assertSeeInOrder(['<div class="card">','<nav class="staff-tabs"','</nav>',
+                '<h2 class="card-title">'.$title.'</h2>','新增人員'],false);
             $page->assertSeeInOrder(array_reverse($names));
         }
         $this->assertDatabaseCount('ppb_staff',4);
@@ -354,4 +398,124 @@ class SalaryOtherFeesTest extends TestCase
         $this->get($base.'/staff/7/reward/preview?month=2026-11')->assertForbidden();
         Http::assertNothingSent();
     }
+    private function staffLinks(): void
+    {
+        $this->payroll();
+        (require database_path('migrations/2026_12_29_000043_add_staff_line_and_document_links.php'))->up();
+        foreach ([7=>['admin','陳慧娟'],8=>['temporary','莊易霖']] as $id=>[$category,$name]) {
+            DB::table('ppb_staff')->insert(compact('id','category','name')+['first_month'=>'2026-10']);
+            DB::table('ppb_staff_pay')->insert(['staff_id'=>$id,'salary_month'=>'2026-11',
+                'base_amount'=>5000,'extras'=>'{"行政費":500}','updated_by_account_id'=>71]);
+        }
+        $this->actor(schedules:true);
+    }
+
+    public function test_staff_line_contacts_are_exclusive_and_never_grant_matching_analyst_identity(): void
+    {
+        $this->staffLinks();
+        $pending=app(\App\Services\Ppb\Line\LinePendingContacts::class);
+        $before=DB::table('ppb_analysts')->get()->all();
+        $first=$this->contact(1,'d','慧娟');
+        $next=$this->contact(2,'e','易霖');
+        $url=self::HOST.'/admin/line-staff';
+        $bind=['category'=>'admin','confirm'=>1,'contact_id'=>1,'contact_revision'=>$pending->version($first)];
+        $this->staff(owner:false);
+        $this->postJson("$url/7/bind",$bind)->assertForbidden();
+        $this->get(self::HOST.'/admin/analysts?category=admin')->assertDontSee('慧娟</option>',false)->assertDontSee('id="staffLine"',false);
+        $this->staff();
+        $this->postJson("$url/7/bind",$bind)->assertRedirect();
+        $this->postJson("$url/8/bind",['category'=>'temporary']+$bind)->assertConflict();
+        $page=$this->get(self::HOST.'/admin/analysts?category=admin')->assertOk()->assertSee('換綁')->assertSee('解除綁定')
+            ->assertSee('<td>慧娟</td>',false)->assertSee('id="edit-staff-7"',false)->assertDontSee('<summary>編輯',false);
+        $user='U'.str_repeat('d',32);
+        self::assertSame('STAFF_BOUND',app(\App\Services\Ppb\Line\LineWebhook::class)->event($user,[],'event'));
+        self::assertNull(app(\App\Services\Ppb\Line\LineBindings::class)->resolve($user));
+        $revision=$page->viewData('bindings')[7]['revision'];
+        $this->postJson("$url/7/swap",['revision_token'=>$revision,'contact_id'=>2,'contact_revision'=>$pending->version($next)]+$bind)->assertRedirect();
+        $this->postJson("$url/7/unbind",['revision_token'=>$revision]+$bind)->assertConflict();
+        $this->assertDatabaseHas('ppb_line_pending_contacts',['id'=>1,'staff_id'=>null,'status'=>'pending']);
+        $fresh=$pending->version(DB::table('ppb_line_pending_contacts')->find(2));
+        $this->postJson("$url/7/unbind",['revision_token'=>$fresh]+$bind)->assertRedirect();
+        $this->postJson("$url/8/bind",['category'=>'temporary','contact_revision'=>$pending->version(DB::table('ppb_line_pending_contacts')->find(1))]+$bind)->assertRedirect();
+        $this->assertDatabaseHas('ppb_line_pending_contacts',['id'=>1,'staff_id'=>8,'status'=>'resolved']);
+        self::assertEquals($before,DB::table('ppb_analysts')->get()->all());
+        $issue=self::HOST.'/admin/labor-reports/staff/8/issue';
+        $this->postJson($issue,['month'=>'2026-11','delivery'=>'copy'])->assertConflict();
+        $list=$this->get(self::HOST.'/admin/labor-reports?month=2026-11')->assertOk()->assertSee('LINE 發送報酬單卡片');
+        $this->mock(\App\Services\Ppb\Line\LineMessaging::class)->shouldReceive('pushPrivateFlex')->once()
+            ->with($user,Mockery::on(fn($card)=>array_column(array_column(array_slice($card['contents']['body']['contents'],1),'action'),'label')===['查看報酬單','查看勞報單','勞報簽名']))->andReturn(true);
+        $this->postJson($issue,['month'=>'2026-11','delivery'=>'line','confirm'=>1,'contact_revision'=>$list->viewData('staffDelivery')[8]['revision']])->assertRedirect();
+        Http::assertNothingSent();
+    }
+
+    public function test_private_staff_urls_are_scoped_rotated_expiring_and_sign_only_the_matching_staff_pdf(): void
+    {
+        $this->staffLinks();
+        $base=self::HOST.'/admin/labor-reports';
+        $public=self::HOST.'/labor-report/staff';
+        $this->get($base.'?month=2026-11')->assertOk()->assertSeeInOrder(['行政人員</th>','陳慧娟</td>','臨時人員</th>','莊易霖</td>'],false)
+            ->assertSee('產生網址')->assertSee('複製網址');
+        $data=['month'=>'2026-11','delivery'=>'copy'];
+        $issue=fn($id)=>parse_url($this->postJson("$base/staff/$id/issue",$data)->assertOk()->json('url'),PHP_URL_FRAGMENT);
+        $old=$issue(7);
+        $token=$issue(7);
+        $temporary=$issue(8);
+        $this->staff(owner:false);
+        $this->postJson("$base/staff/7/issue",$data)->assertForbidden();
+        auth('ppb')->forgetUser();
+        $this->get($public)->assertOk()->assertSee('薪資單')->assertSee('勞保單')->assertSee('簽名');
+        $this->postJson("$public/open",['token'=>$old])->assertForbidden();
+        $urls=$this->postJson("$public/open",compact('token'))->assertOk()->json('urls');
+        $this->get("$public/3/reward")->assertForbidden();
+        $this->get($urls['sign'])->assertOk()->assertSee('陳慧娟')->assertSee('laborCanvas');
+        foreach (['reward','labor'] as $kind) {
+            $pdf=$this->get($urls[$kind])->assertOk()->assertHeader('content-type','application/pdf')->getContent();
+            $text=preg_replace('/\s+/u','',(new Process(['pdftotext','-','-'],null,null,$pdf))->mustRun()->getOutput());
+            self::assertStringContainsString('陳慧娟',$text);
+            self::assertStringNotContainsString('莊易霖',$text);
+        }
+        $pen=['strokes'=>[[[50,150],[150,60],[100,230],[250,100],[370,190],[530,80],[700,170]]]];
+        $this->postJson($urls['sign'],$pen)->assertOk();
+        $this->postJson($urls['sign'],$pen)->assertConflict();
+        $file=DB::table('ppb_staff_document_links')->find(2)->signed_path;
+        self::assertSame(Storage::disk('labor_private')->get($file),$this->get($urls['labor'])->assertOk()->getContent());
+        $this->assertDatabaseCount('ppb_labor_reports',0);
+        $other=$this->postJson("$public/open",['token'=>$temporary])->assertOk()->json('urls');
+        $this->get($other['sign'])->assertOk()->assertSee('莊易霖');
+        DB::table('ppb_staff_pay')->where('staff_id',8)->update(['extras'=>'{}']);
+        $this->get($other['reward'])->assertForbidden();
+        $this->travel(8)->days();
+        $this->get($urls['reward'])->assertForbidden();
+        Http::assertNothingSent();
+    }
+
+    public function test_staff_production_bind_respects_switch_and_cannot_take_or_give_an_analyst_line(): void
+    {
+        $this->staffLinks();
+        config(['ppb_line.mode'=>'production','ppb_line.provider_id'=>'200','ppb_line.channel_id'=>'201',
+            'ppb_line.messaging_channel_id'=>'202','ppb_line.production_analyst_ids'=>[7,8],
+            'ppb_line.admin_production_bind_enabled'=>false]);
+        (require database_path('migrations/2026_12_16_000029_add_unique_line_id_to_ppb_analysts.php'))->up();
+        $pending=app(\App\Services\Ppb\Line\LinePendingContacts::class);
+        $url=self::HOST.'/admin/line-staff/7/bind';
+        $analyst='U'.str_repeat('e',32);
+        DB::table('ppb_analysts')->where('id',7)->update(['line_id'=>$analyst]);
+        $contact=$this->contact(1,'e','元');
+        $data=['category'=>'admin','confirm'=>1,'contact_id'=>1,'contact_revision'=>$pending->version($contact)];
+        $this->postJson($url,$data)->assertConflict()->assertJsonPath('message','LINE_PROD_BIND_DISABLED');
+        config(['ppb_line.admin_production_bind_enabled'=>true]);
+        $this->postJson($url,$data)->assertConflict();
+        $other=$this->contact(2,'d','慧娟');
+        $this->postJson($url,['contact_id'=>2,'contact_revision'=>$pending->version($other)]+$data)->assertRedirect();
+        try {
+            app(\App\Services\Ppb\Line\LineBindingAdmin::class)->manual(7,'U'.str_repeat('d',32),null,71);
+            self::fail('Staff LINE must not be assigned to an analyst.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+            self::assertSame(409,$e->getStatusCode());
+        }
+        $this->assertDatabaseHas('ppb_analysts',['id'=>7,'line_id'=>$analyst]);
+        $this->assertDatabaseHas('ppb_line_pending_contacts',['id'=>2,'staff_id'=>7]);
+        Http::assertNothingSent();
+    }
+
 }

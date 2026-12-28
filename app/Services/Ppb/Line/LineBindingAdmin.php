@@ -26,6 +26,9 @@ class LineBindingAdmin
         if($code=$this->manualBlocked())return $code;
         if(!is_string($user)||!preg_match('/^U[0-9a-f]{32}$/D',$user))return 'LINE_PROD_BINDING_DENIED';
         if($status!=='active'||($analyst&&($analyst->status!=='active'||!$this->policy->allowed((int)$analyst->id))))return 'LINE_PENDING_TARGET_DENIED';
+        if (Schema::hasColumn('ppb_line_pending_contacts','staff_id') && DB::table('ppb_line_pending_contacts')
+            ->where('realm_hash',$this->webhook->realm())->where('user_hash',$this->policy->userHash($user))
+            ->whereNotNull('staff_id')->exists()) return 'LINE_PENDING_BIND_CONFLICT';
         try{if($this->bindings->productionQuery($user)->when($analyst,fn($q)=>$q->whereKeyNot($analyst->id))->exists())return 'LINE_PENDING_BIND_CONFLICT';}
         catch(\Illuminate\Database\QueryException $e){throw new \RuntimeException('LINE_ADMIN_READ_FAILED');}
         return null;
@@ -62,7 +65,7 @@ class LineBindingAdmin
     private function contact(int $id,string $version):array
     {
         $row=DB::table('ppb_line_pending_contacts')->where('id',$id)->where('realm_hash',$this->webhook->realm())->lockForUpdate()->first();
-        abort_unless($row&&$row->status==='pending'&&hash_equals($this->pending->version($row),$version),409,'LINE_PENDING_STALE');
+        abort_unless($row&&empty($row->staff_id)&&$row->status==='pending'&&hash_equals($this->pending->version($row),$version),409,'LINE_PENDING_STALE');
         $user=$this->pending->identity($row);abort_unless($user!==null,409,'LINE_PENDING_IDENTITY_UNREADABLE');
         return [$row,$user];
     }
@@ -149,6 +152,9 @@ class LineBindingAdmin
         $this->write(function()use($id,$user,$name,$actor){
             $a=$this->target($id);if($a->line_id===$user)return;
             abort_unless(preg_match('/^U[0-9a-f]{32}$/D',$user),422,'LINE_PROD_BINDING_DENIED');
+            $contact = DB::table('ppb_line_pending_contacts')->where('realm_hash',$this->webhook->realm())
+                ->where('user_hash',$this->policy->userHash($user))->lockForUpdate()->first();
+            abort_if(!empty($contact->staff_id),409,'LINE_PENDING_BIND_CONFLICT');
             $old=$a->line_id!==null&&$a->line_id!==''?$this->release($a)['hash']:null;
             $this->bindings->bindProduction($id,$user,$name);
             $hash=$this->policy->userHash($user);
@@ -156,6 +162,59 @@ class LineBindingAdmin
             $this->history($id,$actor,$old?'manual_swap':'manual_bind',$old,$hash);
         });
     }
+    public function staffOverview($people): array
+    {
+        $available = Schema::hasColumn('ppb_line_pending_contacts', 'staff_id');
+        $blocked = $available ? $this->blocked() : 'LINE_STAFF_SCHEMA_REQUIRED';
+        $unbindBlocked = $available ? $this->blocked(false) : $blocked;
+        $linePending = $blocked ? ['choices'=>[]] : $this->pending->listing();
+        $contacts = $available ? DB::table('ppb_line_pending_contacts')
+            ->where('realm_hash', $this->webhook->realm())->whereIn('staff_id', $people->pluck('id'))->get()->keyBy('staff_id') : collect();
+        $bindings = [];
+        foreach ($people as $person) {
+            $row = $contacts->get($person->id);
+            $name = '';
+            if ($row?->line_display_name_encrypted) {
+                try {
+                    $name = MaskedLineId::redact(Crypt::decryptString($row->line_display_name_encrypted));
+                } catch (\Illuminate\Contracts\Encryption\DecryptException) {
+                    $name = '名稱未取得';
+                }
+            }
+            $bindings[$person->id] = ['name'=>$name, 'revision'=>$row ? $this->pending->version($row) : null];
+        }
+
+        return compact('bindings','linePending','blocked','unbindBlocked');
+    }
+
+    public function changeStaff(int $id, string $category, string $action, array $data, int $actor): void
+    {
+        abort_unless(Schema::hasColumn('ppb_line_pending_contacts','staff_id'), 409, 'LINE_STAFF_SCHEMA_REQUIRED');
+        $this->write(function () use ($id, $category, $action, $data, $actor) {
+            $person = DB::table('ppb_staff')->where('id',$id)->where('category',$category)->lockForUpdate()->first();
+            abort_unless($person, 404);
+            $contacts = DB::table('ppb_line_pending_contacts')->where('realm_hash',$this->webhook->realm());
+            $old = (clone $contacts)->where('staff_id',$id)->lockForUpdate()->first();
+            if ($action === 'bind') {
+                abort_if($old, 409, 'LINE_PENDING_BIND_CONFLICT');
+            } else {
+                abort_unless($old && hash_equals($this->pending->version($old),$data['revision_token']),409,'LINE_BINDING_STALE');
+                (clone $contacts)->where('id',$old->id)->update(['staff_id'=>null,'status'=>'pending','updated_at'=>now()]);
+            }
+            if ($action !== 'unbind') {
+                [$row,$user] = $this->contact($data['contact_id'],$data['contact_revision']);
+                $analysts = config('ppb_line.mode') === 'test'
+                    ? $this->bindings->testQuery()->where('user_hash',$row->user_hash)
+                    : $this->bindings->productionQuery($user);
+                abort_if($analysts->lockForUpdate()->exists() || $row->id === ($old?->id),409,'LINE_PENDING_BIND_CONFLICT');
+                (clone $contacts)->where('id',$row->id)->update(['staff_id'=>$id,'status'=>'resolved','updated_at'=>now()]);
+            }
+            DB::table('ppb_staff_document_links')->where('staff_id',$id)->update(['token_hash'=>null]);
+            DB::table('ppb_auth_audits')->insert(['account_id'=>$actor,'event'=>"staff-line:$action#$id",
+                'ip'=>null,'user_agent'=>null,'created_at'=>now()]);
+        }, $action !== 'unbind');
+    }
+
     public function overview(string $keyword,string $filter,int $page,string $path):LengthAwarePaginator
     {
         $formal=DB::table('ppb_analysts')->whereNotNull('line_id')->where('line_id','!=','')->pluck('line_id')->countBy();

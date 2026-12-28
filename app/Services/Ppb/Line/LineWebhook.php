@@ -28,6 +28,7 @@ class LineWebhook
         $binding=$this->bindings->lookup($user);
         $contact=DB::table('ppb_line_pending_contacts')->where('realm_hash',$this->realm())->where('user_hash',$this->policy->userHash($user))->first();
         $unbound=$binding['state']==='unbound';
+        if (!empty($contact->staff_id)) return 'STAFF_BOUND';
         if($unbound){
             $this->pending($user,$contact);
             // Every genuinely unbound message stops here; delivery retries remain receipt-deduplicated.
@@ -139,7 +140,9 @@ class LineWebhook
             if($name!==null)$values['line_display_name_encrypted']=Crypt::encryptString($name);
         }
         DB::table('ppb_line_pending_contacts')->insertOrIgnore($key+$values+['created_at'=>now()]);
-        DB::table('ppb_line_pending_contacts')->where($key)->update($values);
+        $pending=DB::table('ppb_line_pending_contacts')->where($key);
+        if (\Illuminate\Support\Facades\Schema::hasColumn('ppb_line_pending_contacts','staff_id')) $pending->whereNull('staff_id');
+        $pending->update($values);
     }
     private function save(string $user,array $state): void
     {

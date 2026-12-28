@@ -10,7 +10,13 @@
 @foreach($months as $availableMonth)<option value="{{ $availableMonth }}" @selected($availableMonth === $month)>{{ $availableMonth }}</option>@endforeach
 </select><button type="submit" class="link">查看</button></form>
 <div class="table-scroll"><table class="data-table"><thead><tr><th>人員</th><th>月份</th><th>建立時間</th><th>發送狀態</th><th>簽名狀態</th><th>操作</th></tr></thead><tbody>
+@php $lastGroup=null; @endphp
 @forelse($documents as $d)
+@php $group=$d->category??'analyst'; @endphp
+@if($lastGroup!==$group)
+<tr class="labor-group"><th colspan="6">{{ \App\Services\Ppb\StaffPayroll::TYPES[$group]??'分析師' }}</th></tr>
+@php $lastGroup=$group; @endphp
+@endif
 @if(isset($d->staff_id))
 @include('ppb.labor.staff-documents')
 @continue
@@ -44,3 +50,43 @@
 @empty<tr><td colspan="6">此月份尚未產生報酬單或勞報。</td></tr>@endforelse
 </tbody></table></div>@include('ppb.legacy-admin.pager',['paginator'=>$documents])
 </section>
+
+@if($staffDelivery)
+<dialog id="staffLinkDialog" style="margin:auto;width:min(480px,90vw);padding:22px;border:0;border-radius:12px">
+<h2 class="card-title">人員單據網址</h2>
+<p>連結有效 7 天，持有者可查看單據及簽名，請只交給本人。</p>
+<input type="text" readonly aria-label="單據網址" style="width:100%;padding:8px">
+<p role="status"></p>
+<button type="button" class="action">複製網址</button>
+<button type="button" class="link" onclick="this.closest('dialog').close()">關閉</button>
+</dialog>
+<script>
+(() => {
+    const dialog = document.getElementById('staffLinkDialog');
+    const input = dialog.querySelector('input');
+    const status = dialog.querySelector('[role=status]');
+    dialog.querySelector('.action').onclick = async () => {
+        input.select();
+        try { await navigator.clipboard.writeText(input.value); status.textContent='已複製'; }
+        catch { status.textContent='請手動複製已選取的網址。'; }
+    };
+    dialog.onclose = () => { input.value=''; status.textContent=''; };
+    document.querySelectorAll('form[data-copy-staff-link]').forEach(form => {
+        form.onsubmit = async event => {
+            event.preventDefault();
+            if (!confirm('產生新網址會讓同一人的同月份舊網址失效，確定繼續？')) return;
+            const button=form.querySelector('button');
+            button.disabled=true;
+            try {
+                const res=await fetch(form.action,{method:'POST',body:new FormData(form),headers:{Accept:'application/json'}});
+                if (!res.ok) throw new Error();
+                input.value=(await res.json()).url;
+                form.closest('tr').querySelector('.labor-status').textContent='已產生網址';
+                dialog.showModal();
+            } catch { alert('無法產生網址，請重新整理後確認綁定及薪資狀態。'); }
+            finally { button.disabled=false; }
+        };
+    });
+})();
+</script>
+@endif

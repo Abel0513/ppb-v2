@@ -37,7 +37,8 @@ final class LaborDocumentList
             ->select(['k.analyst_id','k.salary_month','k.name','k.display_name','k.staff_id','k.category','k.staff_created_at','r.id as report_id','r.revision as report_revision',
                 'r.created_at as report_created_at','r.sent_at as report_sent_at','r.signed_at','r.signed_path',
                 'r.expires_at as report_expires_at','r.send_started_at as report_send_started_at'])
-            ->selectRaw('COALESCE(rg.doc_count,0) AS report_count');
+            ->selectRaw('COALESCE(rg.doc_count,0) AS report_count')
+            ->orderByRaw("CASE WHEN k.category IS NULL THEN 0 WHEN k.category='admin' THEN 1 ELSE 2 END");
         if($salaryReady) {
             $salaries=DB::table('ppb_salary_documents')->selectRaw('analyst_id, salary_month, MAX(id) AS doc_id, COUNT(*) AS doc_count')
                 ->where('salary_month',$month)->groupBy('analyst_id','salary_month');

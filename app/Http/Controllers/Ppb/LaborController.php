@@ -22,8 +22,28 @@ class LaborController
         $list=app(\App\Services\Ppb\Labor\LaborDocumentList::class);
         $months=$list->months($salaryReady)->push($previousMonth)->push($month)->unique()->sortDesc()->values();
         $documents=$list->page($month,$salaryReady);
+        $staffDelivery=[];
+        $staffIds=$documents->pluck('staff_id')->filter();
+        if ($staffIds->isNotEmpty() && \Illuminate\Support\Facades\Schema::hasTable('ppb_staff_document_links')) {
+            $contacts=DB::table('ppb_line_pending_contacts')->whereIn('staff_id',$staffIds)
+                ->where('realm_hash',app(\App\Services\Ppb\Line\LineWebhook::class)->realm())->get()->keyBy('staff_id');
+            $rows=app(\App\Services\Ppb\StaffPayroll::class)->staff($month);
+            $links=DB::table('ppb_staff_document_links')->whereIn('staff_id',$staffIds)->where('salary_month',$month)
+                ->latest('id')->get()->groupBy('staff_id');
+            foreach ($staffIds as $id) {
+                if (!isset($rows[$id])) continue;
+                $contact=$contacts->get($id);
+                $hash=app(\App\Services\Ppb\Labor\StaffDocuments::class)->fingerprint($rows[$id],$month);
+                $current=$links->get($id,collect())->whereStrict('content_hash',$hash);
+                $staffDelivery[$id]=[
+                    'revision'=>$contact ? app(\App\Services\Ppb\Line\LinePendingContacts::class)->version($contact) : null,
+                    'signed'=>$current->whereNotNull('signed_at')->isNotEmpty(),
+                    'active'=>$current->whereNotNull('token_hash')->where('expires_at','>',now()->toDateTimeString())->first(),
+                ];
+            }
+        }
         $analysts=PpbAnalyst::where('status','active')->orderBy('id')->get(['id','name','display_name']);
-        return view('ppb.labor.index',compact('analysts','documents','salaryReady','month','months','previousMonth'));
+        return view('ppb.labor.index',compact('staffDelivery','analysts','documents','salaryReady','month','months','previousMonth'));
     }
 
     public function create(Request $request,LaborReports $reports)

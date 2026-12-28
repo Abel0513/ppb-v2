@@ -208,7 +208,7 @@ class LegacyAdminController extends Controller
                 $payrollData=compact('category','columns','staff');
                 if ($category==='sheet') {
                     $payrollData['sheet']=$unavailable || collect($list)->contains(fn($row)=>!is_numeric($row['total_salary']))
-                        ? null : $payroll->sheet($month,$list,$staff,$columns);
+                        ? null : $payroll->sheet($list,$staff);
                 }
             }
             $date=CarbonImmutable::createFromFormat('!Y-m',$month,'Asia/Taipei');

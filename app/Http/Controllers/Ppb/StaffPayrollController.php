@@ -2,13 +2,10 @@
 
 namespace App\Http\Controllers\Ppb;
 
-use App\Services\Ppb\Labor\LaborPdf;
-use App\Services\Ppb\Labor\LaborSettlement;
 use App\Services\Ppb\StaffPayroll;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
-use Mpdf\Mpdf;
 
 final class StaffPayrollController
 {
@@ -49,7 +46,7 @@ final class StaffPayrollController
     public function column(Request $request, StaffPayroll $payroll)
     {
         $data = $request->validate(['month' => self::MONTH, 'title' => ['required', 'string', 'max:60',
-            Rule::notIn([...StaffPayroll::FIXED, '成員', '其他', '當月總結'])], 'mode' => ['required', 'in:once,fixed,removed']]);
+            Rule::notIn([...StaffPayroll::FIXED, '成員', '累計短文', '累計影音', '固定薪資', '勞保薪資', '當月總結'])], 'mode' => ['required', 'in:once,fixed,removed']]);
         $month = $data['month'];
         $title = $data['title'];
         if ($request->boolean('fixed')) {
@@ -69,9 +66,9 @@ final class StaffPayrollController
 
     public function save(Request $request, int $staff, StaffPayroll $payroll)
     {
-        $data = $request->validate(['month' => self::MONTH, 'base' => ['sometimes', 'required', 'integer', 'between:0,999999999'],
+        $data = $request->validate(['month' => self::MONTH,
             'extras' => ['sometimes', 'array'], 'extras.*' => ['nullable', 'integer', 'between:-999999999,999999999']]);
-        $payroll->save($staff, $data['month'], isset($data['base']) ? (int) $data['base'] : null, $data['extras'] ?? [], $request->user('ppb')->id);
+        $payroll->save($staff, $data['month'], $data['extras'] ?? [], $request->user('ppb')->id);
 
         return back()->with('status', '當月薪資已儲存。');
     }
@@ -95,18 +92,7 @@ final class StaffPayrollController
     {
         $row = $payroll->staff($month)[$staff] ?? null;
         abort_unless($row, 404);
-        if ($kind === 'labor') {
-            $settlement = app(LaborSettlement::class)->build($month, $row['total']);
-            $bytes = app(LaborPdf::class)->withDefaults(['has_profile' => true, 'fields' => ['name' => $row['name']], 'settlement' => $settlement]);
-        } else {
-            $dir = storage_path('app/private/labor/mpdf');
-            if (! is_dir($dir) && ! mkdir($dir, 0700, true) && ! is_dir($dir)) {
-                abort(503);
-            }
-            $pdf = new Mpdf(['mode' => 'zh-TW', 'format' => 'A4', 'default_font' => 'sun-exta', 'tempDir' => $dir]);
-            $pdf->WriteHTML(view('ppb.rating.staff-reward', compact('row', 'month'))->render());
-            $bytes = $pdf->Output('', 'S');
-        }
+        $bytes = app(\App\Services\Ppb\Labor\StaffDocuments::class)->bytes($row,$month,$kind);
 
         return response($bytes, 200, ['Content-Type' => 'application/pdf', 'Cache-Control' => 'private, no-store',
             'Content-Disposition' => ($download ? 'attachment' : 'inline')."; filename=\"$kind-$month-$staff.pdf\""]);

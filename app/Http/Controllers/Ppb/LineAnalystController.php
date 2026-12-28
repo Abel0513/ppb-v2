@@ -40,4 +40,18 @@ class LineAnalystController
         $recoverable=$admin->change((int)$analyst,$data['revision_token'],(int)$request->user('ppb')->id,(int)$data['contact_id'],$data['contact_revision'],$data['formal_name']??null);
         return redirect()->route('ppb.analysts.index')->with('status',$recoverable?'LINE 已換綁，原綁定已保留歷史並返回待綁定清單。':'LINE 已換綁，歷史紀錄已保留。原 LINE 沒有可還原的資料，分析師重新私訊官方帳號後會出現在待綁定清單。');
     }
+    public function staff(Request $request, string $staff, string $action, LineBindingAdmin $admin)
+    {
+        $this->ownerOnly();
+        $rules = ['category'=>'required|in:admin,temporary', 'confirm'=>'required|in:1'];
+        if ($action !== 'bind') $rules['revision_token'] = $this->rules()['revision_token'];
+        if ($action !== 'unbind') {
+            $rules['contact_id'] = $this->positiveId();
+            $rules['contact_revision'] = $this->rules()['revision_token'];
+        }
+        $data = $this->input($request, $rules);
+        $admin->changeStaff((int)$staff,$data['category'],$action,$data,(int)$request->user('ppb')->id);
+
+        return redirect()->route('ppb.analysts.index',['category'=>$data['category']])->with('status','LINE 綁定已更新。');
+    }
 }
