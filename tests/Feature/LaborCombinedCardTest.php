@@ -21,11 +21,33 @@ class LaborCombinedCardTest extends TestCase
         $this->travelTo(CarbonImmutable::parse('2026-12-27 12:00:00','Asia/Taipei'));
         DB::table('ppb_analysts')->where('id',7)->update(['name'=>'元','display_name'=>null,'user_type'=>0]);
         DB::table('ppb_analysts')->where('id',8)->update(['name'=>'子乃花','display_name'=>null,'user_type'=>1]);
+        (require database_path('migrations/2026_12_29_000045_create_ppb_rating_month_completions.php'))->up();
+        \App\Services\Ppb\Evaluation\RatingMonthCompletion::record(now('Asia/Taipei')->format('Y-m'), 71);
         config(['app.debug'=>false,'ppb_line.enabled'=>true,'ppb_line.webhook_enabled'=>true,'ppb_line.messaging_send_enabled'=>true,'ppb_line.messaging_api_token'=>'synthetic']);
         $this->contact();app(LineBindings::class)->bindTestForOwner(7,'U'.str_repeat('d',32));
         Http::preventStrayRequests();Http::fake(['https://api.line.me/v2/bot/message/push'=>Http::response([],200)]);
         $id=app(SalaryDocuments::class)->create(7,71);return app(SalaryDocuments::class)->row($id);
     }
+    public function test_december_cards_require_january_completion_on_both_send_routes(): void
+    {
+        $this->setupCard();
+        $this->travelTo(CarbonImmutable::parse('2027-01-05 12:00:00','Asia/Taipei'));
+        $id=app(SalaryDocuments::class)->create(7,71,'2026-12');
+        $salary=app(SalaryDocuments::class)->row($id);
+        $report=DB::table('ppb_labor_reports')->where('salary_month','2026-12')->sole();
+        $message='本月評級尚未更新（請先到分析師評級頁按「更新當月評級」），分析師報酬單暫不可發送';
+        $this->postJson(self::ADMIN.'/salary/'.$id.'/send',['revision'=>$salary->revision])
+            ->assertUnprocessable()->assertJsonPath('message',$message);
+        $this->from(self::ADMIN)->post(self::ADMIN.'/'.$report->id.'/send',['revision'=>$report->revision])
+            ->assertRedirect(self::ADMIN)->assertSessionHas('status',$message);
+        $this->get(self::ADMIN)->assertOk()->assertSee('id="laborStatusDialog"',false)->assertSee($message);
+        Http::assertNothingSent();
+        $this->assertDatabaseHas('ppb_salary_documents',['id'=>$id,'revision'=>$salary->revision,'sent_at'=>null]);
+        \App\Services\Ppb\Evaluation\RatingMonthCompletion::record('2027-01',71);
+        $this->send($salary);
+        Http::assertSentCount(1);
+    }
+
     private function send(object $salary): array
     {
         $this->post(self::ADMIN.'/salary/'.$salary->id.'/send',['revision'=>$salary->revision])->assertRedirect();
@@ -209,7 +231,9 @@ class LaborCombinedCardTest extends TestCase
     }
     public function test_retained_report_button_sends_its_exact_historical_month_and_missing_salary_is_explicit(): void
     {
-        $this->setupCard();$id=app(SalaryDocuments::class)->create(7,71,'2026-10');
+        $this->setupCard();
+        \App\Services\Ppb\Evaluation\RatingMonthCompletion::record('2026-11', 71);
+        $id=app(SalaryDocuments::class)->create(7,71,'2026-10');
         $report=DB::table('ppb_labor_reports')->where('salary_month','2026-10')->sole();
         $this->post(self::ADMIN.'/'.$report->id.'/send',['revision'=>$report->revision])->assertRedirect();$links=$this->links();
         $this->viewOpen($links['labor-report'])->assertOk();self::assertSame($report->id,session('ppb_labor_view_grant.report_id'));

@@ -153,7 +153,10 @@ class SalaryOtherFeesTest extends TestCase
     }
     public function test_auto_fill_of_missing_labor_document_uses_only_included_fees(): void
     {
-        $this->setupFees(0);$this->add('TSAN',5000,false);$this->add('1234',3333);$docs=app(SalaryDocuments::class);$id=$docs->create(7,71,'2026-11');DB::table('ppb_labor_reports')->delete();
+        $this->setupFees(0);
+        (require database_path('migrations/2026_12_29_000045_create_ppb_rating_month_completions.php'))->up();
+        \App\Services\Ppb\Evaluation\RatingMonthCompletion::record('2026-12', 71);
+        $this->add('TSAN',5000,false);$this->add('1234',3333);$docs=app(SalaryDocuments::class);$id=$docs->create(7,71,'2026-11');DB::table('ppb_labor_reports')->delete();
         config(['ppb_line.enabled'=>true,'ppb_line.webhook_enabled'=>true,'ppb_line.messaging_send_enabled'=>true,'ppb_line.messaging_api_token'=>'synthetic']);
         $this->contact();app(\App\Services\Ppb\Line\LineBindings::class)->bindTestForOwner(7,'U'.str_repeat('d',32));Http::fake(['https://api.line.me/v2/bot/message/push'=>Http::response([],200)]);
         self::assertTrue($docs->send($id,(int)$docs->row($id)->revision));self::assertSame(3333,json_decode(DB::table('ppb_labor_reports')->sole()->settlement_json,true)['total']);Http::assertSentCount(1);
@@ -694,6 +697,41 @@ class SalaryOtherFeesTest extends TestCase
                 'base_amount'=>5000,'extras'=>'{"行政費":500}','updated_by_account_id'=>71]);
         }
         $this->actor(schedules:true);
+    }
+
+    public function test_batch_sends_staff_cards_only_to_bound_people_with_saved_previous_month_pay(): void
+    {
+        $this->staffLinks();
+        (require database_path('migrations/2026_12_29_000045_create_ppb_rating_month_completions.php'))->up();
+        DB::table('ppb_staff')->insert([
+            ['id'=>9,'category'=>'admin','name'=>'王怡君','first_month'=>'2026-10'],
+            ['id'=>10,'category'=>'temporary','name'=>'李建宏','first_month'=>'2026-10'],
+        ]);
+        foreach ([9=>'2026-11',10=>'2026-10'] as $id=>$month) {
+            DB::table('ppb_staff_pay')->insert(['staff_id'=>$id,'salary_month'=>$month,
+                'base_amount'=>0,'extras'=>'{"行政費":600}','updated_by_account_id'=>71]);
+        }
+        foreach ([7=>'d',8=>'e',10=>'f'] as $id=>$char) {
+            $this->contact($id,$char,status:'resolved');
+            DB::table('ppb_line_pending_contacts')->where('id',$id)->update(['staff_id'=>$id]);
+        }
+        $sent=[];
+        $this->mock(\App\Services\Ppb\Line\LineMessaging::class)->shouldReceive('pushPrivateFlex')->twice()
+            ->andReturnUsing(function ($user,$card) use (&$sent) {
+                $sent[$user]=$card['contents']['body']['contents'][0]['text'];
+                return true;
+            });
+        $this->post(self::HOST.'/admin/labor-reports/salary/send-all',['confirmed'=>1,'month'=>'2026-10'])
+            ->assertRedirect()
+            ->assertSessionHas('status',fn($s)=>str_contains($s,'成功 2') && str_contains($s,'未綁定 LINE 略過 1 人'));
+        $this->assertDatabaseCount('ppb_salary_documents',0);
+        $this->get(self::HOST.'/admin/labor-reports')->assertOk()->assertSee('id="laborStatusDialog"',false)
+            ->assertSee('本月評級尚未更新')->assertSee('行政人員與臨時人員');
+        self::assertSame(['U'.str_repeat('d',32)=>'陳慧娟 2026-11 報酬單',
+            'U'.str_repeat('e',32)=>'莊易霖 2026-11 報酬單'],$sent);
+        self::assertSame([7,8],DB::table('ppb_payroll_months')->where('kind','staff')->whereNotNull('sent_at')
+            ->orderBy('person_id')->pluck('person_id')->all());
+        Http::assertNothingSent();
     }
 
     public function test_staff_line_contacts_are_exclusive_and_never_grant_matching_analyst_identity(): void
