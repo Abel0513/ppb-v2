@@ -40,13 +40,15 @@ final class StaffDocuments
 
     public function bytes(array $row, string $month, string $kind): string
     {
-        if ($kind === 'labor' && PayrollMonths::ready()) {
-            abort_unless(($row['carry']['accrued'] ?? 0) >= PayrollMonths::LIMIT, 422, '勞報累計未滿 500 元，僅提供報酬單。');
-        }
-        if ($kind === 'labor' && ($signed = $this->signed($row, $month))) {
-            return Storage::disk('labor_private')->get($signed->signed_path);
-        }
         if ($kind === 'labor') {
+            $signed = $this->signed($row, $month);
+            // Read archived signatures without issuing new sub-threshold documents.
+            if (PayrollMonths::ready() && ! ($signed && $month < PayrollMonths::FIRST_MONTH)) {
+                abort_unless(($row['carry']['accrued'] ?? 0) >= PayrollMonths::LIMIT, 422, '勞報累計未滿 500 元，僅提供報酬單。');
+            }
+            if ($signed) {
+                return Storage::disk('labor_private')->get($signed->signed_path);
+            }
             $settlement = app(LaborSettlement::class)->build($month, $row['carry']['accrued'] ?? $row['total']);
             $bytes = app(LaborPdf::class)->withDefaults(['has_profile' => true, 'fields' => ['name' => $row['name']], 'settlement' => $settlement]);
         } else {
