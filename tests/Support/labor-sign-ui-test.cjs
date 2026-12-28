@@ -1,14 +1,15 @@
 const assert=require('node:assert/strict'), vm=require('node:vm'), fs=require('node:fs');
 const source=fs.readFileSync('public/assets/ppb/labor-sign.js','utf8');
 const tick=()=>new Promise(r=>setImmediate(r));
-async function fixture(hash='a'.repeat(64),fail=false){
- const requests=[], draws=[];let url='/labor-sign#'+hash;
+async function fixture(hash='a'.repeat(64),fail=false,submitPath=null){
+ const requests=[], draws=[];let url=submitPath || '/labor-sign#'+hash;
  const nodes={};for(const id of ['laborCanvas','laborForm','laborClear','laborSubmit','laborMessage']) nodes[id]={hidden:id==='laborForm',disabled:false,textContent:'',events:{},addEventListener(t,f){this.events[t]=f;}};
+ nodes.laborForm.dataset={submit:submitPath};
  const ctx={beginPath(){},moveTo(){},lineTo(...p){draws.push(p);},stroke(){},clearRect(){draws.length=0;}};
  nodes.laborCanvas.getContext=()=>ctx;nodes.laborCanvas.setPointerCapture=()=>{};nodes.laborCanvas.getBoundingClientRect=()=>({left:0,top:0,width:320,height:320/3});
  const window={location:{hash:'#'+hash,pathname:'/labor-sign'},history:{replaceState(a,b,path){url=path;}},confirm:()=>true};
  vm.runInNewContext(source,{document:{getElementById:id=>nodes[id],querySelector:()=>({content:'synthetic-csrf'})},window,fetch:async(path,options)=>{
-  assert.equal(url,'/labor-sign');assert.ok(!path.includes(hash));assert.equal(options.referrerPolicy,'no-referrer');assert.equal(options.credentials,'same-origin');assert.equal(options.headers['X-CSRF-TOKEN'],'synthetic-csrf');
+  assert.equal(url,submitPath || '/labor-sign');assert.ok(!path.includes(hash));assert.equal(options.referrerPolicy,'no-referrer');assert.equal(options.credentials,'same-origin');assert.equal(options.headers['X-CSRF-TOKEN'],'synthetic-csrf');
   requests.push({path,body:JSON.parse(options.body)});
   return {ok:!(fail&&path.endsWith('submit')),json:async()=>({ok:true,message:fail?'synthetic failure':'簽名已完成，謝謝。'})};
  },console});await tick();await tick();
@@ -25,5 +26,8 @@ async function fixture(hash='a'.repeat(64),fail=false){
  await f.submit();assert.equal(f.requests.length,2);
  f=await fixture('fake');assert.equal(f.nodes.laborForm.hidden,true);assert.equal(f.requests.length,0);
  f=await fixture('b'.repeat(64),true);f.draw();await f.submit();assert.equal(f.nodes.laborSubmit.disabled,false);assert.equal(f.nodes.laborForm.hidden,false);assert.equal(f.nodes.laborMessage.textContent,'synthetic failure');
+ f=await fixture('no-fragment',false,'/labor-report/staff/42/sign');
+ assert.equal(f.nodes.laborForm.hidden,false);assert.equal(f.requests.length,0);
+ f.draw();await f.submit();assert.equal(f.requests.length,1);assert.equal(f.requests[0].path,'/labor-report/staff/42/sign');
  console.log('PASS signature mobile coordinates / touch / clear / empty / submit / duplicate / invalid token / failed save');
 })().catch(e=>{console.error(e);process.exit(1);});

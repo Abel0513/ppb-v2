@@ -20,7 +20,9 @@ class LineAnalystAdminTest extends TestCase
             ->assertDontSeeText('分析師身分與登入帳號分開管理')
             ->assertDontSeeText('分析師請先私訊官方帳號，再由此頁綁定既有分析師')
             ->assertSee('<h1 class="heading">人員管理</h1>', false)
-            ->assertSeeTextInOrder(['分析師綁定總覽', '姓名搜尋', '綁定狀態', 'Synthetic 7'])
+            ->assertDontSeeText('分析師綁定總覽')
+            ->assertSeeInOrder(['<div class="card">', '<nav class="staff-tabs"', '<div class="toolbar">'], false)
+            ->assertSeeTextInOrder(['分析師', '行政人員', '臨時人員', '姓名搜尋', '綁定狀態', 'Synthetic 7'])
             ->assertViewHas('analysts', fn ($rows) => $rows->total() === 1 && $rows->first()['id'] === 7);
     }
 

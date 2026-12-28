@@ -6,7 +6,7 @@
 @include('ppb.partials.schedule-switch-style')
 <style>
 .staff-tabs,.staff-form{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.staff-tabs{margin:16px 0}
+.staff-tabs{margin-bottom:16px}
 .staff-tabs a{border-radius:8px;background:white;color:#334155;border:1px solid #d5dfea;padding:9px 16px;text-decoration:none;font-weight:600}
 .staff-tabs a[aria-current=page]{background:#1e4290;color:white;border-color:#1e4290}
 .staff-form{border-bottom:1px solid #e4e8ef;padding:12px 0;align-items:end}
@@ -14,7 +14,11 @@
 .staff-form .field{width:200px;max-width:100%;padding:8px;border-radius:6px;border:1px solid #cfd8e3}
 #analystBindingTable th:nth-child(4),#analystBindingTable td:nth-child(4){text-align:center;white-space:normal}
 .staff-row:target{background:#eaf1ff;scroll-margin-top:90px}
-.staff-row summary{cursor:pointer;color:#23497f}
+.staff-modal{margin:auto;max-width:92vw;border:0;border-radius:12px;padding:24px}
+.staff-modal::backdrop{background:#0f172a66}
+.staff-modal .staff-form{display:grid;align-items:center}
+.staff-modal .field{width:100%;box-sizing:border-box}
+.staff-modal .close-staff{float:right;cursor:pointer}
 #analystBindingTable th:nth-child(4) span{white-space:nowrap}
 #analystBindingTable .schedule-switch{vertical-align:middle}
 #analystBindingTable .schedule-switch[aria-busy=true]{opacity:.6;cursor:progress}
@@ -56,11 +60,6 @@
 <h1 class="heading">人員管理</h1>
 @if(session('status'))<div class="notice">{{ session('status') }}</div>@endif
 @php $category=$category??'analyst'; @endphp
-<nav class="staff-tabs" aria-label="人員類別">
-@foreach(['analyst'=>'分析師']+\App\Services\Ppb\StaffPayroll::TYPES as $key=>$label)
-<a href="{{ route('ppb.analysts.index',['category'=>$key]) }}" @if($category===$key) aria-current="page" @endif>{{ $label }}</a>
-@endforeach
-</nav>
 @if($category!=='analyst')
 @include('ppb.partials.staff-list')
 @else
@@ -70,7 +69,7 @@
 @endif
 @endif
 <div class="card">
-@if($lineOwner)<h2 class="card-title">分析師綁定總覽</h2>@endif
+@include('ppb.partials.staff-tabs')
 <div class="toolbar">
 @if($lineOwner)
 <form method="get" class="search-row ppb-list-filters"><label>姓名搜尋<input class="field" name="q" value="{{ $keyword }}" maxlength="80" placeholder="搜尋姓名／顯示名稱"></label>

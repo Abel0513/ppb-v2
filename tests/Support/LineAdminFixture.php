@@ -15,7 +15,8 @@ trait LineAdminFixture {
         Schema::table('ppb_analysts',function(Blueprint $t){foreach(['rating_level','analyst_level'] as $f)$t->integer($f)->nullable();foreach(['color','background'] as $f)$t->string($f)->nullable();$t->timestamps();});
         Schema::table('ppb_line_bindings',fn(Blueprint $t)=>$t->timestamps());
         DB::statement('CREATE TABLE ppb_auth_audits (id INTEGER PRIMARY KEY,account_id INT,event TEXT,ip TEXT,user_agent TEXT,created_at DATETIME)');
-        DB::statement('CREATE TABLE ppb_line_pending_contacts (id INTEGER PRIMARY KEY,realm_hash TEXT,user_hash TEXT,line_user_id_encrypted TEXT NOT NULL,line_display_name_encrypted TEXT,status TEXT,created_at DATETIME,updated_at DATETIME,UNIQUE(realm_hash,user_hash))');
+        DB::statement('CREATE TABLE ppb_line_pending_contacts (id INTEGER PRIMARY KEY,realm_hash TEXT,user_hash TEXT,line_user_id_encrypted TEXT NOT NULL,line_display_name_encrypted TEXT,status TEXT,created_at DATETIME,updated_at DATETIME)');
+        DB::statement('CREATE UNIQUE INDEX ppb_line_pending_realm_user_uq ON ppb_line_pending_contacts(realm_hash,user_hash)');
         DB::statement('CREATE TABLE ppb_line_webhook_receipts (id INTEGER PRIMARY KEY,realm_hash TEXT,event_hash TEXT,status TEXT,result_code TEXT,created_at DATETIME,updated_at DATETIME,UNIQUE(realm_hash,event_hash))');
         DB::statement('CREATE UNIQUE INDEX ppb_line_realm_user_uq ON ppb_line_bindings(provider_id,channel_id,user_hash)');
         DB::statement('CREATE UNIQUE INDEX ppb_line_realm_analyst_uq ON ppb_line_bindings(provider_id,channel_id,analyst_id)');
