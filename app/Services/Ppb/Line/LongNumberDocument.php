@@ -153,18 +153,77 @@ final class LongNumberDocument
         }
 
         $content = substr($editor, strlen($prefix), strlen($editor) - strlen($prefix) - strlen($suffix));
-        // Only the verified editor or the exact template replacement may be mirrored in post_content.
         if ($post['raw'] !== '') {
             $raw = $this->header($post['raw'], 'SWAP_RAW_CONTENT');
             $header = $this->header($editor, 'SWAP_RAW_CONTENT');
             $aligned = substr_replace($post['raw'], $header['number'], $raw['offset'], strlen($raw['number']));
-            if ($aligned !== $editor && $aligned !== $content) {
+            if ($aligned !== $editor && $aligned !== $content && ! $this->sameArticle($aligned, $content)) {
                 throw new LongNumberException('SWAP_RAW_CONTENT');
             }
         }
 
         return $content;
     }
+
+    /** Compare visible text only. Never use the comparison copy as the WP payload. */
+    private function articleText(string $html): string
+    {
+        $text = html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $text = preg_replace('/[\s\p{Z}]+/u', '', $text);
+        if ($text === null) {
+            throw new LongNumberException('SWAP_RAW_CONTENT');
+        }
+
+        return $text;
+    }
+
+    private function sameArticle(string $raw, string $content): bool
+    {
+        $expected = $this->articleText($content);
+        if (! str_starts_with($expected, '運彩編號') || preg_match('~<script\b~i', $raw)) {
+            return false;
+        }
+
+        // A site stylesheet may follow the cards. Do not strip styles from the article.
+        $withoutStyle = preg_replace('~<style\b[^>]*>[^<]*</style>\s*\z~i', '', $raw, 1, $styles);
+        if ($withoutStyle === null || preg_match('~<style\b~i', $withoutStyle)) {
+            return false;
+        }
+        $actual = $this->articleText($withoutStyle);
+
+        // Only the time block immediately following the Elementor matchup can differ.
+        // Match its exact text prefix so a second time in the manuscript remains protected.
+        if (preg_match('~\A((?:\s*<[^>]+>)*\s*運彩編號\s*[0-9]+\s*[｜|][^<]*</(?:div|p)>\s*<(?:div|p)\b[^>]*>\s*賽事時間[：:])~us', $content, $header)) {
+            $prefix = $this->articleText($header[1]);
+            $time = '~\A'.preg_quote($prefix, '~').'\d{1,2}月\d{1,2}日\d{2}:\d{2}~u';
+            if (preg_match($time, $expected, $match) && preg_match($time, $actual, $source)) {
+                $actual = $match[0].substr($actual, strlen($source[0]));
+            }
+        }
+
+        if (! str_starts_with($actual, $expected)) {
+            return false;
+        }
+        $tail = substr($actual, strlen($expected));
+
+        if ($tail === '') {
+            return ! $styles;
+        }
+        // Match the entire visible suffix. A class or a link containing a keyword
+        // cannot establish that the other text belongs to the site's footer.
+        return strcasecmp($tail, self::CSDA_COURSE_FOOTER) === 0
+            || preg_match('~\A(?:更多資訊Facebook|加入Facebook粉絲團|Facebook)LINE討論群CSDA證照班招生(?:卡片)?\z~iu', $tail) === 1;
+    }
+
+    // Verified visible text from WP 31018. Link boundaries and CSS are not part of the copy.
+    private const CSDA_COURSE_FOOTER = 'FaceBookLINE討論群'
+        .'CSDA運動賽事決策顧問丙級證照班招生啟動！台北12月、台中明年1月接力開課'
+        .'隨著2026年世界棒球經典賽、世界盃足球賽接連掀起全民運動熱潮，運動賽事分析、數據應用及專業人才培育逐漸受到重視。'
+        .'中華民國運動彩券發展協會（CSDA）宣布，2026年下半年「運動賽事決策顧問－丙級證照班」正式啟動招生，'
+        .'將於12月12日至13日在台北、2027年1月9日至10日在台中接力開課。'
+        .'課程延續協會專業培訓制度，規劃11小時密集訓練，從運動賽事基礎知識、盤口與賠率解讀，到進階數據分析及決策模型建構，'
+        .'協助學員建立系統化的分析能力，並透過專業考核取得協會核發的丙級證照，為投入運動產業開拓更多可能。'
+        .'中華民國運動彩券發展協會';
 
     public function fingerprint(array $post): string
     {
@@ -255,17 +314,11 @@ final class LongNumberDocument
             }
         }
         if ($header['number'] !== $new) $edits[] = [$header['offset'], strlen($header['number']), $new];
-        // content() has verified all non-number bytes. Mirror the same header edits,
-        // accounting for the template prefix and any difference in number length.
+        // Raw has its own markup, time and footer. Only its own number offset is valid.
         $next = $before;
         if ($before['raw'] !== '') {
             $mirror = $this->header($before['raw'], 'SWAP_RAW_CONTENT');
-            $shift = $mirror['offset'] - $header['offset'];
-            $html = substr_replace($before['raw'], $header['number'], $mirror['offset'], strlen($mirror['number']));
-            foreach ($edits as [$offset, $length, $value]) {
-                $html = substr_replace($html, $value, $offset + $shift, $length);
-            }
-            $next['raw'] = $html;
+            $next['raw'] = substr_replace($before['raw'], $new, $mirror['offset'], strlen($mirror['number']));
         }
         if (!$edits) return $next;
         $nextEditor = $editor;
