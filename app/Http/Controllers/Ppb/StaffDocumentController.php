@@ -8,7 +8,9 @@ use App\Services\Ppb\Labor\LaborSignature;
 use App\Services\Ppb\Labor\PayrollMonths;
 use App\Services\Ppb\Labor\SalaryDocuments;
 use App\Services\Ppb\Labor\StaffDocuments;
-use App\Services\Ppb\Labor\StaffCardDelivery;
+use App\Services\Ppb\Line\LineMessaging;
+use App\Services\Ppb\Line\LinePendingContacts;
+use App\Services\Ppb\Line\LineWebhook;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -16,7 +18,13 @@ use Illuminate\Support\Str;
 
 final class StaffDocumentController
 {
-    public function __construct(private StaffDocuments $documents, private StaffCardDelivery $delivery) {}
+    public function __construct(private StaffDocuments $documents) {}
+
+    private function contact(int $staff): ?object
+    {
+        return DB::table('ppb_line_pending_contacts')->where('realm_hash', app(LineWebhook::class)->realm())
+            ->where('staff_id', $staff)->first();
+    }
 
     public function issue(Request $request, int $staff)
     {
@@ -24,13 +32,47 @@ final class StaffDocumentController
             'contact_revision' => 'required_if:delivery,line|string|size:64', 'confirm' => 'required_if:delivery,line|in:1']);
         $month = $data['month'];
         $send = $data['delivery'] === 'line';
-        $result = $this->delivery->issue($staff, $month, $request->user('ppb')->id, $request->getHost(),
-            $send ? $data['contact_revision'] : null);
+        abort_unless(PayrollMonths::ready(), 503, '請先更新薪資資料表。');
+        $root = rtrim(config('app.url'), '/');
+        abort_unless(parse_url($root, PHP_URL_SCHEME) === 'https' && parse_url($root, PHP_URL_HOST) === $request->getHost(), 403);
+
+        [$id,$user,$row,$url] = DB::transaction(function () use ($staff, $month, $data, $send, $request) {
+            abort_unless(DB::table('ppb_staff')->where('id', $staff)->lockForUpdate()->first(), 404);
+            $row = $this->documents->row($staff, $month);
+            PayrollMonths::record('staff', $staff, $row['carry']);
+            $contact = $this->contact($staff);
+            abort_unless((bool) $contact === $send, 409, '綁定已變更，請重新整理。');
+            $user = null;
+            if ($send) {
+                $pending = app(LinePendingContacts::class);
+                abort_unless($pending->ready() && hash_equals($pending->version($contact), $data['contact_revision']), 409);
+                $user = $pending->identity($contact);
+                abort_unless($user, 422, '無法核對 LINE 綁定。');
+            }
+            [$id,$url] = PayrollMonths::issue('staff', $staff, $month, $request->user('ppb')->id);
+
+            return [$id, $user, $row, $url];
+        });
         if (! $send) {
-            return response()->json(['url' => $result]);
+            return response()->json(['url' => $url]);
         }
 
-        return back()->with('status', $result ? '報酬單卡片已發送。' : '未確認發送成功，請核對 LINE 狀態。');
+        $actions = [];
+        foreach (['reward' => '查看報酬單', 'labor' => '查看勞報單', 'sign' => '勞報簽名'] as $kind => $label) {
+            if ($kind !== 'reward' && $row['carry']['accrued'] < PayrollMonths::LIMIT) {
+                continue;
+            }
+            $actions[] = ['type' => 'button', 'action' => ['type' => 'uri', 'label' => $label, 'uri' => $url.'.'.$kind]];
+        }
+        $card = ['type' => 'flex', 'altText' => '薪資明細通知', 'contents' => ['type' => 'bubble',
+            'body' => ['type' => 'box', 'layout' => 'vertical', 'contents' => [
+                ['type' => 'text', 'text' => $row['name'].' '.$month.' 報酬單', 'wrap' => true], ...$actions]]]];
+        $sent = app(LineMessaging::class)->pushPrivateFlex($user, $card);
+        if ($sent) {
+            DB::table('ppb_payroll_months')->where('id', $id)->where('token_hash', hash('sha256', parse_url($url, PHP_URL_FRAGMENT)))->update(['sent_at' => now()]);
+        }
+
+        return back()->with('status', $sent ? '報酬單卡片已發送。' : '未確認發送成功，請核對 LINE 狀態。');
     }
 
     private function resolve(string $link, string $hash): array
@@ -54,7 +96,7 @@ final class StaffDocumentController
             abort_unless($record && $record->token_hash && hash_equals($record->token_hash, $hash), 403, '連結無效，請確認網址是否完整。');
             abort_if(now()->gte($record->expires_at), 410, '連結已過期，請向管理人員索取新網址。');
             $staff = $record->staff_id;
-            abort_unless($record->contact_id === $this->delivery->contact($staff)?->id, 403, 'LINE 綁定已變更。');
+            abort_unless($record->contact_id === $this->contact($staff)?->id, 403, 'LINE 綁定已變更。');
         }
         $row = $this->documents->row($staff, $record->salary_month);
         $row['due'] = ($row['carry']['accrued'] ?? $row['total']) >= PayrollMonths::LIMIT;

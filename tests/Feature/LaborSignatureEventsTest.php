@@ -21,8 +21,6 @@ class LaborSignatureEventsTest extends TestCase
         DB::table('ppb_analysts')->where('id',7)->update(['name'=>'元','display_name'=>null]);
         DB::table('ppb_analysts')->where('id',8)->update(['name'=>'子乃花','display_name'=>null]);
         (require database_path('migrations/2026_12_25_000033_create_ppb_labor_reports.php'))->up();$this->bundleSchemaAndSalary();
-        (require database_path('migrations/2026_12_29_000045_create_ppb_rating_month_completions.php'))->up();
-        \App\Services\Ppb\Evaluation\RatingMonthCompletion::record(now('Asia/Taipei')->format('Y-m'), 71);
         app(SalaryDocuments::class)->create(7,71,'2026-11');return DB::table('ppb_labor_reports')->sole();
     }
     private function grant(object $r,string $char='a'): array

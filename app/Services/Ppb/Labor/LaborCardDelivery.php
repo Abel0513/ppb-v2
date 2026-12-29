@@ -1,7 +1,6 @@
 <?php
 namespace App\Services\Ppb\Labor;
 
-use App\Services\Ppb\Evaluation\RatingMonthCompletion;
 use App\Services\Ppb\Line\LineMessaging;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -26,9 +25,6 @@ final class LaborCardDelivery
     }
     private function deliver(object $row,?int $salaryRevision,?int $reportId,?int $reportRevision): bool
     {
-        if (! RatingMonthCompletion::allowsSalary($row->salary_month)) {
-            throw new RatingIncomplete();
-        }
         $user=app(LaborRecipient::class)->forAnalyst((int)$row->analyst_id);
         $base=parse_url((string)config('app.url'));
         abort_unless(is_array($base)&&($base['scheme']??'')==='https'&&!empty($base['host'])

@@ -59,6 +59,11 @@ final class RecommendationParser
                 continue;
             }
             $aliases = $this->aliases($name);
+            // The signed line is already parsed below. Match the numeric nickname only in this matchup.
+            if (str_ends_with($name, '四九人') && preg_match('/49人[+-]'.$number.'$/uD', $text)) {
+                $aliases[] = '49人';
+                $aliases[] = str_replace('四九人', '49人', $name);
+            }
             foreach ($aliases as $alias) {
                 if (substr_count($text, $alias) !== 1) {
                     continue;

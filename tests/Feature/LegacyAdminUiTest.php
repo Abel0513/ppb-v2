@@ -850,6 +850,16 @@ class LegacyAdminUiTest extends TestCase
         $this->assertDatabaseCount('ppb_csda_users', 1);
     }
 
+    private function submitUnsettledSlot(int $assignment): void
+    {
+        $slot = DB::table('ppb_assignments')->find($assignment);
+        DB::table('ppb_submissions')->insert([
+            'assignment_id' => $assignment, 'game_id' => $slot->game_id, 'kind' => $slot->kind,
+            'submitted_analyst_id' => $slot->current_analyst_id, 'status' => 'submitted',
+            'recommend_pick' => '推 全場大分', 'analysis_text' => '分析內容', 'submitted_at' => now(),
+        ]);
+    }
+
     public function test_unsettled_badge_loads_asynchronously_and_counts_distinct_legacy_games(): void
     {
         $this->actor(['schedules.view']);
@@ -868,11 +878,13 @@ class LegacyAdminUiTest extends TestCase
 
         $this->get(self::HOST.'/admin/games')->assertOk()
             ->assertSee('data-url="/admin/games/unsettled-count">—</span>', false);
-        Cache::put('ppb:legacy-unsettled:last:v3', ['count' => 7, 'games' => []]);
+        Cache::put('ppb:legacy-unsettled:last:v4', ['count' => 7, 'games' => []]);
         $this->get(self::HOST.'/admin/games')->assertOk()
             ->assertSee('class="admin-unsettled-count" id="ppbUnsettledCount" data-url="/admin/games/unsettled-count">7</span>', false);
 
-        foreach ([116,19] as $id) DB::table('ppb_assignments')->insert(['game_id'=>$id,'kind'=>'pick','slot_no'=>1,'current_analyst_id'=>11,'original_analyst_id'=>11]);
+        foreach ([116,19] as $id) {
+            $this->submitUnsettledSlot(DB::table('ppb_assignments')->insertGetId(['game_id'=>$id,'kind'=>'pick','slot_no'=>1,'current_analyst_id'=>11,'original_analyst_id'=>11]));
+        }
         DB::table('ppb_legacy_pick_contents')->where('source_pick_id',9001)->update(['legacy_is_win'=>0]);
         DB::table('ppb_submissions')->where('legacy_source_pick_id',9001)->update(['content_body'=>null]);
 
@@ -890,7 +902,7 @@ class LegacyAdminUiTest extends TestCase
 
         $this->travel(5)->minutes();
         $this->getJson($url)->assertOk()->assertExactJson($expected);
-        self::assertSame($expected, Cache::get('ppb:legacy-unsettled:last:v3'));
+        self::assertSame($expected, Cache::get('ppb:legacy-unsettled:last:v4'));
         $this->travel(6)->minutes();
 
         Schema::drop('ppb_games');
@@ -1670,18 +1682,14 @@ class LegacyAdminUiTest extends TestCase
     }
     public function test_batch3a_monthly_rebuild_uses_rating_scores_existing_writer_and_owner_month_boundary():void {
         $this->seedReport();$this->actor(['evaluations.view','evaluations.manage']);
-        (require database_path('migrations/2026_12_29_000045_create_ppb_rating_month_completions.php'))->up();
         $writer=Mockery::mock(\App\Services\Ppb\Evaluation\EvaluationWriter::class);$writer->shouldReceive('save')->twice()->withArgs(fn($s,$m,$op,$payload,$uuid,$revision,$hash,$actor)=>$s['type']==='legacy'&&$s['id']===4&&$m==='2026-10'&&$op==='rebuild'&&$payload===[]&&Str::isUuid($uuid)&&$actor===71)->andReturn(['revision'=>1]);$this->app->instance(\App\Services\Ppb\Evaluation\EvaluationWriter::class,$writer);
         foreach([1,2] as $_)$this->postJson(self::HOST.'/admin/rating/rebuild-monthly')->assertOk()->assertJsonPath('code',1)->assertJsonPath('data.rating_month','2026-11')->assertJsonPath('data.success',1)->assertJsonPath('data.fail',0);
-        $this->assertDatabaseCount('ppb_rating_month_completions',1);
-        $this->assertDatabaseHas('ppb_rating_month_completions',['rating_month'=>'2026-11','actor_id'=>71]);
         $this->postJson(self::HOST.'/admin/rating/rebuild-monthly',['month'=>'bad'])->assertOk()->assertJsonPath('msg','月份格式錯誤，格式必須是 YYYY-MM');
         $this->actor(['evaluations.view']);$this->postJson(self::HOST.'/admin/rating/rebuild-monthly')->assertForbidden();$this->get(self::HOST.'/admin/rating/rebuild-monthly')->assertStatus(405);
     }
     public function test_monthly_rebuild_distinguishes_partial_and_total_failure(): void
     {
         $this->seedReport();
-        (require database_path('migrations/2026_12_29_000045_create_ppb_rating_month_completions.php'))->up();
         $this->actor(['evaluations.view','evaluations.manage']);
         DB::table('ppb_analysts')->insert(['id'=>405,'name'=>'測試乙','rating_level'=>1,'analyst_level'=>1]);
         $writer=Mockery::mock(\App\Services\Ppb\Evaluation\EvaluationWriter::class);
@@ -1699,12 +1707,6 @@ class LegacyAdminUiTest extends TestCase
                 ->assertStatus($status)->assertJsonPath('code',$code)->assertJsonPath('data.success',$success)
                 ->assertJsonPath('data.fail',2-$success)->assertJsonCount(2-$success,'data.failures')
                 ->assertJsonFragment(['reason'=>'評鑑資料已變更，請重新整理後重試'])->assertDontSee('private detail');
-            if ($success) {
-                $this->assertDatabaseCount('ppb_rating_month_completions',0);
-                \App\Services\Ppb\Evaluation\RatingMonthCompletion::record('2026-11', 72);
-            } else {
-                $this->assertDatabaseHas('ppb_rating_month_completions',['rating_month'=>'2026-11','actor_id'=>72]);
-            }
             self::assertStringContainsString('測試乙',$response->json('msg'));
             self::assertStringContainsString($success?'部分成功':'全部失敗',$response->json('msg'));
         }
@@ -2045,9 +2047,8 @@ class LegacyAdminUiTest extends TestCase
         self::assertSame(0, DB::table('ppb_pick_results')->count());
     }
 
-    public function test_native_slot_toggle_feeds_the_unsettled_rule_and_bonus_is_ignored(): void
+    public function test_unsettled_counts_submitted_pick_and_bonus_once_until_both_are_judged(): void
     {
-        // ADM:3614-3666: DISTINCT gid, is_long=0, is_bonus=0, is_win 0/NULL, before today 00:00 Taipei, ASC.
         $this->pickResultsTable();
         $this->actor(['schedules.view', 'schedules.manage']);
         DB::table('ppb_analysts')->insert(['id' => 12, 'name' => 'Native A']);
@@ -2058,19 +2059,29 @@ class LegacyAdminUiTest extends TestCase
         ]);
         $pick = DB::table('ppb_assignments')->insertGetId(['game_id' => 30, 'kind' => 'pick', 'slot_no' => 1, 'original_analyst_id' => 12, 'current_analyst_id' => 12]);
         $bonus = DB::table('ppb_assignments')->insertGetId(['game_id' => 30, 'kind' => 'bonus', 'slot_no' => 1, 'original_analyst_id' => 12, 'current_analyst_id' => 12]);
-        DB::table('ppb_assignments')->insert(['game_id' => 31, 'kind' => 'bonus', 'slot_no' => 1, 'original_analyst_id' => 12, 'current_analyst_id' => 12]);
+        $draft = DB::table('ppb_assignments')->insertGetId(['game_id' => 31, 'kind' => 'bonus', 'slot_no' => 1, 'original_analyst_id' => 12, 'current_analyst_id' => 12]);
+        $this->submitUnsettledSlot($draft);
+        DB::table('ppb_submissions')->where('assignment_id', $draft)->update(['status' => 'draft', 'submitted_at' => null]);
+        $inactive = DB::table('ppb_assignments')->insertGetId(['game_id' => 31, 'kind' => 'pick', 'slot_no' => 1,
+            'original_analyst_id' => 12, 'current_analyst_id' => 12, 'status' => 'cancelled']);
+        $this->submitUnsettledSlot($inactive);
         DB::table('ppb_assignments')->insert(['game_id' => 32, 'kind' => 'pick', 'slot_no' => 1, 'original_analyst_id' => 12, 'current_analyst_id' => 12]);
+        $this->submitUnsettledSlot($pick);
+        $this->submitUnsettledSlot($bonus);
         $count = self::HOST.'/admin/games/unsettled-count';
         $this->getJson($count)->assertOk()->assertExactJson(['count' => 1, 'games' => [
-            ['code' => 'G3', 'at' => '—', 'matchup' => 'Native match', 'url' => '/admin/games?game_id=30#ppb-game-30'],
+            ['code' => 'G3', 'bonus_pending' => true, 'at' => '—', 'matchup' => 'Native match', 'url' => '/admin/games?game_id=30#ppb-game-30'],
         ]]);
         $this->postJson(self::HOST.'/admin/games/30/assignments/'.$pick.'/result')->assertOk()->assertJson(['is_win' => 1]);
         self::assertSame(['assignment', $pick], [DB::table('ppb_pick_results')->value('source_type'), (int) DB::table('ppb_pick_results')->value('source_id')]);
-        $this->getJson($count)->assertOk()->assertExactJson(['count' => 0, 'games' => []]);
+        $this->getJson($count)->assertOk()->assertJsonPath('count', 1)->assertJsonCount(1, 'games')
+            ->assertJsonPath('games.0.code', 'G3')->assertJsonPath('games.0.bonus_pending', true);
+        self::assertSame(1, \App\Services\Ppb\LegacyUnsettledCount::lastKnown());
         $this->postJson(self::HOST.'/admin/games/30/assignments/'.$bonus.'/result')->assertOk()->assertJson(['is_win' => 1]);
+        $this->getJson($count)->assertOk()->assertExactJson(['count' => 0, 'games' => []]);
         $this->postJson(self::HOST.'/admin/games/30/assignments/'.$pick.'/result')->assertOk()->assertJson(['is_win' => 2]);
         $this->postJson(self::HOST.'/admin/games/30/assignments/'.$pick.'/result')->assertOk()->assertJson(['is_win' => 0]);
-        $this->getJson($count)->assertOk()->assertJson(['count' => 1]);
+        $this->getJson($count)->assertOk()->assertJson(['count' => 1])->assertJsonMissingPath('games.0.bonus_pending');
     }
 
     public function test_live_unsettled_count_applies_v2_toggles_and_adds_native_games(): void
@@ -2083,7 +2094,7 @@ class LegacyAdminUiTest extends TestCase
         ]);
         DB::table('ppb_games')->insert(['id' => 30, 'month_key' => '2026-10', 'game_type' => 1, 'game_number' => 3, 'recommended_at' => '2026-10-30 03:00:00', 'matchup_text' => 'Native match', 'status' => 'completed']);
         DB::table('ppb_analysts')->insert(['id' => 12, 'name' => 'Native A']);
-        DB::table('ppb_assignments')->insert(['game_id' => 30, 'kind' => 'pick', 'slot_no' => 1, 'original_analyst_id' => 12, 'current_analyst_id' => 12]);
+        $this->submitUnsettledSlot(DB::table('ppb_assignments')->insertGetId(['game_id' => 30, 'kind' => 'pick', 'slot_no' => 1, 'original_analyst_id' => 12, 'current_analyst_id' => 12]));
         foreach ([40,41] as $gid) {
             DB::table('ppb_games')->insert(['id'=>$gid,'game_type'=>1,'game_number'=>$gid,'recommended_at'=>'2026-10-21 08:00:00','matchup_text'=>'Imported','status'=>'completed']);
             DB::table('ppb_legacy_pick_contents')->insert(['game_id'=>$gid,'source_pick_id'=>$gid-39,'legacy_analyst_id'=>4,'kind'=>'pick','legacy_is_win'=>$gid===40?0:2]);

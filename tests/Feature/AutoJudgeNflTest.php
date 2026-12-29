@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Services\Ppb\Judging\JudgingSlots;
+use App\Services\Ppb\Judging\RecommendationParser;
 use App\Services\Ppb\LegacyUnsettledCount;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
@@ -210,6 +211,20 @@ final class AutoJudgeNflTest extends TestCase
         $this->assertDatabaseCount('ppb_pick_results', 0);
     }
 
+    public function test_signed_team_short_name_is_a_spread_without_stealing_other_markets(): void
+    {
+        $game = ['away' => '舊金山四九人', 'home' => '堪薩斯酋長', 'play_type' => 1, 'play_value' => '+2.5'];
+        $parser = new RecommendationParser;
+        self::assertSame(['period' => '全場', 'side' => 'away', 'market' => '讓分', 'choice' => '客隊', 'line' => '-2.5'],
+            $parser->parse($game, '推 49人-2.5'));
+        self::assertSame('+2.5', $parser->parse($game, '推 酋長+2.5')['line']);
+        self::assertSame('大小', $parser->parse($game, '推 總分大小44.5大')['market']);
+        self::assertSame('角球', $parser->parse($game, '推 角球49人-2.5')['market']);
+        foreach (['推 49人-2.5大', '推 49人+2.5小', '推 總分49人-2.5'] as $text) {
+            self::assertNotSame('讓分', $parser->parse($game, $text)['market'] ?? null);
+        }
+    }
+
     public static function decemberGames(): array
     {
         return [
@@ -219,9 +234,17 @@ final class AutoJudgeNflTest extends TestCase
         ];
     }
 
-    #[DataProvider('decemberGames')]
+    public static function decemberPicks(): array
+    {
+        $games = self::decemberGames();
+        $games['G80 assignment 8210'] = [...$games[2], '推 49人-2.5', 2];
+
+        return $games;
+    }
+
+    #[DataProvider('decemberPicks')]
     public function test_first_lookup_after_five_hours_settles_and_supplies_missing_dropdown_time(
-        $id, $number, $lottery, $day, $away, $home, $awayName, $homeName, $utc, $taipei, $awayScore, $homeScore, $line
+        $id, $number, $lottery, $day, $away, $home, $awayName, $homeName, $utc, $taipei, $awayScore, $homeScore, $line, $pick = null, $expected = 1
     ): void {
         $this->travelTo(CarbonImmutable::parse($utc)->addHours(5)->subSecond());
         $matchup = "國家美式足球聯盟 $away@$home";
@@ -230,8 +253,8 @@ final class AutoJudgeNflTest extends TestCase
             'home_team' => $home, 'play_value' => $line, 'notes' => json_encode(['lottery_no' => $lottery])]);
         DB::table('ppb_assignments')->update(['game_id' => $id]);
         DB::table('ppb_submissions')->update(['game_id' => $id]);
-        // Control pick for the home spread, not a production analyst's text.
-        DB::table('ppb_submissions')->where('id', 3)->update(['recommend_pick' => "推 全場讓分 $home$line"]);
+        // Keep the three home-spread controls alongside assignment 8210.
+        DB::table('ppb_submissions')->where('id', 3)->update(['recommend_pick' => $pick ?? "推 全場讓分 $home$line"]);
         $event = $this->event();
         $event['date'] = $utc;
         $event['competitions'][0]['competitors'] = [
@@ -254,6 +277,6 @@ final class AutoJudgeNflTest extends TestCase
         $this->travelTo(CarbonImmutable::parse('2026-12-28 08:00:00', 'UTC'));
         Cache::flush();
         $this->artisan('ppb:auto-judge')->assertSuccessful();
-        $this->assertDatabaseHas('ppb_pick_results', ['game_id' => $id, 'result_state' => 1]);
+        $this->assertDatabaseHas('ppb_pick_results', ['game_id' => $id, 'result_state' => $expected]);
     }
 }

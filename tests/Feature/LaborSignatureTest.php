@@ -18,8 +18,6 @@ class LaborSignatureTest extends TestCase
         DB::table('ppb_analysts')->where('id',8)->update(['name'=>'子乃花','display_name'=>null]);
         (require database_path('migrations/2026_12_25_000033_create_ppb_labor_reports.php'))->up();
         $this->bundleSchemaAndSalary();
-        (require database_path('migrations/2026_12_29_000045_create_ppb_rating_month_completions.php'))->up();
-        \App\Services\Ppb\Evaluation\RatingMonthCompletion::record(now('Asia/Taipei')->format('Y-m'), 71);
         config(['app.debug'=>false,'ppb_line.enabled'=>true,'ppb_line.webhook_enabled'=>true,'ppb_line.messaging_send_enabled'=>true,'ppb_line.messaging_api_token'=>'synthetic']);
         $contact=$this->contact();
         app(LineBindings::class)->bindTestForOwner(7,'U'.str_repeat('d',32));
