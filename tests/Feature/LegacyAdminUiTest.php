@@ -878,7 +878,7 @@ class LegacyAdminUiTest extends TestCase
 
         $this->get(self::HOST.'/admin/games')->assertOk()
             ->assertSee('data-url="/admin/games/unsettled-count">—</span>', false);
-        Cache::put('ppb:legacy-unsettled:last:v4', ['count' => 7, 'games' => []]);
+        Cache::put('ppb:legacy-unsettled:v9:2026-11-01:last', 7);
         $this->get(self::HOST.'/admin/games')->assertOk()
             ->assertSee('class="admin-unsettled-count" id="ppbUnsettledCount" data-url="/admin/games/unsettled-count">7</span>', false);
 
@@ -902,11 +902,47 @@ class LegacyAdminUiTest extends TestCase
 
         $this->travel(5)->minutes();
         $this->getJson($url)->assertOk()->assertExactJson($expected);
-        self::assertSame($expected, Cache::get('ppb:legacy-unsettled:last:v4'));
+        self::assertSame(3, \App\Services\Ppb\LegacyUnsettledCount::lastKnown());
         $this->travel(6)->minutes();
 
         Schema::drop('ppb_games');
         $this->getJson($url)->assertOk()->assertExactJson(['count' => null, 'games' => []]);
+    }
+
+    public function test_unsettled_list_and_badge_roll_over_at_taipei_midnight_for_picks_and_bonus(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-29 23:59:59', 'Asia/Taipei'));
+        $this->actor(['schedules.view']);
+        $this->pickResultsTable();
+        DB::table('ppb_analysts')->insert(['id' => 12, 'name' => '羽羽']);
+        foreach ([
+            1 => ['pick', '2026-11-28 00:00:00'],
+            2 => ['bonus', '2026-11-28 15:59:59'],
+            3 => ['pick', '2026-11-28 16:00:00'], // Taipei 11/29 00:00, inclusive
+            4 => ['bonus', '2026-11-29 08:00:00'],
+            5 => ['bonus', '2026-12-28 15:59:59'],
+            6 => ['pick', '2026-12-28 16:00:00'], // Taipei 12/29 00:00, exclusive
+        ] as $id => [$kind, $utc]) {
+            DB::table('ppb_games')->insert([
+                'id' => $id, 'month_key' => substr($utc, 0, 7), 'game_type' => 1, 'game_number' => $id,
+                'recommended_at' => $utc, 'status' => 'completed',
+            ]);
+            $this->submitUnsettledSlot(DB::table('ppb_assignments')->insertGetId([
+                'game_id' => $id, 'kind' => $kind, 'slot_no' => 1, 'original_analyst_id' => 12, 'current_analyst_id' => 12,
+            ]));
+        }
+        $url = self::HOST.'/admin/games/unsettled-count';
+        $this->getJson($url)->assertOk()->assertJsonPath('count', 3)->assertJsonCount(3, 'games')
+            ->assertJsonPath('games.0.code', 'G3')->assertJsonPath('games.1.code', 'G4')
+            ->assertJsonPath('games.1.bonus_pending', true)->assertJsonPath('games.2.code', 'G5');
+        $this->get(self::HOST.'/admin/games')->assertOk()->assertSee('data-url="/admin/games/unsettled-count">3</span>', false);
+
+        $this->travel(1)->second();
+        self::assertNull(\App\Services\Ppb\LegacyUnsettledCount::lastKnown());
+        $this->getJson($url)->assertOk()->assertJsonPath('count', 2)->assertJsonCount(2, 'games')
+            ->assertJsonPath('games.0.code', 'G5')->assertJsonPath('games.0.bonus_pending', true)
+            ->assertJsonPath('games.1.code', 'G6');
+        $this->get(self::HOST.'/admin/games')->assertOk()->assertSee('data-url="/admin/games/unsettled-count">2</span>', false);
     }
 
     public function test_unsettled_badge_excludes_only_the_three_game_ids_without_changing_records(): void
