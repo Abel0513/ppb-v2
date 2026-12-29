@@ -3,10 +3,13 @@
 namespace Tests\Feature;
 
 use App\Services\Ppb\Judging\JudgingSlots;
+use App\Services\Ppb\Judging\RecommendationParser;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Sleep;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\LineBusinessFixture;
 use Tests\TestCase;
 
@@ -336,6 +339,131 @@ class AutoJudgeTest extends TestCase
         DB::table('ppb_submissions')->insert(['id' => $id, 'game_id' => 1, 'assignment_id' => $id, 'submitted_analyst_id' => 8, 'kind' => $kind, 'status' => 'submitted', 'recommend_pick' => $text]);
     }
 
+    private function cornerEvent(): array
+    {
+        return ['id' => '401878731', 'date' => '2026-12-26T15:00Z',
+            'status' => ['type' => ['name' => 'STATUS_FULL_TIME', 'completed' => true]],
+            'competitions' => [['competitors' => [
+                ['homeAway' => 'home', 'team' => ['displayName' => 'Tottenham'], 'score' => '1',
+                    'statistics' => [['name' => 'wonCorners', 'displayValue' => '5']]],
+                ['homeAway' => 'away', 'team' => ['displayName' => 'Bournemouth'], 'score' => '0',
+                    'statistics' => [['name' => 'wonCorners', 'displayValue' => '4']]],
+            ]]]];
+    }
+
+    private function cornerGame(string $pick, string $away = '伯恩茅斯', string $home = '托特納姆熱刺', string $utc = '2026-12-26 15:00:00'): void
+    {
+        DB::table('ppb_sport_fixtures')->update(['league' => '英格蘭超級聯賽', 'starts_at' => $utc,
+            'away_team' => $away, 'home_team' => $home]);
+        DB::table('ppb_submissions')->where('id', 3)->update(['recommend_pick' => $pick]);
+    }
+
+    public function test_espn_full_time_corners_for_8188_and_8206_and_a_regular_pick(): void
+    {
+        Log::spy();
+        $this->cornerGame('推 角球大8.5');
+        $this->add(8188, '推 角球大小 角球大10.5', 'bonus');
+        $this->add(8206, '推 角球大小 角球大9.5', 'bonus');
+        DB::table('ppb_games')->update(['id' => 793]);
+        DB::table('ppb_games')->insert(['id' => 796, 'fixture_id' => 2, 'status' => 'scheduled', 'recommended_at' => '2026-12-27 08:00:00',
+            'play_type' => 1, 'notes' => '{"lottery_no":"1061"}']);
+        DB::table('ppb_sport_fixtures')->insert(['id' => 2, 'starts_at' => '2026-12-27 14:00:00', 'sport' => '足球',
+            'league' => '英格蘭超級聯賽', 'away_team' => '切爾西', 'home_team' => '科芬特里城']);
+        DB::table('ppb_assignments')->update(['game_id' => 793]);
+        DB::table('ppb_submissions')->update(['game_id' => 793]);
+        DB::table('ppb_assignments')->where('id', 8206)->update(['game_id' => 796]);
+        DB::table('ppb_submissions')->where('assignment_id', 8206)->update(['game_id' => 796]);
+        $second = $this->cornerEvent();
+        $second['id'] = '401878736';
+        $second['date'] = '2026-12-27T14:00Z';
+        $second['competitions'][0]['competitors'] = [
+            ['homeAway' => 'away', 'team' => ['displayName' => 'Chelsea'], 'score' => '3',
+                'statistics' => [['name' => 'wonCorners', 'displayValue' => '1']]],
+            ['homeAway' => 'home', 'team' => ['displayName' => 'Coventry'], 'score' => '1',
+                'statistics' => [['name' => 'wonCorners', 'displayValue' => '5']]],
+        ];
+        $url = 'https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard?dates=';
+        Http::fake([
+            $url.'20261226' => Http::response(['events' => [$this->cornerEvent()]]),
+            $url.'20261227' => Http::response(['events' => [$second]]),
+        ]);
+        $this->check();
+        Http::assertSentCount(2);
+        foreach ([8188 => 9, 8206 => 6] as $slot => $total) {
+            Log::shouldHaveReceived('info')->with('ppb.auto_judge', \Mockery::on(fn ($entry) => ($entry['pick_id'] ?? null) === $slot && str_contains($entry['reason'], "ESPN 總角球 {$total}，")))->once();
+        }
+        foreach ([[793, 8188, 2], [796, 8206, 2], [793, 3, 1]] as [$game,$slot,$state]) {
+            $this->assertDatabaseHas('ppb_pick_results', ['game_id' => $game, 'source_id' => $slot, 'result_state' => $state]);
+        }
+    }
+
+    public static function cornerSkips(): array
+    {
+        return [
+            ['push', '與盤口相同'], ['live', '尚未完賽'], ['missing', 'wonCorners'], ['invalid', 'wonCorners'],
+            ['team', '隊名未對照'], ['league', '聯盟未對照'], ['double', '比對多筆'],
+            ['kickoff', '無相符賽事'], ['reverse', '無相符賽事'], ['offline', '清單讀取失敗'],
+        ];
+    }
+
+    #[DataProvider('cornerSkips')]
+    public function test_corner_totals_abstain_with_reason(string $case, string $reason): void
+    {
+        Log::spy();
+        $this->cornerGame($case === 'push' ? '推 角球小9' : '推 角球小9.5');
+        $event = $this->cornerEvent();
+        switch ($case) {
+            case 'live': $event['status']['type']['name'] = 'STATUS_IN_PROGRESS';
+                break;
+            case 'missing': unset($event['competitions'][0]['competitors'][1]['statistics']);
+                break;
+            case 'invalid': $event['competitions'][0]['competitors'][1]['statistics'][0]['displayValue'] = '-';
+                break;
+            case 'team': DB::table('ppb_sport_fixtures')->update(['home_team' => '未對照']);
+                break;
+            case 'league': DB::table('ppb_sport_fixtures')->update(['league' => '未對照']);
+                break;
+            case 'kickoff': $event['date'] = '2026-12-26T15:01Z';
+                break;
+            case 'reverse':
+                $event['competitions'][0]['competitors'][0]['homeAway'] = 'away';
+                $event['competitions'][0]['competitors'][1]['homeAway'] = 'home';
+                break;
+        }
+        $events = $case === 'double' ? [$event, ['id' => '999'] + $event] : [$event];
+        Http::fake(['site.api.espn.com/*' => Http::response(['events' => $events], $case === 'offline' ? 503 : 200)]);
+        $this->check();
+        $this->assertDatabaseCount('ppb_pick_results', 0);
+        Log::shouldHaveReceived('info')->with('ppb.auto_judge', \Mockery::on(fn ($entry) => ($entry['pick_id'] ?? null) === 3 && str_contains($entry['reason'], $reason)))->once();
+    }
+
+    public function test_corner_retry_and_manual_reset_protection(): void
+    {
+        $this->cornerGame('推 角球小9.5');
+        $event = $this->cornerEvent();
+        $live = $event;
+        $live['status']['type']['completed'] = false;
+        Http::fake(['site.api.espn.com/*' => Http::sequence()->push(['events' => [$live]])->push(['events' => [$event]])]);
+        $this->check();
+        $this->assertDatabaseCount('ppb_pick_results', 0);
+        $this->travel(1)->hour();
+        $this->check();
+        $this->assertDatabaseHas('ppb_pick_results', ['source_id' => 3, 'result_state' => 1]);
+        $this->check();
+        DB::table('ppb_pick_results')->update(['result_state' => 0]);
+        $this->check();
+        $this->assertDatabaseHas('ppb_pick_results', ['source_id' => 3, 'result_state' => 0]);
+        Http::assertSentCount(2);
+    }
+
+    public function test_other_corner_markets_do_not_use_totals(): void
+    {
+        $parser = new RecommendationParser;
+        foreach (['角球讓分 主隊-1.5', '角球不讓分', '角球讓分 大10.5', '上半場角球小5.5', '角球大9.25'] as $text) {
+            self::assertArrayHasKey('error', $parser->parse([], $text));
+        }
+    }
+
     public function test_draw_ratio_corners_and_ambiguous_abstain_gpt_is_blind_and_capped(): void
     {
         config(['ppb_schedule.auto_judge_max_gpt_calls' => 1]);
@@ -345,9 +473,10 @@ class AutoJudgeTest extends TestCase
         $this->add(7, '未知二', 'bonus');
         $row = $this->row();
         $row['result']['away']['score'] = 2;
-        Http::fake(['api.sportsbot.tech/*' => Http::response([$row]), 'api.openai.com/*' => Http::response([], 500)]);
+        Http::fake(['api.sportsbot.tech/*' => Http::response([$row]), 'api.openai.com/*' => Http::response([], 500),
+            'site.api.espn.com/*' => Http::response(['events' => []])]);
         $this->check();
-        Http::assertSentCount(2);
+        Http::assertSentCount(3);
         Http::assertSent(fn ($r) => $r->method() === 'POST' && array_keys(json_decode($r['messages'][1]['content'], true)) === ['recommendation', 'league', 'away', 'home', 'play_type', 'play_value']);
         $this->assertDatabaseCount('ppb_pick_results', 0);
     }

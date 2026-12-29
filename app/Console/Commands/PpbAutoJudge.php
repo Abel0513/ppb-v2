@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Services\Ppb\Judging\EspnCornerScores;
 use App\Services\Ppb\Judging\FinalScoreJudge;
 use App\Services\Ppb\Judging\GptPickInterpreter;
 use App\Services\Ppb\Judging\JbotScoresClient;
@@ -17,7 +18,7 @@ final class PpbAutoJudge extends Command
 {
     protected $signature = 'ppb:auto-judge';
 
-    protected $description = 'Settle unjudged V2 recommendations from final JBOT and ESPN NFL scores';
+    protected $description = 'Settle unjudged V2 recommendations from final JBOT and ESPN scores';
 
     public function handle(JudgingSlots $slots, JbotScoresClient $scores, RecommendationParser $parser, FinalScoreJudge $judge): int
     {
@@ -36,8 +37,9 @@ final class PpbAutoJudge extends Command
 
     private function settle(JudgingSlots $slots, JbotScoresClient $scores, RecommendationParser $parser, FinalScoreJudge $judge): int
     {
+        $corners = new EspnCornerScores;
         $gpt = new GptPickInterpreter(max(0, min(300, (int) config('ppb_schedule.auto_judge_max_gpt_calls'))));
-        $lookups = $errors = $settled = $total = 0;
+        $cornerLookups = $lookups = $errors = $settled = $total = 0;
         foreach ($slots->eligible($scores) as $gid) {
             $snapshot = $slots->snapshot($gid, nflReason: $nflReason);
             if (! $snapshot && $nflReason === null) {
@@ -49,22 +51,30 @@ final class PpbAutoJudge extends Command
                 $reason = $slot['reason'];
                 $game = $slot['context'];
                 if ($reason === null) {
-                    $lookup = ($game['score_source'] ?? null) === 'espn_nfl'
-                        ? ['score' => $game['espn_score']]
-                        : $scores->lookup($game);
-                    $lookups++;
-                    if ($lookup['service_error'] ?? false) {
-                        $errors++;
+                    $pick = $parser->parse($game, $slot['text']);
+                    // JBOT supplies goals only. Corner totals require independent final statistics.
+                    $cornerTotal = $game['sport'] === 'FTB' && ($pick['market'] ?? null) === '角球大小';
+                    if ($cornerTotal) {
+                        $cornerLookups++;
+                    } else {
+                        $lookup = ($game['score_source'] ?? null) === 'espn_nfl'
+                            ? ['score' => $game['espn_score']]
+                            : $scores->lookup($game);
+                        $lookups++;
+                        if ($lookup['service_error'] ?? false) {
+                            $errors++;
+                        }
+                        $reason = $lookup['error'] ?? null;
                     }
-                    $reason = $lookup['error'] ?? null;
                 }
                 if ($reason === null) {
-                    $pick = $parser->parse($game, $slot['text']);
                     if (isset($pick['error']) && ! isset($pick['market'])) {
                         $interpretation = $gpt->interpret($slot['text'], $game['league'], $game['away'], $game['home'], $game['play_type'], $game['play_value']);
                         $pick = $interpretation['pick'] ?? ['error' => 'GPT '.$interpretation['status']];
                     }
-                    $decision = $judge->judge($pick, $game['sport'], $lookup['score']);
+                    $decision = $cornerTotal
+                        ? $corners->judge($game, $pick)
+                        : $judge->judge($pick, $game['sport'], $lookup['score']);
                     $reason = $decision['reason'];
                     if ($decision['state'] !== null) {
                         if ($slots->store($gid, $assignment, $slot, $decision['state'])) {
@@ -82,6 +92,9 @@ final class PpbAutoJudge extends Command
         // Counts refer to recommendations. Several can share one JBOT response.
         $skipped = $total - $settled - $errors;
         $this->info("待判=$total 已判=$settled 略過=$skipped 需查比分=$lookups JBOT異常=$errors");
+        if ($cornerLookups > 0) {
+            $this->info("ESPN 角球大小席位=$cornerLookups");
+        }
         if ($slots->discoveryErrors() > 0) {
             $this->warn('手動比對服務異常='.$slots->discoveryErrors());
         }
