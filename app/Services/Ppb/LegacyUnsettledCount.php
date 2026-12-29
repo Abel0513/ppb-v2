@@ -16,20 +16,22 @@ use Illuminate\Support\Facades\Cache;
  */
 class LegacyUnsettledCount
 {
-    // The badge uses the legacy migration boundary as its lower time limit.
-    private const WINDOW_START = '2026-10-15 00:00:00';
     // Badge and dropdown only. Display codes can be reassigned or reused across months.
     private const HIDDEN_GAME_IDS = [713, 636, 639];
-    private const CACHE_PREFIX = 'ppb:legacy-unsettled:v8:';
-    private const LAST_KEY = 'ppb:legacy-unsettled:last:v4';
+    private const CACHE_PREFIX = 'ppb:legacy-unsettled:v9:';
 
     public function __construct(private SchedulePickDisplay $display) {}
+
+    private static function cacheKey(CarbonImmutable $today): string
+    {
+        return self::CACHE_PREFIX.$today->toDateString();
+    }
 
     /** Last successfully computed count, rendered immediately while the badge refreshes. */
     public static function lastKnown(): ?int
     {
         try {
-            $value = Cache::get(self::LAST_KEY)['count'] ?? null;
+            $value = Cache::get(self::cacheKey(CarbonImmutable::today('Asia/Taipei')).':last');
         } catch (\Throwable) {
             return null;
         }
@@ -41,7 +43,9 @@ class LegacyUnsettledCount
     public static function forgetToday(): void
     {
         try {
-            Cache::forget(self::CACHE_PREFIX.CarbonImmutable::today('Asia/Taipei')->toDateTimeString());
+            $key = self::cacheKey(CarbonImmutable::today('Asia/Taipei'));
+            Cache::forget($key);
+            Cache::forget($key.':last');
         } catch (\Throwable) {
             // The badge cache is advisory.
         }
@@ -49,26 +53,27 @@ class LegacyUnsettledCount
 
     public function snapshot(): array
     {
-        $today = CarbonImmutable::today('Asia/Taipei')->toDateTimeString();
-        $snapshot = Cache::remember(self::CACHE_PREFIX.$today, 300, fn () => $this->localSnapshot());
-        Cache::put(self::LAST_KEY, $snapshot, now()->addDay());
+        $today = CarbonImmutable::today('Asia/Taipei');
+        $key = self::cacheKey($today);
+        $snapshot = Cache::remember($key, 300, fn () => $this->localSnapshot($today));
+        Cache::put($key.':last', $snapshot['count'], $today->addDay());
 
         return $snapshot;
     }
 
     /** Same old rule computed from V2 data only (used when the old-site read is unavailable). */
-    public function localSnapshot(): array
+    public function localSnapshot(?CarbonImmutable $today = null): array
     {
-        $games = $this->localGames();
+        $games = $this->localGames($today ?? CarbonImmutable::today('Asia/Taipei'));
 
         return ['count' => count($games), 'games' => $this->format($games)];
     }
 
     /** One row per game, including submitted BONUS and existing legacy pick history. */
-    private function localGames(): array
+    private function localGames(CarbonImmutable $today): array
     {
-        $start = CarbonImmutable::parse(self::WINDOW_START, 'Asia/Taipei')->utc();
-        $end = CarbonImmutable::today('Asia/Taipei')->utc();
+        $start = $today->subDays(30)->utc();
+        $end = $today->utc();
         $out = [];
         PpbGame::where('recommended_at', '>=', $start->toDateTimeString())->where('recommended_at', '<', $end->toDateTimeString())
             ->where('status', '!=', 'cancelled')
