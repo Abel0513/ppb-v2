@@ -10,7 +10,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
 
 /**
- * ADM:3614-3666 getUnsettledCount / getUnsettledList: DISTINCT gid of analyst_pick rows with is_long=0, is_bonus=0,
+ * ADM:3614-3666 getUnsettledCount / getUnsettledList: DISTINCT gid of analyst_pick rows with is_long=0, now including submitted BONUS,
  * is_win 0 or NULL and recommended_time before today 00:00 (Asia/Taipei); the list is G/E + number, matchup and
  * "m/d H:i", ordered by recommended_time ASC.
  */
@@ -20,8 +20,8 @@ class LegacyUnsettledCount
     private const WINDOW_START = '2026-10-15 00:00:00';
     // Badge and dropdown only. Display codes can be reassigned or reused across months.
     private const HIDDEN_GAME_IDS = [713, 636, 639];
-    private const CACHE_PREFIX = 'ppb:legacy-unsettled:v7:';
-    private const LAST_KEY = 'ppb:legacy-unsettled:last:v3';
+    private const CACHE_PREFIX = 'ppb:legacy-unsettled:v8:';
+    private const LAST_KEY = 'ppb:legacy-unsettled:last:v4';
 
     public function __construct(private SchedulePickDisplay $display) {}
 
@@ -64,10 +64,7 @@ class LegacyUnsettledCount
         return ['count' => count($games), 'games' => $this->format($games)];
     }
 
-    /**
-     * Games whose pick slots (1-5; BONUS and long excluded) are not all 勝/敗. A slot is an active pick
-     * assignment or an imported pick row still shown on the card (archived / unlinked), like analyst_pick rows.
-     */
+    /** One row per game, including submitted BONUS and existing legacy pick history. */
     private function localGames(): array
     {
         $start = CarbonImmutable::parse(self::WINDOW_START, 'Asia/Taipei')->utc();
@@ -76,14 +73,27 @@ class LegacyUnsettledCount
         PpbGame::where('recommended_at', '>=', $start->toDateTimeString())->where('recommended_at', '<', $end->toDateTimeString())
             ->where('status', '!=', 'cancelled')
             ->whereNotIn('id', self::HIDDEN_GAME_IDS)
-            ->with(['assignments' => fn ($q) => $q->where('status', 'active')])
+            ->with(['assignments' => fn ($q) => $q->where('status', 'active')->whereIn('kind', ['pick', 'bonus'])
+                ->whereExists(fn ($sub) => $sub->selectRaw('1')->from('ppb_submissions as s')
+                    ->whereColumn('s.game_id', 'ppb_assignments.game_id')
+                    ->whereColumn('s.kind', 'ppb_assignments.kind')
+                    ->whereColumn('s.submitted_analyst_id', 'ppb_assignments.current_analyst_id')
+                    ->whereIn('s.status', ManuscriptStatus::FORMAL)
+                    ->where(fn ($status) => $status->where('s.status', '!=', 'changes_requested')->orWhereNotNull('s.submitted_at'))
+                    ->where(fn ($link) => $link->whereColumn('s.assignment_id', 'ppb_assignments.id')
+                        ->orWhere(fn ($legacy) => $legacy->whereNull('s.assignment_id')->where('s.status', 'legacy_imported'))))])
             ->chunkById(200, function ($batch) use (&$out) {
                 if ($batch->isEmpty()) return;
                 $display = $this->display->load($batch, false);
                 foreach ($batch as $game) {
                     $states = [];
-                    foreach ($game->assignments->where('kind', 'pick') as $assignment) {
-                        $states[] = $display['assigned'][$assignment->id]['is_win'] ?? null;
+                    $bonusPending = false;
+                    foreach ($game->assignments as $assignment) {
+                        $state = $display['assigned'][$assignment->id]['is_win'] ?? null;
+                        if ($assignment->kind === 'bonus' && !in_array((int) $state, [1, 2], true)) {
+                            $bonusPending = true;
+                        }
+                        $states[] = $state;
                     }
                     foreach ($display['archived'][$game->id] ?? [] as $slot) $states[] = $slot['preview']['is_win'] ?? null;
                     foreach ($display['unlinked'][$game->id]['pick'] ?? [] as $slot) $states[] = $slot['preview']['is_win'] ?? null;
@@ -94,6 +104,7 @@ class LegacyUnsettledCount
                         }
                         $out[] = [
                             'code' => $game->display_code,
+                            ...($bonusPending ? ['bonus_pending' => true] : []),
                             'sort' => $game->recommended_at,
                             'at' => $kickoff?->format('m/d H:i') ?? '—',
                             'matchup' => $game->matchup_text ?: $game->away_team.' @ '.$game->home_team,

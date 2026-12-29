@@ -43,10 +43,10 @@
       at.textContent = game.at;
       row.append(code, at);
 
-      if (game.matchup) {
+      if (game.matchup || game.bonus_pending) {
         const matchup = document.createElement('strong');
         matchup.className = 'admin-unsettled-matchup';
-        matchup.textContent = game.matchup;
+        matchup.textContent = (game.bonus_pending ? '【BONUS 未判】' : '') + (game.matchup || '');
         row.append(matchup);
       }
 
