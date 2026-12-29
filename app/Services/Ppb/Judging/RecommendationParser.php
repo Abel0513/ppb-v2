@@ -16,6 +16,10 @@ final class RecommendationParser
     public function parse(array $game, string $text): array
     {
         if (str_contains($text, '角球')) {
+            $compact = preg_replace('/\s+/u', '', mb_convert_kana($text, 'as', 'UTF-8'));
+            if (($game['sport'] ?? 'FTB') === 'FTB' && preg_match('/^(?:推薦?)?(?:全場)?角球(?:大小[,:：]?(?:角球)?)?([大小])分?([0-9]{1,6}(?:\.[05]0*)?)球?$/uD', $compact, $corner)) {
+                return ['period' => '全場', 'market' => '角球大小', 'choice' => $corner[1].'分', 'line' => $corner[2], 'side' => null];
+            }
             $description = '角球';
             if (preg_match('/大小([0-9]+(?:\.[0-9]+)?)[，,]?(小|大)分?$/uD', $text, $corner)) {
                 $description .= ' '.$corner[2].'分 '.$corner[1];
