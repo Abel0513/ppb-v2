@@ -386,7 +386,8 @@ class AnalystPortal
             }
         }
         if ($state?->content_sha256 !== $hash) {
-            $metadata += ['score_typos' => null, 'score_tone' => null];
+            $metadata += ['score_typos' => null, 'score_tone' => null,
+                'score_defaults_sha256' => trim($text) === '' ? null : $hash];
         }
         if ($row?->status === 'legacy_imported' && $row->legacy_source_pick_id && $a->kind !== 'long') {
             app(\App\Services\Ppb\PickResults::class)->inheritManual($a->game_id, $a->id, $row->legacy_source_pick_id);

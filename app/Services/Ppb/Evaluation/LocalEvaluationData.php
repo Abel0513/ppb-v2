@@ -114,10 +114,14 @@ class LocalEvaluationData
                 $attendanceOnly ? null : hash('sha256', json_encode($row, JSON_THROW_ON_ERROR)));
             $scores = $ai->get($row->assignment_id);
             if ($scores && hash_equals($scores->content_sha256, hash('sha256', (string) $row->analysis_text))) {
-                if (in_array($row->kind, ['pick', 'bonus'], true)
-                    && $scores->score_typos !== null && $scores->score_tone !== null
-                    && ($scores->score_defaults_sha256 ?? null) === $scores->content_sha256) {
-                    $record = array_replace($record, LegacyScheduleCalculator::SHORT_DEFAULTS);
+                if (($scores->score_defaults_sha256 ?? null) === $scores->content_sha256) {
+                    if ($scores->score_typos !== null && $scores->score_tone !== null) {
+                        $record = array_replace($record, LegacyScheduleCalculator::SHORT_DEFAULTS);
+                    } elseif ($scores->score_typos === null && $scores->score_tone === null
+                        && trim((string) $row->analysis_text) !== ''
+                        && ($row->kind === 'long' || trim((string) $row->recommend_pick) !== '')) {
+                        $record = array_replace($record, LegacyScheduleCalculator::MANUSCRIPT_DEFAULTS);
+                    }
                 }
                 if ($scores->score_typos !== null) $record['score_typos'] = (int) $scores->score_typos;
                 if ($scores->score_tone !== null) $record['score_language_appropriateness'] = (int) $scores->score_tone;

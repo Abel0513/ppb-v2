@@ -165,6 +165,7 @@ class ScheduleDateDialogFollowupTest extends TestCase
         $this->scheduleDatabase();
         $this->staff();
         (require database_path('migrations/2026_12_06_000021_create_ppb_line_manuscript_states.php'))->up();
+        (require database_path('migrations/2026_12_30_000046_add_score_profile_to_manuscript_states.php'))->up();
         $this->postJson(self::HOST.'/admin/games',$this->manual())->assertRedirect();
         $game=PpbGame::firstOrFail();
         $url=self::HOST.'/admin/games/'.$game->id;
@@ -195,6 +196,7 @@ class ScheduleDateDialogFollowupTest extends TestCase
         DB::statement("ALTER TABLE ppb_submissions ADD COLUMN updated_at DATETIME");
         $this->staff();
         (require database_path('migrations/2026_12_06_000021_create_ppb_line_manuscript_states.php'))->up();
+        (require database_path('migrations/2026_12_30_000046_add_score_profile_to_manuscript_states.php'))->up();
         $this->postJson(self::HOST.'/admin/games',$this->manual())->assertRedirect();
         $game=PpbGame::firstOrFail();
         $bonus=$game->assignments()->where('kind','bonus')->firstOrFail();
