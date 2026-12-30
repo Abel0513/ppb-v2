@@ -78,9 +78,11 @@ class EvaluationService
             ->concat($this->nativeRecent($subject))
             ->sortByDesc(fn ($row) => [$row['recommended_time'], $row['_source_type'], $row['id']])->take(20)->values()->all();
         $current['performance'] = (new EvaluationPerformance)->summarize($current['selected'], $recent);
-        $base = $current['level'] ?? $subject['rating_level'] ?? 2;
-        if ($base !== null && in_array((int) $base, [0, 1, 2, 3], true)) {
-            $current['next_rating'] = $this->rating->rating((int) $base, $previous['level'],
+        // verify_rating_update.py::run: missing month and profile start at C.
+        // Keep level nullable: shortPickPay separately defaults a missing month to A.
+        $current['rating_base'] = (int) ($current['level'] ?? $subject['rating_level'] ?? 0);
+        if (in_array($current['rating_base'], [0, 1, 2, 3], true)) {
+            $current['next_rating'] = $this->rating->rating($current['rating_base'], $previous['level'],
                 (int) $current['rating']['total_score'], (int) $previous['rating']['total_score']);
         }
         $dependencies = array_map(fn ($row) => array_intersect_key($row, array_flip(['view', 'rating', 'salary', 'level', 'selected'])), $history);
