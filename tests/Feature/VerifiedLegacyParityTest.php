@@ -27,6 +27,8 @@ class VerifiedLegacyParityTest extends TestCase
         Http::swap((new Factory)->preventStrayRequests()->fake(function($r,$options)use($scores,&$timeouts){$timeouts[]=$options['timeout'];return Http::response(['choices'=>[['message'=>['content'=>"```json\n".json_encode($scores)."\n```"]]]]);}));
         app(LineManuscriptEffects::class)->run(3,'short',$dm);$row=DB::table('ppb_line_manuscript_states')->where('assignment_id',3)->sole();
         self::assertSame($typo,$row->score_typos);self::assertSame($tone,$row->score_tone);self::assertSame('submitted',DB::table('ppb_submissions')->where('assignment_id',3)->value('status'));
+        $record = app(\App\Services\Ppb\Evaluation\LocalEvaluationData::class)->records()->first();
+        self::assertSame(180.0 + $typo + $tone, (new \App\Services\Ppb\Evaluation\LegacyScheduleCalculator)->monthlyRecordTotal($record));
         $expected=include base_path('tests/Fixtures/legacy/scoring-prompt.php');
         Http::assertSent(fn($r)=>$r['model']===$model&&$r['temperature']===0&&$r['messages']===[['role'=>'user','content'=>$expected."\n本人短文"]]);
         self::assertSame([20],$timeouts);Http::assertSentCount(1);

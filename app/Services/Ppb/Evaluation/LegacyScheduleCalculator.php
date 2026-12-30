@@ -16,6 +16,13 @@ final class LegacyScheduleCalculator
         'score_semantic_clarity', 'score_reference_accuracy', 'score_logic_consistency',
         'score_language_appropriateness', 'score_professional_bonus',
     ];
+    // analyststats.tpl:1547–1559. LINE supplies typo and tone separately, including real zeroes.
+    public const SHORT_DEFAULTS = [
+        'score_delivery_time' => 60, 'score_word_count' => 60, 'score_format' => 60,
+        'score_semantic_clarity' => 20, 'score_reference_accuracy' => 20,
+        'score_logic_consistency' => 20, 'score_professional_bonus' => 0,
+    ];
+
     private const PROFESSIONAL = [
         'score_typos', 'score_semantic_clarity', 'score_reference_accuracy',
         'score_logic_consistency', 'score_language_appropriateness', 'score_professional_bonus',

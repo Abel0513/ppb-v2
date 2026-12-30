@@ -53,7 +53,7 @@ class IntegratedWorkflowTest extends TestCase
             DB::purge('mysql');DB::setDefaultConnection('mysql');DB::connection()->setPdo($pdo);
             DB::statement('ALTER TABLE ppb_legacy_pick_contents ADD legacy_analyst_id BIGINT NULL');
             DB::statement("CREATE TABLE ppb_line_manuscript_states (assignment_id BIGINT PRIMARY KEY, content_sha256 CHAR(64),
-                source_analyst_id BIGINT NULL, legacy_source_pick_id BIGINT NULL, score_typos INT NULL, score_tone INT NULL, wp_status VARCHAR(16) DEFAULT 'pending',
+                source_analyst_id BIGINT NULL, legacy_source_pick_id BIGINT NULL, score_defaults_sha256 CHAR(64) NULL,score_typos INT NULL, score_tone INT NULL, wp_status VARCHAR(16) DEFAULT 'pending',
                 open_substitute BOOLEAN DEFAULT FALSE, created_at DATETIME, updated_at DATETIME)");
             EvaluationIntegrationFixture::create();Http::preventStrayRequests();
             $reader=Mockery::mock(LegacyReader::class);$reader->shouldReceive('profiles')->andReturn([]);$this->app->instance(LegacyReader::class,$reader);
