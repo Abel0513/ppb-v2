@@ -14,9 +14,11 @@ final class Drafts
 
     public function context(PpbGame $game): ?array
     {
-        if ($game->status !== 'scheduled') {
-            return null;
-        }
+        return $game->status === 'scheduled' ? $this->previewContext($game) : null;
+    }
+
+    public function previewContext(PpbGame $game): array
+    {
         $f = $this->clock->fixture($game);
         $start = $this->clock->actual($game, $f);
         ['league' => $league, 'away' => $away, 'home' => $home] = GameMatchup::resolve($game, $f);

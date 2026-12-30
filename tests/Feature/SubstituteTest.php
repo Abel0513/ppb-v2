@@ -360,6 +360,98 @@ class SubstituteTest extends TestCase
         return $this->answer(['drafts' => [$this->draftBody ?? (str_contains($data['推薦方向'] ?? '', '不讓分') ? self::BONUS : self::BODY)]]);
     }
 
+    public function test_preview_generates_a_fresh_pick_after_kickoff_without_writes_or_other_services(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2027-01-04', 'Asia/Taipei'));
+        DB::table('ppb_sport_fixtures')->update(['away_team' => '休士頓火箭', 'home_team' => '金州勇士']);
+        DB::table('ppb_games')->update(['matchup_text' => '休士頓火箭@金州勇士', 'play_value' => '+6.5']);
+        DB::table('ppb_assignments')->where('id', 3)->update(['current_analyst_id' => 18]);
+        DB::table('ppb_submissions')->insert([
+            'game_id' => 1, 'assignment_id' => 3, 'kind' => 'pick', 'submitted_analyst_id' => 18,
+            'status' => 'submitted', 'recommend_pick' => '推 全場讓分 金州勇士+6.5', 'analysis_text' => '舊稿',
+        ]);
+        $body = '勇士主場迎戰火箭，有機會靠熟悉的場地穩住節奏，將分差控制在可追範圍，看好勇士全場受讓。';
+        $this->draftBody = $body;
+        Http::fake(fn ($request) => $this->gpt($request));
+        $queries = [];
+        DB::listen(function ($query) use (&$queries) {
+            $queries[] = $query->sql;
+        });
+        $this->artisan('ppb:expert-recommend-preview --game=1')
+            ->expectsOutput('推 全場讓分 金州勇士+6.5')->expectsOutput($body)->assertSuccessful();
+        self::assertNotEmpty($queries);
+        foreach ($queries as $query) {
+            self::assertMatchesRegularExpression('/^select /i', $query);
+        }
+        self::assertFalse(Cache::has('ppb:prepared:1'));
+        Http::assertSentCount(2);
+        foreach (Http::recorded() as [$request]) {
+            self::assertSame('https://api.openai.com/v1/chat/completions', $request->url());
+            self::assertStringContainsString('禁寫對手優勢', $request['messages'][0]['content']);
+            self::assertStringContainsString('勇士全場受讓', $request['messages'][1]['content']);
+        }
+    }
+
+    public function test_preview_requires_a_game_and_never_substitutes_a_cached_draft_for_gpt(): void
+    {
+        Http::fake(['*' => Http::response([], 503)]);
+        $this->artisan('ppb:expert-recommend-preview')->assertExitCode(2);
+        $this->artisan('ppb:expert-recommend-preview --game=999')->assertExitCode(2);
+        Http::assertNothingSent();
+        $game = PpbGame::findOrFail(1);
+        $drafts = app(Drafts::class);
+        $seat = collect(app(ExpertPublisher::class)->picks($game))->firstWhere('id', 3);
+        $key = $drafts->key($game, $drafts->context($game), $seat);
+        $old = ['title' => '推湖人', 'body' => self::BODY, 'label' => '客隊'];
+        Cache::put($key, $old);
+        $this->artisan('ppb:expert-recommend-preview --game=1')
+            ->expectsOutputToContain('GPT 試產失敗')->assertFailed();
+        Http::assertSent(fn ($request) => $request->url() === 'https://api.openai.com/v1/chat/completions');
+        self::assertSame($old, Cache::get($key));
+    }
+
+    public function test_relative_dates_never_reach_review_even_on_the_last_attempt(): void
+    {
+        $word = '';
+        Http::fake(function ($request) use (&$word) {
+            return $this->answer(['drafts' => [$word.self::BODY]]);
+        });
+        foreach (['今晚', '明晚', '今早', '明天', '昨天', '今日', '明日', '昨晚', '明 天'] as $word) {
+            self::assertNull(app(Writer::class)->write(['away' => '湖人', 'home' => '灰狼',
+                'sport' => '籃球', 'stats' => [], 'background' => [], 'pick' => '湖人受讓'], []));
+        }
+        Http::assertSentCount(27);
+        foreach (Http::recorded() as [$request]) {
+            self::assertStringNotContainsString('候選稿', $request['messages'][1]['content']);
+        }
+    }
+
+    public function test_opposing_evidence_is_rejected_by_review_and_rewritten_even_in_basic_mode(): void
+    {
+        $round = 0;
+        $bad = '火箭作客表現亮眼，進攻效率優異，勇士仍有主場之利，支持勇士全場受讓。';
+        $good = '勇士在主場有機會掌握節奏，讓火箭難以拉開差距，看好勇士全場受讓。';
+        Http::fake(function ($request) use (&$round, $bad, $good) {
+            $data = json_decode($request['messages'][1]['content'], true);
+            if (isset($data['候選稿'])) {
+                return $this->answer($data['候選稿'] === [$bad]
+                    ? ['index' => -1, 'code' => 'FACT'] : ['index' => 0, 'code' => 'OK']);
+            }
+
+            return $this->answer(['drafts' => [++$round < 3 ? $bad : $good]]);
+        });
+        $ctx = ['away' => '火箭', 'home' => '勇士', 'sport' => '籃球', 'pick' => '勇士全場受讓',
+            'background' => [], 'stats' => ['火箭' => ['平均淨分差' => 3.4], '勇士' => ['場次' => 5]]];
+        self::assertSame($good, app(Writer::class)->write($ctx, []));
+        Http::assertSentCount(6);
+        foreach (Http::recorded() as [$request]) {
+            $prompt = $request['messages'][0]['content'];
+            self::assertStringContainsString('禁止今晚', $prompt);
+            self::assertStringContainsString('禁寫對手優勢', $prompt);
+            self::assertStringContainsString('對手資訊只限有利推薦方', $prompt);
+        }
+    }
+
     private function submitPrepared(): void
     {
         DB::transaction(function () {

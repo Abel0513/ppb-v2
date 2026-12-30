@@ -113,10 +113,10 @@ final class Form
         return count($matches) === 1 && count($matches[0]) === 1 ? ($matches[0][0] ?? []) : [];
     }
 
-    public function recent(array $g): array
+    public function recent(array $g, bool $cacheOnly = false): array
     {
         $this->events = [];
-        $this->offline = null;
+        $this->offline = $cacheOnly ? 'preview' : null;
         if (!$this->canQuery($g)) return [];
         $gap = false;
         $previousFailure = false;
