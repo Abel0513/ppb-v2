@@ -2003,7 +2003,7 @@ class LegacyAdminUiTest extends TestCase
     }
     public function test_fast_months_equal_the_old_month_by_month_selector_including_overflow_and_line_replacements():void {
         $this->seedFastRating();$this->fastRatingNativeFixtures();$this->actor(['evaluations.view']);
-        Schema::create('ppb_line_manuscript_states',function(Blueprint $t){$t->integer('assignment_id');$t->integer('legacy_source_pick_id');$t->integer('source_analyst_id')->nullable();$t->string('content_sha256')->nullable();$t->integer('score_typos')->nullable();$t->integer('score_tone')->nullable();});
+        Schema::create('ppb_line_manuscript_states',function(Blueprint $t){$t->integer('assignment_id');$t->integer('legacy_source_pick_id');$t->integer('source_analyst_id')->nullable();$t->string('content_sha256')->nullable();$t->integer('score_typos')->nullable();$t->integer('score_tone')->nullable();$t->string('score_defaults_sha256')->nullable();});
         DB::table('ppb_submissions')->where('id',507)->update(['legacy_source_pick_id'=>900,'analysis_text'=>'replacement']);
         DB::table('ppb_line_manuscript_states')->insert(['assignment_id'=>507,'legacy_source_pick_id'=>900,'content_sha256'=>hash('sha256','replacement')]);
         $this->travelTo(CarbonImmutable::parse('2026-12-12','Asia/Taipei'));$service=app(EvaluationService::class);$subjects=app(EvaluationSubjects::class);
@@ -2471,6 +2471,7 @@ class LegacyAdminUiTest extends TestCase
         $this->actor(['schedules.view','schedules.manage']);
         config(['ppb_line.enabled'=>true]);
         (require database_path('migrations/2026_12_06_000021_create_ppb_line_manuscript_states.php'))->up();
+        (require database_path('migrations/2026_12_30_000046_add_score_profile_to_manuscript_states.php'))->up();
         Schema::create('ppb_substitutions',fn($t)=>$t->integer('assignment_id'));
         $this->seedArchive();
         DB::table('ppb_submissions')->delete();

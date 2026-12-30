@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Services\Ppb\Evaluation\EvaluationRatingLookup;
+use App\Services\Ppb\Evaluation\LegacyEvaluationPage;
 use App\Services\Ppb\Evaluation\LegacyMonthSelector;
 use App\Services\Ppb\Evaluation\LegacyScheduleCalculator;
 use App\Services\Ppb\Evaluation\LocalEvaluationData;
@@ -143,18 +144,78 @@ class RepairEvaluationScoresTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_null_scores_are_reported_separately_and_never_invented_even_with_an_old_event(): void
+    public function test_missing_scores_default_without_faking_a_gpt_result_and_are_repeatable(): void
     {
         $this->prepareScores();
-        $this->manuscript(81, 'pick', source: null);
-        $this->manuscript(82, 'bonus', source: null);
-        $this->manuscript(83, 'pick');
+        foreach ([81 => 'pick', 82 => 'bonus', 83 => 'long', 84 => 'pick', 85 => 'long', 86 => 'bonus',
+            87 => 'pick', 88 => 'pick', 89 => 'long', 90 => 'bonus', 91 => 'long'] as $id => $kind) {
+            $this->manuscript($id, $kind, $id === 85 ? '2026-12-21 15:59:59' : '2026-12-21 16:00:00', null);
+        }
+        DB::table('ppb_submissions')->where('kind', '!=', 'long')->where('id', '!=', 88)->update(['recommend_pick' => '推主']);
         DB::table('ppb_line_manuscript_states')->update(['score_typos' => null, 'score_tone' => null]);
-        DB::table('ppb_line_manuscript_states')->where('assignment_id', 83)->update(['score_tone' => 10]);
-        $before = DB::table('ppb_line_manuscript_states')->get()->toJson();
-        $this->artisan(self::APPLY)->expectsOutput('自動評分缺值未寫入：短文=2 BONUS=1')
-            ->expectsOutput('短文=0 BONUS=0')->assertSuccessful();
-        self::assertSame($before, DB::table('ppb_line_manuscript_states')->get()->toJson());
+        DB::table('ppb_line_manuscript_states')->where('assignment_id', 84)->update(['score_tone' => 10]);
+        DB::table('ppb_line_manuscript_states')->where('assignment_id', 86)->delete();
+        DB::table('ppb_submissions')->where('id', 87)->update(['analysis_text' => '已修改']);
+        DB::table('ppb_evaluation_ratings')->insert(['source_type' => 'v2', 'source_id' => 89, 'score_delivery_time' => 30]);
+        DB::table('ppb_submissions')->whereIn('id', [90, 91])->update(['legacy_source_pick_id' => 990]);
+        DB::table('ppb_line_manuscript_states')->where('assignment_id', 90)->update(['legacy_source_pick_id' => 990]);
+        $this->artisan('ppb:repair-evaluation-scores')->expectsOutputToContain('原分數=- 新分數=70')
+            ->expectsOutput('pick 長文已有分數或短稿僅單欄有分=1')->expectsOutput('long 早於缺分回補起點=1')
+            ->expectsOutput('bonus 缺稿件狀態=1')->expectsOutput('pick 內容雜湊不符=1')
+            ->expectsOutput('pick 未完整交稿=1')->expectsOutput('long 人工或既有評鑑=1')
+            ->expectsOutput('long 匯入來源不符=1')->assertSuccessful();
+        self::assertSame(0, DB::table('ppb_line_manuscript_states')->whereNotNull('score_defaults_sha256')->count());
+        $this->artisan(self::APPLY)->expectsOutput('長文=1')->expectsOutput('短文=1 BONUS=2')->assertSuccessful();
+        $this->artisan(self::APPLY)->expectsOutput('長文=0')->expectsOutput('短文=0 BONUS=0')->assertSuccessful();
+        $records = app(LocalEvaluationData::class)->records()->keyBy('_source_id');
+        foreach ([81, 82, 83, 90] as $id) {
+            $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id' => $id, 'score_typos' => null,
+                'score_tone' => null, 'score_defaults_sha256' => hash('sha256', '分析內容'.$id)]);
+            self::assertSame(210.0, (new LegacyScheduleCalculator)->monthlyRecordTotal($records[$id]));
+        }
+        self::assertNull((new LegacyScheduleCalculator)->monthlyRecordTotal($records[85]));
+        Http::assertNothingSent();
+    }
+
+    public function test_g65_three_missing_scores_appear_in_monthly_records_but_long_is_not_a_short_rating(): void
+    {
+        $this->prepareScores();
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-29', 'Asia/Taipei'));
+        DB::table('ppb_games')->update(['game_number' => 65, 'recommended_at' => '2026-12-22 08:00:00']);
+        foreach ([81 => 'pick', 82 => 'bonus', 83 => 'long'] as $id => $kind) {
+            $this->manuscript($id, $kind, '2026-12-22 02:00:00', null);
+        }
+        DB::table('ppb_submissions')->where('kind', '!=', 'long')->update(['recommend_pick' => '推主']);
+        DB::table('ppb_line_manuscript_states')->update(['score_typos' => null, 'score_tone' => null]);
+        $selected = function () {
+            $rows = app(LocalEvaluationData::class)->records()->map(fn ($p) => array_replace($p,
+                ['is_win' => match ($p['_kind']) { 'pick' => 2, 'bonus' => 1, default => 0 }]))->all();
+
+            return (new LegacyMonthSelector)->select($rows, 'v2:7', '2026-12', []);
+        };
+        $scores = fn () => array_column((new LegacyEvaluationPage)->records([
+            'month' => '2026-12', 'current' => ['selected' => $selected()],
+        ]), 'total_score');
+        self::assertSame([null, null, null], $scores());
+        $this->artisan(self::APPLY)->assertSuccessful();
+        self::assertSame([210.0, 210.0, 210.0], $scores());
+        self::assertCount(2, $selected()['rated']);
+        self::assertCount(3, $selected()['cache_update']);
+        Http::assertNothingSent();
+    }
+
+    public function test_new_long_and_short_submissions_have_defaults_before_scoring(): void
+    {
+        $this->businessDatabase();
+        $this->sendManuscript(3)->assertOk();
+        $this->sendManuscript(1, true)->assertOk();
+        $records = app(LocalEvaluationData::class)->records()->keyBy('_assignment_id');
+        foreach ([1, 3] as $id) {
+            self::assertSame(210.0, (new LegacyScheduleCalculator)->monthlyRecordTotal($records[$id]));
+        }
+        DB::table('ppb_submissions')->where('assignment_id', 3)->update(['analysis_text' => '不同版本']);
+        self::assertNull((new LegacyScheduleCalculator)->monthlyRecordTotal(
+            app(LocalEvaluationData::class)->records()->firstWhere('_assignment_id', 3)));
         Http::assertNothingSent();
     }
 }

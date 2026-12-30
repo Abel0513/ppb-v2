@@ -23,6 +23,11 @@ final class LegacyScheduleCalculator
         'score_logic_consistency' => 20, 'score_professional_bonus' => 0,
     ];
 
+    // analyststats.tpl:1547–1559. These values are not GPT results.
+    public const MANUSCRIPT_DEFAULTS = self::SHORT_DEFAULTS + [
+        'score_typos' => 20, 'score_language_appropriateness' => 10,
+    ];
+
     private const PROFESSIONAL = [
         'score_typos', 'score_semantic_clarity', 'score_reference_accuracy',
         'score_logic_consistency', 'score_language_appropriateness', 'score_professional_bonus',

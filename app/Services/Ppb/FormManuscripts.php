@@ -71,6 +71,9 @@ final class FormManuscripts
             if ($bodyChanged || !$state?->content_sha256) {
                 $metadata['content_sha256'] = hash('sha256', $values['analysis_text']);
             }
+            if (isset($metadata['content_sha256'])) {
+                $metadata['score_defaults_sha256'] = trim((string) $values['analysis_text']) === '' ? null : $metadata['content_sha256'];
+            }
             if ($bodyChanged) $metadata += ['score_typos' => null, 'score_tone' => null];
             if ($imported) {
                 $metadata += ['legacy_source_pick_id' => $row->legacy_source_pick_id,

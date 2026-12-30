@@ -35,6 +35,7 @@ class GameEditFieldConflictTest extends TestCase
             $t->integer('assignment_id'); $t->integer('analyst_id');
         });
         (require database_path('migrations/2026_12_06_000021_create_ppb_line_manuscript_states.php'))->up();
+        (require database_path('migrations/2026_12_30_000046_add_score_profile_to_manuscript_states.php'))->up();
         $this->postJson(self::HOST.'/admin/games', [
             'short' => [1=>11, 2=>12, 3=>13, 4=>14, 5=>15], 'bonus_id'=>16, 'reviewer_analyst_id'=>21,
             'game_type'=>1, 'match_date'=>'2026-12-15', 'match_time'=>'11:00',
