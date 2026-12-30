@@ -32,6 +32,7 @@ trait LineBusinessFixture
             'ppb_schedule_scopes (month_key TEXT,game_type INT,UNIQUE(month_key,game_type))',
         ] as $table) DB::statement('CREATE TABLE '.$table);
         (require database_path('migrations/2026_12_06_000021_create_ppb_line_manuscript_states.php'))->up();
+        (require database_path('migrations/2026_12_30_000046_add_score_profile_to_manuscript_states.php'))->up();
         (require database_path('migrations/2026_12_11_000024_create_ppb_game_expert_publications.php'))->up();
         DB::table('ppb_analysts')->where('id', 7)->update(['author_id'=>17]);
         DB::table('ppb_games')->insert(['id'=>1,'home_team'=>'H','away_team'=>'A','matchup_text'=>'A @ H',

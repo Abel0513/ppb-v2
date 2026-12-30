@@ -120,7 +120,7 @@ class LineManuscriptEffects
                 || ($previous && $this->lastScore($a, $hash) !== $previous)) {
                 return false;
             }
-            $query->update(['score_typos' => $valid ? $scores['typo'] : 20, 'score_tone' => $valid ? $scores['tone'] : 10, 'updated_at' => now()]);
+            $query->update(['score_defaults_sha256' => $hash, 'score_typos' => $valid ? $scores['typo'] : 20, 'score_tone' => $valid ? $scores['tone'] : 10, 'updated_at' => now()]);
             LineAudit::event($a->game_id, 'line.gpt_score', ['assignment_id' => $a->id, 'hash' => $hash,
                 'source' => $valid ? 'ai' : 'fallback', 'dm' => $directMessage]);
 

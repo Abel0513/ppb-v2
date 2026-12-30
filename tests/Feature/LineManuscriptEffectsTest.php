@@ -41,6 +41,7 @@ class LineManuscriptEffectsTest extends TestCase
         self::assertSame(10,$state->score_typos);self::assertSame(5,$state->score_tone);self::assertSame('pending',$state->wp_status);
         $records=app(\App\Services\Ppb\Evaluation\LocalEvaluationData::class)->records();
         self::assertSame(10,$records->first()['score_typos']);self::assertSame(5,$records->first()['score_language_appropriateness']);
+        self::assertSame(195.0, (new \App\Services\Ppb\Evaluation\LegacyScheduleCalculator)->monthlyRecordTotal($records->first()));
         Http::assertSentCount(1);Http::assertSent(fn($r)=>$r->url()==='https://api.openai.com/v1/chat/completions'&&$r['model']==='gpt-4o');
     }
     public function test_workbench_scores_pick_and_bonus_once_per_body_and_preserves_scores_on_recommendation_edits(): void
@@ -65,7 +66,7 @@ class LineManuscriptEffectsTest extends TestCase
             $save($kind.' 正文', '推客');
             defer()->invoke();
             $this->assertDatabaseHas('ppb_line_manuscript_states', ['assignment_id'=>3, 'content_sha256'=>hash('sha256', $kind.' 正文'),
-                'score_typos'=>10, 'score_tone'=>5]);
+                'score_typos'=>10, 'score_tone'=>5, 'score_defaults_sha256'=>hash('sha256', $kind.' 正文')]);
         }
         Http::assertSentCount(2);
         config(['ppb_line'=>$testConfig]);
