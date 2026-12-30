@@ -6,6 +6,11 @@ use Illuminate\Support\Facades\Http;
 
 final class Writer
 {
+    private const EDITORIAL_RULES = '賽事所在地與讀者時區可能不同，禁止今晚、明晚、今早、明天、昨天、今日、明日等相對日期或時段，改用「本場」。'
+        .'只從推薦方向立論，每個論點與數據都必須直接支持推薦。禁寫對手優勢或推薦方弱點，即使最後轉折也不行。'
+        .'可中性點出對戰隊名，對手資訊只限有利推薦方且有依據的弱點。例如資料明示對手連兩天出賽才可談其體能負擔，不可列對手勝場、高得分或正淨分差。'
+        .'大小分等玩法只寫支持所選方向的理由。沒有有利數據就省略，改用合理的賽前推論，不可捏造。';
+
     private array $heads = [];
 
     private array $extraction = [];
@@ -187,6 +192,9 @@ final class Writer
         if ((! $basic && (mb_strlen($s) < 20 || mb_strlen($s) > 160)) || preg_match('/[<>@{}�]|https?:|Bearer|sk-\w{10}/iu', $s)) {
             return 'FORMAT';
         }
+        if (preg_match('/(?:今|明|昨|前|後)(?:天|日|早|晨|午|晚|夜|凌晨|上午|下午|傍晚)|(?:上|本|這|下)(?:週|周|星期)|隔天|翌日|當晚|稍晚|日前|稍早|今兒|昨兒/u', preg_replace('/\s+/u', '', $s))) {
+            return 'RELATIVE_TIME';
+        }
         if ($this->copied($s, $compare)) {
             return 'COPY';
         }
@@ -251,8 +259,8 @@ final class Writer
             $prompt .= $basic ? '可很短，不限開頭，不寫數字、戰績或傷病。' : '每篇約六十至九十字。背景只取事實，不抄措辭或推理。乙稿只用主客身分及可能走勢獨立推論。';
             $prompt .= match (count($ctx['stats'])) {
                 0 => '從主客身分、雙方攻守取捨與比賽可能走勢解釋推薦，不斷言慣常表現或近況。',
-                1 => '只寫有統計那隊的紀錄，另一隊僅就本場推論。',
-                default => '可比較兩隊各自的近況。'
+                1 => '僅有單隊統計，另一隊不得引用戰績。',
+                default => '不必並列雙方近況。'
             };
             if ($ctx['stats']) {
                 $prompt .= '全場統計照實際場次及正負號寫，主客場為其中子集。單場紀錄只談個別場次，不推成連續近況，不把全場當半場。';
@@ -260,7 +268,7 @@ final class Writer
             if ($reason) {
                 $prompt .= '重新獨立撰寫，省略無依據的敘述及任何系統說明。';
             }
-            $d = $this->ask($prompt, $this->context($ctx));
+            $d = $this->ask($prompt.self::EDITORIAL_RULES, $this->context($ctx));
             $list = $d['drafts'] ?? [];
             $list = is_array($list) ? array_slice($list, 0, 2) : [];
             // Recheck earlier style misses against the final, data-free safety rules.
@@ -302,10 +310,11 @@ final class Writer
             }
             $review = $basic
                 ? '只核對安全性。選出符合 推薦方向 的隊名、主客、方向、玩法與時段，無捏造、盤線或抄稿的候選。不要因開頭、字數、語氣、缺乏統計或文風拒絕。回 {"index":0,"code":"OK"}，index 從 0 開始。全部不安全才回 index=-1 及 code TEAM、LINE 或 FACT。'
-                : '獨立審稿，選自然清楚且符合推薦方向的完整稿，優先用真數據者。背景只准採用背景明示的事實，傷勢不可升級，不得抄句。逐項查賽前統計球隊、數字、得失、正負號、主客子集與全場範圍。容許中文數詞和正常四捨五入。禁編造傷病戰績、盤口線數字、跨運動及碎戰術。不可把失分多直接當成小分理由。不因沒引用統計、不用固定結尾或風格偏好拒絕。結論方向正確即可。回 {"index":0,"code":"OK"}，index從0開始。都錯時index為-1，code為TEAM、LINE、FACT或FORMAT。';
+                : '獨立審稿，選自然清楚且符合推薦方向的完整稿，優先用真數據者。背景只准採用背景明示的事實，傷勢不可升級，不得抄句。逐項查賽前統計球隊、數字、得失、正負號、主客子集與全場範圍。容許中文數詞和正常四捨五入。禁編造傷病戰績、盤口線數字、跨運動及碎戰術。不可把失分多直接當成小分理由。不因沒引用統計、不用固定結尾或風格偏好拒絕。回 {"index":0,"code":"OK"}，index從0開始。都錯時index為-1，code為TEAM、LINE、FACT或FORMAT。';
             if (! $basic) {
                 $review .= '排除欄位名、取材或缺資料描述、把單場當趨勢或把推測寫成球隊慣例的稿件。允許單純賽前推論。';
             }
+            $review .= self::EDITORIAL_RULES.'逐句排除違反上述規則的候選，即使結論正確也不能選。全數違反回 index=-1、code=FACT。';
             $r = $this->ask($review, $this->context($ctx) + ['候選稿' => $valid]);
             $j = $r['index'] ?? null;
             $v = $r['code'] ?? '';
