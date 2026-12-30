@@ -50,6 +50,7 @@ final class RepairEvaluationScores extends Command
         }
         $this->info($apply ? '寫入模式' : '預覽模式，未寫入'.($cutoff ? '' : '（未指定切換時間，列出所有符合條件的 V2 自動評分）'));
         $counts = ['pick' => 0, 'bonus' => 0];
+        $missing = ['pick' => 0, 'bonus' => 0];
         $first = $last = null;
         $query = DB::table('ppb_submissions as s')
             ->join('ppb_assignments as a', 'a.id', '=', 's.assignment_id')
@@ -59,15 +60,21 @@ final class RepairEvaluationScores extends Command
             ->whereIn('s.kind', ['pick', 'bonus'])->whereIn('s.status', ManuscriptStatus::NATIVE)
             ->whereNotNull('s.submitted_at')->when($cutoff, fn ($q) => $q->where('s.submitted_at', '>=', $cutoff))
             ->where(fn ($q) => $q->whereNull('s.legacy_source_pick_id')->orWhereColumn('s.legacy_source_pick_id', 'm.legacy_source_pick_id'))
-            ->where('m.score_typos', 20)->where('m.score_tone', 10)
             ->when($migrated, fn ($q) => $q->whereNull('m.score_defaults_sha256'))
             ->select('s.id', 's.kind', 's.submitted_at', 's.game_id', 's.assignment_id', 's.analysis_text',
                 's.legacy_source_pick_id', 'm.content_sha256', 'm.score_typos', 'm.score_tone');
 
         foreach ($query->lazyById(200, 's.id', 'id') as $candidate) {
+            // A missing score is not a zero, nor evidence of a fallback assessment.
+            if ($candidate->score_typos === null || $candidate->score_tone === null) {
+                $missing[$candidate->kind]++;
+                $this->line("game={$candidate->game_id} assignment={$candidate->assignment_id} submission={$candidate->id} {$candidate->kind} 自動評分缺值，未寫入");
+
+                continue;
+            }
             $repair = function () use ($apply, $query, $candidate, $calculator, $cutoff) {
                 $row = $apply ? (clone $query)->where('s.id', $candidate->id)->lockForUpdate()->first() : $candidate;
-                if (! $row || trim((string) $row->analysis_text) === ''
+                if (! $row || $row->score_typos === null || $row->score_tone === null || trim((string) $row->analysis_text) === ''
                     || hash('sha256', $row->analysis_text) !== $row->content_sha256) {
                     return null;
                 }
@@ -105,9 +112,11 @@ final class RepairEvaluationScores extends Command
                         ->update(['score_defaults_sha256' => $row->content_sha256]);
                 }
 
-                return sprintf('game=%d assignment=%d submission=%d %s submitted_at(UTC)=%s 原分數=%d 新分數=%d',
+                $oldTotal = $calculator->monthlyRecordTotal($old);
+
+                return sprintf('game=%d assignment=%d submission=%d %s submitted_at(UTC)=%s 原分數=%s 新分數=%d',
                     $row->game_id, $row->assignment_id, $row->id, $row->kind, $row->submitted_at,
-                    round($calculator->monthlyRecordTotal($old) / 3), round($calculator->monthlyRecordTotal($new) / 3));
+                    $oldTotal === null ? '-' : round($oldTotal / 3), round($calculator->monthlyRecordTotal($new) / 3));
             };
             $line = $apply ? DB::transaction($repair, 3) : $repair();
             if ($line !== null) {
@@ -120,6 +129,7 @@ final class RepairEvaluationScores extends Command
         if ($first !== null) {
             $this->info("交稿時間 (UTC) {$first} 至 {$last}");
         }
+        $this->info("自動評分缺值未寫入：短文={$missing['pick']} BONUS={$missing['bonus']}");
         $this->info("短文={$counts['pick']} BONUS={$counts['bonus']}");
 
         return self::SUCCESS;

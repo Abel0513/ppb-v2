@@ -26,14 +26,16 @@ class RepairEvaluationScoresTest extends TestCase
         DB::statement("CREATE TABLE ppb_evaluation_ratings (source_id INTEGER, source_type TEXT, subject_id INTEGER, subject_type TEXT, actor_id INTEGER, revision INTEGER DEFAULT 1, result_state INTEGER, $fields INTEGER DEFAULT 0)");
     }
 
-    private function manuscript(int $id, string $kind, string $time = '2026-12-25 03:00:00'): void
+    private function manuscript(int $id, string $kind, string $time = '2026-12-25 03:00:00', ?string $source = 'ai'): void
     {
         $hash = hash('sha256', '分析內容'.$id);
         DB::table('ppb_assignments')->insert(['id' => $id, 'game_id' => 1, 'original_analyst_id' => 7, 'current_analyst_id' => 7, 'kind' => $kind, 'status' => 'active', 'slot_no' => 1]);
         DB::table('ppb_submissions')->insert(['id' => $id, 'game_id' => 1, 'assignment_id' => $id, 'submitted_analyst_id' => 7, 'kind' => $kind,
             'analysis_text' => '分析內容'.$id, 'status' => 'submitted', 'submitted_at' => $time]);
         DB::table('ppb_line_manuscript_states')->insert(['assignment_id' => $id, 'content_sha256' => $hash, 'score_typos' => 20, 'score_tone' => 10]);
-        LineAudit::event(1, 'line.gpt_score', ['assignment_id' => $id, 'hash' => $hash, 'source' => 'ai']);
+        if ($source !== null) {
+            LineAudit::event(1, 'line.gpt_score', ['assignment_id' => $id, 'hash' => $hash, 'source' => $source]);
+        }
     }
 
     public function test_preview_then_apply_corrects_only_proven_automatic_tens_once(): void
@@ -107,5 +109,52 @@ class RepairEvaluationScoresTest extends TestCase
         $this->artisan(self::APPLY)->assertFailed();
         $migration->up();
         $this->artisan(self::APPLY)->expectsOutput('短文=0 BONUS=1')->assertSuccessful();
+    }
+
+    public static function automaticScores(): iterable
+    {
+        foreach ([0, 10, 20] as $typo) {
+            foreach ([0, 5, 10] as $tone) {
+                yield "ai $typo/$tone" => [$typo, $tone, 'ai'];
+            }
+        }
+        yield 'fallback' => [20, 10, 'fallback'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('automaticScores')]
+    public function test_all_automatic_scores_keep_actual_values(int $typo, int $tone, string $source): void
+    {
+        $this->prepareScores();
+        $this->manuscript(81, 'pick', source: $source);
+        $this->manuscript(82, 'bonus', source: $source);
+        DB::table('ppb_line_manuscript_states')->update(['score_typos' => $typo, 'score_tone' => $tone]);
+        $old = $typo + $tone === 0 ? '-' : round(($typo + $tone) / 3);
+        $new = round((180 + $typo + $tone) / 3);
+        $this->artisan('ppb:repair-evaluation-scores')->expectsOutputToContain("原分數=$old 新分數=$new")->assertSuccessful();
+        $this->artisan(self::APPLY)->expectsOutput('短文=1 BONUS=1')->assertSuccessful();
+        $this->artisan(self::APPLY)->expectsOutput('短文=0 BONUS=0')->assertSuccessful();
+        $records = app(LocalEvaluationData::class)->records();
+        self::assertCount(2, $records);
+        foreach ($records as $record) {
+            self::assertSame($typo, $record['score_typos']);
+            self::assertSame($tone, $record['score_language_appropriateness']);
+            self::assertSame($new, round((new LegacyScheduleCalculator)->monthlyRecordTotal($record) / 3));
+        }
+        Http::assertNothingSent();
+    }
+
+    public function test_null_scores_are_reported_separately_and_never_invented_even_with_an_old_event(): void
+    {
+        $this->prepareScores();
+        $this->manuscript(81, 'pick', source: null);
+        $this->manuscript(82, 'bonus', source: null);
+        $this->manuscript(83, 'pick');
+        DB::table('ppb_line_manuscript_states')->update(['score_typos' => null, 'score_tone' => null]);
+        DB::table('ppb_line_manuscript_states')->where('assignment_id', 83)->update(['score_tone' => 10]);
+        $before = DB::table('ppb_line_manuscript_states')->get()->toJson();
+        $this->artisan(self::APPLY)->expectsOutput('自動評分缺值未寫入：短文=2 BONUS=1')
+            ->expectsOutput('短文=0 BONUS=0')->assertSuccessful();
+        self::assertSame($before, DB::table('ppb_line_manuscript_states')->get()->toJson());
+        Http::assertNothingSent();
     }
 }
