@@ -24,7 +24,7 @@ final class MonthlyRatingRebuild
                 $previous = $report['history'][CarbonImmutable::parse($month.'-01')->subMonth()->format('Y-m')];
 
                 $next = $cur['next_rating'];
-                $base = $cur['level'] ?? $subject['rating_level'] ?? 2;
+                $base = $cur['rating_base'];
                 $level = $next['rating_level'];
                 $c = (int) $cur['rating']['total_score'];
                 $p = (int) $previous['rating']['total_score'];

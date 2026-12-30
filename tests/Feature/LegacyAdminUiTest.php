@@ -1757,6 +1757,34 @@ class LegacyAdminUiTest extends TestCase
             self::assertStringContainsString($success?'部分成功':'全部失敗',$response->json('msg'));
         }
     }
+    public function test_no_month_or_profile_level_starts_rebuild_at_c_but_pay_still_uses_a(): void
+    {
+        $this->seedReport();
+        DB::table('ppb_evaluation_ratings')->where('source_type', 'monthly')->where('month', '2026-11')->delete();
+        $load = fn () => app(EvaluationService::class)->load(
+            app(\App\Services\Ppb\Evaluation\EvaluationSubjects::class)->get('legacy', 4), '2026-11'
+        )['current'];
+        $profile = $load();
+        self::assertSame(1, $profile['next_rating']['rating_level']);
+        DB::table('ppb_analysts')->where('id', 404)->update(['rating_level' => null]);
+        $missing = $load();
+        self::assertNull($missing['level']);
+        self::assertSame(0, $missing['next_rating']['rating_level']);
+        self::assertTrue($missing['next_rating']['is_reset']);
+        self::assertSame($profile['salary'], $missing['salary']);
+        self::assertSame(200, $missing['salary']['short']);
+
+        $writer = Mockery::mock(\App\Services\Ppb\Evaluation\EvaluationWriter::class);
+        $writer->shouldReceive('save')->once()->andReturn(['revision' => 1]);
+        $this->app->instance(\App\Services\Ppb\Evaluation\EvaluationWriter::class, $writer);
+        $result = app(\App\Services\Ppb\Evaluation\MonthlyRatingRebuild::class)->run('2026-12', 71);
+        self::assertSame(0, $result['fail']);
+        self::assertSame('C', $result['rows'][0]['base_text']);
+        self::assertSame('C', $result['rows'][0]['rating_text']);
+        $this->artisan('ppb:rating-export --months=2026-11')
+            ->expectsOutputToContain('"v2_next_level":0,"v2_base":0')->assertSuccessful();
+    }
+
     public function test_batch3a_rating_export_is_select_only_and_contains_no_names():void {
         $this->seedReport();$writes=[];DB::listen(function($q)use(&$writes){if(preg_match('/^(insert|update|delete)/i',$q->sql))$writes[]=$q->sql;});
         $this->artisan('ppb:rating-export',['--months'=>'2026-09'])->assertSuccessful();self::assertSame([],$writes);
