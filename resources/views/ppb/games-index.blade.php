@@ -324,6 +324,12 @@
       })();
       /* PPB UI5 2026-11-04 | No external APIs, writes or privileges from this UI script. */
       (function () {
+        // Reload restores the previous scroll position even after replaceState changes the hash.
+        if(window === window.top && document.querySelector('.ppb-shift-page .notice')){
+          window.addEventListener('pageshow',()=>requestAnimationFrame(()=>{
+            document.querySelector('.ppb-shift-card:target')?.scrollIntoView();
+          }), {once:true});
+        }
         const dialog=document.getElementById('ppbAddGameDialog');
         if(!dialog)return;
         const frame=dialog.querySelector('iframe');
