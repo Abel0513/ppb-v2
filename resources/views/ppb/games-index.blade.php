@@ -36,7 +36,7 @@
 <div class="admin-layout">@include('ppb.partials.sidebar')
   <div class="admin-main">@include('ppb.partials.topbar')
     <main class="admin-content ppb-shift-page"><div class="admin-content-inner ppb-shift-wrap">
-      @if(session('status'))<div class="notice">{{ session('status') }}</div>@endif
+      @if(session('status'))<div class="notice" @if(session('game_edit_modal')) data-game-edit-success="1" @endif>{{ session('status') }}</div>@endif
       @if($errors->any())<div class="error" role="alert">{{ $errors->first() }}</div>@endif
       {{-- PPB UI5 2026-11-04 | Old shift.tpl search fields / buttons, no extra filters. --}}
       <section class="ppb-shift-search-card" aria-label="搜尋賽事">
@@ -324,6 +324,12 @@
       })();
       /* PPB UI5 2026-11-04 | No external APIs, writes or privileges from this UI script. */
       (function () {
+        // Reload restores the previous scroll position even after replaceState changes the hash.
+        if(window === window.top && document.querySelector('.ppb-shift-page .notice')){
+          window.addEventListener('pageshow',()=>requestAnimationFrame(()=>{
+            document.querySelector('.ppb-shift-card:target')?.scrollIntoView();
+          }), {once:true});
+        }
         const dialog=document.getElementById('ppbAddGameDialog');
         if(!dialog)return;
         const frame=dialog.querySelector('iframe');
@@ -358,6 +364,12 @@
             if(/^\/admin\/games\/\d+\/?$/.test(loc.pathname)){
               window.location.assign(loc.href);
             } else if(loc.pathname==='/admin/games'){
+              // Changing just the fragment would leave the previous card in the DOM.
+              if(frame.contentDocument.querySelector('[data-game-edit-success]')){
+                window.history.replaceState(window.history.state,'',loc.href);
+                window.location.reload();
+                return;
+              }
               // Insert locates the new card. Append refreshes the current list and filters.
               if (loc.hash) window.location.assign(loc.href);
               else window.location.reload();

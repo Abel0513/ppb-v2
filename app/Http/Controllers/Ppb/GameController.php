@@ -86,6 +86,10 @@ class GameController extends Controller
     }
 
     public function index(Request $request): View {
+        // The modal follows the redirect inside its iframe before the parent loads the schedule.
+        if ($request->routeIs('ppb.games.index') && $request->session()->get('game_edit_modal')) {
+            $request->session()->keep('status');
+        }
         $readOnly = $request->routeIs('ppb.games.readonly');
         $public = $request->routeIs('ppb.public.overview');
         $overview = $public || $request->routeIs('ppb.schedule.overview');
@@ -725,6 +729,13 @@ class GameController extends Controller
         }
     }
 
+    private function editSuccess(Request $request, PpbGame $game, string $message): RedirectResponse
+    {
+        return redirect(route('ppb.games.index').'#ppb-game-'.$game->id)
+            ->with('status', $message)
+            ->with('game_edit_modal', $request->query('modal') === '1');
+    }
+
     private function saveUpdate(Request $request,PpbGame $game,ScheduleManager $manager): RedirectResponse {
         $version=$request->validate(['revision_token'=>['required','regex:/^[a-f0-9]{64}$/D']])['revision_token'];
         if($game->status==='cancelled')throw ValidationException::withMessages(['schedule'=>'已取消的賽事只能查看歷史。']);
@@ -778,7 +789,7 @@ class GameController extends Controller
             $slots['_content']=$content;
             $sync->change($game,$request->input('lottery_no'),$data,$slots,$version,$validateBeforeSave);
             app(\App\Services\Ppb\Line\ExpertPublisher::class)->republishExisting($game->fresh());
-            return redirect()->route('ppb.games.show',$game)->with('status','賽事編號已更新並核對，原文章與發布日期保留。');
+            return $this->editSuccess($request, $game, '賽事編號已更新並核對，原文章與發布日期保留。');
         }
 
         if ($game->hasVerifiedWp() || $game->hasUnresolvedWp()) {
@@ -810,7 +821,7 @@ class GameController extends Controller
                 $samePlay=true;foreach($this->playFields($fields)as$key=>$value)if($game->getAttribute($key)!==$value)$samePlay=false;
                 if($samePlay&&$visibility===(bool)$game->has_long_article&&empty($content)&&empty($slots['_clear'])&&!array_filter([...$slots['short'],$slots['bonus'],$slots['long']])){
                     ScheduleVersion::assert($version,ScheduleVersion::game($game));
-                    return redirect()->route('ppb.games.show',$game)->with('status','編號與賽事資料未變更，未重新發布。');
+                    return $this->editSuccess($request, $game, '編號與賽事資料未變更，未重新發布。');
                 }
             }
             if($request->has('matchup_mode')){
@@ -836,7 +847,7 @@ class GameController extends Controller
         }
         // ADM:1482-1485: saving an existing game Expert updates the same id.
         DB::afterCommit(fn () => app(\App\Services\Ppb\Line\ExpertPublisher::class)->republishExisting($game));
-        return redirect()->route('ppb.games.show',$game)->with('status','賽事資訊與分析師指派已更新。');
+        return $this->editSuccess($request, $game, '賽事資訊與分析師指派已更新。');
     }
     public function destroy(Request $request,PpbGame $game,ScheduleManager $manager): RedirectResponse {
         $version=$request->validate(['revision_token'=>['required','regex:/^[a-f0-9]{64}$/D']])['revision_token'];

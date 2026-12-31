@@ -206,7 +206,8 @@ return Http::response([$p]);
         $this->post['content']['rendered'] = $editor;
         if ($explicit) $this->post['content']['raw'] = substr($editor, 5, -6);
         $date = $this->post['date'];
-        $this->save($number)->assertRedirect()->assertSessionHasNoErrors();
+        $this->save($number)->assertRedirect(route('ppb.games.index').'#ppb-game-1')->assertSessionHasNoErrors()
+            ->assertSessionHas('status', '賽事編號已更新並核對，原文章與發布日期保留。');
         self::assertSame("<div><p>運彩編號{$number}｜ $away@$home</p><p>賽事時間：12月24日 $local</p>$body</div>", $this->post['content']['rendered']);
         if ($explicit) self::assertSame(str_replace('編號8888', '編號'.$number, substr($editor, 5, -6)), $this->post['content']['raw']);
         self::assertSame($date, $this->post['date']);
@@ -639,6 +640,16 @@ return Http::response([$p]);
         $this->save()->assertUnprocessable();
         Http::assertNothingSent();
         self::assertSame('335', PpbGame::find(1)->lotteryNumber());
+    }
+
+    public function test_unchanged_published_game_returns_to_schedule_without_republishing(): void
+    {
+        $this->prepare();
+        config(['ppb_line.long_number_swap_enabled' => true]);
+        DB::table('ppb_games')->where('id', 1)->update(['market_type' => 1]);
+        $this->save('335')->assertRedirect(route('ppb.games.index').'#ppb-game-1')
+            ->assertSessionHas('status', '編號與賽事資料未變更，未重新發布。');
+        Http::assertNothingSent();
     }
 
     public function test_hide_still_saves_when_optional_swap_flag_is_enabled_and_number_unchanged(): void
