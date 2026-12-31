@@ -8,11 +8,14 @@ use RuntimeException;
 
 final class LaborIdStamp
 {
+    private const MAX_BYTES = 5 * 1024 * 1024;
+    private const MAX_PIXELS = 32_000_000;
+
     /** Decode, orient and re-encode in memory. Never persist the uploaded bytes. */
     public function render(UploadedFile $file, string $side): string
     {
         [$w, $h, $type] = getimagesize($file->getPathname());
-        if ($w * $h > 32_000_000 || !in_array($type, [IMAGETYPE_JPEG, IMAGETYPE_PNG], true)) {
+        if ($w * $h > self::MAX_PIXELS || !in_array($type, [IMAGETYPE_JPEG, IMAGETYPE_PNG], true)) {
             throw new RuntimeException('Unsupported image dimensions or format');
         }
         $jpeg = $type === IMAGETYPE_JPEG;
@@ -27,23 +30,58 @@ final class LaborIdStamp
         }
         $w = imagesx($image);
         $h = imagesy($image);
-        // Bound the entire frame, including text. Stay below the address and right of the ID text.
+        if ($w < 1200) {
+            $height = (int) round($h * 1200 / $w);
+            if ($height * 1200 > self::MAX_PIXELS) throw new RuntimeException('Image too tall');
+            $scaled = imagecreatetruecolor(1200, $height);
+            imagealphablending($scaled, false);
+            if (!imagecopyresampled($scaled, $image, 0, 0, 0, 0, 1200, $height, $w, $h)) {
+                throw new RuntimeException('Image resize failed');
+            }
+            $image = $scaled;
+            $w = 1200;
+            $h = $height;
+        }
+
+        // Centre over the portrait (front) or right of the family fields (back).
+        // Keep the entire frame within the safe zone even for unusual crops.
         $standard = $w / $h >= 1.45 && $w / $h <= 1.75;
-        $width = $standard ? 0.30 : 0.20;
-        $height = $standard ? ($side === 'front' ? 0.16 : 0.13) : 0.08;
-        $scale = min($width * $w / 960, $height * $h / 260);
-        $sw = max(1, (int) floor(960 * $scale));
-        $sh = max(1, (int) floor(260 * $scale));
-        $x = $w - $sw - (int) ($w * 0.02);
-        $y = $h - $sh - (int) ($h * ($standard ? 0.02 : 0.01));
+        $front = $side === 'front';
+        $sw = (int) floor($w * ($standard ? 0.42 : 0.34));
+        $sh = min((int) round($sw / 4), (int) floor($h * ($front ? 0.46 : 0.38)));
+        if ($sh < 86) throw new RuntimeException('Image too shallow for a legible stamp');
+        $x = (int) round($w * ($front ? 0.75 : 0.74) - $sw / 2);
+        $y = (int) round($h * ($front ? 0.42 : 0.25) - $sh / 2);
         imagealphablending($image, true);
         imagesavealpha($image, true);
-        if (!imagecopyresampled($image, $this->stamp(), $x, $y, 0, 0, $sw, $sh, 960, 260)) {
+        $stamp = $this->stamp();
+        if (!imagecopyresampled($image, $stamp, $x, $y, 0, 0, $sw, $sh, imagesx($stamp), imagesy($stamp))) {
             throw new RuntimeException('Stamp failed');
         }
+
+        if (!$jpeg) {
+            $bytes = $this->encode($image, null);
+            if (strlen($bytes) <= self::MAX_BYTES) return $bytes;
+            unset($bytes);
+            // JPEG has no alpha. Flatten transparent areas onto paper white.
+            $paper = imagecreatetruecolor($w, $h);
+            imagefill($paper, 0, 0, 0xffffff);
+            imagecopy($paper, $image, 0, 0, 0, 0, $w, $h);
+            $image = $paper;
+        }
+        foreach ([94, 87, 78, 65, 50, 35, 20, 10] as $quality) {
+            $bytes = $this->encode($image, $quality);
+            if (strlen($bytes) <= self::MAX_BYTES) return $bytes;
+            unset($bytes);
+        }
+        throw new RuntimeException('Stamped image exceeds 5 MiB');
+    }
+
+    private function encode(GdImage $image, ?int $quality): string
+    {
         ob_start();
         try {
-            $ok = $jpeg ? imagejpeg($image, null, 94) : imagepng($image);
+            $ok = $quality === null ? imagepng($image) : imagejpeg($image, null, $quality);
             $bytes = ob_get_contents();
             if (!$ok || !$bytes) throw new RuntimeException('Encoding failed');
             return $bytes;
@@ -56,24 +94,42 @@ final class LaborIdStamp
     {
         // Sun-ExtA is shipped with the existing mpdf/mpdf dependency.
         $font = base_path('vendor/mpdf/mpdf/ttfonts/Sun-ExtA.ttf');
-        $stamp = imagecreatetruecolor(960, 260);
+        $stamp = imagecreatetruecolor(1024, 256);
         imagealphablending($stamp, false);
-        imagefill($stamp, 0, 0, imagecolorallocatealpha($stamp, 255, 255, 255, 127));
-        $red = imagecolorallocatealpha($stamp, 212, 0, 0, 57); // GD alpha 57/127 gives 55% opacity.
-        imagesetthickness($stamp, 10);
-        foreach ([6, 253] as $y) imageline($stamp, 32, $y, 927, $y, $red);
-        foreach ([6, 953] as $x) imageline($stamp, $x, 32, $x, 227, $red);
-        foreach ([[32,32,180],[927,32,270],[927,227,0],[32,227,90]] as [$x,$y,$a]) {
-            imagearc($stamp, $x, $y, 52, 52, $a, $a+90, $red);
+        $clear = imagecolorallocatealpha($stamp, 255, 255, 255, 127);
+        imagefill($stamp, 0, 0, $clear);
+        $red = imagecolorallocatealpha($stamp, 208, 2, 27, 38); // ~70% opacity
+        // Two filled rounded rectangles keep corners as thick as the sides.
+        foreach ([[0,$red],[14,$clear]] as [$inset,$color]) {
+            $diameter = 2 * (36 - $inset);
+            imagefilledrectangle($stamp, 36, $inset, 987, 255-$inset, $color);
+            imagefilledrectangle($stamp, $inset, 36, 1023-$inset, 219, $color);
+            foreach ([36,987] as $cx) foreach ([36,219] as $cy) {
+                imagefilledellipse($stamp, $cx, $cy, $diameter, $diameter, $color);
+            }
         }
-        foreach ([
-            ['勞保專用章', 57, 84],
-            ['僅供申報使用，其他用途無效', 48, 161],
-            ['日期：'.now('Asia/Taipei')->format('Y/m/d'), 43, 230],
-        ] as [$text,$size,$baseline]) {
+        // Build the bold glyphs on a mask so overlapping strokes do not darken
+        // the stamp or erase each other's antialiased edges.
+        $mask = imagecreatetruecolor(1024, 256);
+        $ink = imagecolorallocate($mask, 255, 255, 255);
+        foreach ([['勞保專用章', 82, 80], ['僅供申報使用，其他用途無效', 53, 192]] as [$text,$size,$centre]) {
             $box = imagettfbbox($size, 0, $font, $text);
-            if (!$box || !imagettftext($stamp, $size, 0, (int) ((960-$box[2]-$box[0])/2), $baseline, $red, $font, $text)) {
-                throw new RuntimeException('Stamp text failed');
+            if (!$box) throw new RuntimeException('Stamp font unavailable');
+            $x = (int) ((1024-$box[2]-$box[0])/2);
+            $y = (int) ($centre-($box[1]+$box[7])/2);
+            foreach ([[0,0],[2,0],[-2,0],[0,2],[0,-2]] as [$dx,$dy]) {
+                if (!imagettftext($mask, $size, 0, $x+$dx, $y+$dy, $ink, $font, $text)) {
+                    throw new RuntimeException('Stamp text failed');
+                }
+            }
+        }
+        $palette = [];
+        for ($y = 0; $y < 256; ++$y) {
+            for ($x = 0; $x < 1024; ++$x) {
+                $coverage = imagecolorat($mask, $x, $y) & 255;
+                if (!$coverage) continue;
+                $palette[$coverage] ??= imagecolorallocatealpha($stamp, 208, 2, 27, 127 - (int) round(89 * $coverage / 255));
+                imagesetpixel($stamp, $x, $y, $palette[$coverage]);
             }
         }
         return $stamp;

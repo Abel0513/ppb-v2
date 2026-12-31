@@ -815,7 +815,7 @@ class SalaryOtherFeesTest extends TestCase
             $path=DB::table('ppb_staff_labor_details')->where('staff_id',$id)->value('front_path');
             $stamped=$disk->get($path);
             self::assertNotSame(hash('sha256',$card->getContent()),hash('sha256',$stamped));
-            self::assertSame([960,600],array_slice(getimagesizefromstring($stamped),0,2));
+            self::assertSame([1200,750],array_slice(getimagesizefromstring($stamped),0,2));
             $this->getJson($url)->assertJsonPath('details.name',$name)->assertJsonPath('details.phone','');
             $data = $this->laborProfileData($name.'勞報', $method);
             $message = $this->postJson($url, ['account'=>''] + $data)->assertOk()->json('message');
@@ -841,7 +841,7 @@ class SalaryOtherFeesTest extends TestCase
             if ($method === 'bank') self::assertStringContainsString($data['account'],$text);
             self::assertStringNotContainsString('同號分析師',$text);
             $images=(new Process(['pdfimages','-list','-'],null,null,$pdf))->mustRun()->getOutput();
-            foreach ([20,30] as $width) self::assertMatchesRegularExpression('/image\s+'.$width.'\s+10\s/', $images);
+            foreach ([600,400] as $height) self::assertMatchesRegularExpression('/image\s+1200\s+'.$height.'\s/', $images);
             $this->staff(owner:false);
             $this->get("$read?category=$category")->assertOk()->assertDontSee('data-analyst-labor')->assertDontSee('analystLaborDialog');
             $this->getJson($url)->assertForbidden();

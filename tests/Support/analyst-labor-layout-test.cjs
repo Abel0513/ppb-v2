@@ -99,18 +99,19 @@ if(evidenceDir) fs.mkdirSync(evidenceDir,{recursive:true});
         const last=await page.evaluate(measure);
         assert.deepEqual(first.save,last.save,'save moved while fields scrolled');assert.deepEqual(first.close,last.close,'close moved while fields scrolled');
         if (width===400 || width===1920) {
-            const pickFromPreview=async(side,key)=>{
-                const preview=page.locator('#labor-preview-'+side);
+            const pickFile=async(side,key)=>{
+                const button=page.locator('label.action[for=labor-'+side+']');
                 const [chooser]=await Promise.all([
                     page.waitForEvent('filechooser',{timeout:3000}),
-                    key ? preview.press(key) : preview.click()
+                    key ? page.locator('#labor-'+side).press(key) : button.click()
                 ]);
                 assert.equal(await chooser.element().getAttribute('id'),'labor-'+side);
                 await chooser.setFiles([]);
             };
-            await pickFromPreview('front');
-            await pickFromPreview('back','Enter');
-            await pickFromPreview('front','Space');
+            for (const side of ['front','back']) assert(await page.locator('#labor-preview-'+side).isDisabled());
+            await pickFile('front');
+            await pickFile('back','Enter');
+            await pickFile('front','Space');
             const front=page.locator('#labor-front');
             const back=page.locator('#labor-back');
             const png={name:'sample.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')};
@@ -142,7 +143,19 @@ if(evidenceDir) fs.mkdirSync(evidenceDir,{recursive:true});
             await front.setInputFiles({...png,buffer:Buffer.from('bad')});
             await page.locator('#labor-clear-front').click();
             await page.locator('#labor-image-front').waitFor({state:'visible',timeout:3000});
-            await pickFromPreview('front','Enter');
+            const preview=page.locator('#labor-preview-front');
+            const zoom=page.locator('#laborZoom');
+            let choosers=0;
+            page.on('filechooser',()=>choosers++);
+            for (const key of [null,'Enter','Space']) {
+                if(key) await preview.press(key); else await preview.click();
+                await zoom.waitFor({state:'visible',timeout:3000});
+                assert.equal(await page.locator('#laborZoomImage').getAttribute('src'),await page.locator('#labor-image-front').getAttribute('src'));
+                if (key) await page.click('#laborZoomClose'); else await page.keyboard.press('Escape');
+                await zoom.waitFor({state:'hidden',timeout:3000});
+                assert(await page.locator('#analystLaborDialog').isVisible());
+            }
+            assert.equal(choosers,0);
             assert.equal(posts.length,2);
         }
         await page.click('#analystLaborClose');await page.waitForFunction(()=>!document.getElementById('analystLaborDialog').open);

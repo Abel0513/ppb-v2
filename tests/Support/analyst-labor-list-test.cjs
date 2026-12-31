@@ -1,6 +1,6 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const node=()=>({hidden:false,dataset:{},events:{},addEventListener(e,fn){this.events[e]=fn;},showModal(){this.open=true;},close(){this.open=false;this.events.close?.();},removeAttribute(a){delete this[a];}});
-const ids=['analystLaborDialog','analystLaborForm','analystLaborFields','analystLaborError','analystLaborSave','analystLaborStatus','analystLaborMessage','analystLaborClose','analystLaborStatusClose','labor-image-front','labor-image-back','labor-account-field','labor-placeholder-front','labor-placeholder-back','labor-message-front','labor-message-back'];
+const ids=['laborZoom','laborZoomTitle','laborZoomImage','laborZoomClose','analystLaborDialog','analystLaborForm','analystLaborFields','analystLaborError','analystLaborSave','analystLaborStatus','analystLaborMessage','analystLaborClose','analystLaborStatusClose','labor-image-front','labor-image-back','labor-account-field','labor-placeholder-front','labor-placeholder-back','labor-message-front','labor-message-back'];
 for (const side of ['front','back']) ids.push('labor-preview-'+side,'labor-'+side,'labor-filename-'+side,'labor-clear-'+side,'labor-progress-'+side);
 const nodes=Object.fromEntries(ids.map(k=>[k,node()]));
 const fields=Object.fromEntries(['name','phone','identity_number','registered_address','mailing_address','account','payment_method','nationality'].map(k=>[k,{value:'',type:'text'}]));

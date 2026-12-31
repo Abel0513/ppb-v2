@@ -17,11 +17,21 @@
     }
     payment.addEventListener('change', syncAccount);
 
+    const zoom = document.getElementById('laborZoom');
+    const zoomImage = document.getElementById('laborZoomImage');
+    document.getElementById('laborZoomClose').addEventListener('click', () => zoom.close());
+    zoom.addEventListener('close', () => { if (!zoom.open) zoomImage.removeAttribute('src'); });
+
     const previews = ['front', 'back'].map(side => {
         const input = document.getElementById('labor-' + side);
         const preview = document.getElementById('labor-preview-' + side);
-        preview.addEventListener('click', () => input.click());
         const image = document.getElementById('labor-image-' + side);
+        preview.addEventListener('click', () => {
+            if (image.hidden || preview.disabled) return;
+            document.getElementById('laborZoomTitle').textContent = image.alt;
+            zoomImage.src = image.src;
+            zoom.showModal();
+        });
         const placeholder = document.getElementById('labor-placeholder-' + side);
         const message = document.getElementById('labor-message-' + side);
         const filename = document.getElementById('labor-filename-' + side);
@@ -36,6 +46,7 @@
             ++revision;
             checking = false;
             image.onload = image.onerror = null;
+            preview.disabled = true;
             image.hidden = true;
             image.removeAttribute('src');
             placeholder.hidden = false;
@@ -54,6 +65,7 @@
                 if (current !== revision || !dialog.open) return;
                 placeholder.hidden = true;
                 image.hidden = false;
+                preview.disabled = busy;
             };
             image.onerror = () => {
                 if (current !== revision || !dialog.open) return;
@@ -76,7 +88,7 @@
             const current = revision;
             checking = true;
             filename.textContent = file.name;
-            preview.disabled = input.disabled = true;
+            input.disabled = true;
             try {
                 // Reject disguised files before sending any bytes.
                 const bytes = new Uint8Array(await file.slice(0, 8).arrayBuffer());
@@ -103,13 +115,13 @@
             } finally {
                 input.value = '';
                 checking = false;
-                preview.disabled = input.disabled = false;
+                input.disabled = false;
             }
         });
         return {
-            reset() { uploaded = false; restore(); preview.disabled = input.disabled = true; },
-            ready(data) { uploaded = data[side + '_uploaded']; restore(); preview.disabled = input.disabled = false; },
-            lock(value) { preview.disabled = input.disabled = clear.disabled = value; },
+            reset() { uploaded = false; restore(); input.disabled = true; },
+            ready(data) { uploaded = data[side + '_uploaded']; restore(); input.disabled = false; },
+            lock(value) { preview.disabled = value || image.hidden; input.disabled = clear.disabled = value; },
             pending() { return checking; }
         };
     });
