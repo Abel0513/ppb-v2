@@ -1,10 +1,16 @@
 <style>
-.analyst-labor-dialog{width:min(660px,92vw);max-height:85vh;overflow:auto;box-sizing:border-box;border:0;border-radius:12px;padding:24px}
+.analyst-labor-dialog{width:min(660px,92vw);max-width:none;max-height:85vh;overflow:auto;box-sizing:border-box;border:0;border-radius:12px;padding:24px}
 /* Keep actions outside the scroll area; only the editable fields scroll. */
 #analystLaborDialog[open]{display:flex;flex-direction:column;overflow:hidden;max-height:85vh;max-height:85dvh}
 #analystLaborDialog > h2{flex-shrink:0}
-#analystLaborForm{display:flex;flex-direction:column;min-height:0;overflow:hidden}
-.analyst-labor-fields{min-height:0;overflow:auto;overscroll-behavior:contain;container-type:inline-size}
+#analystLaborForm{display:flex;flex-direction:column;min-height:0;overflow:hidden;container-type:inline-size}
+.analyst-labor-fields{min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding-right:8px}
+.analyst-labor-fields::-webkit-scrollbar{width:10px}
+.analyst-labor-fields::-webkit-scrollbar-track{background:#eef2f7;border-radius:6px}
+.analyst-labor-fields::-webkit-scrollbar-thumb{background:#8293ad;border-radius:6px;min-height:36px}
+@supports not selector(::-webkit-scrollbar){
+    .analyst-labor-fields{scrollbar-color:#8293ad #eef2f7}
+}
 #analystLaborForm > .analyst-labor-actions{flex-shrink:0}
 .analyst-labor-dialog::backdrop{background:rgba(15,23,42,.45)}
 .analyst-labor-grid,.analyst-labor-images{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 16px}
@@ -65,4 +71,4 @@
 <div class="analyst-labor-actions"><button class="action" id="analystLaborSave" type="submit">儲存</button><button class="link" id="analystLaborClose" type="button">關閉</button></div>
 </form></dialog>
 <dialog id="analystLaborStatus" class="analyst-labor-dialog" aria-labelledby="analystLaborStatusTitle"><h2 id="analystLaborStatusTitle" class="card-title">操作提示</h2><p id="analystLaborMessage">勞報資料已儲存。</p><div class="analyst-labor-actions"><button class="action" id="analystLaborStatusClose" type="button" autofocus>關閉</button></div></dialog>
-<script src="{{ asset('assets/ppb/analyst-labor-details.js') }}?v=3-compact" defer></script>
+<script src="{{ asset('assets/ppb/analyst-labor-details.js') }}?v=4-staff-width" defer></script>

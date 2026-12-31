@@ -23,6 +23,21 @@ class AnalystListDialogsTest extends TestCase
     {
         $dom=new \DOMDocument;@$dom->loadHTML('<?xml encoding="UTF-8">'.$html);return new \DOMXPath($dom);
     }
+    public function test_labor_dialog_has_a_shared_host_outside_line_dialog_styles_on_every_tab(): void
+    {
+        (require database_path('migrations/2026_12_29_000041_create_ppb_staff_payroll.php'))->up();
+        foreach (['admin'=>'陳慧娟','temporary'=>'林秀英'] as $category=>$name) {
+            DB::table('ppb_staff')->insert(compact('category','name')+['first_month'=>'2026-11']);
+        }
+        foreach (['analyst','admin','temporary'] as $tab) {
+            $html=$this->get(self::URL.'?category='.$tab)->assertOk()->assertSee('data-analyst-labor', false)->getContent();
+            if ($dir=getenv('LABOR_LAYOUT_DIR')) file_put_contents($dir.'/'.$tab.'.html',$html);
+            $x=$this->xpath($html);
+            self::assertCount(1,$x->query('//div[contains(@class,"analyst-dialog-host")]/dialog[@id="analystLaborDialog"]//div[@class="analyst-labor-grid"]'),$tab);
+            self::assertCount(0,$x->query('//*[contains(@class,"line-admin")]//dialog[@id="analystLaborDialog"]'),$tab);
+        }
+    }
+
     public function test_list_toggle_updates_only_visibility_and_matches_both_profile_forms(): void
     {
         $url = self::URL.'/7';
