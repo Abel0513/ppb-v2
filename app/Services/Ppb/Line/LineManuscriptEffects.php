@@ -135,13 +135,18 @@ class LineManuscriptEffects
         return $site === 'https://csdatw.com' ? $site : null;
     }
 
-    private function publish(PpbAssignment $hint): ?string
+    public function publishPending(PpbAssignment $hint, array $snapshot): void
+    {
+        if (isset($snapshot['hash'])) $this->publish($hint, $snapshot);
+    }
+
+    private function publish(PpbAssignment $hint, ?array $expected = null): ?string
     {
         $site = $this->site();
         $user = (string) config('ppb_line.wp_user'); $password = (string) config('ppb_line.wp_app_password');
         if (!$site || $user === '' || $password === '') return null;
         // Claim is durable before sending. A crash after send remains processing, blocking duplicates.
-        $job = DB::transaction(function () use ($hint, $site) {
+        $job = DB::transaction(function () use ($hint, $site, $expected) {
             $game = PpbGame::whereKey($hint->game_id)->lockForUpdate()->firstOrFail();
             $a = PpbAssignment::whereKey($hint->id)->lockForUpdate()->firstOrFail();
             $s = DB::table('ppb_submissions')->where('assignment_id', $a->id)->lockForUpdate()->sole();
@@ -155,8 +160,11 @@ class LineManuscriptEffects
             if (!$state || $state->wp_status !== 'pending' || (!in_array($s->status, ['submitted', 'changes_requested'], true) && !$approvedUpdate) || $game->status !== 'scheduled'
                 || (int) $s->submitted_analyst_id !== (int) $a->current_analyst_id
                 || !hash_equals((string) $state->content_sha256, hash('sha256', $s->analysis_text))) return null;
-            $analyst = PpbAnalyst::whereKey($a->current_analyst_id)->where('status', 'active')->first();
+            $analyst = PpbAnalyst::whereKey($a->current_analyst_id)->where('status', 'active')
+                ->when($expected !== null, fn ($query) => $query->lockForUpdate())->first();
             if (!$analyst || (int) $analyst->author_id <= 0 || !app(LinePolicy::class)->allowed((int) $analyst->id)) return null;
+            // A concurrent upload or publication must not turn a recovery into an update or a second create.
+            if ($expected !== null && PendingLong::inspect($a, $game, $s, $state, $analyst) !== $expected) return null;
             // Never adopt an old WP post/candidate/URL. Updates only use this adapter's verified V2 mapping.
             if ($state->wp_post_id && $state->wp_site !== $site) return null;
             $request = (string) Str::uuid();

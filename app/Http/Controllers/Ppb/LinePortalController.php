@@ -105,7 +105,10 @@ class LinePortalController extends Controller
         $status = \Illuminate\Support\Facades\DB::table('ppb_line_manuscript_states')->where('assignment_id', $data['pick_id'])->value('wp_status');
         // Legacy liff_upload.html:232 / liff_longtext.html:238 alert 「上傳成功！」; keep the V2 publication state as a suffix unless published.
         $message = '上傳成功！'.($status === 'published' ? '' : '（'.(['uncertain' => '發布待核對', 'processing' => '發布處理中'][$status] ?? '待發布').'）');
-        if ($request->expectsJson()) return response()->json(['code' => 200, 'msg' => $message, 'publication_status' => $status, 'next_request_id' => (string) \Illuminate\Support\Str::uuid()]);
+        if ($kind === 'long') {
+            $message = \App\Services\Ppb\Line\LongPublishNotice::afterUpload($assignment->refresh(), $status);
+        }
+        if ($request->expectsJson()) return response()->json(['code' => 200, 'msg' => $message, 'publication_warning' => $kind === 'long' && $status !== 'published' ? $message : null, 'publication_status' => $status, 'next_request_id' => (string) \Illuminate\Support\Str::uuid()]);
         return redirect()->route('ppb.line.liff.'.($kind === 'long' ? 'longtext' : 'upload'))->with('line_status', $message);
     }
 

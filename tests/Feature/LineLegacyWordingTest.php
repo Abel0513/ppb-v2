@@ -106,7 +106,7 @@ class LineLegacyWordingTest extends TestCase
         $this->setupBot();$text=str_repeat('長',200);$this->send(['message'=>['text'=>$text]]);
         $this->messages->onReply=function($message){if($message['text']==='⏳ 分析文上傳中，請稍候...')self::assertSame('PRIVATE_7',DB::table('ppb_submissions')->where('id',1)->value('analysis_text'));};
         $this->choose(1);self::assertSame('⏳ 分析文上傳中，請稍候...',$this->replyText());self::assertSame(['reply','reply','push'],$this->messages->order);
-        self::assertSame(["12/10(四) 分析文\n【測試上傳A@測試上傳B】\n上傳成功。✅"],$this->messages->pushes);
+        self::assertSame(['長文已儲存，非正式模式，未開放官網發布。請聯絡管理員，請勿重複上傳。'],$this->messages->pushes);
         $this->messages->onReply=null;$this->travel(11)->seconds();$this->send(['message'=>['text'=>$text]]);$this->choose(1);self::assertSame('⏳ 分析文上傳中，請稍候...',$this->replyText());self::assertCount(2,$this->messages->pushes);Http::assertNothingSent();
     }
     public function test_schedule_format_marks_only_missing_submissions_and_separates_items_by_blank_line(): void
@@ -137,7 +137,7 @@ class LineLegacyWordingTest extends TestCase
         $bindings=Mockery::mock(LineBindings::class);$bindings->shouldReceive('lookup')->andReturnUsing(fn()=>['state'=>'bound','analyst'=>PpbAnalyst::findOrFail(7)]);$this->app->instance(LineBindings::class,$bindings);
         $effects=Mockery::mock(LineManuscriptEffects::class);$effects->shouldReceive('run')->once()->with(1,'long',true)->andReturn('https://csdatw.com/?p=123');$this->app->instance(LineManuscriptEffects::class,$effects);
         $this->send(['message'=>['text'=>str_repeat('長',200)]]);$this->choose(1);
-        self::assertSame("12/10(四) 分析文\n【測試上傳A@測試上傳B】\n上傳成功。✅".($enabled?"\nhttps://csdatw.com/?p=123":''),$this->messages->pushes[0]);Http::assertNothingSent();
+        self::assertSame($enabled ? "12/10(四) 分析文\n【測試上傳A@測試上傳B】\n上傳成功。✅\nhttps://csdatw.com/?p=123" : '長文已儲存，官網發布功能未開啟。請聯絡管理員，請勿重複上傳。',$this->messages->pushes[0]);Http::assertNothingSent();
     }
     public static function weekdayCases(): array
     {

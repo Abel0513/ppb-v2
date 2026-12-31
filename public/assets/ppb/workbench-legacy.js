@@ -90,7 +90,7 @@ async function submitUpload() {
         const saved = await window.flushPendingAutosaves();
         if (instance !== modalInstance) return;
         closeUploadModal();
-        alert(publicationMessage(data.publication_status) + (saved ? '' : '\n仍有短文尚未儲存，已保留此頁，請確認各席位提示。'));
+        alert((data.publication_warning || publicationMessage(data.publication_status)) + (saved ? '' : '\n仍有短文尚未儲存，已保留此頁，請確認各席位提示。'));
         if (saved) location.reload();
     });
 }
