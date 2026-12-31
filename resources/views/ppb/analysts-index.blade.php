@@ -115,7 +115,7 @@
 </div>
 <div class="admin-content-inner analyst-dialog-host">
 @if(auth('ppb')->user()->hasPpbPermission('schedules.manage'))@include('ppb.partials.analyst-edit-dialog')@endif
-@if(app(\App\Services\Ppb\Labor\LaborAccess::class)->allowed(auth('ppb')->user()))@include('ppb.labor.analyst-details-dialog',['laborListMode'=>true])@endif
 @endif
+@if(app(\App\Services\Ppb\Labor\LaborAccess::class)->allowed(auth('ppb')->user()))@include('ppb.labor.analyst-details-dialog',['laborListMode'=>true])@endif
 </div></main></div></div>
 @endsection

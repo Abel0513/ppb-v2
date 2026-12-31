@@ -28,6 +28,16 @@ final class StaffDocuments
         return hash('sha256', json_encode([$row, $month, config('ppb_labor.sheet_amount_limit')], JSON_THROW_ON_ERROR));
     }
 
+    // The live signature form must see profile edits, but archived signatures retain their salary key.
+    public function signingVersion(array $row, string $month): string
+    {
+        $salary = $this->fingerprint($row, $month);
+        $profile = LaborProfile::Staff;
+        $details = Schema::hasTable($profile->table()) ? $profile->details($row['id']) : null;
+        return $details ? hash('sha256', json_encode([$salary, $details->details_encrypted,
+            $details->front_path, $details->back_path], JSON_THROW_ON_ERROR)) : $salary;
+    }
+
     public function signed(array $row, string $month): ?object
     {
         if (! Schema::hasTable('ppb_staff_document_links')) {
@@ -50,7 +60,8 @@ final class StaffDocuments
                 return Storage::disk('labor_private')->get($signed->signed_path);
             }
             $settlement = app(LaborSettlement::class)->build($month, $row['carry']['accrued'] ?? $row['total']);
-            $bytes = app(LaborPdf::class)->withDefaults(['has_profile' => true, 'fields' => ['name' => $row['name']], 'settlement' => $settlement]);
+            $snapshot = app(LaborReportDefaults::class)->captureStaff($row['id'], $row['name']);
+            $bytes = app(LaborPdf::class)->withDefaults($snapshot + ['settlement' => $settlement]);
         } else {
             $dir = storage_path('app/private/labor/mpdf');
             if (! is_dir($dir) && ! mkdir($dir, 0700, true) && ! is_dir($dir)) {

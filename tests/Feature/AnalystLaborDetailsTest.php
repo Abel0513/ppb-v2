@@ -28,7 +28,10 @@ class AnalystLaborDetailsTest extends TestCase
     {
         $this->setupDetails(); $before=DB::table('ppb_analysts')->where('id',7)->first();
         $this->get('https://v2.csdatw.xyz/admin/analysts')->assertOk()->assertSee('data-analyst-labor',false)
-            ->assertSee('id="analystLaborDialog"',false)->assertSee('勞報資料')->assertSee('身分證圖片正面')->assertSee('身分證圖片反面');
+            ->assertSee('id="analystLaborDialog"',false)->assertSee('勞報資料')->assertSee('身分證圖片正面')->assertSee('身分證圖片反面')
+            ->assertSee('尚未上傳正面')->assertSee('尚未上傳反面')
+            ->assertSee('身分證影本需蓋『勞保專用章』，註明『僅供申報使用，其他用途無效』並附日期；章與註記不可遮住姓名、身分證字號、戶籍地址。')
+            ->assertSee('JPEG、PNG，每面最多 5 MiB；可分次上傳，重新上傳僅取代該面');
         $this->getJson(self::URL)->assertOk()->assertJsonPath('details.name','元')->assertJsonPath('details.phone','')
             ->assertJsonPath('front_uploaded',false)->assertHeader('Cache-Control','no-store, private');
         $this->save(['name'=>'元（勞報）','phone'=>'0912345678','identity_number'=>'A123456789','registered_address'=>'戶籍資料',
@@ -39,7 +42,12 @@ class AnalystLaborDetailsTest extends TestCase
         self::assertStringNotContainsString('0912345678',$raw->details_encrypted);
         $this->save(['name'=>'','payment_method'=>'cash'])->assertOk();
         self::assertSame(1,DB::table('ppb_analyst_labor_details')->count());
-        $this->getJson(self::URL)->assertJsonPath('details.name','')->assertJsonPath('details.payment_method','cash');
+        $this->getJson(self::URL)->assertJsonPath('details.name','')->assertJsonPath('details.payment_method','cash')
+            ->assertJsonPath('details.account','銀行 分行 帳號 戶名');
+        $this->save(['payment_method'=>''])->assertOk();
+        $this->getJson(self::URL)->assertJsonPath('details.account','銀行 分行 帳號 戶名');
+        $this->save(['payment_method'=>'bank','account'=>''])->assertOk();
+        $this->getJson(self::URL)->assertJsonPath('details.account','');
         self::assertEquals($before,DB::table('ppb_analysts')->where('id',7)->first());Http::assertNothingSent();
     }
     public function test_front_and_back_are_independent_private_images_and_replacement_changes_only_one_side(): void

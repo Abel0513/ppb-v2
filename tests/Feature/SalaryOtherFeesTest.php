@@ -785,6 +785,96 @@ class SalaryOtherFeesTest extends TestCase
         Http::assertNothingSent();
     }
 
+    private function laborProfileData(string $name, string $method = 'bank'): array
+    {
+        return ['name'=>$name,'phone'=>'0912345678','identity_number'=>'A123456789',
+            'registered_address'=>'臺北市戶籍路一號','mailing_address'=>'臺北市通訊路二號',
+            'account'=>$method === 'bank' ? '銀行帳號123' : '', 'payment_method'=>$method,'nationality'=>'domestic'];
+    }
+
+    public function test_staff_labor_details_use_private_staff_routes_and_the_shared_pdf_for_both_categories(): void
+    {
+        $this->staffLinks();
+        $migration = require database_path('migrations/2026_12_31_000047_create_ppb_staff_labor_details.php');
+        $migration->up();
+        $migration->down();
+        $migration->up();
+        (require database_path('migrations/2026_12_26_000036_create_ppb_analyst_labor_details.php'))->up();
+        $read = self::HOST.'/admin/analysts';
+        $defaults = app(\App\Services\Ppb\Labor\LaborReportDefaults::class);
+        $disk = Storage::disk('labor_private');
+        $this->postJson("$read/7/labor-details", $this->laborProfileData('同號分析師'))->assertOk();
+        foreach ([7=>['admin','陳慧娟','bank'],8=>['temporary','莊易霖','cash']] as $id=>[$category,$name,$method]) {
+            $url = "$read/staff/$id/labor-details";
+            $this->get("$read?category=$category")->assertOk()->assertSee('data-analyst-labor', false)
+                ->assertSee('id="analystLaborDialog"',false)->assertSee($url,false)->assertSee('僅供申報使用，其他用途無效');
+            $this->getJson($url)->assertOk()->assertHeader('Cache-Control','no-store, private')
+                ->assertJsonPath('details.name',$name)->assertJsonPath('details.phone','');
+            $data = $this->laborProfileData($name.'勞報', $method);
+            $message = $this->postJson($url, ['account'=>''] + $data)->assertOk()->json('message');
+            self::assertSame($method === 'bank', str_contains($message, '帳戶'));
+            self::assertSame($method === 'bank', in_array('帳戶',$defaults->captureStaff($id,$name)['missing'],true));
+            $this->post($url, $data + ['front'=>\Illuminate\Http\UploadedFile::fake()->create('bad.pdf',1,'application/pdf')], ['Accept'=>'application/json'])
+                ->assertUnprocessable()->assertJsonValidationErrors('front');
+            foreach (['front'=>20,'back'=>30] as $side=>$size) {
+                $file = \Illuminate\Http\UploadedFile::fake()->image("$side.png",$size,10);
+                $this->post($url,$data+[$side=>$file],['Accept'=>'application/json'])->assertOk();
+                $this->get("$url/images/$side")->assertOk()->assertHeader('Content-Type','image/png');
+            }
+            $this->getJson($url)->assertJsonPath('details.name',$name.'勞報')->assertJsonPath('details.payment_method',$method)
+                ->assertJsonPath('front_uploaded',true)->assertJsonPath('back_uploaded',true);
+            $stored = DB::table('ppb_staff_labor_details')->where('staff_id',$id)->sole();
+            self::assertStringNotContainsString('A123456789',$stored->details_encrypted);
+            self::assertStringStartsWith("staff-details/$id/", $stored->front_path);
+            self::assertSame('private',$disk->getVisibility($stored->back_path));
+            self::assertSame([], $defaults->captureStaff($id,$name)['missing']);
+            $pdf=$this->get(self::HOST."/admin/labor-reports/staff/$id/labor/preview?month=2026-11")->assertOk()->getContent();
+            $text=preg_replace('/\s+/u','',(new Process(['pdftotext','-','-'],null,null,$pdf))->mustRun()->getOutput());
+            foreach (['name','phone','identity_number','registered_address','mailing_address'] as $key) self::assertStringContainsString($data[$key], $text);
+            if ($method === 'bank') self::assertStringContainsString($data['account'],$text);
+            self::assertStringNotContainsString('同號分析師',$text);
+            $images=(new Process(['pdfimages','-list','-'],null,null,$pdf))->mustRun()->getOutput();
+            foreach ([20,30] as $width) self::assertMatchesRegularExpression('/image\s+'.$width.'\s+10\s/', $images);
+            $this->staff(owner:false);
+            $this->get("$read?category=$category")->assertOk()->assertDontSee('data-analyst-labor')->assertDontSee('analystLaborDialog');
+            $this->getJson($url)->assertForbidden();
+            $this->postJson($url,$data)->assertForbidden();
+            foreach (['front','back'] as $side) $this->get("$url/images/$side")->assertForbidden();
+            $this->actor(schedules:true);
+        }
+        $this->getJson("$read/7/labor-details")->assertJsonPath('details.name','同號分析師')->assertJsonPath('front_uploaded',false);
+        $this->getJson("$read/staff/99/labor-details")->assertNotFound();
+        DB::table('ppb_staff_pay')->where('staff_id',7)->delete();
+        $this->delete("$read/staff/7",['category'=>'admin'])->assertSessionHasErrors('staff');
+        $this->assertDatabaseHas('ppb_staff',['id'=>7,'name'=>'陳慧娟']);
+        Http::assertNothingSent();
+    }
+
+    public function test_staff_signature_checks_open_profile_but_does_not_regenerate_signed_november_pdf(): void
+    {
+        $this->staffLinks();
+        $token = parse_url($this->postJson(self::HOST.'/admin/labor-reports/staff/7/issue',
+            ['month'=>'2026-11','delivery'=>'copy'])->assertOk()->json('url'),PHP_URL_FRAGMENT);
+        $urls=$this->postJson(self::HOST.'/labor-report/staff/open',compact('token'))->assertOk()->json('urls');
+        $submit = function () use ($urls) {
+            preg_match('/data-submit="([^"]+)"/',$this->get($urls['sign'])->assertOk()->getContent(),$match);
+            return $match[1];
+        };
+        $strokes=['strokes'=>[[[50,150],[150,60],[100,230],[250,100],[370,190],[530,80],[700,170]]]];
+        $old=$submit();
+        (require database_path('migrations/2026_12_31_000047_create_ppb_staff_labor_details.php'))->up();
+        $url=self::HOST.'/admin/analysts/staff/7/labor-details';
+        $this->postJson($url,$this->laborProfileData('陳慧娟'))->assertOk();
+        $this->postJson($old,$strokes)->assertConflict();
+        $this->postJson($submit(),$strokes)->assertOk();
+        $record=DB::table('ppb_staff_document_links')->sole();
+        $bytes=Storage::disk('labor_private')->get($record->signed_path);
+        $this->postJson($url,$this->laborProfileData('更新姓名'))->assertOk();
+        self::assertSame($bytes,$this->get($urls['labor'])->assertOk()->getContent());
+        self::assertEquals($record,DB::table('ppb_staff_document_links')->sole());
+        Http::assertNothingSent();
+    }
+
     public function test_private_staff_urls_are_scoped_stable_expiring_and_sign_only_the_matching_staff_pdf(): void
     {
         $this->staffLinks();
@@ -825,6 +915,13 @@ class SalaryOtherFeesTest extends TestCase
         $file=DB::table('ppb_staff_document_links')->sole()->signed_path;
         self::assertSame(Storage::disk('labor_private')->get($file),$this->get($urls['labor'])->assertOk()->getContent());
         $this->assertDatabaseCount('ppb_labor_reports',0);
+        // The signature predates the profile table. Adding personal data must not replace it.
+        $archived = Storage::disk('labor_private')->get($file);
+        (require database_path('migrations/2026_12_31_000047_create_ppb_staff_labor_details.php'))->up();
+        $this->actor(schedules:true);
+        $this->postJson(self::HOST.'/admin/analysts/staff/7/labor-details',$this->laborProfileData('陳慧娟'))->assertOk();
+        auth('ppb')->forgetUser();
+        self::assertSame($archived, $this->get($urls['labor'])->assertOk()->getContent());
         $other=$this->postJson("$public/open",['token'=>$temporary])->assertOk()->json('urls');
         $this->get($other['sign'])->assertOk()->assertSee('莊易霖');
         DB::table('ppb_staff_pay')->where('staff_id',8)->update(['extras'=>'{}']);
