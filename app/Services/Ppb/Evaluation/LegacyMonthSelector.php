@@ -5,6 +5,8 @@ namespace App\Services\Ppb\Evaluation;
 /** Exact source selectors, kept separate from the already verified arithmetic. */
 final class LegacyMonthSelector
 {
+    private const SUBSTITUTE_PAY_START_MONTH = '2026-12';
+
     public function select(array $rows, string $subjectKey, string $month, array $schedules): array
     {
         if (!preg_match('/^[12][0-9]{3}-(0[1-9]|1[0-2])$/D',$month)) throw new \InvalidArgumentException('Invalid month.');
@@ -29,7 +31,10 @@ final class LegacyMonthSelector
             if($resolved&&$bonus&&$nonSub)$out['bonus'][]=$p;
             if(isset($schedules[$p['_schedule_key']])){
                 if($long)$out['salary_long'][]=$p;
-                elseif($short&&$nonSub&&$resolved)$out['salary_short'][]=$p;
+                elseif ($short && $resolved && ($nonSub || ($month >= self::SUBSTITUTE_PAY_START_MONTH && $p['_is_substitution'] === true))) {
+                    // The author check above excludes the original owner's absence copy.
+                    $out['salary_short'][] = $p;
+                }
             }
         }
         return $out;

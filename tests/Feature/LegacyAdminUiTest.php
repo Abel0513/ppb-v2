@@ -2529,6 +2529,72 @@ class LegacyAdminUiTest extends TestCase
         DB::table('ppb_games')->update(['wp_locked_at'=>now()]);
         $this->get($url)->assertOk()->assertDontSee('data-offer-url="',false);
     }
+    public function test_substitute_pay_starts_in_december_and_matches_sheet_details_and_labor_amount(): void
+    {
+        $this->actor(['schedules.view', 'evaluations.view']);
+        $this->pickResultsTable();
+        $this->travelTo(CarbonImmutable::parse('2027-01-01', 'Asia/Taipei'));
+        DB::table('ppb_analysts')->insert([
+            ['id'=>11, 'name'=>'原負責人'], ['id'=>7, 'name'=>'饒爸'], ['id'=>18, 'name'=>'潔西'],
+        ]);
+        Schema::table('ppb_evaluation_ratings', fn ($t) => $t->integer('rating_level')->nullable());
+        DB::table('ppb_evaluation_ratings')->insert(array_fill_keys(LegacyScheduleCalculator::RATING_FIELDS, 0) + [
+            'subject_type'=>'v2', 'subject_id'=>7, 'source_type'=>'monthly', 'source_id'=>7,
+            'month'=>'2026-12', 'rating_level'=>3, 'revision'=>1, 'actor_id'=>71, 'source_sha256'=>str_repeat('a', 64),
+        ]);
+        Schema::create('ppb_substitutions', function (Blueprint $t) {
+            $t->id();
+            $t->integer('assignment_id');
+            $t->integer('from_analyst_id');
+            $t->integer('to_analyst_id');
+            $t->integer('performed_by_account_id')->nullable();
+            $t->string('reason');
+        });
+        // Local December starts at 16:00 UTC on Nov 30. Auto-drafts are submitted by analyst 18.
+        foreach ([
+            1=>[7, 'pick', 1, 1], 2=>[7, 'pick', 1, 1], 3=>[7, 'pick', 1, 1],
+            4=>[7, 'pick', 1, 1], 5=>[7, 'pick', 2, 2], 6=>[7, 'bonus', 2, 1],
+            7=>[18, 'pick', 1, 1], 8=>[7, 'pick', 1, 0], 9=>[7, 'bonus', 1, 2], 10=>[7, 'pick', 1, 1],
+        ] as $id => [$author, $kind, $market, $result]) {
+            DB::table('ppb_games')->insert([
+                'id'=>$id, 'game_number'=>$id, 'game_type'=>1, 'market_type'=>$market,
+                'recommended_at'=>$id === 1 ? '2026-11-30 15:59:59' : sprintf('2026-11-30 16:00:%02d', $id),
+            ]);
+            DB::table('ppb_assignments')->insert(['id'=>$id, 'game_id'=>$id, 'kind'=>$kind, 'slot_no'=>1,
+                'original_analyst_id'=>11, 'current_analyst_id'=>$author]);
+            DB::table('ppb_substitutions')->insert([
+                'assignment_id'=>$id, 'from_analyst_id'=>11, 'to_analyst_id'=>$author,
+                'reason'=>$author === 18 ? \App\Services\Ppb\Line\AnalystPortal::AUTO_REASON : 'LINE 開放代班上傳',
+            ]);
+            $this->submitUnsettledSlot($id);
+            DB::table('ppb_pick_results')->insert(['source_type'=>'assignment', 'source_id'=>$id,
+                'game_id'=>$id, 'result_state'=>$result]);
+        }
+
+        $details = self::HOST.'/admin/rating/details/short?analyst_id=v2:';
+        $this->getJson($details.'7&month=2026-11')->assertOk()->assertJsonPath('totalPay', 0)->assertJsonCount(0, 'rows');
+        $this->getJson($details.'11&month=2026-12')->assertOk()->assertJsonPath('totalPay', 0)->assertJsonCount(0, 'rows');
+        $this->getJson($details.'18&month=2026-12')->assertOk()->assertJsonPath('totalPay', 100)
+            ->assertJsonPath('rows.0.gameNo', 'G7（代班）');
+        $rows = $this->getJson($details.'7&month=2026-12')->assertOk()->assertJsonPath('totalPay', 600)
+            ->assertJsonPath('rows.4.gameNo', 'G6 BONUS（代班）')->json('rows');
+        self::assertSame([120,120,120,70,50,0,120], array_column($rows, 'pay'));
+
+        $sheet = $this->get(self::HOST.'/admin/rating/salary/page?month=2026-12&category=sheet')->assertOk()->viewData('sheet');
+        $people = array_column($sheet['groups']['分析師'], null, 'name');
+        self::assertSame(700, $sheet['grand']['短文分析']);
+        self::assertSame(0, $people['原負責人']['values']['短文分析']);
+        self::assertLessThan(0, $people['原負責人']['values']['曠職']);
+        self::assertSame(600, $people['饒爸']['total']);
+        self::assertSame(100, $people['潔西']['total']);
+        $template = app(\App\Services\Ppb\Labor\SalaryRewardTemplate::class);
+        foreach ([7=>'饒爸', 18=>'潔西'] as $id=>$name) {
+            $data = app(\App\Services\Ppb\Labor\SalaryRewardData::class)->build($id, '2026-12')['data'];
+            self::assertSame($people[$name]['total'], $template->grandTotal($data));
+            self::assertSame($people[$name]['total'], $template->laborTotal($data));
+        }
+    }
+
     public function test_salary_reward_pdf_uses_existing_local_pay_selection_and_all_rate_details_without_legacy_calls():void
     {
         $this->seedArchive();
