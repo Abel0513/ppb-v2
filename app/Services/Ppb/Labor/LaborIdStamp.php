@@ -18,7 +18,7 @@ final class LaborIdStamp
         $jpeg = $type === IMAGETYPE_JPEG;
         $image = $jpeg ? imagecreatefromjpeg($file->getPathname()) : imagecreatefrompng($file->getPathname());
         if (!$image || !imagepalettetotruecolor($image)) throw new RuntimeException('Invalid image');
-        $orientation = $this->orientation($file, $jpeg);
+        $orientation = LaborImageOrientation::read($file->getContent());
         if ($orientation !== 1) {
             if (in_array($orientation, [2, 5, 7], true)) imageflip($image, IMG_FLIP_HORIZONTAL);
             if ($orientation === 4) imageflip($image, IMG_FLIP_VERTICAL);
@@ -52,28 +52,6 @@ final class LaborIdStamp
         }
     }
 
-    private function orientation(UploadedFile $file, bool $jpeg): int
-    {
-        if ($jpeg) return (int) (@exif_read_data($file->getPathname(), 'IFD0')['Orientation'] ?? 1);
-
-        // PNG eXIf chunks contain a TIFF payload without the JPEG APP1 prefix.
-        $png = $file->getContent();
-        for ($offset = 8; $offset + 12 <= strlen($png); $offset += 12 + $length) {
-            $length = unpack('N', $png, $offset)[1];
-            if ($offset + 12 + $length > strlen($png)) break;
-            if (substr($png, $offset + 4, 4) !== 'eXIf') continue;
-            $stream = fopen('php://memory', 'w+b');
-            try {
-                fwrite($stream, substr($png, $offset + 8, $length));
-                rewind($stream);
-                return (int) (@exif_read_data($stream, 'IFD0')['Orientation'] ?? 1);
-            } finally {
-                fclose($stream);
-            }
-        }
-        return 1;
-    }
-
     private function stamp(): GdImage
     {
         // Sun-ExtA is shipped with the existing mpdf/mpdf dependency.
@@ -81,7 +59,7 @@ final class LaborIdStamp
         $stamp = imagecreatetruecolor(960, 260);
         imagealphablending($stamp, false);
         imagefill($stamp, 0, 0, imagecolorallocatealpha($stamp, 255, 255, 255, 127));
-        $red = imagecolorallocatealpha($stamp, 212, 0, 0, 76);
+        $red = imagecolorallocatealpha($stamp, 212, 0, 0, 57); // GD alpha 57/127 gives 55% opacity.
         imagesetthickness($stamp, 10);
         foreach ([6, 253] as $y) imageline($stamp, 32, $y, 927, $y, $red);
         foreach ([6, 953] as $x) imageline($stamp, $x, 32, $x, 227, $red);

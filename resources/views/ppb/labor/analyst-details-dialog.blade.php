@@ -27,7 +27,9 @@
 .analyst-labor-picker .action,.analyst-labor-picker .link{flex:none;cursor:pointer;font-size:13px;padding:6px 10px;min-height:34px}
 .analyst-labor-filename{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:#475569}
 .analyst-labor-progress{display:block;margin-top:6px;color:#92400e;font-size:13px;font-weight:600}
-.analyst-labor-preview{margin-top:10px;height:156px}
+.analyst-labor-preview{display:block;width:100%;margin-top:10px;height:156px;padding:0;border:0;border-radius:8px;background:transparent;font:inherit;cursor:pointer}
+.analyst-labor-preview:focus-visible{outline:2px solid #2349a3;outline-offset:2px}
+.analyst-labor-preview:disabled{cursor:wait}
 .analyst-labor-preview img,.analyst-labor-placeholder{width:100%;height:100%;border-radius:8px;box-sizing:border-box}
 .analyst-labor-preview img{object-fit:contain}
 .analyst-labor-placeholder:not([hidden]){display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;border:1px dashed #a9b8d0;background:#f8fafd;color:#53627b;font-size:13px}
@@ -68,13 +70,13 @@
 <button class="link" type="button" id="labor-clear-{{ $side }}" aria-label="還原{{ $label }}預覽" hidden>還原</button>
 </div>
 <span class="analyst-labor-progress" role="status" id="labor-progress-{{ $side }}" hidden>上傳中…</span>
-<div class="analyst-labor-preview">
-<div class="analyst-labor-placeholder" id="labor-placeholder-{{ $side }}" role="status">
+<button type="button" class="analyst-labor-preview" id="labor-preview-{{ $side }}" aria-label="選擇身分證{{ $label }}圖片">
+<span class="analyst-labor-placeholder" id="labor-placeholder-{{ $side }}" role="status">
     <svg aria-hidden="true" width="30" height="24" viewBox="0 0 30 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="2" width="28" height="20" rx="3"/><circle cx="9" cy="10" r="3"/><path d="M4 18q5-7 10 0M17 9h8m-8 5h6"/></svg>
     <span id="labor-message-{{ $side }}">尚未上傳{{ $label }}</span>
-</div>
+</span>
 <img id="labor-image-{{ $side }}" alt="身分證{{ $label }}" data-url="{{ ($laborListMode ?? false) ? '' : route('ppb.analysts.labor.image',[$analyst,$side]) }}" hidden>
-</div>
+</button>
 </div>
 @endforeach
 </div>
@@ -83,4 +85,4 @@
 <div class="analyst-labor-actions"><button class="action" id="analystLaborSave" type="submit">儲存</button><button class="link" id="analystLaborClose" type="button">關閉</button></div>
 </form></dialog>
 <dialog id="analystLaborStatus" class="analyst-labor-dialog" aria-labelledby="analystLaborStatusTitle"><h2 id="analystLaborStatusTitle" class="card-title">操作提示</h2><p id="analystLaborMessage">勞報資料已儲存。</p><div class="analyst-labor-actions"><button class="action" id="analystLaborStatusClose" type="button" autofocus>關閉</button></div></dialog>
-<script src="{{ asset('assets/ppb/analyst-labor-details.js') }}?v=5-id-preview" defer></script>
+<script src="{{ asset('assets/ppb/analyst-labor-details.js') }}?v=6-stamp-fix" defer></script>

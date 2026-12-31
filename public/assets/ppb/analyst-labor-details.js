@@ -19,6 +19,8 @@
 
     const previews = ['front', 'back'].map(side => {
         const input = document.getElementById('labor-' + side);
+        const preview = document.getElementById('labor-preview-' + side);
+        preview.addEventListener('click', () => input.click());
         const image = document.getElementById('labor-image-' + side);
         const placeholder = document.getElementById('labor-placeholder-' + side);
         const message = document.getElementById('labor-message-' + side);
@@ -74,7 +76,7 @@
             const current = revision;
             checking = true;
             filename.textContent = file.name;
-            input.disabled = true;
+            preview.disabled = input.disabled = true;
             try {
                 // Reject disguised files before sending any bytes.
                 const bytes = new Uint8Array(await file.slice(0, 8).arrayBuffer());
@@ -101,13 +103,13 @@
             } finally {
                 input.value = '';
                 checking = false;
-                input.disabled = false;
+                preview.disabled = input.disabled = false;
             }
         });
         return {
-            reset() { uploaded = false; restore(); input.disabled = true; },
-            ready(data) { uploaded = data[side + '_uploaded']; restore(); input.disabled = false; },
-            lock(value) { input.disabled = clear.disabled = value; },
+            reset() { uploaded = false; restore(); preview.disabled = input.disabled = true; },
+            ready(data) { uploaded = data[side + '_uploaded']; restore(); preview.disabled = input.disabled = false; },
+            lock(value) { preview.disabled = input.disabled = clear.disabled = value; },
             pending() { return checking; }
         };
     });
