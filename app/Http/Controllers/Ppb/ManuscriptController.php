@@ -5,6 +5,7 @@ use App\Http\Controllers\Controller;
 use App\Models\PpbAssignment;
 use App\Models\PpbGame;
 use App\Services\Ppb\LongManuscripts;
+use App\Services\Ppb\ManuscriptFields;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -64,22 +65,6 @@ class ManuscriptController extends Controller
         return $rows->first();
     }
 
-    private function revision(?object $row, PpbAssignment $assignment): string
-    {
-        // Bind empty drafts too: a stale form must not become another analyst's
-        // submission after a substitution, nor review a later resubmitted body.
-        $fields = ['id','game_id','assignment_id','kind','submitted_analyst_id','status',
-            'recommend_pick','analysis_text','content_body','submitted_at','updated_at',
-            'legacy_source_pick_id','reviewed_by_account_id','reviewed_at','review_note'];
-        return hash('sha256', json_encode([
-            'format'=>'ppb-manuscript-revision-v2',
-            'assignment'=>[(int)$assignment->id,(int)$assignment->game_id,$assignment->kind,
-                $assignment->slot_no,(int)$assignment->original_analyst_id,
-                (int)$assignment->current_analyst_id,$assignment->status,(string)$assignment->updated_at],
-            'submission'=>$row ? array_map(fn($field)=>$row->$field ?? null,$fields) : null,
-        ], JSON_THROW_ON_ERROR));
-    }
-
     private function event(int $gameId, int $accountId, string $kind, array $details): void
     {
         DB::table('ppb_schedule_events')->insert([
@@ -116,7 +101,7 @@ class ManuscriptController extends Controller
         $tokens = [];
         foreach ($assignments as $assignment) {
             $records = $rows->get($assignment->id, collect());
-            $tokens[$assignment->id] = $records->count() <= 1 ? $this->revision($records->count() === 1 ? $records->first() : null, $assignment) : 'conflict';
+            $tokens[$assignment->id] = $records->count() <= 1 ? ManuscriptFields::admin($assignment, $records->first()) : 'conflict';
         }
         return $tokens;
     }
@@ -126,7 +111,7 @@ class ManuscriptController extends Controller
         $accountId = $this->identity();
         $data = $request->validate([
             'mode' => ['required', Rule::in(['save', 'submit'])],
-            'revision_token' => ['required', 'string', 'max:64'],
+            'revision_token' => ['required', 'string', 'max:96'],
             'recommend_pick' => ['nullable', 'string', 'max:3000'],
             'analysis_text' => ['nullable', 'string', 'max:60000'],
         ]);
@@ -138,11 +123,6 @@ class ManuscriptController extends Controller
         $analysis = $kind === 'long'
             ? \App\Services\Ppb\Line\LongTextFormatter::normalize((string) ($data['analysis_text'] ?? ''))
             : trim((string) ($data['analysis_text'] ?? ''));
-        if ($data['mode'] === 'submit') {
-            if (trim($analysis) === '' || ($kind !== 'long' && $recommend === '')) {
-                throw ValidationException::withMessages(['analysis_text' => '正式送稿須填寫分析內容；短文與 BONUS 另須填寫推薦選擇。']);
-            }
-        }
         try { DB::transaction(function () use ($assignment, $accountId, $data, $kind, $recommend, $analysis) {
             $game = PpbGame::whereKey($assignment->game_id)->lockForUpdate()->firstOrFail();
             $current = PpbAssignment::whereKey($assignment->id)->lockForUpdate()->firstOrFail();
@@ -152,8 +132,16 @@ class ManuscriptController extends Controller
             }
             $this->assertEditableGame($game,$kind);
             $row = $this->latestForAssignment($current->id);
-            if ($data['revision_token'] !== $this->revision($row, $current)) {
-                abort(409, '稿件已被其他操作更新，請重新整理，避免覆蓋較新的內容。');
+            $revision = ManuscriptFields::admin($current, $row);
+            $before = $data['revision_token'];
+            abort_unless(strlen($before) === 96 && hash_equals(substr($revision, 0, 32), substr($before, 0, 32)), 409, '稿件或指派已更新，請重新讀取。');
+            $proposal = (object) array_replace((array) $row, ['recommend_pick'=>$recommend, 'analysis_text'=>$analysis]);
+            [$recommend, $analysis] = ManuscriptFields::merge(substr($before, 32), substr($revision, 32),
+                substr(ManuscriptFields::admin($current, $proposal), 32), $row, $recommend, $analysis);
+            if ($data['mode'] === 'submit') {
+                if (trim($analysis) === '' || ($kind !== 'long' && $recommend === '')) {
+                    throw ValidationException::withMessages(['analysis_text' => '正式送稿須填寫分析內容；短文與 BONUS 另須填寫推薦選擇。']);
+                }
             }
             if ($row && ($row->status === 'legacy_imported' || $row->legacy_source_pick_id !== null)) {
                 throw ValidationException::withMessages(['manuscript' => '歷史匯入稿件只能閱讀，不能用新版草稿覆蓋。']);
@@ -196,7 +184,7 @@ class ManuscriptController extends Controller
                 $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $current->id)->lockForUpdate()->first();
                 app(\App\Services\Ppb\Line\AnalystPortal::class)->syncState($current, $row, $state, $analysis, admin: true);
             }
-            app(\App\Services\Ppb\Line\ManuscriptArchive::class)->record('assignment',$current->id,(int)$current->current_analyst_id,$kind,'admin',(string)($data['analysis_text']??''));
+            app(\App\Services\Ppb\Line\ManuscriptArchive::class)->record('assignment',$current->id,(int)$current->current_analyst_id,$kind,'admin',$analysis);
             $this->event($game->id, $accountId,
                 $status === 'submitted' ? 'manuscript.submitted' : 'manuscript.draft_saved',
                 ['submission_id' => $id, 'assignment_id' => $current->id, 'kind' => $kind]
@@ -213,7 +201,7 @@ class ManuscriptController extends Controller
         $accountId = $this->identity();
         $data = $request->validate([
             'decision' => ['required', Rule::in(['approved', 'changes_requested'])],
-            'revision_token' => ['required', 'string', 'size:64'],
+            'revision_token' => ['required', 'string', 'max:96'],
             'review_note' => ['nullable', 'string', 'max:1000'],
         ]);
         if ($data['decision'] === 'changes_requested' && trim((string) ($data['review_note'] ?? '')) === '') {
@@ -231,7 +219,7 @@ class ManuscriptController extends Controller
             $row = DB::table('ppb_submissions')->where('id', $submission)->lockForUpdate()->first();
             if ($row && $assignment && (int)$row->game_id===(int)$game->id
                 && (int)$row->assignment_id===(int)$assignment->id) {
-                abort_unless(hash_equals($this->revision($row, $assignment), $data['revision_token']),409,
+                abort_unless(strlen($data['revision_token']) === 96 && hash_equals(substr(ManuscriptFields::admin($assignment, $row), 0, 32), substr($data['revision_token'], 0, 32)),409,
                     '稿件或指派已更新，請重新讀取後核稿。');
             }
             if (!$row || $row->status !== 'submitted' || !$row->assignment_id || $row->legacy_source_pick_id !== null) {

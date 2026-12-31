@@ -60,7 +60,9 @@ class OwnerScheduleRemovalTest extends TestCase
             return Http::response(['ok'=>$result==='ok'],$result==='http'?500:200);
         }));
         foreach([[2,'2026-12',1,2],[3,'2026-12',2,2],[4,'2027-01',1,2]] as [$id,$month,$type,$num])DB::table('ppb_games')->insert(['id'=>$id,'month_key'=>$month,'game_type'=>$type,'game_number'=>$num,'active_number'=>$num,'status'=>'scheduled']);
-        $this->deleteJson('https://v2.csdatw.xyz/admin/games/1',['revision_token'=>ScheduleVersion::game(PpbGame::find(1))])->assertRedirect();
+        $revision = ScheduleVersion::roster(PpbGame::findOrFail(1));
+        DB::table('ppb_submissions')->where('id', 3)->update(['analysis_text'=>'刪場確認期間自動存稿','updated_at'=>now()]);
+        $this->deleteJson('https://v2.csdatw.xyz/admin/games/1',['revision_token'=>$revision])->assertRedirect();
         self::assertNull(PpbGame::find(1));foreach(['ppb_assignments','ppb_submissions','ppb_publications','ppb_line_manuscript_states'] as $table)self::assertSame(0,DB::table($table)->count(),$table);
         self::assertSame(1,PpbGame::find(2)->game_number);self::assertSame(2,PpbGame::find(3)->game_number);self::assertSame(2,PpbGame::find(4)->game_number);
         self::assertSame(1,DB::table('ppb_schedule_events')->where('event','game.deleted')->count());self::assertSame($result==='flag_off' ? [] : [[0, null, ['post_id'=>123,'force'=>true]]], $attempts);

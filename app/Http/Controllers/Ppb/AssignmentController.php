@@ -44,7 +44,7 @@ class AssignmentController extends Controller
         DB::transaction(function () use ($request,$game,$data) {
             $locked = PpbGame::whereKey($game->id)->lockForUpdate()->firstOrFail();
             $children=$locked->assignments()->orderBy('id')->lockForUpdate()->get();
-            ScheduleVersion::assert($data['revision_token'],ScheduleVersion::game($locked,$children));
+            ScheduleVersion::assertRoster($data['revision_token'], $locked, $children);
             $this->assertUnpublished($locked);
             abort_unless($locked->status === 'scheduled', 422, '只能新增未取消、未完成賽事的排班。');
             AssignmentEligibility::lock([$data['analyst_id']]);

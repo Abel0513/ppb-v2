@@ -204,6 +204,19 @@ class ScheduleTimeOrderTest extends TestCase
         self::assertSame([$b->id, $b->id, $c->id, $c->id, $edited->id, $edited->id], $events());
         self::assertEquals($before, $history());
         self::assertSame($edited->notes, $edited->fresh()->notes);
+        $extra = $this->add('金州勇士@鳳凰城太陽', '16:00', 2);
+        $insert = $this->add('多倫多暴龍@曼斐斯灰熊', '11:00', 1, $b->id);
+        $this->order([...$prefix, $insert->id, $b->id, $c->id, $edited->id]);
+        self::assertEquals($before, $history());
+        $stale = ScheduleVersion::roster($insert);
+        DB::table('ppb_games')->where('id', $insert->id)->update(['play_value'=>'3.5']);
+        $this->delete(self::URL.'/'.$insert->id, ['revision_token'=>$stale])->assertConflict();
+        $token = ScheduleVersion::roster($insert->fresh());
+        DB::table('ppb_games')->where('id', $insert->id)->update(['notes'=>'{"lottery_no":"123"}', 'updated_at'=>now()->addMinute()]);
+        $this->delete(self::URL.'/'.$insert->id, ['revision_token'=>$token])->assertRedirect()->assertSessionHasNoErrors();
+        $this->order([...$prefix, $b->id, $c->id, $edited->id]);
+        $this->order([$extra->id], 2);
+        self::assertEquals($before, $history());
         Http::assertNothingSent();
     }
 

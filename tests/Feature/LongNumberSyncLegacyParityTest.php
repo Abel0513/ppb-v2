@@ -94,6 +94,10 @@ return Http::response([$p]);
             }
             if ($r->method() === 'GET' && str_contains($r->url(), '/posts/301')) {
                 $this->postReads++;
+                if ($this->postReads === 1 && $this->failure === 'autosave') {
+                    DB::table('ppb_games')->where('id', 1)->update(['play_value'=>'8.5']);
+                    DB::table('ppb_submissions')->where('id', 3)->update(['analysis_text'=>'等待 WP 期間的新稿', 'updated_at'=>now()]);
+                }
                 if ($this->postReads === 2 && $this->failure === 'prewrite') {
                     $this->post['title']['raw'] = 'concurrent edit';
                 }
@@ -172,10 +176,14 @@ return Http::response([$p]);
         $game = PpbGame::findOrFail(1);
         $version = ScheduleVersion::game($game);
         $baseline = app(\App\Services\Ppb\GameEditRevision::class)->token($game, $version);
+        $this->failure = 'autosave';
         $this->travel(2)->seconds();
         DB::table('ppb_submissions')->where('id', 3)->update(['updated_at'=>now()]);
         $this->save('336', ['revision_token'=>$version, 'edit_baseline'=>$baseline])->assertSessionHasNoErrors()->assertRedirect();
         self::assertSame('336', $game->fresh()->lotteryNumber());
+        self::assertSame('8.5', $game->fresh()->play_value);
+        $this->assertDatabaseHas('ppb_submissions', ['id'=>3,'analysis_text'=>'等待 WP 期間的新稿']);
+        $this->save('337', ['revision_token'=>$version, 'edit_baseline'=>$baseline])->assertConflict();
         self::assertSame(1, $this->pushes);
     }
 

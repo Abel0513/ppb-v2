@@ -76,8 +76,16 @@ class LongNumberSync
         return ['analyst_id' => (int) $maps[(int) $authors[0]], 'assignment_id' => null, 'post_id' => null, 'link' => $urls[0]];
     }
 
+    private function revision(PpbGame $game, ?array $watch): string
+    {
+        return $watch === null ? ScheduleVersion::number($game)
+            : ScheduleVersion::game($game, lock: DB::transactionLevel() > 0, content: $watch);
+    }
+
     public function change(PpbGame $game, ?string $number, array $fields, array $slots, string $version, ?callable $validateBeforeSave = null): void
     {
+        $watch = !$fields && !$slots ? null : ($slots['_content'] ?? []);
+        ScheduleVersion::assert($version, $this->revision($game, $watch));
         $job = null;
         $backup = null;
         $attempted = false;
@@ -116,10 +124,10 @@ class LongNumberSync
                 $backup = $this->publisher->backup($prepared);
             }
             $request = (string) Str::uuid();
-            DB::transaction(function () use ($game, $source, $request, $version) {
+            DB::transaction(function () use ($game, $source, $request, $version, $watch) {
                 app(ScheduleManager::class)->scope((string) $game->month_key, (int) $game->game_type);
                 $g = PpbGame::whereKey($game->id)->lockForUpdate()->firstOrFail();
-                ScheduleVersion::assert($version, ScheduleVersion::game($g));
+                ScheduleVersion::assert($version, $this->revision($g, $watch));
                 if ($g->hasUnresolvedWp(lock: true) || $this->source($g) !== $source) {
                     throw new LongNumberException('SWAP_PUBLICATION_BUSY');
                 }
@@ -128,7 +136,7 @@ class LongNumberSync
                     DB::table('ppb_line_manuscript_states')->where('assignment_id', $source['assignment_id'])->update(['wp_status' => 'processing', 'wp_request_id' => $request, 'updated_at' => now()]);
                 }
             });
-            $job = ['request' => $request, 'assignment_id' => $source['assignment_id']];
+            $job = ['watch' => $watch, 'request' => $request, 'assignment_id' => $source['assignment_id']];
             $this->publisher->perform($prepared, function () use (&$attempted, $game, $source, $authorId, $version, $job) {
                 DB::transaction(fn () => $this->assertJob($game, $source, $authorId, $version, $job));
                 $attempted = true;
@@ -157,6 +165,7 @@ class LongNumberSync
                 DB::transaction(fn () => $this->release($game, $job, ! $restored || $code==='LINE_WP_ID_MISMATCH'));
             }
             LineAudit::event($game->id, 'line.number_sync_blocked', ['code' => $code]);
+            if ($restored && $e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface && $e->getStatusCode() === 409) throw $e;
             $messages = ['SWAP_UNAVAILABLE' => '此環境未具備正式站編號同步設定。', 'SWAP_POST_IDENTITY' => 'WP 文章、作者或網址不符。', 'SWAP_NUMBER_MISMATCH' => '文章目前編號與舊號、新號皆不符。', 'SWAP_PREWRITE_CHANGED' => 'WP 文章或模板已被修改，停止換號。', 'SWAP_PUBLICATION_BUSY' => '發布或排班資料已變更，請先核對。', 'SWAP_DATE_RESTORE_FAILED' => '文章日期還原未能確認，請人工核對。', 'SWAP_RAW_CONTENT' => 'WP 文章有非 Elementor 原始內容，禁止替換編號，請人工核對。', 'SWAP_MANUAL_LAYOUT' => 'WP 版面或模板已變更，禁止替換編號。', 'SWAP_NUMBER_INVALID' => '編號格式錯誤：只能填 1–10 位數字，留空或填 0 代表清空（8888）', 'SWAP_SLUG_LOOKUP' => '舊文文章查詢無法唯一核對。'];
             $message = '長文編號同步：'.($messages[$code] ?? '編號更新已封鎖，請人工核對。').' ['.$code.']';
             if ($attempted) {
@@ -176,7 +185,7 @@ class LongNumberSync
     {
         app(ScheduleManager::class)->scope((string) $game->month_key, (int) $game->game_type);
         $g = PpbGame::whereKey($game->id)->lockForUpdate()->firstOrFail();
-        ScheduleVersion::assert($version, ScheduleVersion::game($g));
+        ScheduleVersion::assert($version, $this->revision($g, $job['watch']));
         $author = PpbAnalyst::whereKey($source['analyst_id'])->lockForUpdate()->first();
         if (! $this->owns($g, $job) || $this->source($g, $job['request']) !== $source || ! $author || (int) $author->author_id !== $authorId) {
             throw new LongNumberException('SWAP_PUBLICATION_BUSY');

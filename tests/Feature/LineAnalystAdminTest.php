@@ -149,7 +149,10 @@ class LineAnalystAdminTest extends TestCase
             ->assertViewHas('analysts', fn($rows) => $rows->total() === 2)
             ->assertViewHas('linePending', fn($data) => $data['targets']->isEmpty());
         $this->get(self::INDEX.'?filter=unbound')->assertViewHas('analysts', fn($rows) => $rows->total() === 0);
-        $this->unbind()->assertRedirect();
+        $token = $this->revision();
+        DB::table('ppb_analysts')->where('id',7)->update(['rating_level'=>3]);
+        $this->unbind(7, ['revision_token'=>$token])->assertRedirect();
+        self::assertSame(3, (int) PpbAnalyst::findOrFail(7)->rating_level);
         self::assertNull(PpbAnalyst::findOrFail(7)->line_id);
         $this->assertDatabaseHas('ppb_line_pending_contacts', ['status'=>'pending','user_hash'=>app(LinePolicy::class)->userHash($formal)]);
         $this->assertDatabaseHas('ppb_line_binding_history', ['action'=>'unbind','analyst_id'=>7]);

@@ -19,8 +19,33 @@ class WorkbenchAutosaveTest extends TestCase
 
         $fresh = $this->token(3);
         DB::table('ppb_submissions')->where('assignment_id', 3)->update(['analysis_text' => '後台更正']);
-        $this->save(['revision_token' => $fresh])->assertConflict();
+        $this->save(['revision_token' => $fresh, 'short_analysis'=>'分析師也改文'])->assertConflict();
         self::assertSame('後台更正', DB::table('ppb_submissions')->where('assignment_id', 3)->value('analysis_text'));
+    }
+
+    public function test_submit_keeps_a_new_recommendation_and_rejects_a_competing_body(): void
+    {
+        $this->businessDatabase();
+        $this->sendManuscript(3)->assertOk();
+        $revision = $this->token(3);
+        DB::table('ppb_submissions')->where('id', 3)->update(['recommend_pick'=>'後台更正']);
+        $this->sendManuscript(3, false, ['revision_token'=>$revision,'short_analysis'=>'補充說明'])->assertOk();
+        $this->assertDatabaseHas('ppb_submissions', ['id'=>3,'recommend_pick'=>'後台更正','analysis_text'=>'補充說明']);
+        $this->sendManuscript(3, false, ['revision_token'=>$revision,'short_analysis'=>'舊視窗'])->assertConflict();
+        Http::assertNothingSent();
+    }
+
+    public function test_consecutive_autosaves_preserve_unseen_edits_and_conflict_on_same_field(): void
+    {
+        $this->businessDatabase();
+        $rev = $this->save()->assertOk()->json('revision_token');
+        DB::table('ppb_submissions')->where('assignment_id', 3)->update(['analysis_text'=>'後台更正']);
+        foreach (['主隊','客隊'] as $pick) {
+            $rev = $this->save(['revision_token'=>$rev, 'recommend_pick'=>$pick])->assertOk()->json('revision_token');
+            $this->assertDatabaseHas('ppb_submissions', ['assignment_id'=>3, 'recommend_pick'=>$pick, 'analysis_text'=>'後台更正']);
+        }
+        $this->save(['revision_token'=>$rev, 'recommend_pick'=>'客隊', 'short_analysis'=>'覆寫'])->assertConflict();
+        Http::assertNothingSent();
     }
 
     public function test_d18_writes_both_official_fields_before_kickoff_and_scores_only_nonblank_body_changes():void

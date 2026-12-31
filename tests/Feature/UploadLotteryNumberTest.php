@@ -47,6 +47,19 @@ class UploadLotteryNumberTest extends TestCase
         $this->save($path)->assertOk();Http::assertSentCount(1);
         self::assertSame([0, 1], $lookupCounts);
     }
+    public function test_number_fill_accepts_a_parallel_autosave_without_writing_it_back(): void
+    {
+        $this->prepare();
+        Http::fake(function () {
+            DB::table('ppb_submissions')->where('id',3)->update(['analysis_text'=>'補號期間存稿','updated_at'=>now()]);
+            return Http::response(['data'=>[$this->match()]]);
+        });
+        self::assertTrue(app(UploadLotteryNumber::class)->fill(1));
+        self::assertSame('335', PpbGame::findOrFail(1)->lotteryNumber());
+        $this->assertDatabaseHas('ppb_submissions',['id'=>3,'analysis_text'=>'補號期間存稿']);
+        Http::assertSentCount(1);
+    }
+
     private int $uploadId=3;
     public static function noFill():array{return [['none'],['many'],['other_team'],['outside'],['missing_time'],['invalid_time'],['timeout'],['http_error'],['quota'],['disabled'],['manual_number'],['missing_fixture'],['actual_time_differs']];}
     #[DataProvider('noFill')]

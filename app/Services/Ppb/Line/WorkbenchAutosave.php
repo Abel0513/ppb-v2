@@ -30,7 +30,6 @@ final class WorkbenchAutosave
                 if ($row) {
                     abort_unless((int) $row->game_id === (int) $game->id && $row->kind === $a->kind && (int) $row->submitted_analyst_id === $analyst, 409, 'LINE_SUBMISSION_CONFLICT');
                 }
-                abort_unless(hash_equals($portal->version($a, $row, $game), $data['revision_token'] ?? ''), 409, 'LINE_REVISION_STALE');
                 if ($workbench) {
                     app(AnalystWorkbench::class)->assertWritable($analyst, $game);
                 }
@@ -39,6 +38,9 @@ final class WorkbenchAutosave
                 }
                 $values = ['submitted_analyst_id' => $analyst, 'recommend_pick' => trim((string) ($data['recommend_pick'] ?? '')),
                     'analysis_text' => trim((string) ($data['short_analysis'] ?? '')), 'status' => 'submitted', 'last_edited_by_account_id' => null, 'submitted_at' => now(), 'updated_at' => now()];
+                $visible = $values;
+                [$values['recommend_pick'], $values['analysis_text']] = $portal->mergeShort($a, $row, $game,
+                    $data['revision_token'] ?? '', $values['recommend_pick'], $values['analysis_text']);
                 if (! $row) {
                     DB::table('ppb_submissions')->insert($values + ['assignment_id' => $a->id, 'game_id' => $game->id, 'kind' => $a->kind, 'created_at' => now()]);
                 } else {
@@ -49,6 +51,9 @@ final class WorkbenchAutosave
 
                 // Issue the revision for exactly the locked state we saved, before any external effects.
                 $saved = DB::table('ppb_submissions')->where('assignment_id', $a->id)->sole();
+                // The browser only received a token. Keep its unseen fields based on the text still in the editor.
+                $saved->recommend_pick = $visible['recommend_pick'];
+                $saved->analysis_text = $visible['analysis_text'];
                 return [(int) $a->id, $portal->version($a, $saved, $game, false),
                     $values['analysis_text'] !== '' && $values['analysis_text'] !== (string) $row?->analysis_text];
             }, 3);

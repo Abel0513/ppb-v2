@@ -118,7 +118,7 @@
                     @if(($deletionBlocks[$game->id]??null)===null)
                     <form id="delete-game-{{ $game->id }}" method="post" action="{{ route('ppb.games.destroy',$game) }}" onsubmit="return confirm('永久刪除此賽事及其全部稿件？操作不可復原，會依同月同類型規則補位 G/E 編號；不刪除官網 Expert 文章。')">
                       @csrf @method('DELETE')
-                      <input type="hidden" name="revision_token" value="{{ \App\Services\Ppb\ScheduleVersion::game($game) }}">
+                      <input type="hidden" name="revision_token" value="{{ \App\Services\Ppb\ScheduleVersion::roster($game) }}">
                       <button type="submit">刪除賽事</button>
                     </form>
                     @else

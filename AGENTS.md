@@ -152,3 +152,10 @@ monthly rating and analyst_level distinct. Readonly schema/source settled
 background as CSS #RRGGBB on pay_analyst_profiles (not biography) and
 analyst_level as a tinyint 0/1 flag; display labels remain redacted, do not invent
 them. No old-system/WP/LINE/Cron/IAM/SSM/management-package changes.
+
+## Recurring pitfalls / 反覆出現的錯誤
+
+- 調整 G／E 編號不可整月按時間重排。限同月同類型，只搬動本次改期、插入或刪除必須讓位的場次。見 `ScheduleTimeOrderTest.php`。
+- 不用整筆版本或 `updated_at` 擋掉無關更新。鎖定後比對操作涉及的欄位和必要身分，只寫變更值，保留背景存稿及補號。見 `LineOperationsTest.php`、`WorkbenchAutosaveTest.php`、`UploadLotteryNumberTest.php`、`LongNumberSyncLegacyParityTest.php`、`ScheduleTimeOrderTest.php`。
+- 修 bug 先寫根因與影響範圍，列出全庫同類位置，再修改並清除同類錯誤。
+- 完成回報須明寫「未驗證」項目，例如沒有 GPT 金鑰、未實際呼叫外部 API。

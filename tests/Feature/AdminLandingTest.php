@@ -88,6 +88,7 @@ class AdminLandingTest extends TestCase
         $this->put($url, ['permissions'=>[$all->firstWhere('code','picks.view')->id]])->assertSessionHasErrors('permissions.0');
         $token = $page->viewData('revisionToken');
         $page->assertSee('name="revision_token" value="'.$token.'"', false);
+        DB::table('ppb_roles')->where('id', $this->manager->id)->update(['updated_at'=>now()->addSecond()]);
         $this->put($url, ['revision_token'=>$token,'permissions'=>[$all->firstWhere('code','evaluations.view')->id]])->assertRedirect(self::HOST.'/admin/roles');
         $this->put($url,['revision_token'=>$token])->assertConflict();
         $this->put($url,[])->assertConflict();
@@ -108,10 +109,11 @@ class AdminLandingTest extends TestCase
         $page->assertSee('name="revision_token" value="'.$token.'"', false);
         $data = ['name'=>'測試','username'=>'other','is_active'=>1,'roles'=>[PpbRole::where('code','analyst')->value('id')]];
         $this->put($url,$data)->assertConflict();
+        DB::table('ppb_accounts')->where('id', $other->id)->update(['name'=>'更正姓名', 'updated_at'=>now()->addSecond()]);
         $this->put($url,$data+['revision_token'=>$token])->assertRedirect(self::HOST.'/admin/accounts');
         $this->putJson($url,['name'=>'過期修改','roles'=>[$this->manager->id],'revision_token'=>$token]+$data)
             ->assertConflict()->assertJsonPath('message','資料已變更或表單已過期，請重新整理後再修改。');
-        self::assertSame('測試',$other->fresh()->name);
+        self::assertSame('更正姓名',$other->fresh()->name);
         self::assertSame(['analyst'],$other->roles()->pluck('code')->all());
     }
 }
