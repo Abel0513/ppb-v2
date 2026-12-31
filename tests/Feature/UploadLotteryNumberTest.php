@@ -15,6 +15,7 @@ class UploadLotteryNumberTest extends TestCase
     private function prepare():void
     {
         $this->businessDatabase();Cache::flush();
+        \Illuminate\Support\Sleep::fake();
         Schema::table('ppb_games',function ($t) {
             $t->unsignedBigInteger('fixture_id')->nullable();
             $t->string('matchup_mode')->nullable();
@@ -66,14 +67,19 @@ class UploadLotteryNumberTest extends TestCase
         });
         $this->save('short')->assertOk();self::assertSame('submitted',DB::table('ppb_submissions')->where('id',3)->value('status'));
         self::assertSame($case==='manual_number'?'123':null,PpbGame::find(1)->lotteryNumber());
-        if(in_array($case,['quota','disabled','manual_number','missing_fixture']))Http::assertNothingSent();else self::assertSame(1,$attempts);
+        if (in_array($case, ['quota','disabled','manual_number','missing_fixture'])) {
+            Http::assertNothingSent();
+        } else {
+            // At 01:00 Taipei a miss also checks the previous date, after the shared interval.
+            self::assertSame(in_array($case, ['many','timeout','http_error']) ? 1 : 2, $attempts);
+        }
     }
     public function test_d2_no_match_is_retried_on_later_upload_after_existing_empty_cache_expires():void
     {
-        $this->prepare();Http::fakeSequence()->push(['data'=>[]])->push(['data'=>[$this->match()]]);
+        $this->prepare();Http::fakeSequence()->push(['data'=>[]])->push(['data'=>[]])->push(['data'=>[$this->match()]]);
         $this->save('short')->assertOk();self::assertNull(PpbGame::find(1)->lotteryNumber());
-        $this->save('short')->assertOk();Http::assertSentCount(1);
-        $this->travel(61)->seconds();$this->save('short')->assertOk();self::assertSame('335',PpbGame::find(1)->lotteryNumber());Http::assertSentCount(2);
+        $this->save('short')->assertOk();Http::assertSentCount(2);
+        $this->travel(61)->seconds();$this->save('short')->assertOk();self::assertSame('335',PpbGame::find(1)->lotteryNumber());Http::assertSentCount(3);
     }
     public function test_d2_does_not_overwrite_a_manual_number_entered_during_http():void
     {
@@ -260,6 +266,7 @@ class UploadLotteryNumberTest extends TestCase
     public function test_backfill_limits_candidates_and_reuses_cache_for_missing_and_placeholder_numbers(): void
     {
         $this->prepare();
+        $this->travel(10)->minutes(); // Normal :10 schedule, independent of the :00 delay.
         $now = now('UTC');
         foreach ([
             2 => ['starts_at'=>null, 'notes'=>'{"lottery_no":"8888"}'],
@@ -288,5 +295,37 @@ class UploadLotteryNumberTest extends TestCase
         $this->artisan('ppb:backfill-lottery-numbers')
             ->expectsOutput('掃描 1 場，補號 0 場，略過／未開盤 1 場。')->assertSuccessful();
         Http::assertSentCount(2);
+    }
+
+    #[DataProvider('misses')]
+    public function test_backfill_cooldown_relaxes_near_recommendation(array $rows, int $status): void
+    {
+        $this->prepare();
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-10 12:10', 'Asia/Taipei'));
+        DB::table('ppb_games')->where('id', 1)->update([
+            'starts_at' => now('UTC')->addDay(), 'recommended_at' => now('UTC')->addHours(16),
+        ]);
+        Http::fake(['*' => Http::response($rows, $status)]);
+        foreach ([0 => 1, 30 => 1, 150 => 1, 180 => 2, 210 => 2, 240 => 3, 270 => 3, 780 => 4, 810 => 5] as $minute => $count) {
+            $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-10 12:10', 'Asia/Taipei')->addMinutes($minute));
+            $this->artisan('ppb:backfill-lottery-numbers')->assertSuccessful();
+            Http::assertSentCount($count);
+        }
+        self::assertNull(PpbGame::find(1)->lotteryNumber());
+    }
+
+    public static function misses(): array
+    {
+        return [[[], 200], [[['away' => 'Other']], 200], [[], 503]];
+    }
+
+    public function test_legacy_top_of_hour_schedule_defers_first_lookup(): void
+    {
+        $this->prepare();
+        \Illuminate\Support\Sleep::fake(syncWithCarbon: true);
+        Http::fake(['*' => Http::response(['data' => [$this->match()]])]);
+        $this->artisan('ppb:backfill-lottery-numbers')->assertSuccessful();
+        self::assertSame(2, now()->minute);
+        Http::assertSentCount(1);
     }
 }

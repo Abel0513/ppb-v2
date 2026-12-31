@@ -1,16 +1,17 @@
 <?php
 namespace App\Services\Ppb\Schedule;
 use App\Models\PpbGame;
-use App\Services\Ppb\{GameMatchup,JbotPlan};
+use App\Services\Ppb\{GameMatchup,JbotHttp};
 use Carbon\CarbonImmutable;
-use Illuminate\Support\Facades\{Cache,DB,Http};
+use Illuminate\Support\Facades\{Cache,DB};
 class JbotSuggester
 {
+    private ?int $refreshSeconds = null;
     private const URL='https://api.sportsbot.tech/v2/odds';
     private const CODES=['NBA','MLB','CPB','NPB','KBO','FTB','ICE','TNS','VLB','BSK','BSE','BAD','TBT','LOL','CST'];
     private function result(string $status,?array $suggestion=null,string $current=''):array
     {
-        $messages=['disabled'=>'建議功能尚未啟用','unmapped_sport'=>'此球種尚未設定對照','no_fixture'=>'找不到賽程','empty'=>'目前尚無開盤資料','ambiguous'=>'找到多場相符賽事，請人工確認','no_match'=>'沒有相符的賽事','busy'=>'請稍後再試','rate_limited'=>'查詢暫時受限，請稍後再試','daily_limit'=>'今日 JBOT 查詢次數已達上限','error'=>'暫時無法取得建議編號','ok'=>'請核對隊名與時間後再套用'];
+        $messages=['deferred'=>'等待下次排程查詢','disabled'=>'建議功能尚未啟用','unmapped_sport'=>'此球種尚未設定對照','no_fixture'=>'找不到賽程','empty'=>'目前尚無開盤資料','ambiguous'=>'找到多場相符賽事，請人工確認','no_match'=>'沒有相符的賽事','busy'=>'請稍後再試','rate_limited'=>'查詢暫時受限，請稍後再試','daily_limit'=>'今日 JBOT 查詢次數已達上限','error'=>'暫時無法取得建議編號','ok'=>'請核對隊名與時間後再套用'];
         return ['status'=>$status,'message'=>$messages[$status],'suggestion'=>$suggestion,'replaces'=>$suggestion!==null&&$current!==''&&$current!==$suggestion['id']];
     }
     private function enabled(): bool
@@ -19,16 +20,16 @@ class JbotSuggester
         return config('ppb_schedule.jbot_enabled') && is_string($token) && $token !== '';
     }
 
-    public function suggest(int $fixtureId,string $current='',bool $requireTime=false,?CarbonImmutable $startOverride=null,bool $waitForInterval=false):array
+    public function suggest(int $fixtureId,string $current='',bool $requireTime=false,?CarbonImmutable $startOverride=null):array
     {
         if (!$this->enabled()) return $this->result('disabled');
         $f=DB::table('ppb_sport_fixtures')->where('id',$fixtureId)->first();if(!$f||(!$f->starts_at&&!$startOverride))return $this->result('no_fixture');
         try { $start = $startOverride ?? CarbonImmutable::parse($f->starts_at, 'UTC'); }
         catch (\Throwable $e) { return $this->result('error'); }
-        return $this->lookup($f, $start, $current, $requireTime, $waitForInterval);
+        return $this->lookup($f, $start, $current, $requireTime);
     }
 
-    public function suggestManual(PpbGame $game, ?CarbonImmutable $start, bool $waitForInterval): array
+    public function suggestManual(PpbGame $game, ?CarbonImmutable $start): array
     {
         if (!$this->enabled()) return $this->result('disabled');
         $teams = GameMatchup::resolve($game, null);
@@ -40,79 +41,84 @@ class JbotSuggester
         ];
         $reference = $start ?? $game->recommended_at?->toImmutable();
         if (!$reference) return $this->result('no_match');
-        return $this->lookup($matchup, $reference, '', true, $waitForInterval, afterRecommendation: $start === null);
+        return $this->lookup($matchup, $reference, '', true, afterRecommendation: $start === null);
     }
 
-    private function lookup(object $f, CarbonImmutable $reference, string $current, bool $requireTime, bool $waitForInterval, bool $afterRecommendation = false): array
+    private function lookup(object $f, CarbonImmutable $reference, string $current, bool $requireTime, bool $afterRecommendation = false): array
     {
         $sport=config('ppb_schedule.jbot_sport_map.leagues',[])[$f->league??'']??config('ppb_schedule.jbot_sport_map.sports',[])[$f->sport]??null;
         if(!in_array($sport,self::CODES,true))return $this->result('unmapped_sport');
         try{
             $start=$reference->tz('Asia/Taipei');$date=$start->format('Y-m-d');
-            $response=$this->query($sport,$date,$waitForInterval);if($response['status']!=='data'&&$response['status']!=='empty')return $this->result($response['status']);
+            $response=$this->query($sport,$date);if($response['status']!=='data'&&$response['status']!=='empty')return $this->result($response['status']);
             $matched=$this->match($response['rows'],$f,$start,$sport,$current,$requireTime,$afterRecommendation);
             if ($afterRecommendation) return $matched;
             if(in_array($matched['status'],['empty','no_match'],true)&&$start->hour<6){
-                $response=$this->query($sport,$start->subDay()->format('Y-m-d'), true);if(!in_array($response['status'],['data','empty'],true))return $this->result($response['status']);
+                $response=$this->query($sport,$start->subDay()->format('Y-m-d'));if(!in_array($response['status'],['data','empty'],true))return $this->result($response['status']);
                 return $this->match($response['rows'],$f,$start,$sport,$current,$requireTime);
             }
             return $matched;
         }catch(\Throwable $e){return $this->result('error');}
     }
-    private function query(string $sport,string $date, bool $waitForInterval = false):array
+
+    public function forBackfill(CarbonImmutable $start, ?CarbonImmutable $recommended): void
     {
-        $key='ppb:jbot:v1:'.$sport.':'.$date;
-        if(Cache::has('ppb:jbot:backoff'))return ['status'=>'rate_limited'];
-        $cached=Cache::get($key);if(is_array($cached))return $cached;
-        // Never sleep under a cache lock. Recheck shared quota and interval on reservation.
-        if ($waitForInterval) {
-            $wait = (float) Cache::get('ppb:jbot:last-call', 0) + JbotPlan::interval()
-                - CarbonImmutable::now()->getTimestampMs() / 1000;
-            if ($wait > 0 && $wait <= JbotPlan::interval()) {
-                \Illuminate\Support\Sleep::usleep((int) ceil($wait * 1000000));
-            }
-            if (Cache::has('ppb:jbot:backoff')) return ['status'=>'rate_limited'];
+        $now = CarbonImmutable::now();
+        $seconds = $start->timestamp - $now->timestamp;
+        if ($recommended && $recommended->gte($now->subMinutes(30))) {
+            $seconds = min($seconds, $recommended->timestamp - $now->timestamp);
         }
-        $lock=Cache::lock($key.':lock',20);if(!$lock->get())return Cache::get($key.':stale')??['status'=>'busy'];
-        try{
-            $cached=Cache::get($key);if(is_array($cached))return $cached;
-            $quota=Cache::lock('ppb:jbot:quota-lock',15);if(!$quota->get())return Cache::get($key.':stale')??['status'=>'busy'];
-            try{
-                $last=Cache::get('ppb:jbot:last-call');
-                $now=CarbonImmutable::now()->getTimestampMs()/1000;
-                if(config('ppb_schedule.jbot_base_url')!==self::URL)return ['status'=>'error'];
-                $dailyKey='ppb:jbot:daily:'.CarbonImmutable::now('Asia/Taipei')->format('Y-m-d');
-                $used=(int)Cache::get($dailyKey,0);
-                if($used >= JbotPlan::DAILY_LIMIT)return Cache::get($key.':stale')??['status'=>'daily_limit'];
-                if($last!==null&&$now-(float)$last<JbotPlan::interval())return Cache::get($key.':stale')??['status'=>'busy'];
-                // One shared cache lock covers reservation, HTTP and usage reconciliation.
-                // Production uses CACHE_STORE=database; tests use their isolated in-memory store.
-                Cache::put($dailyKey,$used+1,172800);
-                Cache::put('ppb:jbot:last-call',$now,86400);
-                $out=['status'=>'error'];$ttl=30;
-                try{
-                    $res=Http::withHeaders(['X-JBot-Token'=>config('ppb_schedule.jbot_token')])->withoutRedirecting()->timeout(8)->get(self::URL,['sport'=>$sport,'date'=>$date,'mode'=>'close']);
-                    $json=null;
-                    if(strlen($res->body())<=8000000){
-                        try{$json=json_decode($res->body(),false,512,JSON_THROW_ON_ERROR);}catch(\Throwable $e){}
-                    }
-                    $upstreamUsed=$json->user->day_used??null;$upstreamLimit=$json->user->day_limit??null;
-                    if(is_numeric($upstreamUsed)&&is_numeric($upstreamLimit)&&is_finite((float)$upstreamUsed)&&is_finite((float)$upstreamLimit)
-                        &&(float)$upstreamUsed>=0&&(float)$upstreamUsed<=PHP_INT_MAX&&(float)$upstreamLimit>=0){
-                        Cache::put($dailyKey,max((int)Cache::get($dailyKey,0),(int)ceil((float)$upstreamUsed)),172800);
-                    }
-                    if($res->status()===429){Cache::put('ppb:jbot:backoff',true,300);$out=['status'=>'rate_limited'];$ttl=300;}
-                    elseif($res->status()===200&&$json!==null){
-                        $rows=null;
-                        foreach([$json,$json->data??null,$json->data->matches??null,$json->matches??null,$json->result??null]as$candidate)if(is_array($candidate)&&array_is_list($candidate)){$rows=$candidate;break;}
-                        if($rows===null||count($rows)>5000)throw new \RuntimeException();
-                        $out=['status'=>$rows?'data':'empty','rows'=>array_map(fn($r)=>is_object($r)?(array)$r:$r,$rows)];$ttl=$rows?max(600,(int)config('ppb_schedule.jbot_cache_seconds',600)):60;
-                    }
-                }catch(\Throwable $e){/* No response, exception, credential or team logging. */}
-                Cache::put($key,$out,$ttl);if(($out['status']??null)==='data')Cache::put($key.':stale',$out,max(1200,$ttl*2));return $out;
-            }finally{$quota->release();}
-        }finally{$lock->release();}
+        $this->refreshSeconds = match (true) {
+            $seconds <= 3 * 3600 => 0,
+            $seconds <= 12 * 3600 => 3600,
+            default => 3 * 3600,
+        };
     }
+
+    private function query(string $sport, string $date): array
+    {
+        $key = 'ppb:jbot:v1:'.$sport.':'.$date;
+        $client = new JbotHttp($this->refreshSeconds === null ? 'suggestion' : 'ppb:backfill-lottery-numbers', $sport, $date, true);
+        try {
+            return Cache::lock($key.':lock', 180)->block(120, function () use ($client, $key) {
+                $cached = Cache::get($key);
+                if (is_array($cached)) {
+                    if (in_array($cached['status'], ['error', 'rate_limited'], true)) {
+                        $client->record('cached_failure', ['error' => $cached['status']]);
+                    }
+                    return $cached;
+                }
+                // Cooldown is not a stale odds feed. Re-evaluate urgency for each individual game.
+                if ($this->refreshSeconds && Cache::get($key.':checked', 0) + $this->refreshSeconds > now()->timestamp) {
+                    $client->record('deferred', ['error' => 'scheduled cooldown']);
+                    return ['status' => 'deferred'];
+                }
+                if (config('ppb_schedule.jbot_base_url') !== self::URL) return ['status' => 'error'];
+                $result = $client->fetch(close: true);
+                if (isset($result['error'])) {
+                    switch ($result['error']) {
+                        case 'JBOT daily cap': return Cache::get($key.':stale') ?? ['status' => 'daily_limit'];
+                        case 'JBOT backoff': return ['status' => 'rate_limited'];
+                        case 'JBOT lock busy': return ['status' => 'busy'];
+                    }
+                    $limited = ($result['http'] ?? null) === 429;
+                    $out = ['status' => $limited ? 'rate_limited' : 'error'];
+                    $ttl = $limited ? 300 : 30;
+                } else {
+                    $rows = $result['rows'];
+                    $out = ['status' => $rows ? 'data' : 'empty', 'rows' => $rows];
+                    $ttl = $rows ? max(600, (int) config('ppb_schedule.jbot_cache_seconds', 600)) : 60;
+                    if ($rows) Cache::put($key.':stale', $out, max(1200, $ttl * 2));
+                }
+                Cache::put($key, $out, $ttl);
+                Cache::put($key.':checked', now()->timestamp, 10800);
+                return $out;
+            });
+        } catch (\Illuminate\Contracts\Cache\LockTimeoutException) {
+            return ['status' => 'busy'];
+        }
+    }
+
     private function match(array $rows,object $f,CarbonImmutable $start,string $sport,string $current,bool $requireTime=false,bool $afterRecommendation=false):array
     {
         if(!$rows)return $this->result('empty');$matches=[];

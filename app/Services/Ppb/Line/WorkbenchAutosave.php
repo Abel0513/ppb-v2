@@ -65,7 +65,9 @@ final class WorkbenchAutosave
                 }
             }, always: true);
         }
-        app(UploadLotteryNumber::class)->fillAfterResponse((int) $hint->game_id);
+        if (!$workbench) {
+            app(UploadLotteryNumber::class)->fillAfterResponse((int) $hint->game_id);
+        }
 
         return $revision;
     }

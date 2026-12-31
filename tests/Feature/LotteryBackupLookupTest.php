@@ -15,6 +15,7 @@ class LotteryBackupLookupTest extends TestCase
     private function prepare(string $recommendedIn): void
     {
         $this->businessDatabase(); Cache::flush();
+        \Illuminate\Support\Sleep::fake();
         Schema::table('ppb_games', function ($t) {
             $t->unsignedBigInteger('fixture_id')->nullable();
             $t->string('matchup_mode')->nullable();
@@ -112,10 +113,18 @@ class LotteryBackupLookupTest extends TestCase
         $first = $save($initial, '第一版')->assertOk()->json('revision_token');
         self::assertNotSame($initial, $first);
         self::assertSame($first, json_decode($responses[0], true)['revision_token']);
+        if ($path === '/analyst/autosave') {
+            self::assertSame([], $calls);
+            app(\App\Services\Ppb\Schedule\UploadLotteryNumber::class)->fill(1);
+        }
         self::assertSame([1], $calls);
         self::assertSame($notes, PpbGame::find(1)->notes);
 
         $second = $save($first, '第二版')->assertOk()->json('revision_token');
+        if ($path === '/analyst/autosave') {
+            self::assertSame([1], $calls);
+            app(\App\Services\Ppb\Schedule\UploadLotteryNumber::class)->fill(1);
+        }
         self::assertSame([1, 2], $calls);
         self::assertSame('802', PpbGame::find(1)->lotteryNumber());
         $third = $save($second, '第三版')->assertOk()->json('revision_token');
