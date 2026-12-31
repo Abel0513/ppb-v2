@@ -18,7 +18,7 @@ class LegacyUnsettledCount
 {
     // Badge and dropdown only. Display codes can be reassigned or reused across months.
     private const HIDDEN_GAME_IDS = [713, 636, 639];
-    private const CACHE_PREFIX = 'ppb:legacy-unsettled:v9:';
+    private const CACHE_PREFIX = 'ppb:legacy-unsettled:v10:';
 
     public function __construct(private SchedulePickDisplay $display) {}
 
@@ -91,25 +91,31 @@ class LegacyUnsettledCount
                 if ($batch->isEmpty()) return;
                 $display = $this->display->load($batch, false);
                 foreach ($batch as $game) {
-                    $states = [];
-                    $bonusPending = false;
+                    $pickPending = $bonusPending = false;
                     foreach ($game->assignments as $assignment) {
                         $state = $display['assigned'][$assignment->id]['is_win'] ?? null;
-                        if ($assignment->kind === 'bonus' && !in_array((int) $state, [1, 2], true)) {
+                        if (in_array((int) $state, [1, 2], true)) continue;
+                        if ($assignment->kind === 'bonus') {
                             $bonusPending = true;
+                        } else {
+                            $pickPending = true;
                         }
-                        $states[] = $state;
                     }
-                    foreach ($display['archived'][$game->id] ?? [] as $slot) $states[] = $slot['preview']['is_win'] ?? null;
-                    foreach ($display['unlinked'][$game->id]['pick'] ?? [] as $slot) $states[] = $slot['preview']['is_win'] ?? null;
-                    if ($states !== [] && collect($states)->contains(fn ($state) => !in_array((int) $state, [1, 2], true))) {
+                    foreach ([$display['archived'][$game->id] ?? [], $display['unlinked'][$game->id]['pick'] ?? []] as $slots) {
+                        foreach ($slots as $slot) {
+                            if (!in_array((int) ($slot['preview']['is_win'] ?? null), [1, 2], true)) {
+                                $pickPending = true;
+                            }
+                        }
+                    }
+                    if ($pickPending || $bonusPending) {
                         $kickoff = app(GameStartTime::class)->actual($game);
                         if (! $kickoff && EspnNflScores::supports((string) $game->league)) {
                             $kickoff = EspnNflScores::knownKickoff($game);
                         }
                         $out[] = [
                             'code' => $game->display_code,
-                            ...($bonusPending ? ['bonus_pending' => true] : []),
+                            ...($bonusPending && !$pickPending ? ['bonus_pending' => true] : []),
                             'sort' => $game->recommended_at,
                             'at' => $kickoff?->format('m/d H:i') ?? '—',
                             'matchup' => $game->matchup_text ?: $game->away_team.' @ '.$game->home_team,

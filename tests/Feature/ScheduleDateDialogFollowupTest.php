@@ -98,7 +98,8 @@ class ScheduleDateDialogFollowupTest extends TestCase
                 self::assertSame('PUT', $payload['_method']);
                 $payload['manual_play'] = $label.'修改玩法';
                 $this->put($form->getAttribute('action'), $payload)->assertSessionHasNoErrors()
-                    ->assertRedirect(route('ppb.games.show', $game));
+                    ->assertRedirect(route('ppb.games.index').'#ppb-game-'.$game->id)
+                    ->assertSessionHas('status', '賽事資訊與分析師指派已更新。');
                 self::assertSame(1, $xpath->query('.//input[@type="hidden" and @name="game_type"]', $form)->length);
                 self::assertSame((string) $type, $payload['game_type']);
                 self::assertSame($payload['manual_play'], $game->fresh()->play_value);
@@ -126,7 +127,8 @@ class ScheduleDateDialogFollowupTest extends TestCase
         $retry = $this->get($url.'/edit?modal=1')->assertOk()->assertSee('他人修改');
         self::assertSame(1, preg_match('/name="revision_token" value="([a-f0-9]{64})"/', $retry->getContent(), $matches));
         self::assertNotSame($stale, $matches[1]);
-        $this->put($url.'?modal=1', $this->manual(['revision_token' => $matches[1]]))->assertSessionHasNoErrors()->assertRedirect($url);
+        $this->put($url.'?modal=1', $this->manual(['revision_token' => $matches[1]]))->assertSessionHasNoErrors()
+            ->assertRedirect(route('ppb.games.index').'#ppb-game-'.$game->id);
     }
 
     public function test_edit_moves_date_within_same_month():void

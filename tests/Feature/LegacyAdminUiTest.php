@@ -878,7 +878,7 @@ class LegacyAdminUiTest extends TestCase
 
         $this->get(self::HOST.'/admin/games')->assertOk()
             ->assertSee('data-url="/admin/games/unsettled-count">—</span>', false);
-        Cache::put('ppb:legacy-unsettled:v9:2026-11-01:last', 7);
+        Cache::put('ppb:legacy-unsettled:v10:2026-11-01:last', 7);
         $this->get(self::HOST.'/admin/games')->assertOk()
             ->assertSee('class="admin-unsettled-count" id="ppbUnsettledCount" data-url="/admin/games/unsettled-count">7</span>', false);
 
@@ -1098,7 +1098,14 @@ class LegacyAdminUiTest extends TestCase
             'matchup_mode' => 'manual', 'manual_matchup' => 'Away@Home', 'play_type' => 2, 'market_type' => 1,
             // Old edit modal requires analyst_name1-5, analyst_nameb and reviewer (edit 95-343).
             'short' => [1 => 11, 2 => 31, 3 => 32, 4 => 33, 5 => 34], 'bonus_id' => 35, 'reviewer_analyst_id' => 36,
-        ])->assertRedirect(self::HOST.'/admin/games/15')->assertSessionHasNoErrors();
+        ])->assertRedirect(self::HOST.'/admin/games#ppb-game-15')->assertSessionHasNoErrors();
+
+        $this->app->forgetInstance(\App\Services\Ppb\ScheduleManager::class);
+        // The iframe follows the redirect first, then the parent reloads the schedule.
+        $index = self::HOST.'/admin/games';
+        $this->get($index)->assertOk()->assertSee('data-game-edit-success="1"', false);
+        $this->get($index)->assertOk()->assertSee('賽事資訊與分析師指派已更新。')->assertSee('id="ppb-game-15"', false);
+        $this->get($index)->assertOk()->assertDontSee('賽事資訊與分析師指派已更新。');
     }
 
     public function test_history_only_shift_starts_with_the_most_recent_past_games(): void
@@ -2144,7 +2151,7 @@ class LegacyAdminUiTest extends TestCase
         $this->submitUnsettledSlot($bonus);
         $count = self::HOST.'/admin/games/unsettled-count';
         $this->getJson($count)->assertOk()->assertExactJson(['count' => 1, 'games' => [
-            ['code' => 'G3', 'bonus_pending' => true, 'at' => '—', 'matchup' => 'Native match', 'url' => '/admin/games?game_id=30#ppb-game-30'],
+            ['code' => 'G3', 'at' => '—', 'matchup' => 'Native match', 'url' => '/admin/games?game_id=30#ppb-game-30'],
         ]]);
         $this->postJson(self::HOST.'/admin/games/30/assignments/'.$pick.'/result')->assertOk()->assertJson(['is_win' => 1]);
         self::assertSame(['assignment', $pick], [DB::table('ppb_pick_results')->value('source_type'), (int) DB::table('ppb_pick_results')->value('source_id')]);
