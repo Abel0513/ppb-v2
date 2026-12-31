@@ -3,24 +3,32 @@ const fs=require('node:fs');
 const assert=require('node:assert/strict');
 const path=require('node:path');
 const htmlPath=process.argv[2];
-if(!htmlPath) throw new Error('Usage: node analyst-labor-layout-test.cjs rendered-dialog.html [evidence-dir]');
+if(!htmlPath) throw new Error('Usage: node analyst-labor-layout-test.cjs rendered-dialog.html|tabs-dir [evidence-dir]');
 const evidenceDir=process.argv[3];
 if(evidenceDir) fs.mkdirSync(evidenceDir,{recursive:true});
 (async()=>{
-    const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH || '/usr/bin/chromium',headless:true,args:['--no-sandbox']});
-    const html=fs.readFileSync(htmlPath,'utf8');
+    const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH || '/usr/bin/chromium',headless:true,ignoreDefaultArgs:['--hide-scrollbars'],args:['--no-sandbox']});
+    // LABOR_LAYOUT_DIR=/tmp/tabs vendor/bin/phpunit --filter test_labor_dialog_has_a_shared_host
+    // Pass that existing directory to exercise all three rendered list pages.
+    const tabs=fs.statSync(htmlPath).isDirectory()?['analyst','admin','temporary']:['standalone'];
     const results=[];
-    for(const [width,height] of [[1440,900],[1366,768],[1280,720],[580,800],[550,800],[420,800],[320,640]]){
+    for(const tab of tabs) for(const [width,height] of [[1920,1080],[1440,900],[1366,768],[1280,720],[580,800],[550,800],[420,800],[400,800],[320,640]]){
+        const standalone=tab==='standalone';
+        const html=fs.readFileSync(standalone?htmlPath:path.join(htmlPath,tab+'.html'),'utf8');
         const page=await browser.newPage({viewport:{width,height}});
         let uploaded=false;
         await page.route('**/*',async route=>{
+            const asset=new URL(route.request().url()).pathname;
+            if (['/assets/ppb/ppb-admin-csda-source.css','/assets/ppb/analyst-labor-details.js'].includes(asset) && !standalone)
+                return route.fulfill({path:path.join(__dirname,'../../public',asset)});
             if(route.request().url().endsWith('/images/front'))return route.fulfill({status:200,contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')});
             if(route.request().url().endsWith('/images/back'))return route.fulfill({status:404});
             if(route.request().url().endsWith('/labor-details'))return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({details:{name:'元',phone:'',identity_number:'',registered_address:'',mailing_address:'',account:'',payment_method:'',nationality:''},front_uploaded:uploaded,back_uploaded:uploaded})});
             await route.abort();
         });
         await page.setContent(html);
-        await page.click('#analystLaborOpen');
+        const open=page.locator(standalone?'#analystLaborOpen':'[data-analyst-labor]').first();
+        await open.click();
         await page.waitForFunction(()=>!document.getElementById('analystLaborSave').disabled);
         const measure=()=>{
             const dialog=document.getElementById('analystLaborDialog');
@@ -29,6 +37,7 @@ if(evidenceDir) fs.mkdirSync(evidenceDir,{recursive:true});
             return {dialog:rect(dialog),body:rect(body),scrollTop:body.scrollTop,scrollHeight:body.scrollHeight,clientHeight:body.clientHeight,save:rect(document.getElementById('analystLaborSave')),close:rect(document.getElementById('analystLaborClose')),name:document.getElementById('labor-name').value};
         };
         const first=await page.evaluate(measure);
+        assert(Math.abs(first.dialog.width-Math.min(660,width*0.92))<1,`${tab} at ${width}: ${first.dialog.width}px`);
         for(const key of ['save','close']){
             assert(first[key].top>=first.dialog.top && first[key].bottom<=first.dialog.bottom,`${width}x${height} ${key} clipped`);
             assert(first[key].left>=0 && first[key].right<=width && first[key].bottom<=height,`${width}x${height} ${key} outside viewport`);
@@ -52,7 +61,7 @@ if(evidenceDir) fs.mkdirSync(evidenceDir,{recursive:true});
         assert(!layout.overflow,'field area must not scroll horizontally');
         const f=layout.fields;
         assert.deepEqual(f.map(i=>i.name),['name','phone','identity_number','nationality','registered_address','mailing_address','payment_method','account']);
-        if(first.dialog.width<520) {
+        if(Math.min(660,width*0.92)<520) {
             for (const [i,field] of f.entries()) {
                 assert.equal(field.x,f[0].x);
                 if(i)assert(field.y>f[i-1].y+f[i-1].height);
@@ -69,13 +78,23 @@ if(evidenceDir) fs.mkdirSync(evidenceDir,{recursive:true});
         assert.equal(await page.locator('#labor-account').isVisible(),false);
         assert.equal(await page.locator('#analystLaborForm').evaluate(form=>new FormData(form).get('account')),'已存帳戶');
         await page.locator('.analyst-labor-fields').evaluate(el=>{el.scrollTop=0;});
-        if(evidenceDir) await page.screenshot({path:path.join(evidenceDir,`analyst-dialog-${width}x${height}.png`)});
+        if(evidenceDir) await page.screenshot({path:path.join(evidenceDir,`${tab}-dialog-${width}x${height}.png`)});
+        if (width===400) {
+            const gutter=await page.locator('.analyst-labor-fields').evaluate(el=>{
+                el.scrollTop=(el.scrollHeight-el.clientHeight)/2;
+                const edge=el.getBoundingClientRect().right;
+                const right=Math.max(...Array.from(el.children,c=>c.getBoundingClientRect().right));
+                return {gap:edge-right,bar:el.offsetWidth-el.clientWidth,scroll:el.scrollTop};
+            });
+            assert(gutter.scroll>0 && gutter.bar>0 && gutter.gap>=gutter.bar+8,'reserve a clear scrollbar lane');
+            if(evidenceDir) await page.screenshot({path:path.join(evidenceDir,`${tab}-mid-scroll.png`)});
+        }
         await page.locator('.analyst-labor-fields').evaluate(el=>{el.scrollTop=el.scrollHeight;});
         const last=await page.evaluate(measure);
         assert.deepEqual(first.save,last.save,'save moved while fields scrolled');assert.deepEqual(first.close,last.close,'close moved while fields scrolled');
         await page.click('#analystLaborClose');await page.waitForFunction(()=>!document.getElementById('analystLaborDialog').open);
         uploaded=true;
-        await page.click('#analystLaborOpen');
+        await open.click();
         await page.locator('#labor-image-front').waitFor({state:'visible',timeout:3000});
         await page.getByText('圖片載入失敗，請重新上傳').waitFor({state:'visible',timeout:3000});
         assert.equal(await page.locator('#labor-image-back').isVisible(),false);
@@ -83,11 +102,11 @@ if(evidenceDir) fs.mkdirSync(evidenceDir,{recursive:true});
         assert.equal((await page.evaluate(measure)).scrollTop,0);
         await page.click('#analystLaborClose');
         uploaded=false;
-        await page.click('#analystLaborOpen');
+        await open.click();
         await page.waitForFunction(()=>!document.getElementById('analystLaborSave').disabled);
         assert.equal(await page.locator('#labor-message-back').textContent(),'尚未上傳反面');
         assert.equal(await page.locator('#labor-image-front').getAttribute('src'),null);
-        results.push({viewport:`${width}x${height}`,...first,scrolledTo:last.scrollTop});await page.close();
+        results.push({tab,viewport:`${width}x${height}`,...first,scrolledTo:last.scrollTop});await page.close();
     }
     if(evidenceDir) fs.writeFileSync(path.join(evidenceDir,'results.json'),JSON.stringify(results,null,2));
     console.log(JSON.stringify(results,null,2));await browser.close();
