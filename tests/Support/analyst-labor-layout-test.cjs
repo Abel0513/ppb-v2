@@ -17,7 +17,13 @@ if(evidenceDir) fs.mkdirSync(evidenceDir,{recursive:true});
         const html=fs.readFileSync(standalone?htmlPath:path.join(htmlPath,tab+'.html'),'utf8');
         const page=await browser.newPage({viewport:{width,height}});
         let uploaded=false;
+        const posts=[];
+        let rejectUpload=false;
         await page.route('**/*',async route=>{
+            if (route.request().method()==='POST') {
+                posts.push(route.request());
+                return route.fulfill({status:rejectUpload?422:200,json:{message:'圖片已上傳。'}});
+            }
             const asset=new URL(route.request().url()).pathname;
             if (['/assets/ppb/ppb-admin-csda-source.css','/assets/ppb/analyst-labor-details.js'].includes(asset) && !standalone)
                 return route.fulfill({path:path.join(__dirname,'../../public',asset)});
@@ -92,6 +98,40 @@ if(evidenceDir) fs.mkdirSync(evidenceDir,{recursive:true});
         await page.locator('.analyst-labor-fields').evaluate(el=>{el.scrollTop=el.scrollHeight;});
         const last=await page.evaluate(measure);
         assert.deepEqual(first.save,last.save,'save moved while fields scrolled');assert.deepEqual(first.close,last.close,'close moved while fields scrolled');
+        if (width===400 || width===1920) {
+            const front=page.locator('#labor-front');
+            const back=page.locator('#labor-back');
+            const png={name:'sample.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')};
+            await front.setInputFiles({...png,buffer:Buffer.alloc(5*1024*1024+1)});
+            await page.locator('#labor-message-front').filter({hasText:'超過'}).waitFor();
+            assert.equal(await front.inputValue(),'');
+            await front.setInputFiles({...png,buffer:Buffer.from('not an image')});
+            await page.locator('#labor-message-front').filter({hasText:'僅接受'}).waitFor();
+            assert.equal(await front.inputValue(),'');
+            assert.equal(posts.length,0);
+            await front.setInputFiles([]);
+            assert.equal(await page.locator('#labor-message-front').textContent(),'尚未上傳正面');
+            await page.fill('#labor-phone','0912345678');
+            await front.setInputFiles(png);
+            await page.locator('#labor-image-front').waitFor({state:'visible',timeout:3000});
+            assert.equal(await page.locator('#labor-placeholder-front').isVisible(),false);
+            assert.match(await page.locator('#labor-image-front').getAttribute('src'),/images\/front$/);
+            assert.equal(posts.length,1);
+            assert.match(posts[0].url(),/images\/front$/);
+            const body=posts[0].postDataBuffer().toString();
+            assert.match(body,/name="front"/);
+            assert.doesNotMatch(body,/name="phone"|name="back"/);
+            assert.equal(await page.inputValue('#labor-phone'),'0912345678');
+            rejectUpload=true;
+            await back.setInputFiles(png);
+            await page.locator('#labor-message-back').filter({hasText:'上傳失敗'}).waitFor();
+            assert.equal(await back.inputValue(),'');
+            assert.equal(await page.locator('#labor-image-front').isVisible(),true);
+            await front.setInputFiles({...png,buffer:Buffer.from('bad')});
+            await page.locator('#labor-clear-front').click();
+            await page.locator('#labor-image-front').waitFor({state:'visible',timeout:3000});
+            assert.equal(posts.length,2);
+        }
         await page.click('#analystLaborClose');await page.waitForFunction(()=>!document.getElementById('analystLaborDialog').open);
         uploaded=true;
         await open.click();

@@ -17,9 +17,16 @@
 .analyst-labor-grid > div,.analyst-labor-images > div{min-width:0}
 .analyst-labor-wide{grid-column:1/-1}
 #analystLaborForm .field-label{margin:0 0 6px}
-#analystLaborForm .field,#analystLaborForm input[type=file]{width:100%;box-sizing:border-box}
+#analystLaborForm .field{width:100%;box-sizing:border-box}
 #analystLaborForm .field{min-width:0}
-.analyst-labor-guide{margin:16px 0 12px;padding:10px 12px;background:#f0f5fc;color:#334971;border-left:3px solid #6884b6;border-radius:6px;font-size:13px;line-height:1.6}
+.analyst-labor-images{margin-top:16px}
+.analyst-labor-picker{display:flex;gap:8px;align-items:center;position:relative}
+.analyst-labor-picker input{position:absolute;width:1px;height:1px;opacity:0}
+.analyst-labor-picker input:focus-visible + label{outline:2px solid #2349a3;outline-offset:2px}
+.analyst-labor-picker input:disabled + label{opacity:.6;cursor:wait}
+.analyst-labor-picker .action,.analyst-labor-picker .link{flex:none;cursor:pointer;font-size:13px;padding:6px 10px;min-height:34px}
+.analyst-labor-filename{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:#475569}
+.analyst-labor-progress{display:block;margin-top:6px;color:#92400e;font-size:13px;font-weight:600}
 .analyst-labor-preview{margin-top:10px;height:156px}
 .analyst-labor-preview img,.analyst-labor-placeholder{width:100%;height:100%;border-radius:8px;box-sizing:border-box}
 .analyst-labor-preview img{object-fit:contain}
@@ -51,11 +58,16 @@
 </div>
 @endforeach
 </div>
-<p class="analyst-labor-guide">身分證影本需蓋『勞保專用章』，註明『僅供申報使用，其他用途無效』並附日期；章與註記不可遮住姓名、身分證字號、戶籍地址。</p>
 <div class="analyst-labor-images">
 @foreach(['front'=>'正面','back'=>'反面'] as $side=>$label)
 <div><label class="field-label" for="labor-{{ $side }}">身分證圖片{{ $label }}</label>
+<div class="analyst-labor-picker">
 <input id="labor-{{ $side }}" name="{{ $side }}" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png">
+<label class="action" for="labor-{{ $side }}">選擇檔案</label>
+<span class="analyst-labor-filename" id="labor-filename-{{ $side }}">未選擇檔案</span>
+<button class="link" type="button" id="labor-clear-{{ $side }}" aria-label="還原{{ $label }}預覽" hidden>還原</button>
+</div>
+<span class="analyst-labor-progress" role="status" id="labor-progress-{{ $side }}" hidden>上傳中…</span>
 <div class="analyst-labor-preview">
 <div class="analyst-labor-placeholder" id="labor-placeholder-{{ $side }}" role="status">
     <svg aria-hidden="true" width="30" height="24" viewBox="0 0 30 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="2" width="28" height="20" rx="3"/><circle cx="9" cy="10" r="3"/><path d="M4 18q5-7 10 0M17 9h8m-8 5h6"/></svg>
@@ -66,9 +78,9 @@
 </div>
 @endforeach
 </div>
-<p class="small-note">圖片接受 JPEG、PNG，每面最多 5 MiB；可分次上傳，重新上傳僅取代該面。</p>
+<p class="small-note">選檔後立即上傳並自動蓋章，文字欄位請另按「儲存」。圖片接受 JPEG、PNG，每面最多 5 MiB；可分次上傳，重新上傳僅取代該面。</p>
 </div>
 <div class="analyst-labor-actions"><button class="action" id="analystLaborSave" type="submit">儲存</button><button class="link" id="analystLaborClose" type="button">關閉</button></div>
 </form></dialog>
 <dialog id="analystLaborStatus" class="analyst-labor-dialog" aria-labelledby="analystLaborStatusTitle"><h2 id="analystLaborStatusTitle" class="card-title">操作提示</h2><p id="analystLaborMessage">勞報資料已儲存。</p><div class="analyst-labor-actions"><button class="action" id="analystLaborStatusClose" type="button" autofocus>關閉</button></div></dialog>
-<script src="{{ asset('assets/ppb/analyst-labor-details.js') }}?v=4-staff-width" defer></script>
+<script src="{{ asset('assets/ppb/analyst-labor-details.js') }}?v=5-id-preview" defer></script>
