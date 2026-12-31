@@ -35,7 +35,8 @@ final class MapWpAuthors extends Command
             $names = $owners = [];
             foreach ($people as $person) {
                 foreach ([$person->name, $person->display_name] as $name) {
-                    if (trim((string) $name) !== '') $names[trim($name)][$person->id] = true;
+                    $key = $this->nameKey((string) $name);
+                    if ($key !== '') $names[$key][$person->id] = true;
                 }
                 if ($person->author_id > 0) $owners[$person->author_id][] = $person->id;
             }
@@ -45,11 +46,13 @@ final class MapWpAuthors extends Command
                 $ids = $links->where('analyst_id', $person->id)->pluck('legacy_analyst_id');
                 $old = $legacy[$ids->first()] ?? null;
                 $matches = [];
-                foreach ($users as $id => $name) {
-                    if (isset($names[$name][$person->id])) $matches[] = $id;
+                $slugs = [];
+                foreach ($users as $id => $user) {
+                    if (isset($names[$user['name']][$person->id])) $matches[] = $id;
+                    if (isset($names[$user['slug']][$person->id])) $slugs[] = $id;
                 }
                 $id = $old ?: (count($matches) === 1 ? $matches[0] : null);
-                $reason = $old ? '舊站 pay_analyst_profiles.id='.$ids->first().' 的 author_id，WP 作者存在' : 'WP 作者顯示名稱與 V2 姓名或顯示名稱唯一完全相符';
+                $reason = $old ? '舊站 pay_analyst_profiles.id='.$ids->first().' 的 author_id，WP 作者存在' : 'WP 顯示名稱與 V2 姓名或顯示名稱唯一相符（忽略空白、英文字母大小寫與括號全半形）';
                 if ($id && count(array_keys($legacy, $id, true)) > ($old ? 1 : 0)) {
                     $reason = "WP 作者 $id 已對應其他舊站人員";
                     $id = null;
@@ -59,9 +62,13 @@ final class MapWpAuthors extends Command
                 } elseif ($old && (!isset($users[$old]) || array_diff($matches, [$old]))) {
                     $reason = "舊站作者 $old 不在 WP 作者清單或與姓名比對衝突";
                     $id = null;
-                } elseif (!$id) {
-                    $reason = $matches ? 'WP 同名或多筆候選 '.implode(',', $matches) : '無明確對應';
-                } elseif (array_diff_key($names[$users[$id]] ?? [], [$person->id => true])) {
+                } elseif (!$id || array_diff($slugs, [$id])) {
+                    // A URL slug alone is not proof of identity, even when unique.
+                    $candidates = array_unique(array_merge($matches, $slugs, $old ? [$old] : []));
+                    $reason = !$candidates ? '無明確對應' : ((!$matches && !$old ? '僅 slug 相符' : 'WP 同名或對照衝突')
+                        .'，請人工核對 WP ID '.implode(',', $candidates));
+                    $id = null;
+                } elseif (array_diff_key(($names[$users[$id]['name']] ?? []) + ($names[$users[$id]['slug']] ?? []), [$person->id => true])) {
                     $reason = "WP 作者 $id 與其他分析師同名";
                     $id = null;
                 }
@@ -105,6 +112,12 @@ final class MapWpAuthors extends Command
         return $out;
     }
 
+    private function nameKey(string $name): string
+    {
+        $name = strtr($name, ['（' => '(', '）' => ')']);
+        return strtolower(preg_replace('/[\s\p{Z}]+/u', '', $name));
+    }
+
     private function authors(): array
     {
         if (config('ppb_line.wp_site') !== 'https://csdatw.com' || !config('ppb_line.wp_user')
@@ -113,7 +126,7 @@ final class MapWpAuthors extends Command
         for ($page = 1; ; $page++) {
             $res = Http::withBasicAuth(config('ppb_line.wp_user'), config('ppb_line.wp_app_password'))
                 ->withoutRedirecting()->timeout(15)->get('https://csdatw.com/wp-json/wp/v2/users', [
-                    'context' => 'edit', 'who' => 'authors', '_fields' => 'id,name',
+                    'context' => 'edit', 'who' => 'authors', '_fields' => 'id,name,slug',
                     'orderby' => 'id', 'order' => 'asc', 'per_page' => 100, 'page' => $page,
                 ]);
             $total ??= (int) $res->header('X-WP-Total');
@@ -123,7 +136,10 @@ final class MapWpAuthors extends Command
             foreach ($rows as $row) {
                 $id = $row['id'] ?? null;
                 if (!is_int($id) || $id < 1 || isset($users[$id]) || !is_string($row['name'] ?? null)) throw new \RuntimeException;
-                $users[$id] = trim($row['name']);
+                $users[$id] = [
+                    'name' => $this->nameKey($row['name']),
+                    'slug' => $this->nameKey(rawurldecode($row['slug'] ?? '')),
+                ];
             }
             if ($page >= ceil($total / 100)) break;
         }

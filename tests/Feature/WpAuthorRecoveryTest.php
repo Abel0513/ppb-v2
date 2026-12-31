@@ -60,6 +60,31 @@ class WpAuthorRecoveryTest extends TestCase
         Http::assertNotSent(fn ($r) => $r->method() !== 'GET');
     }
 
+    public function test_normalized_names_must_be_unique_and_slug_alone_is_only_a_hint(): void
+    {
+        $this->businessDatabase();
+        $this->production();
+        DB::table('ppb_analysts')->where('id', 8)->update(['display_name'=>'阿WI']);
+        foreach ([9=>'黃浩雲（MIX)', 10=>'JOY', 11=>'七七', 12=>'元', 13=>'小明', 14=>'小 明', 15=>'小陳'] as $id=>$name) {
+            DB::table('ppb_analysts')->insert(['id'=>$id, 'name'=>$name, 'status'=>'active']);
+        }
+        Http::fake(['*'=>Http::response([
+            ['id'=>41,'name'=>'阿　wi','slug'=>rawurlencode('阿wi')],
+            ['id'=>42,'name'=>'黃浩雲 (mix）','slug'=>'mix'],
+            ['id'=>43,'name'=>'其他人','slug'=>'joy'],
+            ['id'=>44,'name'=>'七 七'], ['id'=>45,'name'=>'七七'],
+            ['id'=>46,'name'=>'元'], ['id'=>47,'name'=>'別名','slug'=>rawurlencode('元')],
+            ['id'=>48,'name'=>'小明'],
+        ], 200, ['X-WP-Total'=>'8','X-WP-TotalPages'=>'1'])]);
+        $this->artisan('ppb:map-wp-authors --apply')
+            ->expectsOutputToContain('10 JOY WP=略過 僅 slug 相符，請人工核對 WP ID 43')
+            ->expectsOutputToContain('15 小陳 WP=略過 無明確對應')->assertSuccessful();
+        Http::assertSent(fn ($r) => $r->method() === 'GET' && $r['_fields'] === 'id,name,slug');
+        $this->assertDatabaseHas('ppb_analysts', ['id'=>8, 'author_id'=>41]);
+        $this->assertDatabaseHas('ppb_analysts', ['id'=>9, 'author_id'=>42]);
+        self::assertSame(0, DB::table('ppb_analysts')->where('id','>=',10)->whereNotNull('author_id')->count());
+    }
+
     public function test_legacy_author_requires_the_explicit_mapping_and_a_real_wp_user(): void
     {
         $this->businessDatabase();

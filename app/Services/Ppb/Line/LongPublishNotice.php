@@ -28,7 +28,9 @@ final class LongPublishNotice
         $reason = $status === 'uncertain' ? '官網發布結果待核對'
             : (self::blocked(PpbAnalyst::find($assignment->current_analyst_id)) ?? '未完成官網發布，請核對稿件狀態及發布紀錄');
         $details = ['assignment_id' => $assignment->id, 'reason' => $reason];
-        Log::warning('長文發布異常', $details);
+        if (config('ppb_line.mode') === 'production') {
+            Log::warning('長文發布異常', $details);
+        }
         try {
             LineAudit::event($assignment->game_id, 'line.publish_blocked', $details);
         } catch (\Throwable) {
