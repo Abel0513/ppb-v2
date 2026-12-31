@@ -76,17 +76,29 @@ class LaborReportDefaultsTest extends TestCase
         $data['name']='子乃花';$data['phone']='0987654321';$data['front']=$this->image('front.png',220,20,20);
         $this->profile(8,$data);
         $response=$this->post(self::URL,['analyst_id'=>8])->assertRedirect();
-        $status=session('status');self::assertStringContainsString('缺少資料：身分證、戶籍地址、通訊地址、帳戶、支領方式、國籍、身分證圖片反面。',$status);
+        $status=session('status');self::assertStringContainsString('缺少資料：身分證、戶籍地址、通訊地址、支領方式、國籍、身分證圖片反面。',$status);
         self::assertStringNotContainsString('身分證圖片正面',$status);self::assertStringNotContainsString('0987654321',$status);
         $text=$this->text(DB::table('ppb_labor_reports')->sole());self::assertStringContainsString('子乃花',$text);self::assertStringContainsString('0987654321',$text);
         self::assertStringNotContainsString('A123456789',$text);Http::assertNothingSent();
     }
-    public function test_no_profile_does_not_infer_master_name_and_lists_all_missing_fields(): void
+    public function test_only_bank_transfer_requires_an_account(): void
+    {
+        $this->setupDefaults();
+        foreach (['cash', '', 'bank'] as $method) {
+            $this->profile(7, $this->fields(['payment_method'=>$method, 'account'=>'']));
+            $missing = app(LaborReportDefaults::class)->capture(7)['missing'];
+            self::assertSame($method === 'bank', in_array('帳戶', $missing, true));
+            self::assertSame($method === '', in_array('支領方式', $missing, true));
+        }
+        Http::assertNothingSent();
+    }
+
+    public function test_no_profile_does_not_infer_master_name_and_lists_applicable_missing_fields(): void
     {
         $this->setupDefaults();
         DB::table('ppb_analysts')->insert(['id'=>35,'name'=>'七七','status'=>'active']);
         $this->post(self::URL,['analyst_id'=>35])->assertRedirect();
-        self::assertSame("上個月勞務報酬單已產生。\n勞報單已產生。" . "\n缺少資料：".implode('、',LaborReportDefaults::LABELS).'。',session('status'));
+        self::assertSame("上個月勞務報酬單已產生。\n勞報單已產生。" . "\n缺少資料：".implode('、',array_diff_key(LaborReportDefaults::LABELS,['account'=>true])).'。',session('status'));
         self::assertStringNotContainsString('七七',$this->text(DB::table('ppb_labor_reports')->sole()));Http::assertNothingSent();
     }
     public function test_existing_signed_record_and_pdf_never_change_after_profile_edits(): void

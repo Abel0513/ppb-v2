@@ -64,6 +64,10 @@ final class StaffPayrollController
                 return "「{$person->name}」已有歷史薪資或勞報單紀錄，無法刪除。請編輯人員並設定「最後計薪月」。";
             }
 
+            if (Schema::hasTable('ppb_staff_labor_details') && DB::table('ppb_staff_labor_details')->where('staff_id', $staff)->exists()) {
+                return "「{$person->name}」已有勞報資料，無法刪除。請編輯人員並設定「最後計薪月」。";
+            }
+
             if (Schema::hasColumn('ppb_line_pending_contacts', 'staff_id')) {
                 $contacts = DB::table('ppb_line_pending_contacts')->where('staff_id', $staff);
                 if ($contacts->exists()) {

@@ -1,9 +1,10 @@
 const fs = require('node:fs');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
-const ids = ['analystLaborOpen','analystLaborDialog','analystLaborForm','analystLaborError','analystLaborSave','analystLaborStatus','analystLaborClose','analystLaborStatusClose','labor-image-front','labor-image-back'];
+const ids = ['analystLaborOpen','analystLaborDialog','analystLaborForm','analystLaborFields','analystLaborError','analystLaborSave','analystLaborStatus','analystLaborMessage','analystLaborClose','analystLaborStatusClose','labor-image-front','labor-image-back','labor-account-field','labor-placeholder-front','labor-placeholder-back','labor-message-front','labor-message-back'];
 const nodes = Object.fromEntries(ids.map(id => [id, {hidden: false, dataset:{}, events:{}, hasAttribute(){return false;}, addEventListener(e,cb){this.events[e]=cb;},showModal(){this.open=true;},close(){this.open=false; this.events.close?.();},removeAttribute(a){delete this[a];}}]));
 const fields = Object.fromEntries(['name','phone','identity_number','registered_address','mailing_address','account','payment_method','nationality'].map(k=>[k,{value:'',type:'text'}]));
+fields.payment_method.addEventListener=(event,fn)=>{fields.payment_method[event]=fn;};
 const form = nodes.analystLaborForm;
 form.dataset={readUrl:'/read',saveUrl:'/save'};
 form.elements={namedItem:key=>fields[key]};
@@ -18,12 +19,22 @@ const context={document:{getElementById:id=>nodes[id],querySelectorAll:()=>[]},F
 vm.runInNewContext(fs.readFileSync('public/assets/ppb/analyst-labor-details.js','utf8'),context);
 (async()=>{
     await nodes.analystLaborOpen.events.click();assert.equal(nodes.analystLaborDialog.open,true);assert.equal(fields.name.value,'元');
+    assert.equal(nodes['labor-account-field'].hidden,true);
+    assert.equal(nodes['labor-message-front'].textContent,'尚未上傳正面');
+    fields.payment_method.value='bank';fields.payment_method.change();
+    assert.equal(nodes['labor-account-field'].hidden,false);
     fields.phone.value='0912345678';fields.account.value='銀行 帳號';fields.nationality.value='foreign_183';
+    fields.payment_method.value='cash';fields.payment_method.change();
+    assert.equal(nodes['labor-account-field'].hidden,true);
     await form.events.submit({preventDefault(){}});assert.equal(nodes.analystLaborDialog.open,false);assert.equal(nodes.analystLaborStatus.open,true);
     nodes.analystLaborStatusClose.events.click();assert.equal(nodes.analystLaborStatus.open,false);
     await nodes.analystLaborOpen.events.click();assert.equal(fields.phone.value,'0912345678');assert.equal(fields.account.value,'銀行 帳號');assert.equal(fields.nationality.value,'foreign_183');
     assert.equal(nodes['labor-image-front'].src,'/images/front');assert.equal(nodes['labor-image-back'].src,'/images/back');
-    assert.equal(nodes['labor-image-front'].hidden,false);assert.equal(nodes['labor-image-back'].hidden,false);
+    nodes['labor-image-front'].onload();nodes['labor-image-back'].onerror();
+    assert.equal(nodes['labor-image-front'].hidden,false);assert.equal(nodes['labor-placeholder-front'].hidden,true);
+    assert.equal(nodes['labor-image-back'].hidden,true);assert.equal(nodes['labor-message-back'].textContent,'圖片載入失敗，請重新上傳');
     nodes.analystLaborClose.events.click();assert.equal(nodes.analystLaborDialog.open,false);
+    assert.equal(nodes['labor-image-front'].src,undefined);
+    assert.equal(nodes['labor-message-back'].textContent,'尚未上傳反面');
     assert.deepEqual(calls.map(c=>c[0]),['/read','/save','/read']);console.log('PASS dialog open/save/status/reopen, independent image labels and URLs');
 })().catch(e=>{console.error(e);process.exitCode=1;});

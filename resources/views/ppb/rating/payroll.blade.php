@@ -108,7 +108,7 @@
 </form>
 @endif
 </div>
-<p class="hint">新增後從本月起計薪。 請先儲存，再產生單據。@if($owner) 勞報單帶入姓名及金額，其他個資請列印後補填。@endif</p>
+<p class="hint">新增後從本月起計薪。 請先儲存，再產生單據。@if($owner) 勞報單會帶入人員管理中已儲存的勞報資料。@endif</p>
 <div class="box"><table>
 <thead><tr><th>成員</th>
 @foreach($tableColumns as $column)<th>{{ $column->title }}</th>@endforeach

@@ -104,7 +104,7 @@ final class StaffDocumentController
         abort_if($kind !== 'reward' && ! $row['due'], 403, '累計未滿 500 元，本月僅提供薪資單。');
         if ($kind === 'sign') {
             $signed = isset($row['salary']) ? $row['report']->signed_at : $this->documents->signed($this->staffRow($row), $month);
-            $version = isset($row['salary']) ? $row['report']->template_sha256 : $this->documents->fingerprint($this->staffRow($row), $month);
+            $version = isset($row['salary']) ? $row['report']->template_sha256 : $this->documents->signingVersion($this->staffRow($row), $month);
 
             return view('ppb.labor.sign', ['staffSubmit' => route('ppb.staff-doc.sign', [$link, 'version' => $version]),
                 'alreadySigned' => (bool) $signed, 'staffPreview' => route('ppb.staff-doc.show', [$link, 'labor']), 'staffTitle' => $row['name'].' '.$month]);
@@ -150,7 +150,7 @@ final class StaffDocumentController
                 $row = $this->staffRow($row);
                 $content = $this->documents->fingerprint($row, $month);
                 abort_if($this->documents->signed($row, $month), 409, '已完成簽名。');
-                abort_unless($version === $content, 409, '薪資內容已變更，請返回重新查看後再簽名。');
+                abort_unless($version === $this->documents->signingVersion($row, $month), 409, '薪資或勞報資料已變更，請返回重新查看後再簽名。');
                 abort_unless($disk->put("$path.png", $png, 'private') && $disk->put("$path.tmp", $this->documents->bytes($row, $month, 'labor'), 'private'), 503);
                 $bytes = app(LaborPdf::class)->sign($disk->path("$path.tmp"), $disk->path("$path.png"));
                 abort_unless($disk->put("$path.pdf", $bytes, 'private'), 503);

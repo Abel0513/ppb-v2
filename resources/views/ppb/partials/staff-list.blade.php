@@ -1,4 +1,4 @@
-@php $manage=auth('ppb')->user()->hasPpbPermission('schedules.manage'); @endphp
+@php $laborOwner=app(\App\Services\Ppb\Labor\LaborAccess::class)->allowed(auth('ppb')->user()); $manage=auth('ppb')->user()->hasPpbPermission('schedules.manage'); @endphp
 <div class="card">
 @include('ppb.partials.staff-tabs')
 <h2 class="card-title">{{ \App\Services\Ppb\StaffPayroll::TYPES[$category] }}</h2>
@@ -10,7 +10,7 @@
 <table class="data-table">
 <thead><tr><th>姓名</th><th>起薪月</th><th>最後計薪月</th>
 @if($lineOwner)<th>LINE 顯示名稱</th><th>綁定狀態</th>@endif
-@if($manage || $lineOwner)<th>操作</th>@endif</tr></thead>
+@if($manage || $lineOwner || $laborOwner)<th>操作</th>@endif</tr></thead>
 <tbody>
 @forelse($people as $person)
 <tr class="staff-row" id="staff-{{ $person->id }}">
@@ -20,8 +20,13 @@
 <td>{{ $binding['name'] }}</td>
 <td><span class="status {{ $bound?'enabled':'disabled' }}">{{ $bound?'已綁定':'未綁定' }}</span></td>
 @endif
-@if($manage || $lineOwner)
+@if($manage || $lineOwner || $laborOwner)
 <td><div class="line-actions staff-actions">
+@if($laborOwner)
+<button type="button" class="action" aria-haspopup="dialog" aria-controls="analystLaborDialog" data-analyst-labor
+    data-read-url="{{ route('ppb.staff.labor.show',$person->id) }}" data-save-url="{{ route('ppb.staff.labor.save',$person->id) }}"
+    data-front-url="{{ route('ppb.staff.labor.image',[$person->id,'front']) }}" data-back-url="{{ route('ppb.staff.labor.image',[$person->id,'back']) }}">勞報資料</button>
+@endif
 @if($manage)
 <button type="button" class="link analyst-edit-link" aria-haspopup="dialog" aria-controls="edit-staff-{{ $person->id }}"
     onclick="document.getElementById(this.getAttribute('aria-controls')).showModal()">編輯</button>
@@ -53,7 +58,7 @@
 @endif
 </tr>
 @empty
-<tr><td colspan="{{ 3+(int)($manage || $lineOwner)+($lineOwner?2:0) }}">目前尚無{{ \App\Services\Ppb\StaffPayroll::TYPES[$category] }}。</td></tr>
+<tr><td colspan="{{ 3+(int)($manage || $lineOwner || $laborOwner)+($lineOwner?2:0) }}">目前尚無{{ \App\Services\Ppb\StaffPayroll::TYPES[$category] }}。</td></tr>
 @endforelse
 </tbody></table>
 </div>

@@ -10,10 +10,13 @@ if(evidenceDir) fs.mkdirSync(evidenceDir,{recursive:true});
     const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH || '/usr/bin/chromium',headless:true,args:['--no-sandbox']});
     const html=fs.readFileSync(htmlPath,'utf8');
     const results=[];
-    for(const [width,height] of [[1440,900],[1366,768],[1280,720],[420,800]]){
+    for(const [width,height] of [[1440,900],[1366,768],[1280,720],[580,800],[550,800],[420,800],[320,640]]){
         const page=await browser.newPage({viewport:{width,height}});
+        let uploaded=false;
         await page.route('**/*',async route=>{
-            if(route.request().url().endsWith('/labor-details'))return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({details:{name:'元',phone:'',identity_number:'',registered_address:'',mailing_address:'',account:'',payment_method:'',nationality:''},front_uploaded:false,back_uploaded:false})});
+            if(route.request().url().endsWith('/images/front'))return route.fulfill({status:200,contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')});
+            if(route.request().url().endsWith('/images/back'))return route.fulfill({status:404});
+            if(route.request().url().endsWith('/labor-details'))return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({details:{name:'元',phone:'',identity_number:'',registered_address:'',mailing_address:'',account:'',payment_method:'',nationality:''},front_uploaded:uploaded,back_uploaded:uploaded})});
             await route.abort();
         });
         await page.setContent(html);
@@ -32,12 +35,58 @@ if(evidenceDir) fs.mkdirSync(evidenceDir,{recursive:true});
             assert(first[key].height>=30,`${key} has no usable height`);
         }
         assert.equal(first.scrollTop,0,'opening scrolled field area');assert.equal(first.name,'元');
-        assert(first.scrollHeight>first.clientHeight,'field area should scroll');
+        assert.equal(await page.locator('#labor-account-field').isVisible(),false);
+        for (const side of ['front','back']) {
+            assert.equal(await page.locator('#labor-image-'+side).isVisible(),false);
+            assert.equal(await page.locator('#labor-placeholder-'+side).isVisible(),true);
+        }
+        await page.selectOption('#labor-payment_method','bank');
+        const layout=await page.evaluate(()=>{
+            const body=document.querySelector('.analyst-labor-fields');
+            const inputs=[...document.querySelectorAll('.analyst-labor-grid .field')];
+            return {overflow:body.scrollWidth>body.clientWidth, fields:inputs.map(input=>{
+                const {x,y,width,height}=input.getBoundingClientRect();
+                return {name:input.name,x,y,width,height};
+            })};
+        });
+        assert(!layout.overflow,'field area must not scroll horizontally');
+        const f=layout.fields;
+        assert.deepEqual(f.map(i=>i.name),['name','phone','identity_number','nationality','registered_address','mailing_address','payment_method','account']);
+        if(first.dialog.width<520) {
+            for (const [i,field] of f.entries()) {
+                assert.equal(field.x,f[0].x);
+                if(i)assert(field.y>f[i-1].y+f[i-1].height);
+            }
+        } else {
+            for (const i of [0,2,6]) {
+                assert.equal(f[i].y,f[i+1].y);
+                assert(f[i+1].x>f[i].x+f[i].width);
+            }
+            for (const i of [4,5])assert.equal(f[i].width,f[1].x+f[1].width-f[0].x);
+        }
+        await page.fill('#labor-account','已存帳戶');
+        await page.selectOption('#labor-payment_method','cash');
+        assert.equal(await page.locator('#labor-account').isVisible(),false);
+        assert.equal(await page.locator('#analystLaborForm').evaluate(form=>new FormData(form).get('account')),'已存帳戶');
+        await page.locator('.analyst-labor-fields').evaluate(el=>{el.scrollTop=0;});
         if(evidenceDir) await page.screenshot({path:path.join(evidenceDir,`analyst-dialog-${width}x${height}.png`)});
         await page.locator('.analyst-labor-fields').evaluate(el=>{el.scrollTop=el.scrollHeight;});
         const last=await page.evaluate(measure);
         assert.deepEqual(first.save,last.save,'save moved while fields scrolled');assert.deepEqual(first.close,last.close,'close moved while fields scrolled');
         await page.click('#analystLaborClose');await page.waitForFunction(()=>!document.getElementById('analystLaborDialog').open);
+        uploaded=true;
+        await page.click('#analystLaborOpen');
+        await page.locator('#labor-image-front').waitFor({state:'visible',timeout:3000});
+        await page.getByText('圖片載入失敗，請重新上傳').waitFor({state:'visible',timeout:3000});
+        assert.equal(await page.locator('#labor-image-back').isVisible(),false);
+        assert.equal(await page.locator('#labor-placeholder-front').isVisible(),false);
+        assert.equal((await page.evaluate(measure)).scrollTop,0);
+        await page.click('#analystLaborClose');
+        uploaded=false;
+        await page.click('#analystLaborOpen');
+        await page.waitForFunction(()=>!document.getElementById('analystLaborSave').disabled);
+        assert.equal(await page.locator('#labor-message-back').textContent(),'尚未上傳反面');
+        assert.equal(await page.locator('#labor-image-front').getAttribute('src'),null);
         results.push({viewport:`${width}x${height}`,...first,scrolledTo:last.scrollTop});await page.close();
     }
     if(evidenceDir) fs.writeFileSync(path.join(evidenceDir,'results.json'),JSON.stringify(results,null,2));
