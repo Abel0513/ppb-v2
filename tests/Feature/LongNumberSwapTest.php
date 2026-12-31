@@ -75,6 +75,7 @@ class LongNumberSwapTest extends TestCase
         app(LongNumberSwap::class)->remember(PpbGame::find(1), 1, $this->wp->p, $content, $this->wp->p['title']['raw']);
         config(['ppb_schedule.jbot_enabled'=>true, 'ppb_schedule.jbot_token'=>'synthetic-only']);
         Http::fake(fn () => Http::response(['data'=>[['id'=>364, 'away'=>'多倫多暴龍', 'home'=>'曼斐斯灰熊', 'time'=>'2026-12-24 09:00:00']]]));
+        \Illuminate\Support\Sleep::fake();
         $this->artisan('ppb:backfill-lottery-numbers')->expectsOutput('掃描 1 場，補號 1 場，略過／未開盤 0 場。')->assertSuccessful();
         Http::assertSent(fn ($r) => $r['date'] === '2026-12-24' && $r['sport'] === 'NBA');
         self::assertSame('364', PpbGame::find(1)->lotteryNumber());

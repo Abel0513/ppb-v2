@@ -15,6 +15,11 @@ class BackfillLotteryNumbers extends Command
 
     public function handle(UploadLotteryNumber $numbers): int
     {
+        // Older BaoTa jobs still start at :00. Give the hourly judge a head start until cron is moved.
+        $invoked = now('UTC');
+        if ($invoked->minute === 0) {
+            \Illuminate\Support\Sleep::sleep(120 - $invoked->second);
+        }
         $now = now('UTC');
         $end = $now->copy()->addHours(48);
         // Include older recommendations if the matching kickoff can still be ahead.

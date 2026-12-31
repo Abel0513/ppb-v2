@@ -464,7 +464,46 @@ class AutoJudgeTest extends TestCase
         }
     }
 
-    public function test_draw_ratio_corners_and_ambiguous_abstain_gpt_is_blind_and_capped(): void
+    public static function threeWayDraws(): array
+    {
+        return [
+            ['英超', '足球', '布萊頓', '推 不讓分 布萊頓', '全場', 8264],
+            ['美國職籃', '籃球', '休士頓火箭', '推薦 第一節不讓分 火箭', '第一節', 8297],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('threeWayDraws')]
+    public function test_draw_only_wins_for_draw_choice(string $league, string $sport, string $away, string $text, string $period, int $id): void
+    {
+        $home = $period === '全場' ? '利物浦' : '金州勇士';
+        DB::table('ppb_sport_fixtures')->update(compact('league', 'sport') + ['away_team' => $away, 'home_team' => $home]);
+        DB::table('ppb_submissions')->where('id', 3)->update(['recommend_pick' => $period.'不讓分和局']);
+        $this->add($id, $text, 'bonus');
+        $row = $this->row();
+        $row['away'] = $away;
+        $row['home'] = $home;
+        $row['league'] = $league;
+        $row['result'] = $period === '全場'
+            ? ['away' => ['score' => 2], 'home' => ['score' => 2]]
+            : ['away' => ['score' => 108, 'box' => [25, 28, 25, 30]], 'home' => ['score' => 104, 'box' => [25, 27, 22, 30]]];
+        Http::fake(['api.sportsbot.tech/*' => Http::response([$row])]);
+        $this->check();
+        $this->assertDatabaseHas('ppb_pick_results', ['source_id' => $id, 'result_state' => 2]);
+        $this->assertDatabaseHas('ppb_pick_results', ['source_id' => 3, 'result_state' => 1]);
+    }
+
+    public function test_final_for_unresolved_market_survives_next_hour_on_mixed_day(): void
+    {
+        DB::table('ppb_submissions')->where('id', 3)->update(['recommend_pick' => '角球讓分']);
+        Http::fake(['api.sportsbot.tech/*' => Http::response([$this->row(), ['status' => 'Live']])]);
+        $this->check();
+        $this->travel(1)->hours();
+        $this->check();
+        Http::assertSentCount(1);
+        $this->assertDatabaseCount('ppb_pick_results', 0);
+    }
+
+    public function test_ratio_corners_and_ambiguous_abstain_gpt_is_blind_and_capped(): void
     {
         config(['ppb_schedule.auto_judge_max_gpt_calls' => 1]);
         $this->add(4, '讓分0:1，利物浦0:1');
@@ -478,7 +517,8 @@ class AutoJudgeTest extends TestCase
         $this->check();
         Http::assertSentCount(3);
         Http::assertSent(fn ($r) => $r->method() === 'POST' && array_keys(json_decode($r['messages'][1]['content'], true)) === ['recommendation', 'league', 'away', 'home', 'play_type', 'play_value']);
-        $this->assertDatabaseCount('ppb_pick_results', 0);
+        $this->assertDatabaseCount('ppb_pick_results', 1);
+        $this->assertDatabaseHas('ppb_pick_results', ['source_id' => 3, 'result_state' => 2]);
     }
 
     public function test_shared_daily_budget_and_single_fetch_for_multiple_slots(): void

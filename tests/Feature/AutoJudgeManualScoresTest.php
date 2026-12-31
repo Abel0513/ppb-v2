@@ -444,7 +444,7 @@ class AutoJudgeManualScoresTest extends TestCase
         return ['sport' => 'FTB', 'league' => '義大利超級盃', 'away' => '拉齊歐', 'home' => '國際米蘭'];
     }
 
-    public function test_completed_day_survives_next_hour_but_empty_past_day_is_refetched(): void
+    public function test_unique_manual_final_survives_next_hour_without_rescanning_dates(): void
     {
         $this->fakeRows(['2026-12-22' => [$this->row()]]);
         $recommended = CarbonImmutable::parse('2026-12-21 08:00:00', 'UTC');
@@ -452,9 +452,9 @@ class AutoJudgeManualScoresTest extends TestCase
         Http::assertSentCount(3);
         $this->travel(1)->hours();
         self::assertArrayHasKey('score', (new JbotScoresClient)->manual($this->remoteIdentity(), $recommended, null));
-        Http::assertSentCount(5); // Completed Dec22 remains cached; empty Dec21 and open Dec23 refresh.
+        Http::assertSentCount(3);
         self::assertSame(1, count(Http::recorded(fn ($r) => $r['date'] === '2026-12-22')));
-        self::assertSame(2, count(Http::recorded(fn ($r) => $r['date'] === '2026-12-21')));
+        self::assertSame(1, count(Http::recorded(fn ($r) => $r['date'] === '2026-12-21')));
         $this->assertDatabaseCount('ppb_pick_results', 0);
     }
 

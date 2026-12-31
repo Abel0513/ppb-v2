@@ -4,15 +4,12 @@ declare(strict_types=1);
 
 namespace App\Services\Ppb\Judging;
 
-use App\Services\Ppb\JbotPlan;
+use App\Services\Ppb\JbotHttp;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Cache\LockTimeoutException;
-use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Sleep;
 
-/** Per-command memoization plus bounded, shared historical-day cache for manual discovery. */
+/** Per-command memoization plus shared daily responses and verified individual Finals. */
 final class JbotScoresClient
 {
     private array $days = [];
@@ -25,7 +22,15 @@ final class JbotScoresClient
         $sport = $game['sport'];
         $start = CarbonImmutable::parse($game['start'], 'UTC')->tz('Asia/Taipei');
         $date = $start->toDateString();
-        $day = $this->day($sport, $date);
+        // Keep only a verified unique Final for this exact identity, even on a mixed live/Final day.
+        $key = 'ppb:auto-judge:final:'.hash('sha256', serialize([
+            $sport, $start->timestamp, $game['league'], $game['away'], $game['home'],
+            $game['number'] ?? null, $game['duplicate'] ?? false,
+        ]));
+        if ($final = Cache::get($key)) {
+            return $final;
+        }
+        $day = $this->day($sport, $date, shared: true);
         if (isset($day['error'])) {
             return $day + ['service_error' => true];
         }
@@ -49,7 +54,11 @@ final class JbotScoresClient
         }
         $row = reset($matches);
 
-        return $this->finalScore($row);
+        $final = $this->finalScore($row);
+        if (isset($final['score'])) {
+            Cache::put($key, $final, 14 * 86400);
+        }
+        return $final;
     }
 
     private function finalScore(array $row): array
@@ -69,7 +78,7 @@ final class JbotScoresClient
         return ['score' => ['status' => 'Final', 'result' => $result]];
     }
 
-    public function day(string $sport, string $date, bool $cachedOnly = false, bool $shared = false): array
+    public function day(string $sport, string $date, bool $cachedOnly = false, bool $shared = true): array
     {
         if (isset($this->days[$sport][$date])) {
             return $this->days[$sport][$date];
@@ -80,6 +89,7 @@ final class JbotScoresClient
 
         $failure = Cache::get($this->failureKey($sport, $date));
         if (is_array($failure) && isset($failure['error'])) {
+            (new JbotHttp('ppb:auto-judge', $sport, $date))->record('cached_failure', $failure);
             return $this->days[$sport][$date] = $failure;
         }
         if (! $shared) {
@@ -89,9 +99,10 @@ final class JbotScoresClient
         // Successful replies and typed failures have separate lifetimes; no credentials/body in failures.
         $key = 'ppb:auto-judge:scores:v1:'.$sport.':'.$date;
         try {
-            return $this->days[$sport][$date] = Cache::lock($key.':lock', 120)->block(18, function () use ($key, $sport, $date) {
+            return $this->days[$sport][$date] = Cache::lock($key.':lock', 180)->block(120, function () use ($key, $sport, $date) {
                 $failure = Cache::get($this->failureKey($sport, $date));
                 if (is_array($failure) && isset($failure['error'])) {
+                    (new JbotHttp('ppb:auto-judge', $sport, $date))->record('cached_failure', $failure);
                     return $failure;
                 }
                 $cached = Cache::get($key);
@@ -168,6 +179,11 @@ final class JbotScoresClient
         if (Cache::get($expiredKey) === true) {
             return ['error' => 'manual kickoff outside judging window'];
         }
+        $finalKey = $expiredKey.':final';
+        if ($final = Cache::get($finalKey)) {
+            return CarbonImmutable::parse($final['start'], 'UTC')->betweenIncluded($now->subDays(14), $latest)
+                ? $final : ['error' => 'manual kickoff outside judging window'];
+        }
         $matches = [];
         for ($day = $recommended->tz('Asia/Taipei')->startOfDay(); $day->lte($latest->tz('Asia/Taipei')->startOfDay()); $day = $day->addDay()) {
             $data = $this->day($identity['sport'], $day->toDateString(), $cachedOnly, true);
@@ -223,69 +239,16 @@ final class JbotScoresClient
             return ['error' => 'manual kickoff conflicts with explicit start'];
         }
 
-        return $this->finalScore($row) + ['start' => $start->toDateTimeString()];
+        $final = $this->finalScore($row) + ['start' => $start->toDateTimeString()];
+        if (!$cachedOnly && isset($final['score'])) {
+            Cache::put($finalKey, $final, 14 * 86400);
+        }
+        return $final;
     }
 
     public function fetch(string $sport, string $date, bool $odds = false, bool $preview = false, bool $history = false): array
     {
-        $token = config('ppb_schedule.jbot_token');
-        if (! is_string($token) || trim($token) === '') {
-            return ['error' => 'missing JBOT configuration'];
-        }
-        // Share the odds suggester's reservation, cooldown and reconciliation lock.
-        try {
-            do {
-                $out = Cache::lock('ppb:jbot:quota-lock', 25)->block(18, function () use ($sport, $date, $token, $odds, $history) {
-                    if (Cache::has('ppb:jbot:backoff')) {
-                        return ['error' => 'JBOT backoff'];
-                    }
-                    $now = CarbonImmutable::now('Asia/Taipei');
-                    $key = 'ppb:jbot:daily:'.$now->toDateString();
-                    $used = (int) Cache::get($key, 0);
-                    if ($used >= JbotPlan::DAILY_LIMIT) {
-                        return ['error' => 'JBOT daily cap', 'used' => $used];
-                    }
-                    $seconds = $now->getTimestampMs() / 1000;
-                    $wait = (float) Cache::get('ppb:jbot:last-call', 0) + JbotPlan::interval() - $seconds;
-                    if ($wait > 0) {
-                        return ['wait' => $wait];
-                    }
-                    Cache::put($key, $used + 1, 172800);
-                    Cache::put('ppb:jbot:last-call', $seconds, 86400);
-                    $response = Http::withHeaders(['X-JBot-Token' => $token])->withoutRedirecting()->timeout($history ? 15 : 8)
-                        ->get('https://api.sportsbot.tech/v2/'.($odds ? 'odds' : 'scores'), compact('sport', 'date'));
-                    if ($response->status() === 429) {
-                        Cache::put('ppb:jbot:backoff', true, max(300, (int) $response->header('Retry-After')));
-                    }
-                    $data = $response->json();
-                    $reported = $data['user']['day_used'] ?? null;
-                    if (is_numeric($reported)) {
-                        Cache::put($key, max($used + 1, (int) ceil((float) $reported)), 172800);
-                    }
-                    $meta = ['http' => $response->status(), 'used' => Cache::get($key), 'quota_reported' => is_numeric($reported)];
-                    if (! $response->ok()) {
-                        return $meta + ['error' => 'JBOT HTTP '.$response->status()];
-                    }
-                    foreach ([$data, $data['data'] ?? null, $data['data']['matches'] ?? null, $data['matches'] ?? null, $data['result'] ?? null] as $rows) {
-                        if (is_array($rows) && array_is_list($rows) && count($rows) <= 5000) {
-                            return $meta + ['rows' => $rows];
-                        }
-                    }
-
-                    return $meta + ['error' => 'invalid JBOT response'];
-                });
-                if (isset($out['wait'])) {
-                    Sleep::usleep((int) ceil($out['wait'] * 1000000));
-                }
-            } while (isset($out['wait']));
-
-            return $out;
-        } catch (ConnectionException $e) {
-            return ['error' => str_contains($e->getMessage(), 'error 28') ? 'JBOT timeout' : 'JBOT network'];
-        } catch (LockTimeoutException) {
-            return ['error' => 'JBOT lock busy'];
-        } catch (\Throwable) {
-            return ['error' => 'JBOT unavailable'];
-        }
+        $source = $preview ? 'preview' : ($history || $odds ? 'substitute' : 'ppb:auto-judge');
+        return (new JbotHttp($source, $sport, $date, $odds))->fetch(history: $history);
     }
 }

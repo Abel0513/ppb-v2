@@ -32,7 +32,7 @@ class JbotSuggestionTest extends TestCase
     }
     public function test_global_min_interval_and_date_sport_keys_prevent_duplicate_id_cross_matching():void
     {
-        $this->setupJbot();$this->fixture(2,['starts_at'=>'2026-12-11 04:00:00']);Http::fake(fn($r)=>Http::response(['data'=>[str_contains($r->url(),'2026-12-11')?$this->match(['away'=>'Other','time'=>'2026-12-11 12:00:00']):$this->match()]]));self::assertSame('ok',$this->suggest()['status']);self::assertSame('busy',$this->suggest(2)['status']);Http::assertSentCount(1);$this->travel(7)->seconds();self::assertSame('busy',$this->suggest(2)['status']);$this->travel(1)->seconds();self::assertSame('no_match',$this->suggest(2)['status']);self::assertSame('ok',$this->suggest()['status']);Http::assertSentCount(2);
+        $this->setupJbot();$this->fixture(2,['starts_at'=>'2026-12-11 04:00:00']);Http::fake(fn($r)=>Http::response(['data'=>[str_contains($r->url(),'2026-12-11')?$this->match(['away'=>'Other','time'=>'2026-12-11 12:00:00']):$this->match()]]));self::assertSame('ok',$this->suggest()['status']);\Illuminate\Support\Sleep::fake(true,true);self::assertSame('no_match',$this->suggest(2)['status']);self::assertSame('ok',$this->suggest()['status']);Http::assertSentCount(2);
     }
     public function test_429_backoff_blocks_retries_for_three_hundred_seconds():void
     {
@@ -46,15 +46,15 @@ class JbotSuggestionTest extends TestCase
     }
     public function test_early_morning_fallback_obeys_global_limit_and_then_uses_previous_date():void
     {
-        $this->setupJbot();DB::table('ppb_sport_fixtures')->where('id',1)->update(['starts_at'=>'2026-12-09 18:00:00']);Http::fake(fn($r)=>Http::response(['data'=>str_contains($r->url(),'date=2026-12-09')?[$this->match(['time'=>'2026-12-10 02:00:00'])]:[]]));self::assertSame('busy',$this->suggest()['status']);Http::assertSentCount(1);$this->travel(8)->seconds();self::assertSame('ok',$this->suggest()['status']);Http::assertSentCount(2);
+        $this->setupJbot();DB::table('ppb_sport_fixtures')->where('id',1)->update(['starts_at'=>'2026-12-09 18:00:00']);Http::fake(fn($r)=>Http::response(['data'=>str_contains($r->url(),'date=2026-12-09')?[$this->match(['time'=>'2026-12-10 02:00:00'])]:[]]));\Illuminate\Support\Sleep::fake(true,true);self::assertSame('ok',$this->suggest()['status']);Http::assertSentCount(2);
     }
-    public function test_aliases_are_applied_after_normalization_and_lock_contention_does_not_call_api():void
+    public function test_aliases_are_applied_after_normalization_and_lock_contention_waits_for_release():void
     {
-        $this->setupJbot();$key='ppb:jbot:v1:NBA:2026-12-10';$lock=Cache::lock($key.':lock',20);$lock->get();self::assertSame('busy',$this->suggest()['status']);$lock->release();config(['ppb_schedule.jbot_team_aliases'=>['Other Alias'=>'測試客']]);Http::fake(['*'=>Http::response(['data'=>[$this->match(['away'=>'Ｏｔｈｅｒ Alias'])]])]);self::assertSame('ok',$this->suggest()['status']);Http::assertSentCount(1);
+        $this->setupJbot();$key='ppb:jbot:v1:NBA:2026-12-10';$lock=Cache::lock($key.':lock',20);$lock->get();\Illuminate\Support\Sleep::fake(true,true);\Illuminate\Support\Sleep::whenFakingSleep(fn()=> $lock->release());config(['ppb_schedule.jbot_team_aliases'=>['Other Alias'=>'測試客']]);Http::fake(['*'=>Http::response(['data'=>[$this->match(['away'=>'Ｏｔｈｅｒ Alias'])]])]);self::assertSame('ok',$this->suggest()['status']);Http::assertSentCount(1);
     }
     public function test_cache_and_global_interval_cannot_be_configured_below_minimum():void
     {
-        $this->setupJbot();config(['ppb_schedule.jbot_cache_seconds'=>1,'ppb_schedule.jbot_min_interval_seconds'=>1]);$this->fixture(2,['starts_at'=>'2026-12-11 04:00:00']);Http::fake(['*'=>Http::response(['data'=>[$this->match()]])]);self::assertSame('ok',$this->suggest()['status']);$this->travel(2)->seconds();self::assertSame('busy',$this->suggest(2)['status']);$this->travel(597)->seconds();self::assertSame('ok',$this->suggest()['status']);Http::assertSentCount(1);$this->travel(2)->seconds();self::assertSame('ok',$this->suggest()['status']);Http::assertSentCount(2);
+        $this->setupJbot();config(['ppb_schedule.jbot_cache_seconds'=>1,'ppb_schedule.jbot_min_interval_seconds'=>1]);$this->fixture(2,['starts_at'=>'2026-12-11 04:00:00']);Http::fake(['*'=>Http::response(['data'=>[$this->match()]])]);self::assertSame('ok',$this->suggest()['status']);$this->travel(2)->seconds();$this->travel(597)->seconds();self::assertSame('ok',$this->suggest()['status']);Http::assertSentCount(1);$this->travel(2)->seconds();self::assertSame('ok',$this->suggest()['status']);Http::assertSentCount(2);
     }
     public function test_timeout_is_sanitized_and_not_retried():void
     {
@@ -80,6 +80,28 @@ class JbotSuggestionTest extends TestCase
             self::assertSame(2,Cache::get('ppb:jbot:daily:2026-12-10'));
         } finally {
             \Illuminate\Support\Sleep::fake(false);
+        }
+    }
+
+    public function test_throttling_log_separates_real_request_from_cached_error_without_credentials(): void
+    {
+        $this->setupJbot();
+        \Illuminate\Support\Facades\Log::spy();
+        Http::fake(['*' => Http::response([
+            'message' => 'Rate limited '.$this->secret, 'user' => ['day_used' => 91, 'day_limit' => 300],
+        ], 429, ['Retry-After' => '600'])]);
+        self::assertSame('rate_limited', $this->suggest()['status']);
+        self::assertSame('rate_limited', $this->suggest()['status']);
+        $this->travel(301)->seconds();
+        self::assertSame('rate_limited', $this->suggest()['status']);
+        Http::assertSentCount(1);
+        foreach (['http', 'cached_failure', 'backoff'] as $origin) {
+            \Illuminate\Support\Facades\Log::shouldHaveReceived('info')->with('ppb.jbot', \Mockery::on(function ($log) use ($origin) {
+                return $log['origin'] === $origin && !str_contains(json_encode($log), $this->secret)
+                    && $log['sport'] === 'NBA' && $log['date'] === '2026-12-10'
+                    && ($origin !== 'http' || ($log['http'] === 429 && $log['day_used'] === 91
+                        && $log['retry_after'] === 600 && str_contains($log['message'], 'Rate limited')));
+            }))->once();
         }
     }
 }

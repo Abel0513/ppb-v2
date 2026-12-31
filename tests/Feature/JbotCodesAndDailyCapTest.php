@@ -60,13 +60,19 @@ class JbotCodesAndDailyCapTest extends TestCase
     {
         $this->setupJbot();$this->fixture(2,['starts_at'=>'2026-12-11 04:00:00']);config(['ppb_schedule.jbot_daily_call_cap'=>999]);Cache::put($this->key(),299,172800);Http::fake(['*'=>Http::response($this->response())]);self::assertSame('ok',$this->suggest()['status']);self::assertSame(300,Cache::get($this->key()));self::assertSame('daily_limit',$this->suggest(2)['status']);Http::assertSentCount(1);
     }
-    public function test_busy_disabled_and_backoff_do_not_increment_the_counter():void
+    public function test_disabled_and_backoff_do_not_increment_and_lock_waits():void
     {
-        $this->setupJbot();config(['ppb_schedule.jbot_enabled'=>false]);self::assertSame('disabled',$this->suggest()['status']);config(['ppb_schedule.jbot_enabled'=>true]);Cache::put('ppb:jbot:backoff',true,300);self::assertSame('rate_limited',$this->suggest()['status']);Cache::forget('ppb:jbot:backoff');$lock=Cache::lock('ppb:jbot:quota-lock',15);$lock->get();self::assertSame('busy',$this->suggest()['status']);$lock->release();self::assertNull(Cache::get($this->key()));Http::assertNothingSent();
+        $this->setupJbot();config(['ppb_schedule.jbot_enabled'=>false]);self::assertSame('disabled',$this->suggest()['status']);config(['ppb_schedule.jbot_enabled'=>true]);Cache::put('ppb:jbot:backoff',true,300);self::assertSame('rate_limited',$this->suggest()['status']);Cache::forget('ppb:jbot:backoff');$lock=Cache::lock('ppb:jbot:quota-lock',15);$lock->get();
+        self::assertNull(Cache::get($this->key()));Http::assertNothingSent();
+        \Illuminate\Support\Sleep::fake(true,true);
+        \Illuminate\Support\Sleep::whenFakingSleep(fn()=> $lock->release());
+        Http::fake(['*'=>Http::response($this->response())]);
+        self::assertSame('ok',$this->suggest()['status']);
+        Http::assertSentCount(1);
     }
     public function test_inflight_call_holds_the_quota_lock_and_response_usage_stays_on_request_date():void
     {
-        $this->setupJbot();$this->fixture(2,['starts_at'=>'2026-12-11 04:00:00']);$this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-10 15:59:59','UTC'));$old=$this->key();Http::fake(function(){self::assertSame('busy',$this->suggest(2)['status']);$this->travel(2)->seconds();return Http::response($this->response()+['user'=>['day_used'=>90,'day_limit'=>300]]);});self::assertSame('ok',$this->suggest()['status']);self::assertSame(90,Cache::get($old));self::assertNull(Cache::get($this->key()));Http::assertSentCount(1);
+        $this->setupJbot();$this->fixture(2,['starts_at'=>'2026-12-11 04:00:00']);$this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-10 15:59:59','UTC'));$old=$this->key();Http::fake(function(){self::assertFalse(Cache::lock('ppb:jbot:quota-lock',15)->get());$this->travel(2)->seconds();return Http::response($this->response()+['user'=>['day_used'=>90,'day_limit'=>300]]);});self::assertSame('ok',$this->suggest()['status']);self::assertSame(90,Cache::get($old));self::assertNull(Cache::get($this->key()));Http::assertSentCount(1);
     }
     public function test_http_errors_count_as_attempts_and_do_not_allow_over_budget_retries():void
     {
@@ -85,13 +91,17 @@ class JbotCodesAndDailyCapTest extends TestCase
         $this->setupJbot();
         config(['ppb_schedule.jbot_min_interval_seconds'=>$configured,'ppb_schedule.jbot_daily_call_cap'=>250]);
         Cache::put($this->key(),298);
-        Http::fake(['*'=>Http::response($this->response())]);
+        \Illuminate\Support\Sleep::fake(true,true);
+        $times = [];
+        Http::fake(function () use (&$times) {
+            $times[] = now()->timestamp;
+            $this->travel(4)->seconds();
+            return Http::response($this->response());
+        });
         $client = app(\App\Services\Ppb\Judging\JbotScoresClient::class);
         self::assertSame(299,$client->fetch('NBA','2026-12-09',preview:true)['used']);
-        $this->travel($seconds-1)->seconds();
-        self::assertSame('busy',$this->suggest()['status']);
-        $this->travel(1)->second();
         self::assertSame('ok',$this->suggest()['status']);
+        self::assertSame(4 + $seconds, $times[1] - $times[0]);
         self::assertSame('JBOT daily cap',$client->fetch('NBA','2026-12-09',preview:true)['error']);
         Http::assertSentCount(2);
     }

@@ -21,9 +21,6 @@ final class ScoreComparison
             $winner = match ($home <=> $away) {
                 1 => '主隊', -1 => '客隊', 0 => '和局',
             };
-            if ($winner === '和局' && $choice !== '和局') {
-                return $this->unknown('team pick on draw requires market rules');
-            }
 
             return ['state' => $choice === $winner ? 1 : 2, 'reason' => "score $home-$away selects $winner"];
         }

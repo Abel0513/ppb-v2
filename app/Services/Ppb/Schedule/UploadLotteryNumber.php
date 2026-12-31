@@ -71,9 +71,12 @@ class UploadLotteryNumber
             if ($scheduled && ($game->status !== 'scheduled' || $reference->lte(now()) || $reference->gt(now()->addHours(48)))) return false;
             $version = ScheduleVersion::game($game);
             $jbot = app(JbotSuggester::class);
+            if ($scheduled) {
+                $jbot->forBackfill($reference->toImmutable(), $game->recommended_at?->toImmutable());
+            }
             $result = $manual
-                ? $jbot->suggestManual($game, $start, $scheduled)
-                : $jbot->suggest((int)$game->fixture_id, '', true, $start, $scheduled);
+                ? $jbot->suggestManual($game, $start)
+                : $jbot->suggest((int)$game->fixture_id, '', true, $start);
             if ($result['status'] !== 'ok') return $this->skip($gameId, strtoupper($result['status']));
             $suggestion = $result['suggestion'];
             if (!is_string($suggestion['time'] ?? null) || trim($suggestion['time']) === '') return $this->skip($gameId, 'MISSING_TIME');
