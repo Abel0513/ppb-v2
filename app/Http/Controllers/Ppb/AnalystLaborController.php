@@ -52,10 +52,11 @@ final class AnalystLaborController
             foreach (['front','back'] as $side) {
                 if (!isset($data[$side])) continue;
                 $file=$data[$side];
-                $extension=$file->getMimeType()==='image/png'?'png':'jpg';
+                $bytes=app(LaborIdStamp::class)->render($file,$side);
+                $extension=getimagesizefromstring($bytes)[2]===IMAGETYPE_PNG?'png':'jpg';
                 $path=$profile->value.'-details/'.$id.'/'.Str::uuid().'.'.$extension;
                 $new[$side.'_path']=$path;
-                abort_unless($disk->put($path,app(LaborIdStamp::class)->render($file,$side),['visibility'=>'private']),503,'圖片暫時無法儲存。');
+                abort_unless($disk->put($path,$bytes,['visibility'=>'private']),503,'圖片暫時無法儲存。');
             }
             $missing = DB::transaction(function () use ($profile,$id,$data,$new,$imageOnly,&$old) {
                 // Lock the master row so first-save and subsequent replacements share one lock.

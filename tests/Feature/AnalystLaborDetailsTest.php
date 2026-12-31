@@ -92,7 +92,7 @@ class AnalystLaborDetailsTest extends TestCase
         $row=DB::table('ppb_analyst_labor_details')->sole();
         $bytes=$disk->get($row->front_path);
         self::assertNotSame(hash('sha256',$file->getContent()),hash('sha256',$bytes));
-        self::assertSame([960,600],array_slice(getimagesizefromstring($bytes),0,2));
+        self::assertSame([1200,750],array_slice(getimagesizefromstring($bytes),0,2));
         self::assertSame([$row->front_path],$disk->allFiles());
         $this->getJson(self::URL)->assertJsonPath('details.phone','')->assertJsonPath('details.name','元');
         $this->save(['phone'=>'0912345678'])->assertOk();

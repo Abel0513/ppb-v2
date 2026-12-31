@@ -9,41 +9,84 @@ use Tests\TestCase;
 
 final class LaborIdStampTest extends TestCase
 {
-    public function test_all_changed_pixels_stay_inside_the_lower_right_safe_zone(): void
+    public function test_card_layout_and_text_heights_after_resampling(): void
     {
-        foreach ([[960,600,'front',.68,.82],[960,600,'back',.68,.85],[500,900,'front',.78,.91],[950,370,'back',.78,.91]] as [$w,$h,$side,$left,$top]) {
-            // Synthetic card: shaded protected text blocks, no real identity information.
-            $source = imagecreatetruecolor($w,$h);
-            imagefill($source,0,0,0xffffff);
-            imagefilledrectangle($source,0,0,(int)($w*.65),$h-1,0xcccccc);
-            imagefilledrectangle($source,0,0,$w-1,(int)($h*.8),0xeeeeee);
-            ob_start();
-            imagepng($source);
-            $original = ob_get_clean();
-            $file = UploadedFile::fake()->createWithContent('card.png',$original);
-            $bytes = (new LaborIdStamp)->render($file,$side);
-            $result = imagecreatefromstring($bytes);
-            self::assertSame([$w,$h],[imagesx($result),imagesy($result)]);
-            self::assertNotSame(hash('sha256',$original),hash('sha256',$bytes));
-            $minX=$w; $minY=$h; $maxX=0; $maxY=0; $red=0; $solid=0;
-            for ($y=0;$y<$h;$y++) for ($x=0;$x<$w;$x++) {
-                $pixel=imagecolorat($result,$x,$y);
-                if ($pixel===imagecolorat($source,$x,$y)) continue;
-                $minX=min($x,$minX); $minY=min($y,$minY);
-                $maxX=max($x,$maxX); $maxY=max($y,$maxY);
-                if (($pixel>>16)>210 && ($pixel&255)>=110 && ($pixel&255)<=180) {
-                    $red++;
-                    if (($pixel&255)<=120) $solid++;
+        foreach (['front','back'] as $side) {
+            $front = $side === 'front';
+            // Synthetic blocks only: name, birth/issue dates, lower-right number;
+            // family fields, birthplace, address, and barcode on the reverse.
+            $protected = $front
+                ? [[.08,.48,.40,.62],[.08,.65,.50,.93],[.69,.82,.99,.93]]
+                : [[.04,.05,.39,.44],[.04,.46,.98,.54],[.02,.55,.98,.78],[.05,.81,.95,.97]];
+            foreach ([[250,157,1200,754],[1440,900,1440,900],[500,900,1200,2160],[950,370,1200,467]] as [$w,$h,$ow,$oh]) {
+                $source = imagecreatetruecolor($w,$h);
+                imagefill($source,0,0,0xffffff);
+                foreach ($protected as [$l,$t,$r,$b]) {
+                    imagefilledrectangle($source,(int)($w*$l),(int)($h*$t),(int)($w*$r),(int)($h*$b),0xcccccc);
                 }
+                ob_start();
+                imagepng($source);
+                $original = ob_get_clean();
+                $file = UploadedFile::fake()->createWithContent('card.png',$original);
+                $bytes = (new LaborIdStamp)->render($file,$side);
+                $result = imagecreatefromstring($bytes);
+                self::assertSame([$ow,$oh],[imagesx($result),imagesy($result)]);
+                self::assertLessThanOrEqual(5*1024*1024,strlen($bytes));
+                $left=$ow; $top=$oh; $right=0; $bottom=0; $solid=0;
+                $reference = imagecreatetruecolor($ow,$oh);
+                imagecopyresampled($reference,$source,0,0,0,0,$ow,$oh,$w,$h);
+                for ($y=0;$y<$oh;$y++) for ($x=0;$x<$ow;$x++) {
+                    $pixel=imagecolorat($result,$x,$y);
+                    if ($pixel===imagecolorat($reference,$x,$y)) continue;
+                    $left=min($x,$left); $top=min($y,$top);
+                    $right=max($x,$right); $bottom=max($y,$bottom);
+                    // 70% #D0021B over white.
+                    if (abs(($pixel>>16)-222)<4 && abs((($pixel>>8)&255)-78)<4 && abs(($pixel&255)-95)<4) $solid++;
+                }
+                self::assertGreaterThan(100,$solid);
+                self::assertGreaterThanOrEqual($ow*($front?.52:.40),$left);
+                self::assertGreaterThanOrEqual($oh*($front?.18:.05),$top);
+                self::assertLessThanOrEqual($ow*.98,$right+1);
+                self::assertLessThanOrEqual($oh*($front?.66:.45),$bottom+1);
+                foreach ($protected as [$l,$t,$r,$b]) {
+                    self::assertTrue($right<$l*$ow || $bottom<$t*$oh || $left>=$r*$ow || $top>=$b*$oh);
+                }
+                $standard = $w===250 || $w===1440;
+                self::assertEqualsWithDelta($standard?.42:.34,($right-$left+1)/$ow,.002);
+                // Measure actual ink rows, excluding the frame and rounded corners.
+                $runs=[];
+                for ($y=$top+10;$y<=$bottom-10;$y++) {
+                    for ($x=$left+24;$x<=$right-24;$x++) {
+                        if (((imagecolorat($result,$x,$y)>>8)&255)>=180) continue;
+                        if (!isset($previous) || $previous!==$y-1) $runs[]=0;
+                        $runs[count($runs)-1]++;
+                        $previous=$y;
+                        break;
+                    }
+                }
+                unset($previous);
+                self::assertCount(2,$runs);
+                self::assertGreaterThanOrEqual($standard?44:30,$runs[0]);
+                if ($standard) self::assertGreaterThanOrEqual(30,$runs[1]);
             }
-            self::assertGreaterThan(40,$red);
-            // On white, 55% red leaves about 115 blue. Small stamps have antialiased edges only.
-            if ($w===960) self::assertGreaterThan(40,$solid);
-            self::assertGreaterThanOrEqual((int)($w*$left),$minX);
-            self::assertGreaterThanOrEqual((int)($h*$top),$minY);
-            self::assertLessThan($w-1,$maxX);
-            self::assertLessThan($h-1,$maxY);
         }
+    }
+
+    public function test_noisy_png_is_encoded_under_five_mib_without_shrinking(): void
+    {
+        // A noisy palette PNG is small on input but expands to true colour in GD.
+        $im=imagecreate(2048,1400);
+        for ($i=0;$i<256;$i++) imagecolorallocate($im,$i,($i*67)%256,($i*119)%256);
+        for ($y=0;$y<1400;$y++) {
+            $row=random_bytes(2048);
+            for ($x=0;$x<2048;$x++) imagesetpixel($im,$x,$y,ord($row[$x]));
+        }
+        ob_start();
+        imagepng($im);
+        $file=UploadedFile::fake()->createWithContent('noise.png',ob_get_clean());
+        $out=(new LaborIdStamp)->render($file,'back');
+        self::assertLessThanOrEqual(5*1024*1024,strlen($out));
+        self::assertSame([2048,1400,IMAGETYPE_JPEG],array_slice(getimagesizefromstring($out),0,3));
     }
 
     public function test_png_exif_is_corrected_before_placing_the_stamp(): void
@@ -53,7 +96,7 @@ final class LaborIdStampTest extends TestCase
         $bytes=substr($png,0,33).pack('N',strlen($chunk)-4).$chunk.pack('N',crc32($chunk)).substr($png,33);
         $file=UploadedFile::fake()->createWithContent('photo.png',$bytes);
         $out=(new LaborIdStamp)->render($file,'back');
-        self::assertSame([960,600,IMAGETYPE_PNG],array_slice(getimagesizefromstring($out),0,3));
+        self::assertSame([1200,750,IMAGETYPE_PNG],array_slice(getimagesizefromstring($out),0,3));
     }
 
     private function jpegWithExif(string $jpeg, string $tiff): string
@@ -71,7 +114,7 @@ final class LaborIdStampTest extends TestCase
         ob_start();
         imagejpeg($source,null,95);
         $jpeg=ob_get_clean();
-        foreach ([6=>[960,600,930,30],3=>[600,960,570,930],8=>[960,600,30,570]] as $value=>[$w,$h,$x,$y]) {
+        foreach ([6=>[1200,750,1160,40],3=>[1200,1920,1140,1860],8=>[1200,750,40,710]] as $value=>[$w,$h,$x,$y]) {
             foreach (['II','MM'] as $order) {
                 // IFD0 offset 12; Orientation is the second entry.
                 $little=$order==='II';
@@ -102,6 +145,6 @@ final class LaborIdStampTest extends TestCase
             self::assertSame(1,LaborImageOrientation::read($this->jpegWithExif($jpeg,$tiff)));
         }
         $file=UploadedFile::fake()->createWithContent('card.jpg',$this->jpegWithExif($jpeg,$header));
-        self::assertSame([360,240],array_slice(getimagesizefromstring((new LaborIdStamp)->render($file,'front')),0,2));
+        self::assertSame([1200,800],array_slice(getimagesizefromstring((new LaborIdStamp)->render($file,'front')),0,2));
     }
 }

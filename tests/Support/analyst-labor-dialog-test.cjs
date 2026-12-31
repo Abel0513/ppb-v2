@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
-const ids = ['analystLaborOpen','analystLaborDialog','analystLaborForm','analystLaborFields','analystLaborError','analystLaborSave','analystLaborStatus','analystLaborMessage','analystLaborClose','analystLaborStatusClose','labor-image-front','labor-image-back','labor-account-field','labor-placeholder-front','labor-placeholder-back','labor-message-front','labor-message-back'];
+const ids = ['analystLaborOpen','laborZoom','laborZoomTitle','laborZoomImage','laborZoomClose','analystLaborDialog','analystLaborForm','analystLaborFields','analystLaborError','analystLaborSave','analystLaborStatus','analystLaborMessage','analystLaborClose','analystLaborStatusClose','labor-image-front','labor-image-back','labor-account-field','labor-placeholder-front','labor-placeholder-back','labor-message-front','labor-message-back'];
 for (const side of ['front','back']) ids.push('labor-preview-'+side,'labor-'+side,'labor-filename-'+side,'labor-clear-'+side,'labor-progress-'+side);
 const nodes = Object.fromEntries(ids.map(id => [id, {hidden: false, dataset:{}, events:{}, hasAttribute(){return false;}, addEventListener(e,cb){this.events[e]=cb;},showModal(){this.open=true;},close(){this.open=false; this.events.close?.();},removeAttribute(a){delete this[a];}}]));
 const fields = Object.fromEntries(['name','phone','identity_number','registered_address','mailing_address','account','payment_method','nationality'].map(k=>[k,{value:'',type:'text'}]));
