@@ -182,11 +182,11 @@ class LiffUploadParityTest extends TestCase
         $this->prepare();
         // Switches off: stored as pending, so the legacy alert is followed by the V2 state.
         $this->sendManuscript(3)->assertOk()->assertJsonPath('msg','上傳成功！（待發布）')->assertJsonPath('publication_status','pending');
-        $this->sendManuscript(1,true)->assertOk()->assertJsonPath('msg','上傳成功！（待發布）');
+        $this->sendManuscript(1,true)->assertOk()->assertJsonPath('msg','長文已儲存，非正式模式，未開放官網發布。請聯絡管理員，請勿重複上傳。');
         $this->post('https://v2.csdatw.xyz/liff/longtext',[
             'pick_id'=>1,'revision_token'=>$this->token(1),'request_id'=>(string)\Illuminate\Support\Str::uuid(),'mode'=>'text','text'=>'長文表單送出',
-        ])->assertRedirect('https://v2.csdatw.xyz/liff/longtext')->assertSessionHas('line_status','上傳成功！（待發布）');
-        $this->get('https://v2.csdatw.xyz/liff/longtext')->assertOk()->assertSee('上傳成功！（待發布）');
+        ])->assertRedirect('https://v2.csdatw.xyz/liff/longtext')->assertSessionHas('line_status','長文已儲存，非正式模式，未開放官網發布。請聯絡管理員，請勿重複上傳。');
+        $this->get('https://v2.csdatw.xyz/liff/longtext')->assertOk()->assertSee('長文已儲存，非正式模式，未開放官網發布。請聯絡管理員，請勿重複上傳。');
         $this->post('https://v2.csdatw.xyz/liff/upload',[
             'pick_id'=>3,'revision_token'=>$this->token(3),'request_id'=>(string)\Illuminate\Support\Str::uuid(),
             'recommend_pick'=>'推大分','short_analysis'=>'本人短文二版',

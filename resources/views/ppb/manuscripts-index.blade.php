@@ -17,6 +17,9 @@
 <h1 class="heading">稿件管理</h1>
 <section class="card">
     <h2>長文列表</h2>
+    @if($rows->getCollection()->contains(fn ($row) => isset($row->blocked)))
+        <p role="alert">本頁有已儲存但尚未發布的賽事長文，請查看「發布狀態」並核對後處理。</p>
+    @endif
     <form class="search-row ppb-list-filters" method="get" action="{{ route('ppb.manuscripts.index') }}">
         <label>關鍵字<input class="field" type="search" name="q" maxlength="255" placeholder="賽事、分析師或標題" value="{{ request('q') }}"></label>
         <label>分析師<select class="field" name="analyst">

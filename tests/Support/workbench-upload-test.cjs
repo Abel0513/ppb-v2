@@ -3,10 +3,10 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
 const elements=new Map(),requests=[],alerts=[];let responseView='',responseOkay=true,responseMessage='已保存 V2';
 function el(id){if(!elements.has(id))elements.set(id,{value:'',style:{},files:[],className:'',textContent:'',classList:{add(){},remove(){},toggle(){}},addEventListener(){}});return elements.get(id);}
 class Form {constructor(){this.values={};}append(k,v){this.values[k]=v;}}
-let status='published',reloads=0,flushOk=true;
+let publication_warning=null,status='published',reloads=0,flushOk=true;
 const context={window:{flushPendingAutosaves:async()=>flushOk},FormData:Form,crypto:{randomUUID:()=> 'synthetic-uuid'},alert:m=>alerts.push(m),location:{reload(){reloads++}},
  document:{body:{dataset:{assignedUploadUrl:'/liff/longtext',standaloneUpload:'/liff/longtext/standalone'}},getElementById:el,querySelector:()=>({content:'synthetic-csrf'}),querySelectorAll:()=>[]},
- async fetch(url,o){requests.push({url,...o});return {ok:responseOkay,async json(){return {status,publication_status:status,code:responseOkay?200:400,msg:responseMessage,view:responseView};}}}};
+ async fetch(url,o){requests.push({url,...o});return {ok:responseOkay,async json(){return {publication_warning,status,publication_status:status,code:responseOkay?200:400,msg:responseMessage,view:responseView};}}}};
 vm.createContext(context);vm.runInContext(fs.readFileSync('public/assets/ppb/workbench-legacy.js','utf8'),context);
 (async()=>{
  context.openUploadModal({dataset:{pickId:'11',revision:'synthetic-revision',matchup:'A@B'}});el('modal-long-text').value='原文\n\n保留段落';
@@ -26,6 +26,10 @@ vm.createContext(context);vm.runInContext(fs.readFileSync('public/assets/ppb/wor
      await context.submitUpload();assert.ok(alerts.at(-1).includes(label));assert.match(alerts.at(-1),/仍有短文/);
  }
  assert.equal(reloads,2);
+ context.openUploadModal({dataset:{pickId:'11'}});el('modal-long-text').value='有內容';
+ publication_warning='長文已儲存，尚未設定 WordPress 作者帳號。';
+ await context.submitUpload();assert.ok(alerts.at(-1).includes(publication_warning));
+ publication_warning=null;
  context.openUploadModal({dataset:{pickId:'11'}});el('modal-long-text').value='有內容';
  for (const code of [502,504,419]) {
      context.fetch=async()=>({status:code,ok:false,async json(){throw new SyntaxError('HTML');}});

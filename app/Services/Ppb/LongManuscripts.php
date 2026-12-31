@@ -42,7 +42,7 @@ final class LongManuscripts
             ->leftJoin('ppb_analysts as n', 'n.id', DB::raw("case when d.type = 'standalone' then d.analyst else coalesce(v.analyst_id, d.analyst) end"))
             ->where(fn ($q) => $q->where('d.type', '!=', 'assignment')->orWhereNotNull('d.submission')->orWhereNotNull('v.id'))
             ->select('d.*', 'n.name', 'g.game_number', 'g.game_type', 'g.matchup_text', 'g.home_team', 'g.away_team',
-                'v.published_wp_id')
+                'v.published_wp_id', 'n.id as person_id', 'n.author_id', 'n.status as person_status')
             ->selectRaw('coalesce(v.created_at, d.uploaded) as uploaded_at, coalesce(g.recommended_at, d.uploaded) as dated');
     }
 
@@ -98,6 +98,13 @@ final class LongManuscripts
         $row->publication = $wp ? '已發布 · WP #'.$wp : match ($row->status) {
             'uncertain' => '發布狀態待確認', 'processing' => '發布中', default => '未發布',
         };
+
+        if ($row->type === 'assignment' && $row->status === 'pending') {
+            $row->blocked = Line\LongPublishNotice::blocked((object) [
+                'id' => $row->person_id, 'status' => $row->person_status, 'author_id' => $row->author_id,
+            ]) ?? '待核對稿件狀態及發布紀錄';
+            $row->publication = ($wp ? "舊版 WP #$wp，最新稿" : '').'未發布 · '.$row->blocked;
+        }
 
         return $row;
     }

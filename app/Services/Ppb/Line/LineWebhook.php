@@ -235,7 +235,10 @@ class LineWebhook
         app(\App\Services\Ppb\Schedule\UploadLotteryNumber::class)->fillAfterResponse((int)$a->game_id);
         if($state['kind']==='long'){
             if(config('ppb_line.mode')!=='production' || !config('ppb_line.wp_publish_enabled'))$link=null;
-            $acknowledged = $this->messaging->push($user,$this->successText($a,$link));
+            $status = DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->value('wp_status');
+            $message = $link || $status === 'published' ? $this->successText($a, $link)
+                : LongPublishNotice::afterUpload($a->refresh(), $status);
+            $acknowledged = $this->messaging->push($user, $message);
         }
         return $acknowledged ? 'SAVED' : 'SAVED_REPLY_FAILED';
     }
