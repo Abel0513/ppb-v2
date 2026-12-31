@@ -29,8 +29,7 @@ class AnalystLaborDetailsTest extends TestCase
         $this->setupDetails(); $before=DB::table('ppb_analysts')->where('id',7)->first();
         $this->get('https://v2.csdatw.xyz/admin/analysts')->assertOk()->assertSee('data-analyst-labor',false)
             ->assertSee('id="analystLaborDialog"',false)->assertSee('勞報資料')->assertSee('身分證圖片正面')->assertSee('身分證圖片反面')
-            ->assertSee('尚未上傳正面')->assertSee('尚未上傳反面')
-            ->assertSee('身分證影本需蓋『勞保專用章』，註明『僅供申報使用，其他用途無效』並附日期；章與註記不可遮住姓名、身分證字號、戶籍地址。')
+            ->assertSee('尚未上傳正面')->assertSee('尚未上傳反面')->assertSee('選檔後立即上傳並自動蓋章')
             ->assertSee('JPEG、PNG，每面最多 5 MiB；可分次上傳，重新上傳僅取代該面');
         $this->getJson(self::URL)->assertOk()->assertJsonPath('details.name','元')->assertJsonPath('details.phone','')
             ->assertJsonPath('front_uploaded',false)->assertHeader('Cache-Control','no-store, private');
@@ -55,7 +54,7 @@ class AnalystLaborDetailsTest extends TestCase
         $this->setupDetails();
         $this->save(['front'=>UploadedFile::fake()->image('front.png',50,30)])->assertOk();
         $one=DB::table('ppb_analyst_labor_details')->sole();self::assertNull($one->back_path);
-        $this->save(['back'=>UploadedFile::fake()->createWithContent('back.jpg',file_get_contents(public_path('Public/ui/images/analyst_performance.jpg')))])->assertOk();
+        $this->save(['back'=>UploadedFile::fake()->image('back.jpg',960,600)])->assertOk();
         $two=DB::table('ppb_analyst_labor_details')->sole();self::assertSame($one->front_path,$two->front_path);
         $disk=Storage::disk('labor_private'); $back=$disk->get($two->back_path);
         $this->getJson(self::URL)->assertJsonPath('front_uploaded',true)->assertJsonPath('back_uploaded',true)->assertDontSee('analyst-details/');
@@ -79,10 +78,31 @@ class AnalystLaborDetailsTest extends TestCase
             if ($manage) $page->assertOk()->assertDontSee('analystLaborOpen')->assertDontSee('analystLaborDialog');
             else $page->assertForbidden();
             $this->getJson(self::URL)->assertForbidden();$this->save()->assertForbidden();
+            $this->postJson(self::URL.'/images/front',[])->assertForbidden();
             $this->get(self::URL.'/images/front')->assertForbidden();$this->get(self::URL.'/images/back')->assertForbidden();
         }
         self::assertEquals($before,DB::table('ppb_analyst_labor_details')->sole());Http::assertNothingSent();
     }
+    public function test_upload_only_stamps_one_side_and_never_saves_pending_text(): void
+    {
+        $this->setupDetails();
+        $file=UploadedFile::fake()->image('front.png',960,600);
+        $this->postJson(self::URL.'/images/front',['front'=>$file,'phone'=>'not saved'])->assertOk();
+        $disk=Storage::disk('labor_private');
+        $row=DB::table('ppb_analyst_labor_details')->sole();
+        $bytes=$disk->get($row->front_path);
+        self::assertNotSame(hash('sha256',$file->getContent()),hash('sha256',$bytes));
+        self::assertSame([960,600],array_slice(getimagesizefromstring($bytes),0,2));
+        self::assertSame([$row->front_path],$disk->allFiles());
+        $this->getJson(self::URL)->assertJsonPath('details.phone','')->assertJsonPath('details.name','元');
+        $this->save(['phone'=>'0912345678'])->assertOk();
+        $this->postJson(self::URL.'/images/back',['back'=>UploadedFile::fake()->image('back.jpg',960,600)])->assertOk();
+        $this->getJson(self::URL)->assertJsonPath('details.phone','0912345678')->assertJsonPath('back_uploaded',true);
+        $this->postJson(self::URL.'/images/front',['front'=>UploadedFile::fake()->image('large.png')->size(5121)])->assertUnprocessable();
+        self::assertSame($bytes,$disk->get($row->front_path));
+        self::assertCount(2,$disk->allFiles());
+    }
+
     public function test_invalid_images_and_payment_are_rejected_without_private_input_flashing_or_writes(): void
     {
         $this->setupDetails();

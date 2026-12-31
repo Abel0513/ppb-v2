@@ -1,6 +1,7 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const node=()=>({hidden:false,dataset:{},events:{},addEventListener(e,fn){this.events[e]=fn;},showModal(){this.open=true;},close(){this.open=false;this.events.close?.();},removeAttribute(a){delete this[a];}});
 const ids=['analystLaborDialog','analystLaborForm','analystLaborFields','analystLaborError','analystLaborSave','analystLaborStatus','analystLaborMessage','analystLaborClose','analystLaborStatusClose','labor-image-front','labor-image-back','labor-account-field','labor-placeholder-front','labor-placeholder-back','labor-message-front','labor-message-back'];
+for (const side of ['front','back']) ids.push('labor-'+side,'labor-filename-'+side,'labor-clear-'+side,'labor-progress-'+side);
 const nodes=Object.fromEntries(ids.map(k=>[k,node()]));
 const fields=Object.fromEntries(['name','phone','identity_number','registered_address','mailing_address','account','payment_method','nationality'].map(k=>[k,{value:'',type:'text'}]));
 fields.payment_method.addEventListener=(event,fn)=>{fields.payment_method[event]=fn;};
@@ -8,7 +9,7 @@ const form=nodes.analystLaborForm;form.elements={namedItem:k=>fields[k]};form.re
 const openers=[7,8].map(id=>Object.assign(node(),{dataset:{readUrl:`/read/${id}`,saveUrl:`/save/${id}`,frontUrl:`/images/${id}/front`,backUrl:`/images/${id}/back`},hasAttribute:k=>k==='data-analyst-labor'}));
 const profiles={7:{name:'元',payment_method:'bank',account:'已存帳戶',nationality:'domestic'},8:{name:'子乃花',nationality:'foreign_183'}};
 let pending7=null,delay7=false;const calls=[];
-const context={document:{getElementById:k=>nodes[k]||null,querySelectorAll:()=>openers},FormData:class{constructor(){this.data=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value]));}},fetch:async(url,options)=>{
+const context={document:{getElementById:k=>nodes[k]||null,querySelectorAll:()=>openers},FormData:class{delete(key){delete this.data[key];}constructor(){this.data=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value]));}},fetch:async(url,options)=>{
     calls.push(url);const id=Number(url.split('/').pop());
     if(url.startsWith('/save/')){profiles[id]=options.body.data;return {ok:true,json:async()=>({message:'已儲存'})};}
     const value={ok:true,json:async()=>({details:{...profiles[id]},front_uploaded:true,back_uploaded:true})};

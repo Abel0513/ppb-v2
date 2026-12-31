@@ -807,9 +807,16 @@ class SalaryOtherFeesTest extends TestCase
         foreach ([7=>['admin','陳慧娟','bank'],8=>['temporary','莊易霖','cash']] as $id=>[$category,$name,$method]) {
             $url = "$read/staff/$id/labor-details";
             $this->get("$read?category=$category")->assertOk()->assertSee('data-analyst-labor', false)
-                ->assertSee('id="analystLaborDialog"',false)->assertSee($url,false)->assertSee('僅供申報使用，其他用途無效');
+                ->assertSee('id="analystLaborDialog"',false)->assertSee($url,false)->assertSee('選檔後立即上傳並自動蓋章');
             $this->getJson($url)->assertOk()->assertHeader('Cache-Control','no-store, private')
                 ->assertJsonPath('details.name',$name)->assertJsonPath('details.phone','');
+            $card = \Illuminate\Http\UploadedFile::fake()->image('card.png',960,600);
+            $this->postJson("$url/images/front",['front'=>$card,'phone'=>'not saved'])->assertOk();
+            $path=DB::table('ppb_staff_labor_details')->where('staff_id',$id)->value('front_path');
+            $stamped=$disk->get($path);
+            self::assertNotSame(hash('sha256',$card->getContent()),hash('sha256',$stamped));
+            self::assertSame([960,600],array_slice(getimagesizefromstring($stamped),0,2));
+            $this->getJson($url)->assertJsonPath('details.name',$name)->assertJsonPath('details.phone','');
             $data = $this->laborProfileData($name.'勞報', $method);
             $message = $this->postJson($url, ['account'=>''] + $data)->assertOk()->json('message');
             self::assertSame($method === 'bank', str_contains($message, '帳戶'));
@@ -839,6 +846,7 @@ class SalaryOtherFeesTest extends TestCase
             $this->get("$read?category=$category")->assertOk()->assertDontSee('data-analyst-labor')->assertDontSee('analystLaborDialog');
             $this->getJson($url)->assertForbidden();
             $this->postJson($url,$data)->assertForbidden();
+            $this->postJson("$url/images/front",[])->assertForbidden();
             foreach (['front','back'] as $side) $this->get("$url/images/$side")->assertForbidden();
             $this->actor(schedules:true);
         }

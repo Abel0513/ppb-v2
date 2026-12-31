@@ -142,11 +142,13 @@ Route::prefix('admin')->middleware([
         Route::get('/', [\App\Http\Controllers\Ppb\AnalystLaborController::class,'show'])->name('ppb.analysts.labor.show');
         Route::post('/', [\App\Http\Controllers\Ppb\AnalystLaborController::class,'save'])->middleware('throttle:20,1')->name('ppb.analysts.labor.save');
         Route::get('/images/{side}', [\App\Http\Controllers\Ppb\AnalystLaborController::class,'image'])->where('side','front|back')->name('ppb.analysts.labor.image');
+        Route::post('/images/{side}', [\App\Http\Controllers\Ppb\AnalystLaborController::class,'upload'])->where('side','front|back')->middleware('throttle:20,1')->name('ppb.analysts.labor.upload');
     });
     Route::prefix('analysts/staff/{staff}/labor-details')->where(['staff'=>'[0-9]+'])->middleware([\App\Http\Middleware\PpbLaborOwner::class,'cache.headers:private;no_store'])->group(function () {
         Route::get('/', [\App\Http\Controllers\Ppb\AnalystLaborController::class,'show'])->name('ppb.staff.labor.show');
         Route::post('/', [\App\Http\Controllers\Ppb\AnalystLaborController::class,'save'])->middleware('throttle:20,1')->name('ppb.staff.labor.save');
         Route::get('/images/{side}', [\App\Http\Controllers\Ppb\AnalystLaborController::class,'image'])->where('side','front|back')->name('ppb.staff.labor.image');
+        Route::post('/images/{side}', [\App\Http\Controllers\Ppb\AnalystLaborController::class,'upload'])->where('side','front|back')->middleware('throttle:20,1')->name('ppb.staff.labor.upload');
     });
     Route::get('/analysts/{analyst}/edit', [AnalystController::class, 'edit'])->middleware(PpbCan::class.':schedules.manage')->name('ppb.analysts.edit');
     Route::patch('/analysts/{analyst}/schedule-visibility', [AnalystController::class, 'scheduleVisibility'])
