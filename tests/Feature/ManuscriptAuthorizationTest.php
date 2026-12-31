@@ -72,6 +72,8 @@ class ManuscriptAuthorizationTest extends TestCase
             DB::purge('mysql');
             DB::setDefaultConnection('mysql');
             DB::connection()->setPdo($pdo);
+            // The shared fixture predates analyst master fields. Only the catalog needs the deployed author column.
+            DB::statement('ALTER TABLE ppb_analysts ADD COLUMN author_id BIGINT UNSIGNED NULL');
             DB::statement('CREATE TEMPORARY TABLE ppb_line_manuscript_states (assignment_id BIGINT, wp_status VARCHAR(16), wp_post_id BIGINT)');
             $this->actor(71, true);
             $url = 'https://v2.csdatw.xyz/admin/manuscripts';
