@@ -699,6 +699,33 @@ class SalaryOtherFeesTest extends TestCase
         $this->actor(schedules:true);
     }
 
+    public function test_signed_base_reaches_salary_html_and_progressive_summary_before_flooring(): void
+    {
+        $this->setupFees(0);
+        $service = Mockery::mock(EvaluationService::class);
+        $service->shouldReceive('loadLocal')->andReturnUsing(function ($subject, $month) {
+            $total = $month === '2026-11' ? -400 : 0;
+            return ['current'=>['level'=>1,'salary'=>['short'=>0,'long'=>0,'video'=>0,'late'=>-100,'absent'=>-300,'total'=>$total],
+                'view'=>['total_score'=>75],'rating'=>['total_score'=>75],'performance'=>[],'next_rating'=>['rating_level'=>1]],
+                'history'=>array_fill(0,3,['rating'=>['total_score'=>75]])];
+        });
+        $this->app->instance(EvaluationService::class, $service);
+        foreach (['2026-11'=>-100, '2026-12'=>0] as $month=>$total) {
+            $this->add('行政費', 300, true, $month);
+            $page = $this->get(self::HOST.'/admin/rating/salary/page?month='.$month)->assertOk();
+            $page->assertSee('const zeroFloor = '.($month === '2026-11' ? 'false' : 'true'), false)
+                ->assertSee('total_salary:salaryTotal(row)', false);
+            $row = $page->viewData('list')[0];
+            self::assertSame(-400, $row['signed_base']);
+            self::assertSame($total, $row['total_salary']);
+            $this->getJson(self::HOST.'/admin/rating/summary/legacy/4?month='.$month)
+                ->assertOk()->assertJsonPath('cells.signed_base', -400);
+            if ($dir = getenv('PPB_TEST_RATING_HTML_DIR')) {
+                file_put_contents($dir.'/salary-'.$month.'.html', $page->getContent());
+            }
+        }
+    }
+
     public function test_negative_pay_floor_after_fees_preserves_deductions_and_november(): void
     {
         $this->staffLinks();

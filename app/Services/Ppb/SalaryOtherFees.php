@@ -27,8 +27,8 @@ final class SalaryOtherFees
         $row['other_url']=route('ppb.rating.other.index',['type'=>$subject['type'],'id'=>$subject['id']]);
         if (is_numeric($row['total_salary'])) {
             // Add other fees to the signed components, before flooring the final amount.
-            $base = $month < PayrollMonths::ZERO_PAY_FROM ? (int) $row['total_salary']
-                : $row['short_analysis'] + $row['long_analysis'] + $row['video_fee'] + $row['late_amount'] + $row['absent_amount'];
+            $base = $row['signed_base'] ?? ($month < PayrollMonths::ZERO_PAY_FROM ? (int) $row['total_salary']
+                : $row['short_analysis'] + $row['long_analysis'] + $row['video_fee'] + $row['late_amount'] + $row['absent_amount']);
             $row['total_salary'] = PayrollMonths::analystAmount($month, $base + $total);
         }
         return $row;

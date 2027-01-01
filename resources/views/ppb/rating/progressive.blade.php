@@ -7,6 +7,11 @@ $progressFields=$page === 'index' ? ['short_analysis','late_amount','absent_amou
     const fields = @json($progressFields);
     const map = {short_analysis:'short',late_amount:'late',absent_amount:'absent',long_analysis:'long',video_fee:'video',total_salary:'total',rank_next:'next_rating',rank_current:'rating',score_current:'score_0',score_prev1:'score_1',score_prev2:'score_2'};
     const salaryOther = @json($page === 'salary');
+    const zeroFloor = @json($currentMonth >= \App\Services\Ppb\Labor\PayrollMonths::ZERO_PAY_FROM);
+    const salaryTotal = row => {
+        const amount = row.baseSalary + row.otherAmount;
+        return zeroFloor ? Math.max(0, amount) : amount;
+    };
     const payFields = ['short_analysis','late_amount','absent_amount','long_analysis','video_fee',...(salaryOther?['other_amount']:[]),'total_salary'];
     const rows = Array.from(document.querySelectorAll('#tableBody tr[data-summary-url]'));
     const totals = () => {
@@ -34,17 +39,30 @@ $progressFields=$page === 'index' ? ['short_analysis','late_amount','absent_amou
     };
     rows.forEach(row=>{row.payState='loading';row.payValues={};});
     const queue=[];
-    rows.forEach(row=>{const item=JSON.parse(row.dataset.initial);row.otherAmount=Number(item.other_amount)||0;row.baseSalary=Number(item.total_salary||0)-row.otherAmount;render(row,item,item._failed?'failed':(item._loading?'loading':'ready'));if(item._reload)queue.push(row);});
+    rows.forEach(row=>{
+        const item=JSON.parse(row.dataset.initial);
+        row.otherAmount=Number(item.other_amount)||0;
+        row.baseSalary=Number(item.signed_base)||0;
+        render(row,item,item._failed?'failed':(item._loading?'loading':'ready'));
+        if(item._reload)queue.push(row);
+    });
     let active=0;
     const pump=()=>{while(active<4&&queue.length){const row=queue.shift();active++;
         fetch(row.dataset.summaryUrl,{headers:{Accept:'application/json'},credentials:'same-origin'}).then(r=>{if(!r.ok)throw Error();return r.json();}).then(data=>{
-            const values={};Object.entries(map).forEach(([old,key])=>values[old]=data.cells[key]);if(salaryOther){row.baseSalary=Number(values.total_salary)||0;values.other_amount=row.otherAmount;values.total_salary=row.baseSalary+row.otherAmount;}render(row,values,'ready');
+            const values={};
+            Object.entries(map).forEach(([old,key])=>values[old]=data.cells[key]);
+            if(salaryOther){
+                row.baseSalary=Number(data.cells.signed_base)||0;
+                values.other_amount=row.otherAmount;
+                values.total_salary=salaryTotal(row);
+            }
+            render(row,values,'ready');
         }).catch(()=>render(row,row.payValues,'failed')).finally(()=>{active--;pump();});
     }};pump();
     if(salaryOther)window.addEventListener('ppb-salary-other-updated',event=>{
         const row=rows.find(r=>JSON.parse(r.dataset.initial).subject_key===event.detail.key);if(!row)return;
         row.otherAmount=Number(event.detail.total)||0;
-        render(row,{...row.payValues,other_amount:row.otherAmount,total_salary:row.baseSalary+row.otherAmount},row.payState);
+        render(row,{...row.payValues,other_amount:row.otherAmount,total_salary:salaryTotal(row)},row.payState);
     });
 })();
 </script>

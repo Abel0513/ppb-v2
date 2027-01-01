@@ -315,7 +315,9 @@ class LegacyAdminController extends Controller
     private function reportCells(array $summary, bool $isPay): array
     {
         if ($isPay) {
-            return $summary['salary'] + [
+            $salary = $summary['salary'];
+            return $salary + [
+                'signed_base' => array_sum(array_intersect_key($salary, array_flip(['short', 'long', 'video', 'late', 'absent']))),
                 'rating' => $summary['rating'],
                 'next_rating' => $summary['next_rating'],
                 'change' => $summary['change'],

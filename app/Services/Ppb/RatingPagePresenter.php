@@ -22,6 +22,7 @@ final class RatingPagePresenter
     {
         $row=['subject_key'=>$subject['type'].':'.$subject['id'],'member_name'=>$subject['label'],'analyst_id'=>$subject['id'],'analyst_url'=>self::analystUrl($subject,$month),'summary_url'=>route('ppb.rating.summary',['type'=>$subject['type'],'id'=>$subject['id'],'month'=>$month]),'_loading'=>$cells===null,'_failed'=>isset($cells['failed']),'_reload'=>$cells===null||isset($cells['_stale'])];
         foreach(['short_analysis'=>'short','late_amount'=>'late','absent_amount'=>'absent','long_analysis'=>'long','video_fee'=>'video','total_salary'=>'total','rank_next'=>'next_rating','rank_current'=>'rating','score_current'=>'score_0','score_prev1'=>'score_1','score_prev2'=>'score_2'] as $old=>$new)$row[$old]=$cells[$new]??null;
+        $row['signed_base'] = $cells['signed_base'] ?? null;
         $row['other_amount']=0;
         foreach(['rank_next','rank_current'] as $key)if(!in_array($row[$key],['S','A','B','C','D'],true))$row[$key]='-';
         [$row['rating_change'],$row['rating_change_class']]=self::change($row['rank_next'],$row['rank_current']);return $row;
