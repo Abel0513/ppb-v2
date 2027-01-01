@@ -114,6 +114,7 @@ class AnalystWorkbench
             abort_if(isset($out[$game->id][$key]), 409, '稿件指派重複。');
             $out[$game->id][$key] = compact('recommend', 'analysis', 'editable') + [
                 'assignment_id' => $a->id, 'analyst_id' => $analyst, 'substitute_label' => $label,
+                'retry_token' => $portal->retryToken($a, $row, $game, $open),
                 'revision_token' => $portal->version($a, $row, $game, $open),
             ];
         }

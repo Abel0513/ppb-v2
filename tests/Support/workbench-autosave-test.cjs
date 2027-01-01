@@ -74,6 +74,17 @@ assert.equal(timers.size,0);
 finish({ok:true,async json(){return {saved:true,revision_token:'new-token'};}});
 await waiting;
 assert.deepEqual(submissions,[['3','new-token','最後修訂']]);
+// Only one retry, with the same input. An unsuccessful retry leaves the text intact.
+const attempts=[];
+context.fetch=async(url,o)=>{
+    attempts.push(JSON.parse(o.body));
+    return {ok:false,status:409,async json(){return {retry_revision_token:'newer',message:'衝突'};}};
+};
+text.value='保留這段';text.listeners.input();await tick(6800);await tick(6801);
+assert.equal(attempts.length,2);
+assert.deepEqual(attempts[1],{...attempts[0],revision_token:'newer'});
+assert.equal(text.value,'保留這段');
+assert.match(status.textContent,/衝突/);
 // Native reset selects the preselected long article after dispatching reset.
 const resetStart=view.indexOf("form.addEventListener('reset'");
 const resetSource=view.slice(resetStart,view.indexOf("@if($page!=='upload')",resetStart)).replace(/@if.*@endif/,'');

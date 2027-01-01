@@ -17,6 +17,10 @@ final class PpbAutosaveResponse
         }
 
         $status = $response->getStatusCode();
+        if ($status === 409 && $response instanceof \Illuminate\Http\JsonResponse
+            && isset($response->getData(true)['retry_revision_token'])) {
+            return $response->header('Cache-Control', 'private, no-store');
+        }
         $errors = $response->exception instanceof ValidationException
             ? $response->exception->errors() : [];
         $message = match ($status) {

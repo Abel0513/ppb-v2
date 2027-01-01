@@ -12,13 +12,13 @@ use Illuminate\Support\Facades\DB;
 final class WorkbenchAutosave
 {
     /** D18 / ULF:716-753: current owner only, trim and overwrite both fields, including blanks. */
-    public function save(int $analyst, array $data, bool $workbench = false): string
+    public function save(int $analyst, array $data, bool $workbench = false): array
     {
         $hint = PpbAssignment::findOrFail($data['pick_id']);
         abort_unless($hint->status === 'active' && (int) $hint->current_analyst_id === $analyst && in_array($hint->kind, ['pick', 'bonus'], true), 404);
         $hint->loadMissing('game');
         try {
-            [$assignmentId, $revision, $changed] = DB::transaction(function () use ($hint, $analyst, $data, $workbench) {
+            [$assignmentId, $revision, $retry, $changed] = DB::transaction(function () use ($hint, $analyst, $data, $workbench) {
                 $game = app(GameStartTime::class)->lockGame($hint->game);
                 $a = PpbAssignment::whereKey($hint->id)->lockForUpdate()->firstOrFail();
                 abort_unless($a->status === 'active' && (int) $a->current_analyst_id === $analyst && in_array($a->kind, ['pick', 'bonus'], true), 404);
@@ -30,7 +30,15 @@ final class WorkbenchAutosave
                 if ($row) {
                     abort_unless((int) $row->game_id === (int) $game->id && $row->kind === $a->kind && (int) $row->submitted_analyst_id === $analyst, 409, 'LINE_SUBMISSION_CONFLICT');
                 }
-                abort_unless(hash_equals($portal->version($a, $row, $game), $data['revision_token'] ?? ''), 409, 'LINE_REVISION_STALE');
+                $open = $portal->open($a);
+                $revision = $portal->version($a, $row, $game, $open);
+                if (!hash_equals($revision, $data['revision_token'] ?? '')) {
+                    abort_unless(hash_equals($portal->retryToken($a, $row, $game, $open), $data['retry_token'] ?? ''), 409, 'LINE_REVISION_STALE');
+                    throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json([
+                        'saved' => false, 'retry_revision_token' => $revision,
+                        'message' => '稿件版本已更新，請保留內容後再試。',
+                    ], 409));
+                }
                 if ($workbench) {
                     app(AnalystWorkbench::class)->assertWritable($analyst, $game);
                 }
@@ -49,7 +57,7 @@ final class WorkbenchAutosave
 
                 // Issue the revision for exactly the locked state we saved, before any external effects.
                 $saved = DB::table('ppb_submissions')->where('assignment_id', $a->id)->sole();
-                return [(int) $a->id, $portal->version($a, $saved, $game, false),
+                return [(int) $a->id, $portal->version($a, $saved, $game, false), $portal->retryToken($a, $saved, $game, false),
                     $values['analysis_text'] !== '' && $values['analysis_text'] !== (string) $row?->analysis_text];
             }, 3);
         } catch (QueryException $e) {
@@ -69,6 +77,6 @@ final class WorkbenchAutosave
             app(UploadLotteryNumber::class)->fillAfterResponse((int) $hint->game_id);
         }
 
-        return $revision;
+        return ['revision_token' => $revision, 'retry_token' => $retry];
     }
 }

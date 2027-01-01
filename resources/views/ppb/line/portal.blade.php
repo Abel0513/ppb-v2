@@ -158,11 +158,16 @@ if(picks.find(p=>String(p.pick_id)===selected)?.can_autosave===false){
 }
 const show=message=>{if(select.value===selected)document.getElementById('draft-status').textContent=message;};
 autosaveTimers.set(selected,setTimeout(()=>{show('儲存中...');const previous=autosaveQueues.get(selected)||Promise.resolve();
-const job=previous.catch(()=>{}).then(async()=>{try{const response=await postWithSession({{ Illuminate\Support\Js::from(route('ppb.line.upload.autosave')) }},{headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,revision_token:picks.find(p=>String(p.pick_id)===selected)?.revision_token})});
-const result=await response.json().catch(() => ({})) || {};
+const job=previous.catch(()=>{}).then(async()=>{try{const current=picks.find(p=>String(p.pick_id)===selected);
+const post=async revision_token=>{
+    const response=await postWithSession({{ Illuminate\Support\Js::from(route('ppb.line.upload.autosave')) }},{headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,revision_token,retry_token:current?.retry_token})});
+    return [response,await response.json().catch(()=>({})) || {}];
+};
+let [response,result]=await post(current?.revision_token);
+if(response.status===409 && result.retry_revision_token) [response,result]=await post(result.retry_revision_token);
 if ([401,403,419].includes(response.status)) throw new Error('登入已失效或權限不足，請重新登入。');
 if(!response.ok || !result.saved || !result.revision_token)throw new Error(result.message||'儲存失敗');
-const pick=picks.find(p=>String(p.pick_id)===selected);if(pick){pick.recommend_pick=payload.recommend_pick.trim();pick.short_analysis=payload.short_analysis.trim();pick.draft=null;pick.revision_token=result.revision_token;}
+const pick=picks.find(p=>String(p.pick_id)===selected);if(pick){pick.recommend_pick=payload.recommend_pick.trim();pick.short_analysis=payload.short_analysis.trim();pick.draft=null;pick.revision_token=result.revision_token;pick.retry_token=result.retry_token;}
 if(select.value===selected)document.getElementById('revision-token').value=result.revision_token;if(localDrafts.get(selected)===payload){localDrafts.delete(selected);show('✓ 已儲存');}return true;
 }catch(e){if(e instanceof TypeError && autosaveQueues.get(selected)===job)autosaveQueues.delete(selected);show('✗ '+(e instanceof TypeError?'連線失敗，請稍後再試。':e.message||'儲存失敗'));return false;}});autosaveQueues.set(selected,job);},AUTOSAVE_DEBOUNCE_MS));};
 text.addEventListener('input',saveDraft);rec.addEventListener('input',saveDraft);

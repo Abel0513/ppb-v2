@@ -13,17 +13,36 @@ class AnalystPortal
     public function version(PpbAssignment $assignment, ?object $row, PpbGame $game, ?bool $open = null): string
     {
         // Mirror ScheduleManager's wrapping of plain notes when it adds lottery_no.
-        $attributes = $game->getAttributes();
+        // Publication locks, administrative numbering and sync timestamps do not edit this seat.
+        $attributes = $game->only([
+            'id', 'sport', 'league', 'home_team', 'away_team', 'matchup_mode', 'matchup_text',
+            'fixture_id', 'play_type', 'play_value', 'market_type', 'status', 'cancelled_at',
+            'recommended_at', 'starts_at',
+        ]);
+        if ($assignment->kind === 'long') $attributes['has_long_article'] = $game->has_long_article;
         $notes = json_decode((string) $game->notes, true);
         if (!is_array($notes)) $notes = ['notes' => $game->notes];
-        unset($notes['lottery_no'], $attributes['updated_at']);
+        unset($notes['lottery_no']);
         if (in_array($notes['notes'] ?? null, [null, ''], true)) unset($notes['notes']);
         $attributes['notes'] = $notes;
 
         return hash('sha256', json_encode([
-            'line-manuscript-v2', $open ?? $this->open($assignment), $assignment->getAttributes(), $row,
+            'line-manuscript-v2', $open ?? $this->open($assignment), $assignment->only([
+                'id', 'game_id', 'kind', 'slot_no', 'status', 'current_analyst_id', 'original_analyst_id', 'notes',
+            ]), $row,
             $attributes,
         ], JSON_THROW_ON_ERROR));
+    }
+
+    // A retry may ignore a touch of the same submission, never a change of text, review or seat.
+    public function retryToken(PpbAssignment $a, ?object $row, PpbGame $game, bool $open): string
+    {
+        if ($row) {
+            $row = clone $row;
+            unset($row->updated_at, $row->submitted_at, $row->created_at);
+        }
+
+        return hash('sha256', 'autosave-retry:'.$this->version($a, $row, $game, $open));
     }
 
     private function owns(?object $row, PpbAssignment $assignment, int $id): bool
@@ -143,6 +162,7 @@ class AnalystPortal
                 'publication_status' => $state?->wp_status ?? 'pending',
                 'can_autosave' => $page === 'upload' && (int) $a->current_analyst_id === $id,
                 'editable' => $own,
+                'retry_token' => $this->retryToken($a, $row, $game, $open),
                 'revision_token' => $revision, 'draft' => $draft ? ['recommend_pick'=>$draft->recommend_pick,'short_analysis'=>$draft->body,'seq'=>(int)$draft->draft_seq,'stale'=>$draft->base_revision!==$revision] : null];
         }
         usort($out, fn ($a, $b) => [$a['recommended_time'], $a['gid'], $a['kind'], $a['slot_no']] <=> [$b['recommended_time'], $b['gid'], $b['kind'], $b['slot_no']]);
