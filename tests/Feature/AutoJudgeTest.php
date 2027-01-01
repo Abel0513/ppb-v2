@@ -503,13 +503,14 @@ class AutoJudgeTest extends TestCase
         $this->assertDatabaseCount('ppb_pick_results', 0);
     }
 
-    public function test_ratio_corners_and_ambiguous_abstain_gpt_is_blind_and_capped(): void
+    public function test_explicit_ratio_is_judged_while_corners_and_ambiguous_picks_abstain(): void
     {
         config(['ppb_schedule.auto_judge_max_gpt_calls' => 1]);
-        $this->add(4, '讓分0:1，利物浦0:1');
+        DB::table('ppb_games')->update(['play_type' => 3, 'play_value' => '2.5']);
+        $this->add(4, '讓分0:1，利物浦0:1', 'bonus');
         $this->add(5, '角球 大10.5');
         $this->add(6, '未知一');
-        $this->add(7, '未知二', 'bonus');
+        $this->add(7, '未知二');
         $row = $this->row();
         $row['result']['away']['score'] = 2;
         Http::fake(['api.sportsbot.tech/*' => Http::response([$row]), 'api.openai.com/*' => Http::response([], 500),
@@ -517,7 +518,8 @@ class AutoJudgeTest extends TestCase
         $this->check();
         Http::assertSentCount(3);
         Http::assertSent(fn ($r) => $r->method() === 'POST' && array_keys(json_decode($r['messages'][1]['content'], true)) === ['recommendation', 'league', 'away', 'home', 'play_type', 'play_value']);
-        $this->assertDatabaseCount('ppb_pick_results', 1);
+        $this->assertDatabaseCount('ppb_pick_results', 2);
+        $this->assertDatabaseHas('ppb_pick_results', ['source_id' => 4, 'result_state' => 1]);
         $this->assertDatabaseHas('ppb_pick_results', ['source_id' => 3, 'result_state' => 2]);
     }
 

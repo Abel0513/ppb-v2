@@ -120,8 +120,10 @@ final class RecommendationParser
     private function ratioPick(array $game, string $text): array
     {
         $error = fn (string $why) => ['market' => '比分格式讓分', 'error' => $why];
-        $line = self::ratio($game['play_value'] ?? null);
-        if ($game['play_type'] !== 1 || $line === null) {
+        $value = $game['play_value'] ?? '';
+        $line = self::ratio($value);
+        // A malformed ratio market must not be silently replaced by the recommendation.
+        if (preg_match('/[:：]/u', $value) && ($game['play_type'] !== 1 || $line === null)) {
             return $error('比分格式讓分缺少有效場次盤口');
         }
         $text = str_replace('：', ':', mb_convert_kana($text, 'as', 'UTF-8'));
@@ -135,9 +137,14 @@ final class RecommendationParser
         $pattern = '/(?<![0-9.+−-])([0-9]{1,6}):([0-9]{1,6})(?![0-9.])/u';
         preg_match_all($pattern, $text, $ratios, PREG_SET_ORDER);
         foreach ($ratios as $ratio) {
-            if (['away' => (int) $ratio[1], 'home' => (int) $ratio[2]] !== $line) {
+            $explicit = ['away' => (int) $ratio[1], 'home' => (int) $ratio[2]];
+            $line ??= $explicit;
+            if ($explicit !== $line) {
                 return $error('推薦讓分與場次盤口不一致');
             }
+        }
+        if ($line === null) {
+            return $error('比分格式讓分缺少有效場次盤口');
         }
         $text = preg_replace($pattern, '', $text);
         $text = preg_replace('/^讓分|讓分$/u', '', $text);
