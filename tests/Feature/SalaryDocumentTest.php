@@ -384,6 +384,42 @@ class SalaryDocumentTest extends TestCase
         parse_str(parse_url($state->viewData('documents')->url(1),PHP_URL_QUERY),$query);self::assertSame(['month'=>'2026-10','page'=>'1'],$query);
         $this->getJson(self::ADMIN.'?month=2026-13')->assertUnprocessable();Http::assertNothingSent();
     }
+    public function test_auto_writer_savings_are_preview_only_and_both_batches_still_process_other_analysts(): void
+    {
+        $this->setupSalary();
+        DB::table('ppb_analysts')->where('id', 8)->update(['user_type'=>2]);
+        DB::table('ppb_analysts')->insert(['id'=>18,'name'=>'潔西','user_type'=>0,'status'=>'active']);
+        $this->get(self::ADMIN.'?month=2026-11')->assertOk()->assertSee('自動上稿節省費用')
+            ->assertSee('NT$ 850')->assertDontSee('<option value="18">', false);
+        $this->assertDatabaseCount('ppb_salary_documents', 0);
+        $this->postJson(self::ADMIN.'/salary', ['analyst_id'=>18])->assertUnprocessable();
+        foreach (['create-all', 'send-all'] as $action) {
+            $this->post(self::ADMIN.'/salary/'.$action, ['confirmed'=>1])->assertRedirect()
+                ->assertSessionHas('status', fn ($s) => str_contains($s, '成功 1，失敗 0') || str_contains($s, '成功 1，未確認／失敗 0'));
+            foreach (['ppb_salary_documents', 'ppb_labor_reports'] as $table) {
+                self::assertSame([7], DB::table($table)->pluck('analyst_id')->all());
+            }
+        }
+        Http::assertSentCount(1);
+    }
+
+    public function test_existing_auto_writer_documents_stay_readable_but_cannot_be_sent(): void
+    {
+        $this->setupSalary();
+        $this->createDocument();
+        DB::table('ppb_analysts')->insert(['id'=>18,'name'=>'潔西','user_type'=>0,'status'=>'active']);
+        foreach (['ppb_salary_documents', 'ppb_labor_reports'] as $table) {
+            DB::table($table)->update(['analyst_id'=>18]);
+        }
+        $salary = DB::table('ppb_salary_documents')->sole();
+        $report = DB::table('ppb_labor_reports')->sole();
+        $this->get(self::ADMIN)->assertOk()->assertSee('data-analyst-id="18"', false)
+            ->assertSee('下載')->assertDontSee('LINE 發送報酬單卡片');
+        $this->postJson(self::ADMIN.'/salary/'.$salary->id.'/send', ['revision'=>$salary->revision])->assertUnprocessable();
+        $this->postJson(self::ADMIN.'/'.$report->id.'/send', ['revision'=>$report->revision])->assertUnprocessable();
+        Http::assertNothingSent();
+    }
+
     public function test_zero_pay_skips_both_batches_even_if_an_older_positive_document_exists(): void
     {
         $this->setupSalary();

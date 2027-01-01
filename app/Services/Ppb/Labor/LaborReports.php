@@ -21,6 +21,7 @@ class LaborReports
     }
     public function createWithDefaults(int $analyst,int $owner,?string $month=null,int $amount=0): array
     {
+        abort_if($analyst === PpbAnalyst::AUTO_WRITER_ID, 422, '自動上稿帳號僅統計節省費用，不產生或發送單據。');
         $month ??= app(SalaryRewardData::class)->previousMonth();
         $settlement=app(LaborSettlement::class)->build($month,$amount);
         $this->pdf->template(); // Verify the packaged source without rewriting existing report files.

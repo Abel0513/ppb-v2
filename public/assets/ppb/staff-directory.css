@@ -1,0 +1,62 @@
+.staff-tabs {
+    display:flex; gap:6px; padding-bottom:16px; margin-bottom:20px;
+    border-bottom:1px solid var(--admin-border);
+}
+.staff-tabs a {
+    padding:9px 16px; border-radius:9px; font-weight:700; font-size:14px;
+    color:#475569; text-decoration:none; text-align:center;
+}
+.staff-tabs a:hover { background:#eef2ff }
+.staff-tabs a[aria-current=page] { background:var(--admin-primary); color:white }
+.directory-heading { display:flex; align-items:center; justify-content:space-between; margin-bottom:16px }
+.staff-directory .directory-heading .card-title { margin:0 }
+.directory-heading .action::before { content:"＋"; margin-right:4px }
+.staff-directory .staff-modal { width:min(420px,92vw); box-sizing:border-box }
+.staff-modal .staff-form { gap:16px; margin-top:18px }
+.staff-form label { display:grid; gap:6px; color:#475569; font-size:14px }
+.staff-modal .staff-form .field { margin:0; border:1px solid var(--admin-border); padding:10px; border-radius:8px; min-width:0 }
+.staff-directory .directory-scroll { container-type:inline-size }
+.staff-directory .directory-table { min-width:0; width:100%; font-variant-numeric:tabular-nums }
+.staff-directory .directory-table :is(th,td) { padding:15px 10px; text-align:left; vertical-align:middle }
+.staff-directory .directory-table td:not(:last-child) { white-space:normal; overflow-wrap:anywhere }
+.staff-directory .directory-table th { white-space:nowrap; color:#52627b }
+.directory-table .person-name,.directory-table .staff-row td:first-child { color:#172641; font-weight:700 }
+.directory-table .staff-actions,.directory-table .line-actions { display:flex; align-items:center; gap:8px }
+.staff-directory .directory-table form { margin:0 }
+.staff-directory .directory-table td button.action,.staff-directory .directory-table td button.link {
+    display:inline-flex; align-items:center; justify-content:center;
+    padding:0 11px; min-height:34px; border:1px solid #ced7eb; border-radius:8px;
+    background:white; color:var(--admin-primary);
+    font-family:inherit; font-size:13px; font-weight:600; line-height:1.4;
+    white-space:nowrap; cursor:pointer; text-decoration:none;
+}
+.staff-directory .directory-table td button[data-analyst-labor] { color:white; background:var(--admin-primary); border-color:transparent }
+.staff-directory .directory-table td button.staff-delete { color:#b42332; border-color:#f2c6cd }
+.directory-table .danger-tools form { border-left:1px solid var(--admin-border); padding-left:16px }
+.staff-directory .directory-table button:hover:not(:disabled) { filter:brightness(.94) }
+.staff-directory .directory-table button:disabled { opacity:.55; cursor:not-allowed }
+.staff-directory .directory-table .status { white-space:nowrap; font-size:12px; font-weight:600 }
+.staff-directory .directory-table .status.disabled { color:#586378; background:#eef1f6 }
+.staff-directory .directory-table .status.enabled { color:#08664d; background:#dff7ed }
+@container (max-width: 900px) {
+    .staff-directory .directory-table, .directory-table tbody { display:block }
+    .directory-table thead { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden }
+    .directory-table tbody tr {
+        display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px 10px;
+        border:1px solid var(--admin-border); border-radius:12px; padding:16px; margin-bottom:14px;
+    }
+    .staff-directory .directory-table tbody td { display:block; padding:0; border:0; text-align:left }
+    .directory-table td[data-label]::before { content:attr(data-label); display:block; font-size:12px; color:#64748b; margin-bottom:4px }
+    .directory-table .staff-row td:first-child,.directory-table .person-tools,.directory-table .binding-tools,
+    .directory-table .danger-tools,.directory-table [colspan] { grid-column:1/-1 }
+    .directory-table .staff-row td:first-child,.directory-table .person-name { font-size:17px }
+    .directory-table .person-tools { margin-bottom:2px }
+    .directory-table .danger-tools form { border-left:0; border-top:1px solid var(--admin-border); padding:12px 0 0; justify-content:end }
+    .staff-directory .directory-table td button.action,.staff-directory .directory-table td button.link { min-height:40px; padding:0 16px }
+}
+@media (max-width: 680px) {
+    .staff-tabs a { flex:1; padding:10px 2px }
+    .staff-directory .toolbar,.staff-directory .search-row.ppb-list-filters { display:grid; gap:10px; width:100%; grid-template-columns:1fr }
+    .staff-directory .search-row label .field { flex:1; width:0 }
+    .staff-directory .toolbar .action { width:100%; justify-content:center }
+}

@@ -62,8 +62,19 @@ class LaborController
                 ];
             }
         }
-        $analysts=PpbAnalyst::where('status','active')->orderBy('id')->get(['id','name','display_name']);
-        return view('ppb.labor.index',compact('periods','staffDelivery','analysts','documents','salaryReady','month','months','previousMonth'));
+        $writer = PpbAnalyst::find(PpbAnalyst::AUTO_WRITER_ID, ['id', 'name', 'display_name']);
+        $savings = null;
+        if ($writer) {
+            try {
+                $snapshot = app(\App\Services\Ppb\Labor\SalaryRewardData::class)->build($writer->id, $month);
+                $savings = max(0, app(\App\Services\Ppb\Labor\SalaryRewardTemplate::class)->grandTotal($snapshot['data']));
+            } catch (\Throwable $error) {
+                // Keep document management available without reporting missing data as zero.
+                report($error);
+            }
+        }
+        $analysts=PpbAnalyst::whereKeyNot(PpbAnalyst::AUTO_WRITER_ID)->where('status','active')->orderBy('id')->get(['id','name','display_name']);
+        return view('ppb.labor.index',compact('writer','savings','periods','staffDelivery','analysts','documents','salaryReady','month','months','previousMonth'));
     }
 
     public function create(Request $request,LaborReports $reports)

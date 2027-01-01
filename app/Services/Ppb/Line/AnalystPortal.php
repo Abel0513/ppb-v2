@@ -325,7 +325,7 @@ class AnalystPortal
     /** Internal only. Caller holds game and assignment locks and has verified the draft/revision. */
     public function takeOver(PpbAssignment $a, array $draft): void
     {
-        $id = 18;
+        $id = PpbAnalyst::AUTO_WRITER_ID;
         abort_unless(DB::transactionLevel() && $a->status === 'active' && in_array($a->kind, ['pick','bonus'], true)
             && (int) $a->current_analyst_id !== $id && (int) $a->current_analyst_id === (int) $a->original_analyst_id
             && !$a->substitutions()->exists() && !$this->open($a), 409);

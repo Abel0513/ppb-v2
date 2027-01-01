@@ -5,17 +5,6 @@
 @push('styles')
 @include('ppb.partials.schedule-switch-style')
 <style>
-.staff-tabs,.staff-form{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.staff-tabs{margin-bottom:16px}
-.staff-tabs a{border-radius:8px;background:white;color:#334155;border:1px solid #d5dfea;padding:9px 16px;text-decoration:none;font-weight:600}
-.staff-tabs a[aria-current=page]{background:#1e4290;color:white;border-color:#1e4290}
-.staff-form{border-bottom:1px solid #e4e8ef;padding:12px 0;align-items:end}
-.staff-form label{display:grid;gap:6px;font-size:14px;color:#475569}
-.staff-form .field{width:200px;max-width:100%;padding:8px;border-radius:6px;border:1px solid #cfd8e3}
-#analystBindingTable th:nth-child(4),#analystBindingTable td:nth-child(4){text-align:center;white-space:normal}
-.staff-row .staff-actions{display:flex;align-items:center;gap:12px;white-space:nowrap}
-.staff-row .staff-actions form{margin:0}
-.staff-row .staff-delete{background:none;border:0;color:#b91c1c;cursor:pointer;padding:4px}
 .staff-row:target{background:#eaf1ff;scroll-margin-top:90px}
 .staff-modal{margin:auto;max-width:92vw;border:0;border-radius:12px;padding:24px}
 .staff-modal::backdrop{background:#0f172a66}
@@ -27,25 +16,16 @@
 #analystBindingTable .schedule-switch[aria-busy=true]{opacity:.6;cursor:progress}
 </style>
 <link rel="stylesheet" href="{{ asset('assets/ppb/ppb-v2-lists.css') }}?v=20261126">
-<style>.admin-content-inner .analyst-edit-link{border:0;background:transparent;padding:0;cursor:pointer;font:inherit}</style>
 @if($lineOwner)
 <style>
 .line-admin .search-row.ppb-list-filters{align-items:center;gap:16px;max-width:100%}
 .line-admin .search-row.ppb-list-filters>label{display:inline-flex;align-items:center;gap:8px;max-width:100%;white-space:nowrap}
 .line-admin .search-row.ppb-list-filters>label>.field{min-width:0}
-.line-admin .data-table{min-width:1150px}
+.line-admin section .data-table{min-width:1150px}
 .line-admin .data-table td:not(:last-child){white-space:nowrap}
-/* Keep actions content-sized; share the remaining width across the other seven columns. */
-#analystBindingTable{width:100%;min-width:856px;table-layout:fixed}
-#analystBindingTable th:nth-child(8){width:232px;text-align:left}
-#analystBindingTable th:not(:last-child),#analystBindingTable td:not(:last-child){padding-left:12px;padding-right:12px}
-#analystBindingTable td:nth-child(3){white-space:normal}
-#analystBindingTable td:nth-child(2),#analystBindingTable td:nth-child(6),#analystBindingTable th:nth-child(6){white-space:normal;overflow-wrap:anywhere}
-#analystBindingTable .line-actions{flex-wrap:wrap;white-space:normal;justify-content:flex-start}
-#analystBindingTable .line-actions .action{flex-shrink:0;white-space:nowrap}
 .line-admin section .data-table td:last-child{min-width:300px}
 .line-admin .line-actions{display:flex;align-items:center;gap:8px;white-space:nowrap}
-.line-admin .data-table .line-actions .action{min-height:30px;padding:4px 10px;font-size:12px;line-height:1.4;border-radius:7px}
+.line-admin section .data-table .line-actions .action{min-height:30px;padding:4px 10px;font-size:12px;line-height:1.4;border-radius:7px}
 .line-admin dialog{width:min(400px,85vw);box-sizing:border-box;border:0;border-radius:12px;padding:24px}
 .line-admin dialog::backdrop{background:rgba(15,23,42,.45)}
 .line-admin dialog .field{display:block;width:100%;margin-top:8px}
@@ -56,10 +36,11 @@
 .line-admin .data-table button{justify-self:start}
 </style>
 @endif
+<link rel="stylesheet" href="{{ asset('assets/ppb/staff-directory.css') }}?v=1">
 @endpush
 @section('body')
 <div class="admin-layout">@include('ppb.partials.sidebar')
-<div class="admin-main">@include('ppb.partials.topbar')<main class="admin-content"><div class="admin-content-inner{{ $lineOwner ? ' line-admin' : '' }}">
+<div class="admin-main">@include('ppb.partials.topbar')<main class="admin-content"><div class="admin-content-inner staff-directory{{ $lineOwner ? ' line-admin' : '' }}">
 <h1 class="heading">人員管理</h1>
 @if(session('status'))<div class="notice">{{ session('status') }}</div>@endif
 @php $category=$category??'analyst'; @endphp
@@ -89,20 +70,28 @@
 @if($canManage)
 <script src="{{ asset('assets/ppb/analyst-visibility.js') }}" data-token="{{ csrf_token() }}" defer></script>
 @endif
-<div class="table-scroll"><table class="data-table" id="analystBindingTable"><thead><tr><th>ID</th><th>姓名</th><th>身份</th><th><span>賽事</span><wbr><span>排班顯示</span></th><th>編輯</th>
-@if($lineOwner)<th>LINE 顯示名稱</th><th>綁定狀態</th><th>操作</th>@endif</tr></thead><tbody>
+<div class="table-scroll directory-scroll"><table class="data-table directory-table" id="analystBindingTable"><thead><tr><th>ID</th><th>姓名</th><th>身份</th><th><span>賽事</span><wbr><span>排班顯示</span></th><th>資料操作</th>
+@if($lineOwner)<th>LINE 顯示名稱</th><th>綁定狀態</th><th>LINE 操作</th>@endif</tr></thead><tbody>
 @forelse($analysts as $row)
 @php $analyst = $lineOwner ? (object) $row : $row; @endphp
-<tr><td>#{{ $analyst->id }}</td><td><strong>{{ \App\Support\Ppb\MaskedLineId::redact($analyst->name) }}</strong></td><td>{{ [0=>'分析師',1=>'核稿＋分析師',2=>'核稿',3=>'主持人'][(int)$analyst->user_type] ?? '未定義' }}</td><td>
+<tr><td data-label="ID">#{{ $analyst->id }}</td><td class="person-name"><strong>{{ \App\Support\Ppb\MaskedLineId::redact($analyst->name) }}</strong></td><td data-label="身份">{{ [0=>'分析師',1=>'核稿＋分析師',2=>'核稿',3=>'主持人'][(int)$analyst->user_type] ?? '未定義' }}</td><td data-label="賽事排班顯示">
 <input class="schedule-switch" type="checkbox" role="switch" autocomplete="off"
     aria-label="{{ \App\Support\Ppb\MaskedLineId::redact($analyst->name) }} 賽事排班顯示"
     @checked($visibility[$analyst->id] ?? true)
     @if($canManage && isset($visibility[$analyst->id]))
         data-schedule-url="{{ route('ppb.analysts.schedule-visibility', $analyst->id, false) }}"
     @else disabled @endif>
-</td><td>@if(auth('ppb')->user()->hasPpbPermission('schedules.manage'))<button class="link analyst-edit-link" type="button" aria-haspopup="dialog" aria-controls="analystEditDialog" data-analyst-edit="{{ route('ppb.analysts.edit',[$analyst->id,'modal'=>1]) }}">編輯</button>@endif</td>
+</td>
+<td class="person-tools"><div class="staff-actions">
+        @if($lineOwner && app(\App\Services\Ppb\Labor\LaborAccess::class)->allowed(auth('ppb')->user()))
+        <button type="button" class="action" aria-haspopup="dialog" aria-controls="analystLaborDialog" data-analyst-labor
+                data-read-url="{{ route('ppb.analysts.labor.show',$row['id']) }}" data-save-url="{{ route('ppb.analysts.labor.save',$row['id']) }}"
+                data-front-url="{{ route('ppb.analysts.labor.image',[$row['id'],'front']) }}" data-back-url="{{ route('ppb.analysts.labor.image',[$row['id'],'back']) }}">勞報資料</button>
+        @endif
+    @if($canManage)<button class="link analyst-edit-link" type="button" aria-haspopup="dialog" aria-controls="analystEditDialog" data-analyst-edit="{{ route('ppb.analysts.edit',[$analyst->id,'modal'=>1]) }}">編輯</button>@endif
+</div></td>
 @if($lineOwner)
-@include('ppb.partials.analyst-line-cells', ['a' => $row, 'showLaborAction'=>true])
+@include('ppb.partials.analyst-line-cells', ['a' => $row])
 @endif
 </tr>
 @empty<tr><td colspan="{{ $lineOwner ? 8 : 5 }}" class="empty">目前尚無分析師資料。</td></tr>@endforelse
