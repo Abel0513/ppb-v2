@@ -10,7 +10,10 @@ use App\Services\Ppb\Line\ExpertPublisher;
 use App\Services\Ppb\Line\LineAudit;
 use App\Services\Ppb\Line\ManuscriptArchive;
 use Illuminate\Console\Command;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Symfony\Component\Console\Output\OutputInterface;
 
 final class RestoreG3Pick extends Command
 {
@@ -29,6 +32,8 @@ final class RestoreG3Pick extends Command
     public function handle(ExpertPublisher $publisher): int
     {
         if ($this->option('apply') && $this->option('dry-run')) {
+            $this->error('--apply 與 --dry-run 不可同時使用。');
+
             return self::INVALID;
         }
         try {
@@ -51,10 +56,11 @@ final class RestoreG3Pick extends Command
             $this->line('G3 game=816 assignment=8332 submission=8252 Expert=31143');
             $this->line("目前負責人及作者 #{$row->submitted_analyst_id}，推薦 {$row->recommend_pick}，分析 {$row->analysis_text}");
             $this->line('目標負責人及作者 小洋 #12，推薦 '.self::PICK.'，分析 '.self::BODY);
-            $this->line($retry ? '本機已還原，只重試官網。' : '移除代班 #58 及投稿免除紀錄，保留稽核，確認無遲到或曠職。');
-            $this->line('官網僅更新 Expert 31143，第 2 順位為小洋。');
-            if (! $this->option('apply')) {
-                return self::SUCCESS;
+            $this->change('代班 #58', $snapshot['move'], null);
+            $this->change('免除紀錄', $snapshot['waiver'], null);
+            $this->change('考勤（小洋）', $snapshot['attendance'], null);
+            if ($retry) {
+                $this->line('本機已還原，只重試官網。');
             }
             $this->check($publisher->enabled(), 'Expert 發布未啟用');
 
@@ -65,11 +71,19 @@ final class RestoreG3Pick extends Command
             $pick->recommend_pick = self::PICK;
             $pick->analysis_text = self::BODY;
             unset($pick->generatedLabel);
-            $plan = $publisher->recoveryPlan($game, $proposed, 8332, null, 2);
+            $plan = $publisher->recoveryPlan($game, $proposed, 8332, null);
+            $position = $plan['positions'][8332] ?? null;
+            $this->check($position !== null, '合盤找不到指派 8332');
+            $card = '分析師'.$position;
+            $this->line("指派 8332（第 2 順位）排序後對應官網 {$card}");
+            $this->showExpertChanges($plan['payload']);
             $fields = $plan['payload']['fields'];
-            $this->check(empty($plan['classification']['_failed']) && $fields['分析師2'] === '小洋'
-                && $fields['分析師2推薦短文'] === self::BODY
-                && str_contains($fields['分析師2推薦投注'], self::PICK), '官網合盤分類或署名不符，停止更新');
+            $this->check(empty($plan['classification']['_failed']), 'GPT 分類失敗，停止更新');
+            $this->check($fields[$card] === '小洋' && $fields[$card.'推薦短文'] === self::BODY
+                && str_contains($fields[$card.'推薦投注'], self::PICK), '官網合盤分類或署名不符，停止更新');
+            if (! $this->option('apply')) {
+                return self::SUCCESS;
+            }
 
             DB::transaction(function () use ($snapshot, $publisher, $plan, $retry) {
                 $current = $this->inspect($publisher);
@@ -93,6 +107,34 @@ final class RestoreG3Pick extends Command
             $this->error($e->getMessage());
 
             return self::FAILURE;
+        }
+    }
+
+    private function change(string $field, mixed $before, mixed $after): void
+    {
+        $json = fn ($value) => json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        $this->output->writeln($field.'  '.$json($before).' → '.$json($after), OutputInterface::OUTPUT_RAW);
+    }
+
+    private function showExpertChanges(array $payload): void
+    {
+        $client = Http::withBasicAuth(config('ppb_line.wp_user'), config('ppb_line.wp_app_password'))
+            ->withoutRedirecting()->timeout(30);
+        try {
+            $post = $client->get('https://csdatw.com/wp-json/wp/v2/expert/31143', ['context' => 'edit']);
+            $acf = $client->get('https://csdatw.com/wp-json/acf/v3/expert/31143');
+        } catch (ConnectionException) {
+            throw new \DomainException('無法連線讀取 Expert 31143，停止更新');
+        }
+        $this->check($post->successful() && $post->json('id') === 31143 && $post->json('type') === 'expert'
+            && $post->json('status') === 'publish' && is_string($post->json('content.raw')), '無法核對已發布的 Expert 31143');
+        $fields = $acf->json('acf') ?? $acf->json('fields');
+        $this->check($acf->successful() && is_array($fields) && $fields !== [], '無法讀取 Expert 31143 的 ACF 欄位');
+        foreach ($payload['post'] as $key => $value) {
+            $this->change('WP '.$key, $post->json($key === 'content' ? 'content.raw' : $key), $value);
+        }
+        foreach ($payload['fields'] as $key => $value) {
+            $this->change('ACF '.$key, array_key_exists($key, $fields) ? $fields[$key] : '（未回傳）', $value);
         }
     }
 
@@ -121,9 +163,13 @@ final class RestoreG3Pick extends Command
         $this->check($state?->content_sha256 === hash('sha256', $row->analysis_text) && ! $state->open_substitute, '稿件狀態已變動');
         $subject = app(EvaluationSubjects::class)->forNative(12);
         $key = ['game_id' => 816, 'subject_type' => $subject['type'], 'subject_id' => $subject['id']];
-        $this->check(! DB::table('ppb_evaluation_attendance')->where('game_id', 816)
+        $attendance = DB::table('ppb_evaluation_attendance')->where('game_id', 816)
             ->where(fn ($q) => $q->where($key)->orWhere(['subject_type' => 'v2', 'subject_id' => 12])->orWhere('waived_submission_id', 8252))
-            ->lockForUpdate()->first(), '小洋仍有考勤紀錄，請先核對');
+            ->lockForUpdate()->first();
+        if ($attendance) {
+            $this->change('考勤（小洋）', $attendance, $attendance);
+            throw new \DomainException('小洋仍有考勤紀錄，請先核對');
+        }
         $waiver = DB::table('ppb_attendance_waivers')->where('submission_id', 8252)->lockForUpdate()->first();
         $moves = DB::table('ppb_substitutions')->where('assignment_id', 8332)->lockForUpdate()->get();
         $move = $moves->first();
@@ -140,7 +186,7 @@ final class RestoreG3Pick extends Command
                 && preg_match('/^(?:推\s*(?:全場)?讓分\s*)?達拉斯獨行俠\+15\.5$/uD', trim($row->recommend_pick)), '自動代稿內容已變動');
         }
 
-        return compact('game', 'pub', 'a', 'row', 'rows', 'move', 'state', 'waiver', 'retry');
+        return compact('game', 'pub', 'a', 'row', 'rows', 'move', 'state', 'waiver', 'attendance', 'retry');
     }
 
     private function restore(array $current, array $plan): void
