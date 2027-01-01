@@ -22,6 +22,43 @@
 .labor-management .labor-document-label{font-size:12px;color:#64748b}
 .labor-management .labor-signature-history-link button{appearance:none;border:0;background:transparent;padding:0;font:inherit;font-size:13px;cursor:pointer}
 .labor-management .labor-identity,.labor-management .labor-date,.labor-management .labor-status{white-space:nowrap}
+.labor-management .writer-savings {
+    display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap;
+    gap:12px; padding:16px 20px; margin:0 0 20px; border-radius:10px;
+    background:#f0f4ff; color:#53647e; font-size:13px; line-height:1.7;
+}
+.labor-management .writer-savings strong { color:var(--admin-primary); font-size:15px }
+.labor-management .writer-savings > strong { font-size:22px; font-variant-numeric:tabular-nums }
+.labor-management .labor-batch-actions select,.labor-management .labor-create-row select {
+    min-height:38px; border:1px solid var(--admin-border); border-radius:8px; padding:0 12px;
+}
+.labor-management form.labor-batch-actions { padding-top:18px; border-top:1px solid var(--admin-border) }
+.labor-management .labor-batch-actions .link,.labor-management .labor-actions .labor-document-actions .link {
+    display:inline-flex; align-items:center; padding:6px 10px; border-radius:7px;
+    border:1px solid var(--admin-border); color:var(--admin-primary); background:white; cursor:pointer;
+}
+.labor-management .labor-group th { background:#eef2fb; color:#304273 }
+@media(max-width:680px) {
+    .labor-management .labor-create-row,.labor-management div.labor-batch-actions { display:grid; grid-template-columns:minmax(0,1fr); gap:10px }
+    .labor-management .labor-create-row > :is(select,button),.labor-management .labor-batch-actions .action { width:100% }
+    .labor-management .labor-section .data-table,.labor-section tbody,.labor-section .labor-group th:first-child {
+        display:block; min-width:0; width:100%;
+    }
+    .labor-management .labor-section tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; padding:16px 0 }
+    .labor-management .labor-section .labor-group { display:block; padding:0 }
+    .labor-section .labor-group th:not(:first-child) { display:none }
+    .labor-management .labor-section td { padding:0; border:0; white-space:normal; overflow-wrap:anywhere }
+    .labor-section td:first-child { font-weight:700 }
+    .labor-section td:nth-child(2) { text-align:right }
+    .labor-section td:is(.labor-date,:last-child) { grid-column:1/-1 }
+    .labor-section td.labor-status::before { display:block; font-size:12px; color:#64748b }
+    .labor-section td:nth-child(4)::before { content:"發送狀態" }
+    .labor-section td:nth-child(5)::before { content:"簽名狀態" }
+    .labor-section .labor-actions { gap:10px }
+    .labor-section .labor-document-actions { width:100% }
+    .labor-section .labor-document-label { width:44px }
+    .labor-management .labor-section tr + tr { border-top:1px solid var(--admin-border) }
+}
 </style>
 @endpush
 @section('body')

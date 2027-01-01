@@ -2,13 +2,20 @@
 <h2 id="laborDocumentsTitle" class="card-title">報酬單與勞報</h2>
 @if(!$salaryReady)<p>報酬單資料表尚未建立，請依既有 migration 閘門處理。</p>@endif
 <div class="labor-actions labor-batch-actions">
-<form method="post" action="{{ route('ppb.labor.salary.create-all') }}" onsubmit="return confirm('只產生上個月報酬單，不發送 LINE。確定為所有分析師產生？')">@csrf<input type="hidden" name="confirmed" value="1"><button class="action" @disabled(!$salaryReady)>全部產生上月報酬單</button></form>
-<form method="post" action="{{ route('ppb.labor.salary.send-all') }}" onsubmit="return confirm('將透過目前設定的 LINE 頻道，發送上個月報酬單卡片給分析師，以及上月已儲存薪資且已綁定 LINE 的行政人員與臨時人員；沒有文件時會先產生。確定發送？')">@csrf<input type="hidden" name="confirmed" value="1"><button class="action labor-secondary" @disabled(!$salaryReady)>LINE 批次發送上月報酬單</button></form>
+<form method="post" action="{{ route('ppb.labor.salary.create-all') }}" onsubmit="return confirm('只產生上個月報酬單，不發送 LINE。自動上稿帳號不產生單據。確定產生？')">@csrf<input type="hidden" name="confirmed" value="1"><button class="action" @disabled(!$salaryReady)>全部產生上月報酬單</button></form>
+<form method="post" action="{{ route('ppb.labor.salary.send-all') }}" onsubmit="return confirm('將透過目前設定的 LINE 頻道，發送上個月報酬單卡片給分析師，以及上月已儲存薪資且已綁定 LINE 的行政人員與臨時人員；沒有文件時會先產生。自動上稿帳號不發送。確定發送？')">@csrf<input type="hidden" name="confirmed" value="1"><button class="action labor-secondary" @disabled(!$salaryReady)>LINE 批次發送上月報酬單</button></form>
 </div>
 <form class="labor-actions labor-batch-actions" method="get" action="{{ route('ppb.labor.index') }}">
 <label for="laborMonth">月份</label><select id="laborMonth" name="month" class="admin-user-edit-button">
 @foreach($months as $availableMonth)<option value="{{ $availableMonth }}" @selected($availableMonth === $month)>{{ $availableMonth }}</option>@endforeach
 </select><button type="submit" class="link">查看</button></form>
+@if($writer ?? null)
+<div class="writer-savings">
+    <div><strong>{{ $month }}　自動上稿節省費用</strong>
+    <div>{{ $writer->display_name ?: $writer->name }} · 依當月一般計酬規則估算，不產生或發送單據</div></div>
+    <strong>{{ $savings === null ? '暫時無法計算' : 'NT$ '.number_format($savings) }}</strong>
+</div>
+@endif
 <div class="table-scroll"><table class="data-table"><tbody>
 @php $lastGroup=null; @endphp
 @forelse($documents as $d)
@@ -49,7 +56,7 @@ $due=!$carry || $carry->accrued>=500;
 @if($d->report_id)<a class="link" data-labor-preview href="{{ route('ppb.labor.preview',$d->report_id) }}">預覽</a><a class="link" href="{{ route('ppb.labor.download',$d->report_id) }}">下載</a>
 @else <span>{{ $d->report_count > 1 ? '資料重複，請核對' : '尚未產生' }}</span> @endif</div>
 @endif
-@if($d->salary_count <= 1 && $d->report_count <= 1 && $salaryReady && (($due && $d->report_id) || ($d->salary_id && $d->salary_month === $previousMonth)))
+@if((int) $d->analyst_id !== \App\Models\PpbAnalyst::AUTO_WRITER_ID && $d->salary_count <= 1 && $d->report_count <= 1 && $salaryReady && (($due && $d->report_id) || ($d->salary_id && $d->salary_month === $previousMonth)))
 <form method="post" action="{{ $due && $d->report_id ? route('ppb.labor.send',$d->report_id) : route('ppb.labor.salary.send',$d->salary_id) }}" onsubmit="return confirm('{{ $d->signed_path ? (\App\Services\Ppb\Labor\PayrollMonths::ready() ? '已簽文件會保留。' : '已簽文件會保留，並沿用本筆紀錄重新簽署。') : '' }}確定透過 LINE 發送此月份可用的單據？')">@csrf
 <input type="hidden" name="revision" value="{{ $due && $d->report_id ? $d->report_revision : $d->salary_revision }}"><button class="link" type="submit">LINE 發送報酬單卡片</button></form>
 @endif

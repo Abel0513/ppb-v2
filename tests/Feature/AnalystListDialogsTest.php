@@ -95,7 +95,7 @@ class AnalystListDialogsTest extends TestCase
     {
         $html=$this->get(self::URL)->assertOk()->getContent();$x=$this->xpath($html);
         foreach ([7,8] as $id) {
-            $button=$x->query('//tr[td[1]="#'.$id.'"]/td[last()]//button[@data-analyst-labor]')->item(0);
+            $button=$x->query('//tr[td[1]="#'.$id.'"]/td[5]//button[@data-analyst-labor]')->item(0);
             self::assertNotNull($button);self::assertSame(self::URL.'/'.$id.'/labor-details',$button->getAttribute('data-read-url'));
             self::assertSame(self::URL.'/'.$id.'/labor-details',$button->getAttribute('data-save-url'));
             foreach (['front','back'] as $side) self::assertSame(self::URL.'/'.$id.'/labor-details/images/'.$side,$button->getAttribute('data-'.$side.'-url'));
@@ -159,7 +159,7 @@ class AnalystListDialogsTest extends TestCase
         $before=DB::table('ppb_line_bindings')->orderBy('id')->get()->toJson();
         $html=$this->get(self::URL)->assertOk()->getContent();$x=$this->xpath($html);
         $headers=[];foreach($x->query('//table[@id="analystBindingTable"]/thead/tr/th') as $th)$headers[]=$th->textContent;
-        self::assertSame(['ID','姓名','身份','賽事排班顯示','編輯','LINE 顯示名稱','綁定狀態','操作'],$headers);
+        self::assertSame(['ID','姓名','身份','賽事排班顯示','資料操作','LINE 顯示名稱','綁定狀態','LINE 操作'],$headers);
         foreach($x->query('//table[@id="analystBindingTable"]/tbody/tr') as $tr) self::assertSame(8,$tr->getElementsByTagName('td')->length);
         foreach (['','?modal=1'] as $query) {
             $form=$this->xpath($this->get(self::URL.'/7/edit'.$query)->assertOk()->getContent());

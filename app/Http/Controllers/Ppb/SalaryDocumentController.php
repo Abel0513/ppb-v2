@@ -45,11 +45,17 @@ class SalaryDocumentController
         return $ids;
     }
 
+    private function batchAnalysts(): \Illuminate\Support\Collection
+    {
+        return PpbAnalyst::whereIn('user_type', [0, 1])->whereKeyNot(PpbAnalyst::AUTO_WRITER_ID)
+            ->orderBy('sort_id')->orderBy('id')->pluck('name', 'id');
+    }
+
     public function createAll(Request $request,SalaryDocuments $documents)
     {
         $this->ready(); $request->validate(['confirmed'=>['required','accepted']]);
         $month=app(SalaryRewardData::class)->previousMonth(); $ok=$failed=0;$messages=[];$zero=[];
-        foreach(PpbAnalyst::whereIn('user_type',[0,1])->orderBy('sort_id')->orderBy('id')->pluck('name','id') as $id=>$name) {
+        foreach($this->batchAnalysts() as $id=>$name) {
             try{
                 $result=$documents->generate((int)$id,(int)$request->user('ppb')->id,$month,refreshUnsigned:true,skipZero:true);
                 if ($result === null) {
@@ -78,7 +84,7 @@ class SalaryDocumentController
         $zero = [];
         $rated = RatingMonthCompletion::allowsSalary($month);
         if ($rated) {
-            foreach(PpbAnalyst::whereIn('user_type',[0,1])->orderBy('sort_id')->orderBy('id')->pluck('name','id') as $id=>$name){
+            foreach($this->batchAnalysts() as $id=>$name){
                 try{
                     $r=DB::table('ppb_salary_documents')->where('analyst_id',$id)->where('salary_month',$month)->orderByDesc('id')->first();
                     if (!$r) {

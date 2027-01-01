@@ -1,5 +1,6 @@
 <?php
 namespace App\Services\Ppb\Labor;
+use App\Models\PpbAnalyst;
 
 use App\Services\Ppb\Evaluation\RatingMonthCompletion;
 use App\Services\Ppb\Line\LineMessaging;
@@ -26,6 +27,7 @@ final class LaborCardDelivery
     }
     private function deliver(object $row,?int $salaryRevision,?int $reportId,?int $reportRevision): bool
     {
+        abort_if((int) $row->analyst_id === PpbAnalyst::AUTO_WRITER_ID, 422, '自動上稿帳號僅統計節省費用，不產生或發送單據。');
         if (! RatingMonthCompletion::allowsSalary($row->salary_month)) {
             throw new RatingIncomplete();
         }

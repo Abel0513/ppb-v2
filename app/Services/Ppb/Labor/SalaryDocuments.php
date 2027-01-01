@@ -1,5 +1,6 @@
 <?php
 namespace App\Services\Ppb\Labor;
+use App\Models\PpbAnalyst;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\{DB,Storage};
 use Illuminate\Support\Str;
@@ -13,6 +14,7 @@ class SalaryDocuments
     }
     public function generate(int $analyst,int $owner,?string $month=null,bool $refreshUnsigned=false,bool $skipZero=false): ?array
     {
+        abort_if($analyst === PpbAnalyst::AUTO_WRITER_ID, 422, '自動上稿帳號僅統計節省費用，不產生或發送單據。');
         $month ??= app(SalaryRewardData::class)->previousMonth();
         $existing=$this->forMonth($analyst,$month);
         $report=$refreshUnsigned?$this->reportForMonth($analyst,$month):null;

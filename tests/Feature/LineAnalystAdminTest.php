@@ -45,7 +45,7 @@ class LineAnalystAdminTest extends TestCase
             $headers = $xpath->query('(//table)[1]/thead/tr/th');
             self::assertSame($columns, $headers->length);
             self::assertSame('賽事排班顯示', $headers->item(3)->textContent);
-            self::assertSame('編輯', $headers->item(4)->textContent);
+            self::assertSame('資料操作', $headers->item(4)->textContent);
             if ($owner) self::assertSame('LINE 顯示名稱', $headers->item(5)->textContent);
             self::assertSame($columns, $xpath->query('(//table)[1]/tbody/tr[1]/td')->length);
 
@@ -79,7 +79,7 @@ class LineAnalystAdminTest extends TestCase
         self::assertSame(0, $xpath->query('(//table)[1]//form | (//table)[1]//select')->length);
         self::assertSame(1, $xpath->query('//dialog//select[@name="contact_id"]')->length);
         self::assertSame(1, $xpath->query('(//table)[2]//select[@name="analyst_id"]')->length);
-        foreach ([7 => ['綁定', '勞報資料'], 8 => ['換綁', '解除綁定', '勞報資料']] as $id => $expected) {
+        foreach ([7 => ['綁定'], 8 => ['換綁', '解除綁定']] as $id => $expected) {
             $buttons = $xpath->query("//tr[td[1]='#$id']/td[last()]//button");
             self::assertSame($expected, array_map(fn ($button) => trim($button->textContent), iterator_to_array($buttons)));
         }

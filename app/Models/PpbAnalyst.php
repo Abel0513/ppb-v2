@@ -8,6 +8,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 /** PPB A3 | 2026-11-03 | Analyst identity is distinct from login account. */
 class PpbAnalyst extends Model
 {
+    /** V2 analyst used by the automatic substitute writer. Never apply to staff IDs. */
+    public const AUTO_WRITER_ID = 18;
+
     protected $table = 'ppb_analysts';
     protected $fillable = ['account_id', 'name', 'display_name', 'status', 'internal_notes','user_type','color','background','wp_photo','author_id','line_id','line_name','rating_level','analyst_level'];
     protected $hidden = ['line_id','line_name'];

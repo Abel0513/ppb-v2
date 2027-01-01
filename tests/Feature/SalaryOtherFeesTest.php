@@ -396,7 +396,7 @@ class SalaryOtherFeesTest extends TestCase
             }
             $title=$category==='admin'?'行政人員':'臨時人員';
             $page->assertSeeInOrder(['<div class="card">','<nav class="staff-tabs"','</nav>',
-                '<h2 class="card-title">'.$title.'</h2>','新增人員'],false);
+                '<h2 class="card-title">'.$title.'</h2>','aria-controls="create-staff"','<dialog class="staff-modal" id="create-staff"','新增人員','</dialog>'],false);
             $page->assertSeeInOrder(array_reverse($names));
         }
         $this->assertDatabaseCount('ppb_staff',4);
@@ -836,7 +836,7 @@ class SalaryOtherFeesTest extends TestCase
         $this->postJson("$url/7/bind",$bind)->assertRedirect();
         $this->postJson("$url/8/bind",['category'=>'temporary']+$bind)->assertConflict();
         $page=$this->get(self::HOST.'/admin/analysts?category=admin')->assertOk()->assertSee('換綁')->assertSee('解除綁定')
-            ->assertSee('<td>慧娟</td>',false)->assertSee('id="edit-staff-7"',false)->assertDontSee('<summary>編輯',false);
+            ->assertSee('<td data-label="LINE 顯示名稱">慧娟</td>',false)->assertSee('id="edit-staff-7"',false)->assertDontSee('<summary>編輯',false);
         $user='U'.str_repeat('d',32);
         self::assertSame('STAFF_BOUND',app(\App\Services\Ppb\Line\LineWebhook::class)->event($user,[],'event'));
         self::assertNull(app(\App\Services\Ppb\Line\LineBindings::class)->resolve($user));
