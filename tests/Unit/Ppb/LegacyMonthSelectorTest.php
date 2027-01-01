@@ -21,6 +21,23 @@ final class LegacyMonthSelectorTest extends TestCase
         self::assertCount(1,$s['salary_short']);self::assertSame(1,(int)$s['salary_short'][0]['is_bonus']);self::assertCount(1,$s['salary_long']);
         self::assertCount(5,$s['cache_update']);self::assertCount(2,$s['rated']);
     }
+    public function test_only_pay_changes_for_judged_substitutes_from_december_onward(): void
+    {
+        $selector = new LegacyMonthSelector;
+        foreach (['2026-11'=>0, '2026-12'=>1, '2027-01'=>1] as $month=>$expected) {
+            $pick = $this->pick(['recommended_time'=>$month.'-01 00:00:00',
+                '_is_substitution'=>true, '_absence_key'=>'legacy:3']);
+            $schedules = ['legacy:9'=>['market_type'=>1]];
+            $author = $selector->select([$pick], 'legacy:2', $month, $schedules);
+            self::assertCount($expected, $author['salary_short']);
+            self::assertSame([], $author['rated']);
+            self::assertSame([], $author['settled_rating']);
+            $original = $selector->select([$pick], 'legacy:3', $month, $schedules);
+            self::assertSame([], $original['salary_short']);
+            self::assertSame([$pick], $original['absences']);
+        }
+    }
+
     public function test_view_and_rating_denominators_and_bonus_long_filters_remain_distinct(): void
     {
         $c=new LegacyMonthSelector;$rows=[$this->pick(),$this->pick(['_is_substitution'=>true]),$this->pick(['is_long'=>1,'is_bonus'=>1])];

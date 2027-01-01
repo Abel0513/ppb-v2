@@ -58,7 +58,8 @@ final class RatingPayDetails
             $picks=$current['selected']['salary_short'];usort($picks,fn($a,$b)=>$a['recommended_time']<=>$b['recommended_time']);
             foreach($picks as $p){$market=(int)$meta['schedules'][$p['_schedule_key']]['market_type'];$bonus=(int)$p['is_bonus'];$win=(int)$p['is_win'];$level=$current['level'];
                 $base=$this->pay->shortPickPay($level,$market,$bonus,2);$amount=$this->pay->shortPickPay($level,$market,$bonus,$win);
-                $rows[]=['gameNo'=>$this->gameNo($p).($bonus===1?' BONUS':''),'gameNoUnverified'=>($p['_source_type']??null)==='legacy'&&\App\Services\Ppb\Evaluation\LegacyPickGameCode::stored($p)===null,'gameDate'=>$this->date($p['recommended_time']),'matchup'=>$this->matchup($p),'type'=>$market===2?'三路盤':'兩路盤','result'=>$win===1?'勝':'敗','ratingLevel'=>$level??2,'ratingText'=>['C','B','A','S'][$level??2],'basePay'=>$base,'targetPay'=>$amount-$base,'pay'=>$amount];
+                $gameNo = $this->gameNo($p).($bonus === 1 ? ' BONUS' : '').(!empty($p['_is_substitution']) ? '（代班）' : '');
+                $rows[]=['gameNo'=>$gameNo,'gameNoUnverified'=>($p['_source_type']??null)==='legacy'&&\App\Services\Ppb\Evaluation\LegacyPickGameCode::stored($p)===null,'gameDate'=>$this->date($p['recommended_time']),'matchup'=>$this->matchup($p),'type'=>$market===2?'三路盤':'兩路盤','result'=>$win===1?'勝':'敗','ratingLevel'=>$level??2,'ratingText'=>['C','B','A','S'][$level??2],'basePay'=>$base,'targetPay'=>$amount-$base,'pay'=>$amount];
             }$total=$salary['short'];
         }elseif($kind==='long'){
             $picks=$current['selected']['salary_long'];usort($picks,fn($a,$b)=>$a['recommended_time']<=>$b['recommended_time']);
