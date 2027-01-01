@@ -63,7 +63,7 @@ class ExpertPublisher
     }
 
     /** Simulate the takeover before writing anything. Freeze GPT decisions for replay under lock. */
-    public function recoveryPlan(PpbGame $game, array $rows, int $assignment, ?array $draft): array
+    public function recoveryPlan(PpbGame $game, array $rows, int $assignment, ?array $draft, ?int $position = null): array
     {
         $proposed = array_map(fn ($row) => clone $row, $rows);
         foreach ($proposed as $p) {
@@ -76,17 +76,18 @@ class ExpertPublisher
             }
         }
         $classification = null;
-        $payload = $this->buildPayload($game, $proposed, $classification);
+        $pin = $position === null ? null : [$assignment, $position];
+        $payload = $this->buildPayload($game, $proposed, $classification, $pin);
         // Recovery never renames the Expert. Number-correction flows still sync their titles.
         unset($payload['post']['title']);
 
-        return compact('payload', 'classification');
+        return compact('payload', 'classification') + ($pin ? ['pin' => $pin] : []);
     }
 
     public function matchesPlan(PpbGame $game, array $rows, array $plan): bool
     {
         $classification = $plan['classification'];
-        $payload = $this->buildPayload($game, $rows, $classification);
+        $payload = $this->buildPayload($game, $rows, $classification, $plan['pin'] ?? null);
         unset($payload['post']['title']);
 
         return $payload === $plan['payload'];
@@ -95,6 +96,14 @@ class ExpertPublisher
     public function updateRecovered(PpbGame $game, int $assignment, object $expected, array $plan): string
     {
         return $this->enabled() ? $this->send($game, requiredDrafts: [$assignment], expected: $expected, plan: $plan) : 'configuration_error';
+    }
+
+    /** Human corrections have no generated draft. Require the exact existing identity and locked payload. */
+    public function updateExistingPlan(PpbGame $game, object $expected, array $plan): string
+    {
+        if (!$this->enabled() || empty($expected->wp_expert_id) || empty($plan['payload'])) return 'configuration_error';
+
+        return $this->send($game, expected: $expected, plan: $plan);
     }
 
     private function send(PpbGame|PpbAssignment $hint, bool $window = false, array $requiredDrafts = [], ?object $expected = null, ?array $plan = null): string
@@ -111,7 +120,7 @@ class ExpertPublisher
             app(AssignmentManuscripts::class)->bindImports($seats);
             // Recovery must match the committed submissions before claiming the update.
             $prepared = null;
-            if ($requiredDrafts) {
+            if ($requiredDrafts || $plan) {
                 $prepared = $this->picks($game);
                 $saved = array_filter($prepared, fn ($p) => isset($p->generatedLabel));
                 if (array_diff($requiredDrafts, array_column($saved, 'id'))) return 'drafts_missing';
@@ -247,7 +256,7 @@ class ExpertPublisher
         return $this->buildPayload($game, $this->picks($game));
     }
 
-    private function buildPayload(PpbGame $game, array $all, ?array &$classification = null): array
+    private function buildPayload(PpbGame $game, array $all, ?array &$classification = null, ?array $pin = null): array
     {
         // Neither incomplete drafts nor stale events can supply an unpublished version.
         foreach ($all as $slot) {
@@ -318,6 +327,17 @@ class ExpertPublisher
             $items[]=['name'=>$name,'photo'=>$photo,'recommend'=>$rec['recommend']??'','recommend_pick'=>(string)($rec['recommend_pick']??''),'short_analysis'=>(string)$p->analysis_text,'is_empty'=>false,'index'=>$i];
         }
         $items=self::sortAnalysts($items);
+        // A targeted recovery can reserve a display position without splitting a byline from its text.
+        if ($pin !== null) {
+            [$assignment, $position] = $pin;
+            $index = array_search($assignment, array_column($normal, 'id'), true);
+            $offset = array_search($index, array_column($items, 'index'), true);
+            if ($index === false || $offset === false || $position < 1 || $position > count($normal)) {
+                throw new \DomainException('合盤席位不符');
+            }
+            $card = array_splice($items, $offset, 1);
+            array_splice($items, $position - 1, 0, $card);
+        }
         $start = $clock->actual($game, $fixture) ?? $game->recommended_at;
         $number=$game->lotteryNumber();$number=empty($number)?'8888':$number;
         // WPF:325,342-345: fixture binding, never fuzzy team/time lookup.
