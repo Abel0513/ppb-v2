@@ -34,7 +34,7 @@
         <td data-label="分析短文">@if(preg_match('~^https?://~i',$slot['recommend']))<a class="analysis-link" href="{{ $slot['recommend'] }}" target="_blank" rel="noopener noreferrer">{{ $slot['recommend'] }}</a>@else—@endif</td>
     @elseif($slot['editable'])
         <td data-label="推薦投注"><input class="input-field" type="text" name="recommend_pick" form="{{ $formId }}" data-pick="{{ $slot['assignment_id'] }}" data-card="{{ $game->id }}" data-field="recommend_pick" value="{{ $slot['recommend'] }}">@if($suffix)<span class="substitute-note">{{ $suffix }}</span>@endif</td>
-        <td data-label="分析短文"><form data-workbench-autosave id="{{ $formId }}" data-revision="{{ $slot['revision_token'] }}" data-card="{{ $game->id }}" data-pick-id="{{ $slot['assignment_id'] }}" action="{{ route('ppb.workbench.autosave') }}" method="post">@csrf<input class="input-field" type="text" name="short_analysis" data-pick="{{ $slot['assignment_id'] }}" data-card="{{ $game->id }}" data-field="short_analysis" value="{{ $slot['analysis'] }}"><span class="save-status" data-save-status aria-live="polite"></span></form></td>
+        <td data-label="分析短文"><form data-workbench-autosave data-retry-token="{{ $slot['retry_token'] }}" id="{{ $formId }}" data-revision="{{ $slot['revision_token'] }}" data-card="{{ $game->id }}" data-pick-id="{{ $slot['assignment_id'] }}" action="{{ route('ppb.workbench.autosave') }}" method="post">@csrf<input class="input-field" type="text" name="short_analysis" data-pick="{{ $slot['assignment_id'] }}" data-card="{{ $game->id }}" data-field="short_analysis" value="{{ $slot['analysis'] }}"><span class="save-status" data-save-status aria-live="polite"></span></form></td>
     @else
         <td data-label="推薦投注"><input class="input-readonly" type="text" readonly value="{{ $slot['recommend'].$suffix }}"></td><td data-label="分析短文"><input class="input-readonly" type="text" readonly value="{{ $slot['analysis'] }}"></td>
     @endif
@@ -54,5 +54,5 @@
 </div></div>
 </div></div></div>
 @include('ppb.line.workbench-modals')
-<script src="{{ asset('assets/ppb/workbench-autosave.js') }}?v=20261222a" defer></script><script src="{{ asset('assets/ppb/workbench-legacy.js') }}?v=20261231a" defer></script>
+<script src="{{ asset('assets/ppb/workbench-autosave.js') }}?v=20270101a" defer></script><script src="{{ asset('assets/ppb/workbench-legacy.js') }}?v=20261231a" defer></script>
 </body></html>

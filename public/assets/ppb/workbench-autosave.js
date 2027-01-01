@@ -14,15 +14,21 @@
         const send = async (version, leaving) => {
             if (!failed) setStatus('saving', '儲存中...');
             try {
-                const response = await fetch(form.action, {
-                    method: 'POST', keepalive: leaving,
-                    headers: {'Content-Type':'application/json', Accept:'application/json', 'X-CSRF-TOKEN':form.querySelector('[name="_token"]').value},
-                    body: JSON.stringify({pick_id:id, recommend_pick:rec.value, short_analysis:text.value, revision_token:form.dataset.revision})
-                });
-                const result = await response.json().catch(() => ({})) || {};
+                const payload = {pick_id:id, recommend_pick:rec.value, short_analysis:text.value, retry_token:form.dataset.retryToken};
+                const post = async revision_token => {
+                    const response = await fetch(form.action, {
+                        method: 'POST', keepalive: leaving,
+                        headers: {'Content-Type':'application/json', Accept:'application/json', 'X-CSRF-TOKEN':form.querySelector('[name="_token"]').value},
+                        body: JSON.stringify({...payload, revision_token})
+                    });
+                    return [response, await response.json().catch(() => ({})) || {}];
+                };
+                let [response, result] = await post(form.dataset.revision);
+                if (response.status === 409 && result.retry_revision_token) [response, result] = await post(result.retry_revision_token);
                 if ([401,403,419].includes(response.status)) throw new Error('登入已失效或權限不足，請重新登入。');
                 if (!response.ok || !result.saved || !result.revision_token) throw new Error(result.message || '儲存失敗，請保留內容後再試。');
                 form.dataset.revision = result.revision_token;
+                form.dataset.retryToken = result.retry_token;
                 if (version === generation) {
                     dirty.delete(flush);
                     failed = false;

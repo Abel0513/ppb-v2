@@ -8,6 +8,35 @@ class WorkbenchAutosaveTest extends TestCase
 {
     use LineBusinessFixture;
     private function save(array $extra=[]){return $this->postJson('https://v2.csdatw.xyz/liff/upload/autosave',$extra+['revision_token'=>$this->token(3),'pick_id'=>3,'recommend_pick'=>' 推薦 ','short_analysis'=>" \n第一段\n\n第二段 \n"]);}
+    public function test_long_publication_after_open_does_not_block_autosave_or_confirmation(): void
+    {
+        $this->businessDatabase();
+        $pick = $this->get('https://v2.csdatw.xyz/liff/upload')->assertOk()->viewData('picks')[0];
+        DB::table('ppb_games')->where('id', 1)->update(['wp_locked_at'=>now(), 'updated_at'=>now()]);
+        $saved = $this->save(['revision_token'=>$pick['revision_token']])->assertOk()->json();
+        $this->sendManuscript(3, false, ['revision_token'=>$saved['revision_token']])->assertOk();
+        $this->assertDatabaseHas('ppb_submissions', ['assignment_id'=>3, 'analysis_text'=>'本人短文', 'recommend_pick'=>'推大分']);
+        Http::assertNothingSent();
+    }
+
+    public function test_retry_requires_unchanged_text_and_assignment_context(): void
+    {
+        $this->businessDatabase();
+        $pick = $this->get('https://v2.csdatw.xyz/liff/upload')->assertOk()->viewData('picks')[0];
+        $tokens = array_intersect_key($pick, array_flip(['revision_token','retry_token']));
+        DB::table('ppb_submissions')->where('id', 3)->update(['updated_at'=>now()]);
+        $next = $this->save($tokens)->assertConflict()->assertJsonStructure(['retry_revision_token'])->json('retry_revision_token');
+        self::assertSame($this->token(3), $next);
+        $tokens['revision_token'] = $next;
+        $saved = $this->save($tokens)->assertOk()->json();
+        DB::table('ppb_games')->update(['home_team'=>'更正主隊']);
+        $this->save($saved)->assertConflict()->assertJsonMissingPath('retry_revision_token');
+        DB::table('ppb_games')->update(['home_team'=>'H']);
+        DB::table('ppb_submissions')->where('id', 3)->update(['analysis_text'=>'後台改稿']);
+        $this->save($saved)->assertConflict()->assertJsonMissingPath('retry_revision_token');
+        $this->assertDatabaseHas('ppb_submissions', ['id'=>3,'analysis_text'=>'後台改稿']);
+    }
+
     public function test_number_only_change_preserves_revision_but_game_and_admin_edits_still_conflict(): void
     {
         $this->businessDatabase();

@@ -151,11 +151,12 @@ class LinePortalController extends Controller
     {
         // D18 / ULF:716-753: both fields overwrite the official manuscript, never a draft.
         $data=$request->validate(['pick_id'=>['required','integer','min:1'],'revision_token'=>['required','string','regex:/^[a-f0-9]{64}$/D'],
+            'retry_token'=>['sometimes','string','regex:/^[a-f0-9]{64}$/D'],
             'recommend_pick'=>['present','nullable','string','max:3000'],'short_analysis'=>['present','nullable','string','max:60000'],
             'line_id'=>['prohibited'],'analyst_id'=>['prohibited'],'author_id'=>['prohibited']]);
-        $revision=app(\App\Services\Ppb\Line\WorkbenchAutosave::class)->save($request->attributes->get('ppb_line_analyst')->id,$data,
+        $tokens=app(\App\Services\Ppb\Line\WorkbenchAutosave::class)->save($request->attributes->get('ppb_line_analyst')->id,$data,
             workbench: $request->routeIs('ppb.workbench.autosave'));
-        return response()->json(['saved'=>true,'revision_token'=>$revision]);
+        return response()->json(['saved'=>true]+$tokens);
     }
 
     public function draft(Request $request)

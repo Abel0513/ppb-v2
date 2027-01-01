@@ -34,4 +34,17 @@ finish({ok:true,async json(){return {saved:true,revision_token:'fresh'};}});
 assert.equal(await waiting,true);
 assert.equal(forms[0].dataset.revision,'final');
 events.beforeunload({preventDefault(){assert.fail('clean form');}});
+const retried=[];
+forms[0].dataset.retryToken='baseline';
+context.fetch=async(url,o)=>{
+    retried.push(JSON.parse(o.body));
+    if(retried.length===1)return {ok:false,status:409,async json(){return {retry_revision_token:'renewed'};}};
+    return {ok:true,async json(){return {saved:true,revision_token:'saved',retry_token:'new-baseline'};}};
+};
+forms[0].body.listeners.input();
+assert.equal(await flush(),true);
+assert.equal(retried.length,2);
+assert.deepEqual(retried[1],{...retried[0],revision_token:'renewed'});
+assert.equal(forms[0].dataset.retryToken,'new-baseline');
+assert.equal(forms[0].dataset.revision,'saved');
 console.log('D18 dashboard: independent forms, exact 800ms, both official fields and saved states PASS');})().catch(e=>{console.error(e);process.exitCode=1;});
