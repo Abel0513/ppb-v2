@@ -214,7 +214,12 @@ class ScheduleManager
             $this->scope((string)$game->month_key,(int)$game->game_type);
             $locked=PpbGame::whereKey($game->id)->lockForUpdate()->firstOrFail();
             $children=$locked->assignments()->orderBy('id')->lockForUpdate()->get();
-            ScheduleVersion::assert($expectedVersion,ScheduleVersion::game($locked,$children, lock: true));
+            $numberOnly = ($wpMetadataOnly || $numberSynchronized) && array_keys($data) === ['lottery_no']
+                && !array_filter($slots['short'] ?? []) && empty($slots['bonus']) && empty($slots['long'])
+                && empty($slots['_clear']) && empty($slots['_content']);
+            if (!$numberOnly || !hash_equals(ScheduleVersion::number($locked), $expectedVersion)) {
+                ScheduleVersion::assert($expectedVersion, ScheduleVersion::game($locked, $children, lock: true, content: $numberSynchronized ? ($slots['_content'] ?? []) : null));
+            }
             if ($locked->status==='cancelled') $this->reject('已取消的賽事只能查看歷史。');
             if (($data['month_key'] ?? $locked->month_key) !== $locked->month_key ||
                 ($data['game_type'] ?? $locked->game_type) !== $locked->game_type) {
@@ -327,7 +332,7 @@ class ScheduleManager
                 if(($data['lottery_no']??null)===null)unset($notes['lottery_no']);else $notes['lottery_no']=$data['lottery_no'];$data['notes']=json_encode($notes,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);unset($data['lottery_no']);}
             unset($data['game_number'],$data['active_number'],$data['status']);
             $locked->update($data);
-            $this->syncSlots($locked,$slots);
+            if (!$numberOnly) $this->syncSlots($locked,$slots);
             app(FormManuscripts::class)->apply($locked,$slots['_content']??[]);
             $this->event($locked->id,'game.updated',['number'=>$locked->display_code]);
             return $locked;
@@ -340,7 +345,7 @@ class ScheduleManager
             $this->scope((string)$game->month_key,(int)$game->game_type);
             $locked=PpbGame::whereKey($game->id)->lockForUpdate()->firstOrFail();
             $children=$locked->assignments()->orderBy('id')->lockForUpdate()->get();
-            ScheduleVersion::assert($version,ScheduleVersion::game($locked,$children, lock: true));
+            ScheduleVersion::assert($version, ScheduleVersion::number($locked));
             if($locked->status!=='scheduled'||!in_array(trim((string)$locked->lotteryNumber()),['','8888'],true)||$this->verifiedWp($locked)||$this->unresolvedWp($locked))
                 $this->reject('賽事狀態或編號已變更，無法自動補號。');
             $notes=json_decode((string)$locked->notes,true);
@@ -471,7 +476,7 @@ class ScheduleManager
             $this->scope((string)$game->month_key,(int)$game->game_type);
             $locked=PpbGame::whereKey($game->id)->lockForUpdate()->firstOrFail();
             $children=$locked->assignments()->orderBy('id')->lockForUpdate()->get();
-            ScheduleVersion::assert($expectedVersion,ScheduleVersion::game($locked,$children, lock: true));
+            ScheduleVersion::assertRoster($expectedVersion, $locked, $children);
             $states = $requests = collect();
             if (Schema::hasTable('ppb_line_manuscript_states')) {
                 $manuscripts = DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $children->pluck('id'))

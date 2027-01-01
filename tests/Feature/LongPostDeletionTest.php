@@ -22,7 +22,11 @@ class LongPostDeletionTest extends TestCase
     public function test_clear_long_uses_exact_legacy_endpoint_body_and_leaves_expert_untouched(): void
     {
         $this->published();Http::swap((new Factory)->preventStrayRequests()->fake(fn($r)=>Http::response(['ok'=>true])));
-        $game=PpbGame::find(1);self::assertTrue(app(LongPostDeletion::class)->remove($game,ScheduleVersion::game($game),false));
+        $game=PpbGame::find(1);
+        $revision = LongPostDeletion::revision($game);
+        DB::table('ppb_submissions')->where('id',3)->update(['analysis_text'=>'另一席存稿']);
+        self::assertTrue(app(LongPostDeletion::class)->remove($game,$revision,false));
+        $this->assertDatabaseHas('ppb_submissions',['id'=>3,'analysis_text'=>'另一席存稿']);
         Http::assertSentCount(1);Http::assertSent(fn($r)=>$r->method()==='POST'&&$r->url()==='https://csdatw.com/wp-json/yl/v1/delete-post'&&$r->data()===['post_id'=>123,'force'=>true]);
         self::assertSame(0,DB::table('ppb_assignments')->where('kind','long')->count());self::assertSame(1,DB::table('ppb_game_expert_publications')->count());self::assertSame(321,DB::table('ppb_game_expert_publications')->value('wp_expert_id'));
         self::assertSame(1,(int)PpbGame::find(1)->has_long_article);self::assertSame(1,DB::table('ppb_schedule_events')->where('event','line.long_deleted')->count());
@@ -50,7 +54,7 @@ class LongPostDeletionTest extends TestCase
     {
         $this->published();DB::statement('ALTER TABLE ppb_games ADD COLUMN cancel_reason TEXT');DB::statement('ALTER TABLE ppb_games ADD COLUMN cancelled_at DATETIME');
         DB::table('ppb_games')->insert(['id'=>2,'status'=>'scheduled','month_key'=>'2026-12','game_type'=>1,'game_number'=>2,'active_number'=>2]);
-        Http::swap((new Factory)->preventStrayRequests()->fake(fn()=>Http::response(['ok'=>true])));$game=PpbGame::find(1);$version=ScheduleVersion::game($game);
+        Http::swap((new Factory)->preventStrayRequests()->fake(fn()=>Http::response(['ok'=>true])));$game=PpbGame::find(1);$version=LongPostDeletion::revision($game);
         self::assertTrue(app(LongPostDeletion::class)->remove($game,$version,true));
         self::assertSame('scheduled',PpbGame::find(1)->status);self::assertSame(1,(int)PpbGame::find(1)->active_number);self::assertSame(2,(int)PpbGame::find(2)->game_number);
         self::assertSame('published',DB::table('ppb_publications')->value('status'));self::assertNotNull(DB::table('ppb_publications')->value('verified_at'));
@@ -61,19 +65,19 @@ class LongPostDeletionTest extends TestCase
     public function test_disabled_or_test_realm_cannot_delete_or_mutate(string $reason): void
     {
         $this->published();config([$reason==='flag'?'ppb_line.wp_delete_enabled':'ppb_line.mode'=>$reason==='flag'?false:'test']);
-        $game=PpbGame::find(1);$before=$this->businessSnapshot();self::assertFalse(app(LongPostDeletion::class)->remove($game,ScheduleVersion::game($game),true));
+        $game=PpbGame::find(1);$before=$this->businessSnapshot();self::assertFalse(app(LongPostDeletion::class)->remove($game,LongPostDeletion::revision($game),true));
         self::assertSame($before,$this->businessSnapshot());Http::assertNothingSent();
     }
     public function test_false_ok_is_uncertain_and_no_retry_or_local_deletion(): void
     {
         $this->published();Http::swap((new Factory)->preventStrayRequests()->fake(fn()=>Http::response(['ok'=>false])));$game=PpbGame::find(1);
-        foreach(range(1,2) as $attempt){try{app(LongPostDeletion::class)->remove($game,ScheduleVersion::game($game),true);self::fail('Deletion accepted');}catch(\Illuminate\Validation\ValidationException $expected){self::assertNotEmpty($expected->errors());}}
+        foreach(range(1,2) as $attempt){try{app(LongPostDeletion::class)->remove($game,LongPostDeletion::revision($game),true);self::fail('Deletion accepted');}catch(\Illuminate\Validation\ValidationException $expected){self::assertNotEmpty($expected->errors());}}
         self::assertNotNull(PpbGame::find(1));self::assertSame('uncertain',DB::table('ppb_line_manuscript_states')->value('wp_status'));Http::assertSentCount(1);
     }
     public function test_waiver_reference_is_rejected_before_any_remote_deletion(): void
     {
         $this->published();DB::table('ppb_evaluation_attendance')->insert(['subject_type'=>'v2','subject_id'=>7,'game_id'=>1,'waived_submission_id'=>1]);$game=PpbGame::find(1);
-        try{app(LongPostDeletion::class)->remove($game,ScheduleVersion::game($game),false);self::fail('Waiver ignored');}catch(\Illuminate\Validation\ValidationException $expected){self::assertStringContainsString('豁免',$expected->getMessage());}
+        try{app(LongPostDeletion::class)->remove($game,LongPostDeletion::revision($game),false);self::fail('Waiver ignored');}catch(\Illuminate\Validation\ValidationException $expected){self::assertStringContainsString('豁免',$expected->getMessage());}
         self::assertSame('published',DB::table('ppb_line_manuscript_states')->value('wp_status'));Http::assertNothingSent();
     }
     private function staff():void

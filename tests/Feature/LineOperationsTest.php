@@ -22,7 +22,8 @@ class LineOperationsTest extends TestCase
         $roles=Mockery::mock(\Illuminate\Database\Eloquent\Relations\BelongsToMany::class);$roles->shouldReceive('where')->andReturnSelf();$roles->shouldReceive('exists')->andReturn(false);$u->shouldReceive('roles')->andReturn($roles);
         $this->actingAs($u,'ppb');
     }
-    private function revision(int $id=1): string {return app(LineOperations::class)->version(PpbAssignment::findOrFail($id));}
+    private function revision(int $id=1): string {$a=PpbAssignment::findOrFail($id);
+        return $id===1 ? LineOperations::publicationVersion($a, DB::table('ppb_line_manuscript_states')->where('assignment_id',$id)->first()) : app(LineOperations::class)->version($a);}
     private function attempt(string $status='uncertain',int $minutes=16): void
     {
         $this->sendManuscript(1,true)->assertOk();
@@ -384,6 +385,48 @@ class LineOperationsTest extends TestCase
         $this->postJson(self::BASE.'1/line-reconcile',['revision_token'=>$this->revision()])->assertUnprocessable();
         $this->assertDatabaseHas('ppb_line_manuscript_states',['assignment_id'=>1,'wp_status'=>'uncertain','wp_post_id'=>null]);
         $this->assertDatabaseMissing('ppb_publications',['wp_post_id'=>'555']);
+    }
+
+    public function test_offer_and_cancel_watch_the_switch_not_autosaved_body_or_score(): void
+    {
+        $this->businessDatabase();
+        $this->staff();
+        $url = self::BASE.'3/line-offer';
+        foreach ([1,0] as $open) {
+            $token = $this->revision(3);
+            $body = '自動存稿'.$open;
+            DB::table('ppb_submissions')->where('id',3)->update(['analysis_text'=>$body]);
+            DB::table('ppb_line_manuscript_states')->updateOrInsert(['assignment_id'=>3], ['content_sha256'=>hash('sha256',$body),'score_typos'=>10]);
+            $this->postJson($url,['open'=>$open,'revision_token'=>$token])->assertOk();
+            $this->postJson($url,['open'=>$open,'revision_token'=>$token])->assertConflict();
+            $this->assertDatabaseHas('ppb_submissions',['id'=>3,'analysis_text'=>$body]);
+        }
+        Http::assertNothingSent();
+    }
+
+    public function test_edit_and_review_merge_different_fields_and_reject_competing_writers(): void
+    {
+        $this->businessDatabase();
+        $this->staff();
+        DB::statement('ALTER TABLE ppb_games ADD COLUMN reviewer_analyst_id INTEGER DEFAULT 21');
+        $url = 'https://v2.csdatw.xyz/admin/manuscripts/';
+        $row = DB::table('ppb_submissions')->where('id',3);
+        $row->update(['status'=>'submitted','analysis_text'=>'原文']);
+        $data = ['revision_token'=>$this->manuscriptToken(3),'mode'=>'submit','recommend_pick'=>'主隊','analysis_text'=>'原文'];
+        $row->update(['analysis_text'=>'自動存稿','submitted_at'=>now(),'updated_at'=>now()]);
+        $publisher = Mockery::mock(\App\Services\Ppb\Line\ExpertPublisher::class);
+        $publisher->shouldReceive('republishExisting')->once();
+        $this->app->instance(\App\Services\Ppb\Line\ExpertPublisher::class, $publisher);
+        $this->postJson($url.'assignments/3/save',$data)->assertRedirect();
+        $this->assertDatabaseHas('ppb_submissions',['id'=>3,'analysis_text'=>'自動存稿','recommend_pick'=>'主隊']);
+        $data['recommend_pick']='客隊';
+        $this->postJson($url.'assignments/3/save',$data)->assertConflict();
+        $decision = ['revision_token'=>$this->manuscriptToken(3),'decision'=>'approved'];
+        $row->update(['analysis_text'=>'再存稿','updated_at'=>now()->addSecond()]);
+        $this->postJson($url.'submissions/3/review',$decision)->assertRedirect();
+        $this->assertDatabaseHas('ppb_submissions',['id'=>3,'analysis_text'=>'再存稿','status'=>'approved']);
+        $this->postJson($url.'submissions/3/review',$decision)->assertConflict();
+        Http::assertNothingSent();
     }
 
     public function test_backend_draft_neither_triggers_expert_nor_leaks_into_window_payload(): void

@@ -64,7 +64,14 @@ class LineOperations
 
     public static function versionWithState(PpbAssignment $a, ?object $state): string
     {
-        return hash('sha256', json_encode([ScheduleVersion::assignment($a, (bool) ($state->open_substitute ?? false)), $state], JSON_THROW_ON_ERROR));
+        return ScheduleVersion::assignment($a, (bool) ($state->open_substitute ?? false));
+    }
+
+    public static function publicationVersion(PpbAssignment $a, ?object $state): string
+    {
+        return hash('sha256', json_encode([self::versionWithState($a, $state),
+            $state?->wp_status, $state?->wp_request_id, $state?->wp_site, $state?->wp_post_id,
+            $state?->content_sha256], JSON_THROW_ON_ERROR));
     }
 
     /** Called with the game and assignment locked. Keep scores and publication history intact. */
@@ -82,7 +89,7 @@ class LineOperations
             $game = PpbGame::whereKey($hint->game_id)->lockForUpdate()->firstOrFail();
             $a = PpbAssignment::whereKey($hint->id)->lockForUpdate()->firstOrFail();
             $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->lockForUpdate()->first();
-            ScheduleVersion::assert($version, $this->version($a));
+            ScheduleVersion::assert($version, self::versionWithState($a, $state));
             abort_unless($a->status === 'active' && $game->status === 'scheduled' && in_array($a->kind, ['pick', 'bonus', 'long'], true), 422, 'LINE_OFFER_INACTIVE');
             // #28 owner decision / legacy toggleSubstitute: a stored own manuscript or WP lock
             // is not a completed substitute upload. Keep the latter blocked only when linked to a manuscript.
@@ -177,8 +184,8 @@ class LineOperations
         abort_unless(config('ppb_line.enabled') && config('ppb_line.mode') === 'production' && app(LinePolicy::class)->ready()
             && config('ppb_line.wp_publish_enabled') && config('ppb_line.wp_site') === 'https://csdatw.com'
             && config('ppb_line.wp_user') && config('ppb_line.wp_app_password'), 503, 'LINE_RECONCILE_UNAVAILABLE');
-        ScheduleVersion::assert($version, $this->version($hint));
         $before = DB::table('ppb_line_manuscript_states')->where('assignment_id', $hint->id)->first();
+        ScheduleVersion::assert($version, self::publicationVersion($hint, $before));
         abort_unless($hint->kind === 'long' && $before && in_array($before->wp_status, ['pending', 'uncertain'], true), 422, 'LINE_RECONCILE_STATE');
         $author = (int) PpbAnalyst::findOrFail($hint->current_analyst_id)->author_id;
         abort_unless($author > 0, 422, 'LINE_RECONCILE_AUTHOR');
@@ -232,7 +239,7 @@ class LineOperations
             $game = PpbGame::whereKey($hint->game_id)->lockForUpdate()->firstOrFail();
             $a = PpbAssignment::whereKey($hint->id)->lockForUpdate()->firstOrFail();
             $state = DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)->lockForUpdate()->first();
-            ScheduleVersion::assert($version, $this->version($a));
+            ScheduleVersion::assert($version, self::publicationVersion($a, $state));
             if ($result['rollback'] ?? false) {
                 DB::table('ppb_line_manuscript_states')->where('assignment_id', $a->id)
                     ->update(['wp_status'=>'published', 'updated_at'=>now()]);

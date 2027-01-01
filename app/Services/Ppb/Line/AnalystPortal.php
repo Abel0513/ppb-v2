@@ -2,6 +2,7 @@
 namespace App\Services\Ppb\Line;
 
 use App\Services\Ppb\AssignmentEligibility;
+use App\Services\Ppb\ManuscriptFields;
 use App\Models\{PpbAssignment, PpbGame, PpbAnalyst};
 use App\Services\Ppb\GameStartTime;
 use App\Services\Ppb\Evaluation\{AttendanceWaivers, EvaluationPerformance, EvaluationSubjects};
@@ -13,17 +14,33 @@ class AnalystPortal
     public function version(PpbAssignment $assignment, ?object $row, PpbGame $game, ?bool $open = null): string
     {
         // Mirror ScheduleManager's wrapping of plain notes when it adds lottery_no.
-        $attributes = $game->getAttributes();
+        $attributes = array_intersect_key($game->getAttributes(), array_flip([
+            'id', 'status', 'month_key', 'game_type', 'game_number', 'active_number',
+            'recommended_at', 'starts_at', 'fixture_id', 'league', 'sport', 'home_team', 'away_team',
+            'matchup_mode', 'matchup_text', 'play_type', 'play_value', 'market_type', 'has_long_article',
+        ]));
         $notes = json_decode((string) $game->notes, true);
         if (!is_array($notes)) $notes = ['notes' => $game->notes];
-        unset($notes['lottery_no'], $attributes['updated_at']);
+        unset($notes['lottery_no']);
         if (in_array($notes['notes'] ?? null, [null, ''], true)) unset($notes['notes']);
         $attributes['notes'] = $notes;
 
-        return hash('sha256', json_encode([
-            'line-manuscript-v2', $open ?? $this->open($assignment), $assignment->getAttributes(), $row,
-            $attributes,
-        ], JSON_THROW_ON_ERROR));
+        return ManuscriptFields::token([
+            'portal', $open ?? $this->open($assignment), ManuscriptFields::context($assignment, $row),
+            $attributes, $row->content_body ?? null,
+        ], $row);
+    }
+
+    public function mergeShort(PpbAssignment $a, ?object $row, PpbGame $game, string $revision, string $pick, string $text): array
+    {
+        $open = $this->open($a);
+        $current = $this->version($a, $row, $game, $open);
+        if (hash_equals($current, $revision)) return [$pick, $text];
+        abort_unless($row && !$open, 409, 'LINE_REVISION_STALE');
+        $proposal = clone $row;
+        $proposal->recommend_pick = $pick;
+        $proposal->analysis_text = $text;
+        return ManuscriptFields::merge($revision, $current, $this->version($a, $proposal, $game, false), $row, $pick, $text);
     }
 
     private function owns(?object $row, PpbAssignment $assignment, int $id): bool
@@ -291,7 +308,13 @@ class AnalystPortal
             abort_unless($this->owns($row, $a, (int)$a->current_analyst_id), 409, 'LINE_SUBMISSION_CONFLICT');
             $open = $state ? (bool)$state->open_substitute : $this->open($a);
             abort_unless((int)$a->current_analyst_id === $id || ($kind !== 'long' && $open), 409, 'LINE_REVISION_STALE');
-            abort_unless(hash_equals($this->version($a, $row, $game, $open), $revision), 409, 'LINE_REVISION_STALE');
+            if ($kind === 'short' && !$open && !$directMessage && !$rawFile) {
+                [$recommend, $merged] = $this->mergeShort($a, $row, $game, $revision, $recommend, $text);
+                abort_if(trim($recommend) === '' || trim($merged) === '', 422, '請填寫完整的推薦與短文。');
+                if ($merged !== $text) $rawText = $text = $merged;
+            } else {
+                abort_unless(hash_equals($this->version($a, $row, $game, $open), $revision), 409, 'LINE_REVISION_STALE');
+            }
             if ($workbench) {
                 app(AnalystWorkbench::class)->assertWritable($id, $game);
             }

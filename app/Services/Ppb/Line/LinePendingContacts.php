@@ -33,7 +33,7 @@ class LinePendingContacts
     }
     public function version(object $row): string
     {
-        return hash_hmac('sha256',json_encode([$row,$this->policy->context(),$this->webhook->realm()],JSON_THROW_ON_ERROR),(string)config('app.key'));
+        return hash_hmac('sha256',json_encode([array_diff_key((array) $row, array_flip(['created_at','updated_at','last_seen_at'])),$this->policy->context(),$this->webhook->realm()],JSON_THROW_ON_ERROR),(string)config('app.key'));
     }
     public function listing(): array
     {

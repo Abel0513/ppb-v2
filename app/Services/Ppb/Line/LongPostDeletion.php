@@ -30,11 +30,27 @@ class LongPostDeletion
             && config('ppb_line.wp_delete_enabled') && config('ppb_line.wp_site')==='https://csdatw.com'
             && config('ppb_line.wp_user') && config('ppb_line.wp_app_password');
     }
+    public static function revision(PpbGame $game, bool $lock = false): string
+    {
+        $long = $game->assignments()->where('kind', 'long')->orderBy('id')
+            ->when($lock, fn ($q) => $q->lockForUpdate())->get();
+        $ids = $long->pluck('id');
+        $states = DB::table('ppb_line_manuscript_states')->whereIn('assignment_id', $ids)
+            ->orderBy('assignment_id')->when($lock, fn ($q) => $q->lockForUpdate())
+            ->get(['assignment_id', 'wp_site', 'wp_post_id', 'wp_request_id', 'content_sha256']);
+        $posts = DB::table('ppb_submissions')->whereIn('assignment_id', $ids)
+            ->orderBy('id')->when($lock, fn ($q) => $q->lockForUpdate())
+            ->get(['id','assignment_id','submitted_analyst_id','status','recommend_pick','analysis_text','content_body']);
+        return hash('sha256', json_encode([$game->id, $game->status, $game->has_long_article,
+            $long->map(fn ($a) => ScheduleVersion::assignment($a, false)), $states, $posts], JSON_THROW_ON_ERROR));
+    }
+
     public function remove(PpbGame $game,string $version,bool $wholeGame): bool
     {
         if(!$this->enabled())return false;
         $job=DB::transaction(function()use($game,$version){
-            $g=PpbGame::whereKey($game->id)->lockForUpdate()->firstOrFail();ScheduleVersion::assert($version,ScheduleVersion::game($g));
+            $g=PpbGame::whereKey($game->id)->lockForUpdate()->firstOrFail();
+            ScheduleVersion::assert($version, self::revision($g, true));
             if($g->hasUnresolvedWp())$this->reject('WP 發布結果待查，不能刪除。');
             $rows=DB::table('ppb_line_manuscript_states as m')->join('ppb_assignments as a','a.id','=','m.assignment_id')
                 ->where('a.game_id',$g->id)->where('a.kind','long')->whereNotNull('m.wp_post_id')->lockForUpdate()->get(['m.*']);
@@ -45,7 +61,7 @@ class LongPostDeletion
                 if($row->wp_site!=='https://csdatw.com'||!in_array($row->wp_status,['published','deleted'],true))$this->reject('長文發布狀態待核對，不能刪除。');
                 DB::table('ppb_line_manuscript_states')->where('assignment_id',$row->assignment_id)->update(['wp_status'=>'processing','updated_at'=>now()]);
             }
-            return ['game'=>$g,'rows'=>$rows];
+            return ['game'=>$g,'rows'=>$rows,'revision'=>$version];
         });if(!$job)return false;
         try{
             foreach($job['rows'] as $row){
@@ -63,7 +79,7 @@ class LongPostDeletion
             if($wholeGame)return true;
             DB::transaction(function()use($job){
                 $g=PpbGame::whereKey($job['game']->id)->lockForUpdate()->firstOrFail();
-                ScheduleVersion::assert(ScheduleVersion::game($job['game']),ScheduleVersion::game($g));
+                ScheduleVersion::assert($job['revision'], self::revision($g, true));
                 $ids=DB::table('ppb_assignments')->where('game_id',$g->id)->where('kind','long')->lockForUpdate()->pluck('id');
                 $subIds=DB::table('ppb_submissions')->whereIn('assignment_id',$ids)->pluck('id');
                 // Preserve evaluation history: a referenced waiver needs explicit reconciliation, never cascade it away.

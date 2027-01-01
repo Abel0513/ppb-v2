@@ -756,7 +756,12 @@ class GameController extends Controller
         $sync=app(\App\Services\Ppb\Line\LongNumberSync::class);
         if(array_key_exists('lottery_no',$request->all())&&$request->input('lottery_no')!==$oldLotteryNumber&&$sync->hasPublication($game)){
             // Reject stale form data before the number synchronizer contacts WordPress.
-            ScheduleVersion::assert($version, ScheduleVersion::game($game));
+            $scoped = $request->attributes->get('number_revision');
+            if (!$scoped) {
+                $scoped = ScheduleVersion::game($game, content: $content);
+                ScheduleVersion::assert($version, ScheduleVersion::game($game));
+            }
+            $version = $scoped;
             $source=$sync->source($game);
             // ADM:1430: an empty legacy form author is not a request to replace the published author.
             $combined=$visibility&&filled($request->input('long_id'))&&(int)$request->input('long_id')!==$source['analyst_id'];
@@ -787,6 +792,10 @@ class GameController extends Controller
             }
             if($source['assignment_id']===null)$slots['_preserve_legacy_long']=true;
             $slots['_content']=$content;
+            if ($request->attributes->get('game_edit_changed') === ['lottery_no'=>true]) {
+                // Do not replay an entire form after HTTP when only the number was edited.
+                $data = $slots = [];
+            }
             $sync->change($game,$request->input('lottery_no'),$data,$slots,$version,$validateBeforeSave);
             app(\App\Services\Ppb\Line\ExpertPublisher::class)->republishExisting($game->fresh());
             return $this->editSuccess($request, $game, '賽事編號已更新並核對，原文章與發布日期保留。');

@@ -366,7 +366,7 @@ class LongNumberSwapTest extends TestCase
         if ($lost) {
             $a = PpbAssignment::findOrFail(1);
             $ops = app(LineOperations::class);
-            $ops->reconcile($a, $ops->version($a), 71);
+            $ops->reconcile($a, $ops::publicationVersion($a, DB::table('ppb_line_manuscript_states')->where('assignment_id',$a->id)->first()), 71);
         }
         self::assertSame('published', DB::table('ppb_line_manuscript_states')->where('assignment_id', 1)->value('wp_status'));
         Storage::disk('local')->assertExists('long-number-baselines/301.json');
@@ -635,7 +635,7 @@ class LongNumberSwapTest extends TestCase
         Http::fake(['*' => Http::response($this->wp->p)]);
         $a = PpbAssignment::find(1);
         $ops = app(LineOperations::class);
-        $ops->reconcile($a, $ops->version($a), 71);
+        $ops->reconcile($a, $ops::publicationVersion($a, DB::table('ppb_line_manuscript_states')->where('assignment_id',$a->id)->first()), 71);
         self::assertSame('published', DB::table('ppb_line_manuscript_states')->where('assignment_id', 1)->value('wp_status'));
         $this->change('335');
         self::assertTrue(app(LongNumberSwap::class)->canClear(PpbGame::find(1)));

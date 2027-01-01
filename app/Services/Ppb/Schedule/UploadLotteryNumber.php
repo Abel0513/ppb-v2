@@ -33,13 +33,13 @@ class UploadLotteryNumber
             if (!$game || !in_array(trim((string) $game->lotteryNumber()), ['', '8888'], true)) return false;
             if ($game->status !== 'scheduled' || !$backup->windowOpen($game)) return false;
             if ($scheduled && app(GameStartTime::class)->hasStarted($game)) return false;
-            $version = ScheduleVersion::game($game);
+            $version = ScheduleVersion::number($game);
             $number = $backup->lookup($game);
             if ($number === null) return $this->skip($gameId, 'BACKUP_NO_MATCH', 'line.lottery_backup_skipped', 'LOTTERY_BACKUP_');
             $game = PpbGame::findOrFail($gameId);
             if (!in_array(trim((string) $game->lotteryNumber()), ['', '8888'], true)) return false;
             if ($scheduled && app(GameStartTime::class)->hasStarted($game)) return false;
-            ScheduleVersion::assert($version, ScheduleVersion::game($game));
+            ScheduleVersion::assert($version, ScheduleVersion::number($game));
             if ($game->hasVerifiedWp()) {
                 if (!app(LineOperations::class)->canFillLotteryNumber($game)) return false;
                 if (config('ppb_line.long_number_swap_enabled')) {
@@ -69,7 +69,7 @@ class UploadLotteryNumber
             $reference = $start ?? ($manual ? $game->recommended_at : null);
             if (!$reference) return $this->skip($gameId, 'MISSING_TIME');
             if ($scheduled && ($game->status !== 'scheduled' || $reference->lte(now()) || $reference->gt(now()->addHours(48)))) return false;
-            $version = ScheduleVersion::game($game);
+            $version = ScheduleVersion::number($game);
             $jbot = app(JbotSuggester::class);
             if ($scheduled) {
                 $jbot->forBackfill($reference->toImmutable(), $game->recommended_at?->toImmutable());
@@ -91,7 +91,7 @@ class UploadLotteryNumber
             if(!in_array(trim((string)$game->lotteryNumber()),['','8888'],true))return false;
             if ($manual && app(GameStartTime::class)->actual($game)?->timestamp !== $start?->timestamp) return $this->skip($gameId, 'TIME_CHANGED');
             if ($scheduled && app(GameStartTime::class)->hasStarted($game)) return false;
-            ScheduleVersion::assert($version,ScheduleVersion::game($game));
+            ScheduleVersion::assert($version,ScheduleVersion::number($game));
             if($game->hasVerifiedWp()){
                 if(!app(LineOperations::class)->canFillLotteryNumber($game))return false;
                 if(config('ppb_line.long_number_swap_enabled')){

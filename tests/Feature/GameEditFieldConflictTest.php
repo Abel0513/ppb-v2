@@ -104,7 +104,7 @@ class GameEditFieldConflictTest extends TestCase
     public function test_background_number_fill_is_preserved_when_stale_form_did_not_edit_number(): void
     {
         $g = $this->prepare(); $data = $this->form($g);
-        app(ScheduleManager::class)->fillUnpublishedLotteryNumber($g, '804', ScheduleVersion::game($g));
+        app(ScheduleManager::class)->fillUnpublishedLotteryNumber($g, '804', ScheduleVersion::number($g));
         $this->save($g, array_replace($data,['manual_play'=>'Admin play']))->assertSessionHasNoErrors()->assertRedirect();
         self::assertSame('804', $g->fresh()->lotteryNumber());
         self::assertSame('Admin play', $g->fresh()->play_value);
@@ -160,7 +160,7 @@ class GameEditFieldConflictTest extends TestCase
     public function test_editing_lottery_number_conflicts_with_concurrent_number_fill(): void
     {
         $g = $this->prepare(); $data = $this->form($g);
-        app(ScheduleManager::class)->fillUnpublishedLotteryNumber($g,'804',ScheduleVersion::game($g));
+        app(ScheduleManager::class)->fillUnpublishedLotteryNumber($g,'804',ScheduleVersion::number($g));
         $this->save($g, array_replace($data,['lottery_no'=>'805']))->assertConflict();
         self::assertSame('804', $g->fresh()->lotteryNumber());
     }
@@ -252,7 +252,7 @@ class GameEditFieldConflictTest extends TestCase
         $data['manual_play'] = 'Admin retry';
         $this->from($url.'/edit'.$query)->put($url.$query, $data)->assertRedirect($url.'/edit'.$query)
             ->assertSessionHasErrors('reviewer_analyst_id');
-        if ($background === 'number') app(ScheduleManager::class)->fillUnpublishedLotteryNumber($g, '804', ScheduleVersion::game($g));
+        if ($background === 'number') app(ScheduleManager::class)->fillUnpublishedLotteryNumber($g, '804', ScheduleVersion::number($g));
         else $this->autosave($g, 'Analyst saved after validation');
 
         $retry = $this->form($g, $query, false);
@@ -274,7 +274,7 @@ class GameEditFieldConflictTest extends TestCase
         $url = self::HOST.'/admin/games/'.$g->id;
         $data['reviewer_analyst_id'] = ''; $data['manual_play'] = 'Admin retry';
         $this->from($url.'/edit'.$query)->put($url.$query, $data)->assertRedirect()->assertSessionHasErrors('reviewer_analyst_id');
-        app(ScheduleManager::class)->fillUnpublishedLotteryNumber($g, '804', ScheduleVersion::game($g));
+        app(ScheduleManager::class)->fillUnpublishedLotteryNumber($g, '804', ScheduleVersion::number($g));
         $this->autosave($g, 'New analyst body');
         $retry = $this->form($g, $query);
         self::assertSame($data['edit_baseline'], $retry['edit_baseline']);
@@ -301,7 +301,7 @@ class GameEditFieldConflictTest extends TestCase
     public function test_play_and_matchup_mode_switches_without_conflicts_save_and_preserve_number_and_body(): void
     {
         $g = $this->prepare(); $data = $this->form($g);
-        app(ScheduleManager::class)->fillUnpublishedLotteryNumber($g, '804', ScheduleVersion::game($g));
+        app(ScheduleManager::class)->fillUnpublishedLotteryNumber($g, '804', ScheduleVersion::number($g));
         $this->fixture(1, ['starts_at'=>'2026-12-15 06:30:00']);
         $fixture = DB::table('ppb_sport_fixtures')->where('id',1)->sole();
         $data = array_replace($data, ['matchup_mode'=>'fixture', 'fixture_id'=>1,

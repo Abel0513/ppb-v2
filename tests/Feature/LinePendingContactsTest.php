@@ -46,6 +46,7 @@ class LinePendingContactsTest extends TestCase
     public function test_binding_works_with_all_feature_flags_off_and_never_creates_analyst_or_updates_formal_binding(): void
     {
         $this->database();$this->staff();$row=$this->contact();$formal=DB::table('ppb_analysts')->get()->toJson();$business=$this->businessSnapshot();
+        DB::table('ppb_line_pending_contacts')->where('id',$row->id)->update(['updated_at'=>now()->addSecond()]);
         $this->bind($row)->assertRedirect(self::INDEX);self::assertSame('resolved',DB::table('ppb_line_pending_contacts')->value('status'));
         self::assertSame(7,(int)DB::table('ppb_line_bindings')->where('user_hash',$row->user_hash)->value('analyst_id'));self::assertSame($formal,DB::table('ppb_analysts')->get()->toJson());self::assertSame($business,$this->businessSnapshot());
         $audit=DB::table('ppb_auth_audits')->value('event');self::assertSame('line#1:7',$audit);self::assertStringNotContainsString('U'.str_repeat('d',32),$audit);

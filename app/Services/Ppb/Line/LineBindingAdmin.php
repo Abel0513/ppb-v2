@@ -104,8 +104,8 @@ class LineBindingAdmin
     }
     public function revision(PpbAnalyst $a):string
     {
-        $binding=config('ppb_line.mode')==='test'?(Schema::hasTable('ppb_line_bindings')?$this->bindings->testQuery()->where('analyst_id',$a->id)->get()->toArray():[]):$a->line_id;
-        return hash_hmac('sha256',serialize([$a->getAttributes(),$binding,$this->policy->context(),$this->webhook->realm()]),(string)config('app.key'));
+        $binding=config('ppb_line.mode')==='test'?(Schema::hasTable('ppb_line_bindings')?$this->bindings->testQuery()->where('analyst_id',$a->id)->orderBy('id')->get(['id','analyst_id','user_hash'])->toArray():[]):$a->line_id;
+        return hash_hmac('sha256',serialize([$a->only(['id','name','display_name','status','line_id','user_type']),$binding,$this->policy->context(),$this->webhook->realm()]),(string)config('app.key'));
     }
     private function release(PpbAnalyst $a,?object $old=null):array
     {

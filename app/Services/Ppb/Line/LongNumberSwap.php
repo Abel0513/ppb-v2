@@ -205,7 +205,9 @@ class LongNumberSwap
                 DB::table('ppb_publications')->insert(['game_id' => $hint->id, 'wp_site' => 'https://csdatw.com', 'wp_post_id' => 'line-'.$request, 'status' => 'uploading', 'created_at' => now(), 'updated_at' => now()]);
 
                 return ['request' => $request, 'assignment_id' => $a->id,
-                    'restore_game' => array_intersect_key($hint->getRawOriginal(), array_flip(['notes', 'play_type', 'play_value', 'market_type', 'updated_at'])),
+                    'restore_game' => array_intersect_key($hint->getRawOriginal(), array_flip(['notes', 'updated_at',
+                        ...array_intersect(['play_type', 'play_value', 'market_type'], array_keys($fields))])),
+                    'number_only' => !$fields && !array_filter($slots), 'number' => $number,
                     'restore_state' => array_intersect_key((array) $state, array_flip(['wp_status', 'wp_request_id', 'updated_at']))];
             });
             $result = $this->publisher->perform($prepared, function () use ($job, &$attempted) {
@@ -272,7 +274,22 @@ class LongNumberSwap
                 throw new LongNumberException('SWAP_FINISH_CHANGED');
             }
             if ($rollback) {
-                $game->forceFill($job['restore_game'])->save();
+                $restore = $job['restore_game'];
+                if ($job['number_only']) {
+                    if ($game->lotteryNumber() !== $job['number']) throw new LongNumberException('SWAP_FINISH_CHANGED');
+                    $notes = json_decode((string) $game->notes, true);
+                    $original = json_decode((string) $restore['notes'], true);
+                    if (!is_array($original)) $original = ['notes'=>$restore['notes']];
+                    if (!is_array($notes)) $notes = ['notes'=>$game->notes];
+                    unset($notes['lottery_no']);
+                    $other = $original;
+                    unset($other['lottery_no']);
+                    if ($notes !== $other) {
+                        if (isset($original['lottery_no'])) $notes['lottery_no'] = $original['lottery_no'];
+                        $restore = ['notes'=>json_encode($notes, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)];
+                    }
+                }
+                $game->forceFill($restore)->save();
             }
             if ($status === 'published' && ! $rollback) {
                 app(VerifiedWpRecorder::class)->recordVerifiedPublication($game, 'https://csdatw.com', new WpId('post', (int) $s->wp_post_id));

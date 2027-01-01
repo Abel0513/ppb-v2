@@ -155,6 +155,15 @@ final class GameEditRevision
         if ($request->isJson()) $merged->setJson(new \Symfony\Component\HttpFoundation\InputBag($input));
         else $merged->replace($input);
         $merged->attributes->set('game_edit_changed', $changed);
+        if (isset($changed['lottery_no'])) {
+            $watch = [];
+            foreach (['1','2','3','4','5','b'] as $slot) {
+                if (isset($changed['recommend_pick'.$slot])) $watch[$slot]['recommend'] = true;
+                if (isset($changed['short_analysis'.$slot])) $watch[$slot]['analysis'] = true;
+            }
+            $merged->attributes->set('number_revision', count($changed) === 1
+                ? ScheduleVersion::number($game) : ScheduleVersion::game($game, content: $watch));
+        }
         return $merged;
     }
 }

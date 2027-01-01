@@ -112,12 +112,12 @@ class AccountController extends Controller
 
         DB::transaction(function () use ($request, $data, $roles, $account) {
             $account = PpbAccount::whereKey($account->id)->lockForUpdate()->firstOrFail();
-            AdminRevision::check($account, $request->input('revision_token'));
             $fields = [
                 'name' => $data['name'],
                 'username' => strtolower($data['username']),
                 'is_active' => $request->boolean('is_active'),
             ];
+            $fields = AdminRevision::check($account, $request->input('revision_token'), $fields);
             if (!empty($data['password'])) {
                 $fields['password'] = Hash::make($data['password']);
             }

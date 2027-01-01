@@ -41,7 +41,7 @@
 @if($a->kind==='long' && $lineState && in_array($lineState->wp_status,['uncertain','processing','pending'],true))
 <p>{{ ['uncertain'=>'發布待核對','processing'=>'發布處理中','pending'=>'待發布'][$lineState->wp_status] }}</p>
 @if($lineState->wp_status!=='processing')<form method="post" action="{{ route('ppb.assignments.line-reconcile',$a) }}">@csrf
-<input type="hidden" name="revision_token" value="{{ $lineVersion }}"><button class="action" type="submit">核對並重設</button></form>@endif
+<input type="hidden" name="revision_token" value="{{ \App\Services\Ppb\Line\LineOperations::publicationVersion($a,$lineState) }}"><button class="action" type="submit">核對並重設</button></form>@endif
 @endif
 </td></tr>@endif
 @if($a->substitutions->isNotEmpty())<tr><td colspan="5"><div class="small-note">@foreach($a->substitutions as $s)<div>{{ $s->changed_at?->timezone('Asia/Taipei')->format('Y-m-d H:i') }} · {{ $s->fromAnalyst?->name }} → {{ $s->toAnalyst?->name }} · {{ $s->reason }}</div>@endforeach</div></td></tr>@endif
