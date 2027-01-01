@@ -699,6 +699,65 @@ class SalaryOtherFeesTest extends TestCase
         $this->actor(schedules:true);
     }
 
+    public function test_negative_pay_floor_after_fees_preserves_deductions_and_november(): void
+    {
+        $this->staffLinks();
+        $template = app(SalaryRewardTemplate::class);
+        $details = array_fill_keys(['short','long','video','absence'], ['rows'=>[]]);
+        $details['short']['rows'][] = ['gameNo'=>'G1','gameDate'=>'12/01','matchup'=>'A@B','type'=>'兩路盤','result'=>'勝','basePay'=>100,'targetPay'=>80];
+        foreach (['遲到'=>-100,'曠職'=>-300] as $type=>$amount) {
+            $details['absence']['rows'][] = ['date'=>'12/01','gameNo'=>'G1','matchup'=>'A@B','type'=>$type,'deductAmount'=>$amount];
+        }
+        foreach (['2026-11'=>-220, '2026-12'=>0] as $month=>$expected) {
+            $data = $template->data('羽羽', $month, $details);
+            self::assertSame($expected, $template->grandTotal($data));
+            self::assertStringContainsString('<tr class="summary-total"><td>總合計</td><td class="text-right">'.$expected.'</td>', $template->render($data));
+            self::assertSame($expected, $template->laborTotal($data));
+            $row = ['member_name'=>'羽羽','short_analysis'=>180,'late_amount'=>-100,'absent_amount'=>-300,
+                'video_fee'=>0,'long_analysis'=>0,'admin_fee'=>0,'total_salary'=>$expected];
+            $salary = fn ($other) => app(SalaryOtherFees::class)->salaryRow($row, ['type'=>'v2','id'=>7], $other, $month);
+            $sheet = app(\App\Services\Ppb\StaffPayroll::class)->sheet([$salary(0)], []);
+            self::assertSame(-300, $sheet['grand']['曠職']);
+            self::assertSame(-100, $sheet['grand']['遲到']);
+            self::assertSame($expected, $sheet['totals']['分析師']['當月總結']);
+            self::assertSame($expected, $sheet['grand']['當月總結']);
+            self::assertSame(80, $salary(300)['total_salary']);
+            $data['other_fees'][] = ['title'=>'其他', 'amount'=>300, 'include_in_labor'=>false];
+            self::assertSame(80, $template->grandTotal($data));
+            self::assertSame($expected, $template->laborTotal($data));
+        }
+        $period = \App\Services\Ppb\Labor\PayrollMonths::period('analyst', 7, '2026-12', -220);
+        self::assertSame(0, $period['accrued']);
+        \App\Services\Ppb\Labor\PayrollMonths::record('analyst', 7, $period);
+        self::assertSame(500, \App\Services\Ppb\Labor\PayrollMonths::period('analyst', 7, '2027-01', 500)['accrued']);
+        $carry = \App\Services\Ppb\Labor\PayrollMonths::period('analyst', 8, '2026-12', 300);
+        \App\Services\Ppb\Labor\PayrollMonths::record('analyst', 8, $carry);
+        self::assertSame(300, \App\Services\Ppb\Labor\PayrollMonths::period('analyst', 8, '2027-01', -220)['accrued']);
+    }
+
+    public function test_zero_pay_staff_skipped_in_both_batches_and_paid_staff_still_sent(): void
+    {
+        $this->staffLinks();
+        $this->travelTo(CarbonImmutable::parse('2027-01-05', 'Asia/Taipei'));
+        (require database_path('migrations/2026_12_29_000045_create_ppb_rating_month_completions.php'))->up();
+        DB::table('ppb_analysts')->update(['user_type'=>3]);
+        DB::table('ppb_staff')->insert(['id'=>9,'category'=>'admin','name'=>'王怡君','first_month'=>'2026-12']);
+        foreach ([7=>'d',8=>'e',9=>'f'] as $id=>$char) {
+            DB::table('ppb_staff_pay')->insert(['staff_id'=>$id,'salary_month'=>'2026-12','base_amount'=>0,
+                'extras'=>$id===9?'{"行政費":600}':'{}','updated_by_account_id'=>71]);
+            $this->contact($id,$char,status:'resolved');
+            DB::table('ppb_line_pending_contacts')->where('id',$id)->update(['staff_id'=>$id]);
+        }
+        $this->mock(\App\Services\Ppb\Line\LineMessaging::class)->shouldReceive('pushPrivateFlex')->once()
+            ->with('U'.str_repeat('f',32), Mockery::any())->andReturn(true);
+        foreach (['create-all','send-all'] as $action) {
+            $this->post(self::HOST.'/admin/labor-reports/salary/'.$action,['confirmed'=>1])->assertRedirect()
+                ->assertSessionHas('status',fn($s)=>str_contains($s,'薪資為 0 略過 2 人：陳慧娟、莊易霖'));
+        }
+        self::assertSame([9], DB::table('ppb_payroll_months')->whereNotNull('sent_at')->pluck('person_id')->all());
+        Http::assertNothingSent();
+    }
+
     public function test_batch_sends_staff_cards_only_to_bound_people_with_saved_previous_month_pay(): void
     {
         $this->staffLinks();

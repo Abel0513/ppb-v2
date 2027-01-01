@@ -13,6 +13,13 @@ final class PayrollMonths
 
     public const LIMIT = 500;
 
+    public const ZERO_PAY_FROM = '2026-12';
+
+    public static function analystAmount(string $month, int $amount): int
+    {
+        return $month >= self::ZERO_PAY_FROM ? max(0, $amount) : $amount;
+    }
+
     public static function ready(): bool
     {
         return Schema::hasTable('ppb_payroll_months');
@@ -29,6 +36,10 @@ final class PayrollMonths
             ->where('salary_month', '>=', self::FIRST_MONTH)
             ->where('salary_month', '<', $month)->orderByDesc('salary_month')->first();
         $carry = $previous && $previous->accrued < self::LIMIT;
+        if ($kind === 'analyst' && $month >= self::ZERO_PAY_FROM) {
+            $amount = self::analystAmount($month, $amount);
+            $carry = $carry && $previous->accrued >= 0;
+        }
 
         return ['first_month' => $carry ? $previous->first_month : $month, 'salary_month' => $month,
             'amount' => $amount, 'accrued' => $amount + ($carry ? $previous->accrued : 0)];

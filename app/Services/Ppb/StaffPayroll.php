@@ -58,6 +58,12 @@ final class StaffPayroll
         return $rows;
     }
 
+    public static function savedAmount(string $category, object $pay): int
+    {
+        return ($category === 'temporary' ? (int) $pay->base_amount : 0)
+            + array_sum(json_decode($pay->extras, true, 512, JSON_THROW_ON_ERROR));
+    }
+
     // Staff PDFs are rendered on demand. Replay only saved months, never projected pay.
     private function periods(object $person, iterable $payments): array
     {
@@ -66,8 +72,7 @@ final class StaffPayroll
         $sum = 0;
         foreach ($payments as $pay) {
             $first ??= $pay->salary_month;
-            $amount = ($person->category === 'temporary' ? (int) $pay->base_amount : 0)
-                + array_sum(json_decode($pay->extras, true, 512, JSON_THROW_ON_ERROR));
+            $amount = self::savedAmount($person->category, $pay);
             $sum += $amount;
             $periods[$pay->salary_month] = ['first_month' => $first, 'salary_month' => $pay->salary_month, 'amount' => $amount, 'accrued' => $sum];
             if ($pay->salary_month < PayrollMonths::FIRST_MONTH || $sum >= PayrollMonths::LIMIT) {

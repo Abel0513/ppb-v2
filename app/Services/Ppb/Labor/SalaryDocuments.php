@@ -11,7 +11,7 @@ class SalaryDocuments
     {
         return $this->generate($analyst,$owner,$month)['id'];
     }
-    public function generate(int $analyst,int $owner,?string $month=null,bool $refreshUnsigned=false): array
+    public function generate(int $analyst,int $owner,?string $month=null,bool $refreshUnsigned=false,bool $skipZero=false): ?array
     {
         $month ??= app(SalaryRewardData::class)->previousMonth();
         $existing=$this->forMonth($analyst,$month);
@@ -24,6 +24,9 @@ class SalaryDocuments
         $snapshot=$preserved?json_decode($existing->snapshot_json,true,512,JSON_THROW_ON_ERROR):app(SalaryRewardData::class)->build($analyst,$month);
         abort_unless($snapshot['month']===$month,503,'報酬單資料月份無法核對。');
         $template=app(SalaryRewardTemplate::class);
+        if ($skipZero && $month >= PayrollMonths::ZERO_PAY_FROM && $template->grandTotal($snapshot['data']) <= 0) {
+            return null;
+        }
         if (!$preserved && PayrollMonths::ready()) {
             $snapshot['data']['carry']=PayrollMonths::period('analyst',$analyst,$month,$template->laborTotal($snapshot['data']));
         }

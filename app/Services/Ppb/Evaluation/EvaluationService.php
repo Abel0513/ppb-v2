@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Ppb\Evaluation;
 
+use App\Services\Ppb\Labor\PayrollMonths;
 use App\Services\Ppb\PickResults;
 use App\Support\Ppb\RequestMemo;
 use Carbon\CarbonImmutable;
@@ -71,6 +72,7 @@ class EvaluationService
             $grade = $level($name);
             $history[$name] = $this->report->calculate($selected, $manuals[$name], $schedules, $absences,
                 $monthVideos->count(), $grade) + ['has_monthly_evaluation' => $local->has($name), 'level' => $grade, 'selected' => $selected];
+            $history[$name]['salary']['total'] = PayrollMonths::analystAmount($name, $history[$name]['salary']['total']);
         }
         $current = $history[$month];
         $previous = $history[$date->subMonth()->format('Y-m')];

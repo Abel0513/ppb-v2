@@ -55,6 +55,7 @@ final class SalaryRewardTemplate
         }
 
         return $this->headerData($name, $targetMonth) + array(
+            'pay_month' => $targetMonth,
             'sections' => array(
                 array(
                     'title' => '一、短文分析',
@@ -233,12 +234,10 @@ final class SalaryRewardTemplate
     public function render($data)
     {
         $sectionsHtml = '';
-        $grandTotal = 0;
         $summaryRows = array();
 
         foreach ($data['sections'] as $section) {
             $sectionTotal = $this->getSectionTotal($section);
-            $grandTotal += $sectionTotal;
 
             $summaryRows[] = array(
                 'title'  => $this->cleanSectionTitle($section['title']),
@@ -250,11 +249,10 @@ final class SalaryRewardTemplate
 
         foreach($data['other_fees']??[] as $fee) {
             $summaryRows[]=['title'=>$fee['title'].($fee['include_in_labor']?'':'（不記勞報）'),'amount'=>$fee['amount']];
-            $grandTotal+=$fee['amount'];
         }
         $summaryRows[] = array(
             'title'    => '總合計',
-            'amount'   => $grandTotal,
+            'amount'   => $this->grandTotal($data),
             'is_total' => true,
         );
 
@@ -523,7 +521,7 @@ final class SalaryRewardTemplate
     }
 
     /** Same section totals and owner-added other-fee rows used by render()'s 總合計. */
-    public function grandTotal(array $data): int
+    private function rawTotal(array $data): int
     {
         $total=0;
         foreach($data['sections'] as $section) $total+=$this->getSectionTotal($section);
@@ -532,12 +530,19 @@ final class SalaryRewardTemplate
         return (int)$total;
     }
 
+    public function grandTotal(array $data): int
+    {
+        return PayrollMonths::analystAmount($data['pay_month'] ?? '', $this->rawTotal($data));
+    }
+
     /** Issued snapshots without other_fees keep the original section-only amount. */
     public function laborTotal(array $data): int
     {
-        $total=$this->grandTotal($data);
+        $total = $this->grandTotal($data);
+        $month = $data['pay_month'] ?? '';
+        if ($month >= PayrollMonths::ZERO_PAY_FROM && $total === 0) return 0;
         foreach($data['other_fees']??[] as $fee)if(!$fee['include_in_labor'])$total-=(int)$fee['amount'];
-        return $total;
+        return PayrollMonths::analystAmount($month, $total);
     }
 
     private function getSectionTotal($section)

@@ -384,6 +384,36 @@ class SalaryDocumentTest extends TestCase
         parse_str(parse_url($state->viewData('documents')->url(1),PHP_URL_QUERY),$query);self::assertSame(['month'=>'2026-10','page'=>'1'],$query);
         $this->getJson(self::ADMIN.'?month=2026-13')->assertUnprocessable();Http::assertNothingSent();
     }
+    public function test_zero_pay_skips_both_batches_even_if_an_older_positive_document_exists(): void
+    {
+        $this->setupSalary();
+        $this->travelTo(CarbonImmutable::parse('2027-01-05', 'Asia/Taipei'));
+        \App\Services\Ppb\Evaluation\RatingMonthCompletion::record('2027-01', 71);
+        DB::table('ppb_analysts')->whereIn('id',[7,8])->update(['user_type'=>0]);
+        $zero = [8];
+        $data = Mockery::mock(SalaryRewardData::class)->makePartial();
+        $data->shouldReceive('build')->andReturnUsing(function ($id, $month) use (&$zero) {
+            $s = $this->snapshot();
+            $s['month'] = $s['data']['pay_month'] = $month;
+            if (in_array($id, $zero, true)) $s['data']['sections'][3]['rows'][0]['deduct_fee'] = -900;
+            return $s;
+        });
+        $data->shouldReceive('notice')->andReturn($this->snapshot()['notice']);
+        $this->app->instance(SalaryRewardData::class, $data);
+        foreach (['create-all', 'send-all'] as $action) {
+            $this->post(self::ADMIN.'/salary/'.$action, ['confirmed'=>1])->assertRedirect()
+                ->assertSessionHas('status', fn ($s) => str_contains($s, '薪資為 0 略過 1 人：子乃花') && str_contains($s, '成功 1'));
+            foreach (['ppb_salary_documents', 'ppb_labor_reports'] as $table) {
+                self::assertSame([7], DB::table($table)->pluck('analyst_id')->all());
+            }
+        }
+        Http::assertSentCount(1);
+        $zero[] = 7;
+        $this->post(self::ADMIN.'/salary/send-all', ['confirmed'=>1])->assertRedirect()
+            ->assertSessionHas('status', fn ($s) => str_contains($s, '薪資為 0 略過 2 人'));
+        Http::assertSentCount(1);
+    }
+
     public function test_batch_send_uses_existing_document_and_only_creates_missing_document(): void
     {
         $this->setupSalary();DB::table('ppb_analysts')->whereIn('id',[7,8])->update(['user_type'=>0]);
