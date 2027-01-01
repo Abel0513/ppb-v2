@@ -31,6 +31,31 @@ class RatioHandicapTest extends TestCase
         }
     }
 
+    public function test_g1_explicit_ratio_on_a_total_or_numeric_handicap_market(): void
+    {
+        $teams = ['away' => '狼隊', 'home' => '米爾沃'];
+        $score = ['status' => 'Final', 'result' => ['away' => ['score' => 0], 'home' => ['score' => 2]]];
+        foreach ([[3, '2.5'], [1, '-1.5']] as [$type, $value]) {
+            $game = $teams + ['play_type' => $type, 'play_value' => $value];
+            foreach (['推 讓分0：1 米爾沃', '推 讓分0:1 米爾沃'] as $text) {
+                $pick = (new RecommendationParser)->parse($game, $text);
+                self::assertSame(['period' => '全場', 'market' => '比分格式讓分', 'line' => '0:1',
+                    'side' => 'home', 'choice' => '主隊'], $pick);
+                self::assertSame(['state' => 1, 'reason' => '比分格式讓分加後 0:3，主隊'],
+                    (new FinalScoreJudge)->judge($pick, 'FTB', $score));
+            }
+        }
+    }
+
+    public function test_conflicting_game_or_repeated_ratios_are_rejected(): void
+    {
+        $game = ['away' => '狼隊', 'home' => '米爾沃'];
+        foreach ([[1, '1：0', '推 讓分0:1 米爾沃'], [3, '2.5', '推 讓分0：1 米爾沃1:0']] as [$type, $value, $text]) {
+            $pick = (new RecommendationParser)->parse($game + ['play_type' => $type, 'play_value' => $value], $text);
+            self::assertSame('推薦讓分與場次盤口不一致', $pick['error']);
+        }
+    }
+
     public static function historicalScores(): array
     {
         // Owner-supplied stored outcomes; choices are home, away, draw respectively.
