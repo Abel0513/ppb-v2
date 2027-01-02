@@ -132,6 +132,8 @@ final class EspnCornerScores
         $decision = (new ScoreComparison)->compare(3, $pick['choice'], $pick['line'], $corners['home'], $corners['away']);
         $decision['reason'] = 'ESPN 總角球 '.array_sum($corners).'，'.($decision['state'] === null ? '與盤口相同，留待人工判定' : $decision['reason']);
 
+        $decision['corners'] = $corners;
+
         return $decision;
     }
 }

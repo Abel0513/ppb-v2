@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Services\Ppb\Fixtures\ResultLedger;
+use App\Services\Ppb\Fixtures\SettlementWindow;
 use App\Services\Ppb\Judging\EspnCornerScores;
 use App\Services\Ppb\Judging\FinalScoreJudge;
 use App\Services\Ppb\Judging\GptPickInterpreter;
@@ -13,6 +15,7 @@ use App\Services\Ppb\Judging\RecommendationParser;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 final class PpbAutoJudge extends Command
 {
@@ -37,6 +40,8 @@ final class PpbAutoJudge extends Command
 
     private function settle(JudgingSlots $slots, JbotScoresClient $scores, RecommendationParser $parser, FinalScoreJudge $judge): int
     {
+        $ledger = Schema::hasTable('ppb_fixture_results') ? app(ResultLedger::class) : null;
+        $ledger?->expire();
         $corners = new EspnCornerScores;
         $gpt = new GptPickInterpreter(max(0, min(300, (int) config('ppb_schedule.auto_judge_max_gpt_calls'))));
         $cornerLookups = $lookups = $errors = $settled = $total = 0;
@@ -47,7 +52,7 @@ final class PpbAutoJudge extends Command
             }
             foreach ($snapshot as $assignment => $slot) {
                 $total++;
-                $state = null;
+                $state = $version = null;
                 $reason = $slot['reason'];
                 $game = $slot['context'];
                 if ($reason === null) {
@@ -65,6 +70,19 @@ final class PpbAutoJudge extends Command
                             $errors++;
                         }
                         $reason = $lookup['error'] ?? null;
+                        if (! $reason && $ledger) {
+                            $key = $game['fixture'] ? 'f:'.$game['fixture'] : 'g:'.$gid;
+                            $espn = $game['sport'] === 'NFL';
+                            try {
+                                $version = $ledger->record($key, $game, $lookup['score'], $espn ? 'espn' : 'jbot', seed: ! $espn);
+                            } catch (\DomainException $e) {
+                                Log::warning('ppb.auto_judge', ['gid' => $gid, 'reason' => $e->getMessage()]);
+
+                                continue;
+                            }
+                            $lookup['score'] = json_decode($version->score_json, true, 512, JSON_THROW_ON_ERROR);
+                            $lookup['score']['eligibility'] = SettlementWindow::state($game['sport'], $version->original_starts_at, $lookup['score']);
+                        }
                     }
                 }
                 if ($reason === null) {
@@ -75,9 +93,29 @@ final class PpbAutoJudge extends Command
                     $decision = $cornerTotal
                         ? $corners->judge($game, $pick)
                         : $judge->judge($pick, $game['sport'], $lookup['score']);
+                    if ($cornerTotal && isset($decision['corners']) && $ledger) {
+                        $key = 'f:'.$game['fixture'];
+                        $previous = ResultLedger::latest($key);
+                        $score = $previous ? json_decode($previous->score_json, true, 512, JSON_THROW_ON_ERROR) : ['status' => 'Final'];
+                        $score['market_stats']['corners'] = $decision['corners'];
+                        try {
+                            $version = $ledger->record($key, $game, $score, $previous?->source ?? 'espn');
+                        } catch (\DomainException $e) {
+                            Log::warning('ppb.auto_judge', ['gid' => $gid, 'reason' => $e->getMessage()]);
+
+                            continue;
+                        }
+                        $persisted = json_decode($version->score_json, true, 512, JSON_THROW_ON_ERROR);
+                        if ($persisted['eligibility'] !== 'ready') {
+                            $decision = ['state' => null, 'reason' => $persisted['eligibility']];
+                        }
+                    }
                     $reason = $decision['reason'];
+                    if ($version && ($reason === 'push settlement unverified' || ($cornerTotal && isset($decision['corners']) && $decision['state'] === null && $persisted['eligibility'] === 'ready'))) {
+                        $slots->store($gid, $assignment, $slot, 0, $version, $pick);
+                    }
                     if ($decision['state'] !== null) {
-                        if ($slots->store($gid, $assignment, $slot, $decision['state'])) {
+                        if ($slots->store($gid, $assignment, $slot, $decision['state'], $version, $pick)) {
                             $settled++;
                             $state = $decision['state'];
                         } else {

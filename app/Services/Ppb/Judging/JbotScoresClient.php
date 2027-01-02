@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\Ppb\Judging;
 
+use App\Services\Ppb\Fixtures\FixtureIdentity;
+use App\Services\Ppb\Fixtures\FixtureImport;
 use App\Services\Ppb\JbotHttp;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Cache\LockTimeoutException;
@@ -36,10 +38,13 @@ final class JbotScoresClient
         }
 
         // /scores may omit both lottery_no and time. Never substitute the opaque id.
+        $identity = app(FixtureIdentity::class);
         $matches = array_filter($day['rows'], static fn ($row) => is_array($row)
-            && ($row['league'] ?? null) === $game['league']
-            && ($row['away'] ?? null) === $game['away']
-            && ($row['home'] ?? null) === $game['home']);
+            && is_string($row['league'] ?? null) && FixtureIdentity::league($sport, $row['league']) === FixtureIdentity::league($sport, $game['league'])
+            && is_string($row['away'] ?? null) && is_string($row['home'] ?? null)
+            && (($row['league'] === $game['league'] && $row['away'] === $game['away'] && $row['home'] === $game['home'] && ! isset($row['time']))
+                || (($time = FixtureIdentity::kickoff($row['time'] ?? null, $date))
+                    && $identity->matches($game, ['start' => $time, 'sport' => $sport] + $row))));
         $requireNumber = count($matches) > 1 || ($game['duplicate'] ?? false);
         $matches = array_filter($matches, static function ($row) use ($game, $requireNumber) {
             if (! array_key_exists('lottery_no', $row)) {
@@ -58,6 +63,7 @@ final class JbotScoresClient
         if (isset($final['score'])) {
             Cache::put($key, $final, 14 * 86400);
         }
+
         return $final;
     }
 
@@ -66,16 +72,15 @@ final class JbotScoresClient
         if (($row['status'] ?? null) !== 'Final') {
             return ['error' => 'not Final'];
         }
-        $result = [];
         foreach (['home', 'away'] as $side) {
             $score = $row['result'][$side]['score'] ?? null;
             if (! is_int($score) || $score < 0) {
                 return ['error' => 'missing or invalid final score'];
             }
-            $result[$side] = ['score' => $score, 'box' => $row['result'][$side]['box'] ?? null];
+
         }
 
-        return ['score' => ['status' => 'Final', 'result' => $result]];
+        return ['score' => FixtureImport::normalize($row)];
     }
 
     public function day(string $sport, string $date, bool $cachedOnly = false, bool $shared = true): array
@@ -90,6 +95,7 @@ final class JbotScoresClient
         $failure = Cache::get($this->failureKey($sport, $date));
         if (is_array($failure) && isset($failure['error'])) {
             (new JbotHttp('ppb:auto-judge', $sport, $date))->record('cached_failure', $failure);
+
             return $this->days[$sport][$date] = $failure;
         }
         if (! $shared) {
@@ -103,6 +109,7 @@ final class JbotScoresClient
                 $failure = Cache::get($this->failureKey($sport, $date));
                 if (is_array($failure) && isset($failure['error'])) {
                     (new JbotHttp('ppb:auto-judge', $sport, $date))->record('cached_failure', $failure);
+
                     return $failure;
                 }
                 $cached = Cache::get($key);
@@ -240,15 +247,21 @@ final class JbotScoresClient
         }
 
         $final = $this->finalScore($row) + ['start' => $start->toDateTimeString()];
-        if (!$cachedOnly && isset($final['score'])) {
+        if (! $cachedOnly && isset($final['score'])) {
             Cache::put($finalKey, $final, 14 * 86400);
         }
+
         return $final;
     }
 
     public function fetch(string $sport, string $date, bool $odds = false, bool $preview = false, bool $history = false): array
     {
         $source = $preview ? 'preview' : ($history || $odds ? 'substitute' : 'ppb:auto-judge');
-        return (new JbotHttp($source, $sport, $date, $odds))->fetch(history: $history);
+        $result = (new JbotHttp($source, $sport, $date, $odds))->fetch(history: $history);
+        if (! $preview && isset($result['rows'])) {
+            FixtureImport::observe($sport, $date, $result['rows'], $odds);
+        }
+
+        return $result;
     }
 }

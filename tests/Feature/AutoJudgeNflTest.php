@@ -65,10 +65,15 @@ final class AutoJudgeNflTest extends TestCase
 
     public function test_manual_cross_day_discovery_and_spread_do_not_bind_or_call_jbot(): void
     {
+        (require database_path('migrations/2027_01_02_000048_create_ppb_fixture_results.php'))->up();
         $this->scoreboard([$this->event()]);
         $before = DB::table('ppb_games')->first();
         $this->artisan('ppb:auto-judge')->expectsOutputToContain('已判=1')->assertSuccessful();
         $this->assertDatabaseHas('ppb_pick_results', ['game_id' => 1, 'result_state' => 2]);
+        $this->assertDatabaseHas('ppb_fixture_results',['source'=>'espn','fixture_key'=>'g:1','version'=>1]);
+        config(['ppb_csda.token'=>'example']);
+        $this->withToken('example')->getJson('/api/csda/fixtures?fixture_ids=g:1')->assertOk()
+            ->assertJsonPath('fixtures.0.final_score.home',24)->assertJsonPath('fixtures.0.source','espn');
         self::assertEquals($before, DB::table('ppb_games')->first());
         $this->artisan('ppb:auto-judge')->assertSuccessful();
         Http::assertSentCount(15);

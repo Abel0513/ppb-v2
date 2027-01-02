@@ -6,6 +6,8 @@ namespace App\Services\Ppb\Judging;
 
 use App\Models\PpbGame;
 use App\Services\Ppb\FixtureLookup;
+use App\Services\Ppb\Fixtures\ResultLedger;
+use App\Services\Ppb\Fixtures\SettlementWindow;
 use App\Services\Ppb\GameMatchup;
 use App\Services\Ppb\GameStartTime;
 use App\Services\Ppb\LegacyUnsettledCount;
@@ -252,7 +254,7 @@ final class JudgingSlots
         return $this->readSlots($game, $context, $lock);
     }
 
-    private function readSlots(PpbGame $game, array $context, bool $lock): array
+    private function readSlots(PpbGame $game, array $context, bool $lock, bool $correction = false): array
     {
         $id = $game->id;
         $game->setRelation('assignments', $game->assignments()->where('status', 'active')->whereIn('kind', ['pick', 'bonus'])
@@ -270,7 +272,7 @@ final class JudgingSlots
             $linked = $rows->where('assignment_id', $a->id);
             $row = $linked->first();
             $reason = null;
-            if (! empty($card['is_win']) || ! empty($card['_stored_result'])) {
+            if (! $correction && (! empty($card['is_win']) || ! empty($card['_stored_result']))) {
                 $reason = 'existing result or manual reset';
             } elseif ($linked->count() > 1 || ($row && ($row->kind !== $a->kind || $row->submitted_analyst_id != $a->current_analyst_id ||
                 ! ManuscriptStatus::formal($row->status)
@@ -294,7 +296,51 @@ final class JudgingSlots
         return $slots;
     }
 
-    public function store(int $gid, int $assignment, array $snapshot, int $state): bool
+    /** Called inside the version transaction. No network/GPT while holding locks. */
+    public function correct(object $decision, object $version, array $context, array $score): void
+    {
+        $game = PpbGame::whereKey($decision->game_id)->lockForUpdate()->first();
+        if (! $game || $game->status === 'cancelled') {
+            return;
+        }
+        $fixture = $game->fixture_id ?? FixtureLookup::forJudging($game)?->id;
+        if (($fixture ? 'f:'.$fixture : 'g:'.$game->id) !== $version->fixture_key) {
+            return;
+        }
+        $context['play_type'] = (int) $game->play_type;
+        $context['play_value'] = $game->play_value;
+        $context['number'] = $game->lotteryNumber();
+        $slot = $this->readSlots($game, $context, true, (bool) $decision->pick_result_id)[$decision->assignment_id] ?? null;
+        if (! $slot || $slot['reason'] || ResultLedger::fingerprint($slot) !== $decision->pick_hash) {
+            return;
+        }
+        $result = DB::table('ppb_pick_results')->where($slot['key'])->where('game_id', $game->id)
+            ->whereNull('actor_id')->where('id', $decision->pick_result_id)->where('revision', $decision->revision)
+            ->where('result_state', $decision->after_state)->lockForUpdate()->first();
+        if ($decision->pick_result_id && ! $result) {
+            return;
+        }
+        if (! $decision->pick_result_id && DB::table('ppb_pick_results')->where($slot['key'])->lockForUpdate()->exists()) {
+            return;
+        }
+        $pick = json_decode($decision->pick_json, true, 512, JSON_THROW_ON_ERROR);
+        $score['eligibility'] = SettlementWindow::state($context['sport'], $version->original_starts_at, $score);
+        $outcome = app(FinalScoreJudge::class)->judge($pick, $context['sport'], $score);
+        $after = $outcome['state'] ?? 0;
+        $revision = (int) $decision->revision;
+        $resultId = $decision->pick_result_id;
+        if (! $result && $after) {
+            $revision = 1;
+            $resultId = DB::table('ppb_pick_results')->insertGetId($slot['key'] + [
+                'game_id' => $game->id, 'result_state' => $after, 'created_at' => now(), 'updated_at' => now()]);
+        } elseif ($result && $after !== (int) $result->result_state) {
+            DB::table('ppb_pick_results')->where('id', $result->id)->update(['result_state' => $after, 'revision' => ++$revision, 'updated_at' => now()]);
+        }
+        ResultLedger::audit($version->id, $game->id, $decision->assignment_id, $resultId, $revision, $decision->pick_hash,
+            $pick, $decision->after_state, $after, $outcome['reason']);
+    }
+
+    public function store(int $gid, int $assignment, array $snapshot, int $state, ?object $version = null, array $pick = []): bool
     {
         // Same game lock as PickResultToggle. Network calls finish before entering here.
         $hint = PpbGame::find($gid);
@@ -302,15 +348,31 @@ final class JudgingSlots
             return false;
         }
         try {
-            $saved = DB::transaction(function () use ($gid, $assignment, $snapshot, $state, $hint) {
+            $saved = DB::transaction(function () use ($gid, $assignment, $snapshot, $state, $hint, $version, $pick) {
+                if ($version && DB::table('ppb_fixture_results')->where('fixture_key', $version->fixture_key)
+                    ->orderByDesc('version')->lockForUpdate()->value('id') != $version->id) {
+                    return false;
+                }
                 $current = $this->readSnapshot($hint, true)[$assignment] ?? null;
-                if ($current !== $snapshot || $current['reason'] !== null || ! in_array($state, [1, 2], true)) {
+                if ($current !== $snapshot || $current['reason'] !== null || ! in_array($state, $version ? [0, 1, 2] : [1, 2], true)) {
                     return false;
                 }
 
-                return DB::table('ppb_pick_results')->insert($current['key'] + [
+                if (! $state) {
+                    if (! DB::table('ppb_fixture_decisions')->where('fixture_result_id', $version->id)->where('assignment_id', $assignment)->exists()) {
+                        ResultLedger::audit($version->id, $gid, $assignment, null, 0, ResultLedger::fingerprint($current), $pick, null, 0, 'push');
+                    }
+
+                    return false;
+                }
+                $result = DB::table('ppb_pick_results')->insertGetId($current['key'] + [
                     'game_id' => $gid, 'result_state' => $state, 'created_at' => now(), 'updated_at' => now(),
                 ]);
+                if ($version) {
+                    ResultLedger::audit($version->id, $gid, $assignment, $result, 1, ResultLedger::fingerprint($current), $pick, null, $state, 'initial');
+                }
+
+                return true;
             }, 3);
         } catch (ModelNotFoundException $e) {
             if ($e->getModel() !== PpbGame::class) {

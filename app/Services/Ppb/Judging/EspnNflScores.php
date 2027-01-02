@@ -122,6 +122,16 @@ final class EspnNflScores
                 return ['error' => 'ESPN NFL incomplete score'];
             }
             $score['result'][$side] = ['score' => (int) $value];
+            $lines = $match[$side.'_lines'];
+            if (is_array($lines) && $lines && array_is_list($lines)) {
+                $points = array_column($lines, 'value');
+                if (count($points) === count($lines) && ! array_filter($points, fn ($n) => ! is_numeric($n) || $n < 0 || (int) $n != $n)) {
+                    $score['result'][$side]['box'] = array_map('intval', $points);
+                }
+            }
+            if ($match['period'] > 4) {
+                $score['overtime'] = true;
+            }
         }
 
         return ['start' => $match['start'], 'event_id' => $match['event_id'], 'score' => $score];
@@ -187,6 +197,8 @@ final class EspnNflScores
 
         return ['start' => $start->toDateTimeString(), 'event_id' => (string) $id,
             'status' => $status, 'competition_status' => $competition['status']['type'] ?? $status,
+            'period' => $event['status']['period'] ?? $competition['status']['period'] ?? 0,
+            'away_lines' => $sides['away']['linescores'] ?? [], 'home_lines' => $sides['home']['linescores'] ?? [],
             'away' => $sides['away']['score'] ?? null, 'home' => $sides['home']['score'] ?? null];
     }
 }
