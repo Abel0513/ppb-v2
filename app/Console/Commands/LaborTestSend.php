@@ -29,6 +29,7 @@ final class LaborTestSend extends Command
                 return self::FAILURE;
             }
             $this->line("發送對象 #{$id} {$analyst->name}（本人綁定 LINE），薪資月份 {$month}");
+            $this->line('測試發送：略過評級檢查');
             $confirmed = (bool) $this->option('confirm');
             $sent = $delivery->testUnsigned($id, $month, $confirmed);
             if (!$confirmed) {

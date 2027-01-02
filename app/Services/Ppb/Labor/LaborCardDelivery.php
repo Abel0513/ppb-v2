@@ -48,22 +48,19 @@ final class LaborCardDelivery
             abort_if($amount < PayrollMonths::LIMIT, 422, '未達勞報簽名門檻。');
         }
         if (!$confirm) {
-            if (!RatingMonthCompletion::allowsSalary($month)) {
-                throw new RatingIncomplete();
-            }
             app(LaborRecipient::class)->forAnalyst($analyst);
             app(SalaryDocuments::class)->file($salary);
             app(LaborReports::class)->viewFile($report);
             return false;
         }
 
-        return $this->deliver($salary, $salary->revision, $report->id, $report->revision, unsignedOnly: true);
+        return $this->deliver($salary, $salary->revision, $report->id, $report->revision, cliTestSend: true);
     }
 
-    private function deliver(object $row,?int $salaryRevision,?int $reportId,?int $reportRevision,bool $unsignedOnly=false): bool
+    private function deliver(object $row,?int $salaryRevision,?int $reportId,?int $reportRevision,bool $cliTestSend=false): bool
     {
         abort_if((int) $row->analyst_id === PpbAnalyst::AUTO_WRITER_ID, 422, '自動上稿帳號僅統計節省費用，不產生或發送單據。');
-        if (! RatingMonthCompletion::allowsSalary($row->salary_month)) {
+        if (!$cliTestSend && !RatingMonthCompletion::allowsSalary($row->salary_month)) {
             throw new RatingIncomplete();
         }
         $user=app(LaborRecipient::class)->forAnalyst((int)$row->analyst_id);
@@ -73,7 +70,7 @@ final class LaborCardDelivery
         $claim=(string)Str::uuid();
         // Notice is computed at send time as before; no external HTTP inside this transaction.
         $notice=app(SalaryRewardData::class)->notice((int)$row->analyst_id,$row->salary_month);
-        $claimed=DB::transaction(function()use($row,$salaryRevision,$reportId,$reportRevision,$claim,$user,$unsignedOnly){
+        $claimed=DB::transaction(function()use($row,$salaryRevision,$reportId,$reportRevision,$claim,$user,$cliTestSend){
             DB::table('ppb_analysts')->where('id',$row->analyst_id)->lockForUpdate()->first();
             $salary=DB::table('ppb_salary_documents')->where('id',$row->id)->lockForUpdate()->first();abort_unless($salary,404);
             abort_unless($salary->analyst_id===$row->analyst_id && $salary->salary_month===$row->salary_month,409,'報酬單狀態已變更，請重新整理。');
@@ -82,7 +79,7 @@ final class LaborCardDelivery
             $reports=DB::table('ppb_labor_reports')->where('analyst_id',$salary->analyst_id)->where('salary_month',$salary->salary_month)->orderBy('id')->lockForUpdate()->limit(2)->get();
             abort_if($reports->count()>1,409,'同月份勞報單已有多筆紀錄，請核對後再發送。');
             $report=$reports->first();
-            if ($unsignedOnly) {
+            if ($cliTestSend) {
                 abort_unless($report && !$report->signed_at, 409, '找不到未簽名的勞報單。');
             }
             $monthly=PayrollMonths::ready();
