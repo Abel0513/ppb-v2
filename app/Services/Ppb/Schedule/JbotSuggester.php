@@ -1,6 +1,7 @@
 <?php
 namespace App\Services\Ppb\Schedule;
 use App\Models\PpbGame;
+use App\Services\Ppb\Fixtures\{FixtureIdentity,FixtureImport};
 use App\Services\Ppb\{GameMatchup,JbotHttp};
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\{Cache,DB};
@@ -80,7 +81,7 @@ class JbotSuggester
         $key = 'ppb:jbot:v1:'.$sport.':'.$date;
         $client = new JbotHttp($this->refreshSeconds === null ? 'suggestion' : 'ppb:backfill-lottery-numbers', $sport, $date, true);
         try {
-            return Cache::lock($key.':lock', 180)->block(120, function () use ($client, $key) {
+            return Cache::lock($key.':lock', 180)->block(120, function () use ($client, $key,$sport,$date) {
                 $cached = Cache::get($key);
                 if (is_array($cached)) {
                     if (in_array($cached['status'], ['error', 'rate_limited'], true)) {
@@ -106,6 +107,7 @@ class JbotSuggester
                     $ttl = $limited ? 300 : 30;
                 } else {
                     $rows = $result['rows'];
+                    if ($this->refreshSeconds!==null) FixtureImport::observe($sport,$date,$rows,true);
                     $out = ['status' => $rows ? 'data' : 'empty', 'rows' => $rows];
                     $ttl = $rows ? max(600, (int) config('ppb_schedule.jbot_cache_seconds', 600)) : 60;
                     if ($rows) Cache::put($key.':stale', $out, max(1200, $ttl * 2));
@@ -122,10 +124,15 @@ class JbotSuggester
     private function match(array $rows,object $f,CarbonImmutable $start,string $sport,string $current,bool $requireTime=false,bool $afterRecommendation=false):array
     {
         if(!$rows)return $this->result('empty');$matches=[];
+        $identity=app(FixtureIdentity::class);
         foreach($rows as$r){
             if(!is_array($r)||(!is_int($r['id']??null)&&!is_string($r['id']??null)))continue;$id=(string)$r['id'];
             if(!preg_match('/^[0-9]{1,10}$/D',$id)||$id==='8888'||!is_string($r['away']??null)||!is_string($r['home']??null)||mb_strlen($r['away'])>150||mb_strlen($r['home'])>150)continue;
-            if(JbotTeam::key($r['away'])===''||JbotTeam::key($r['home'])===''||JbotTeam::key($r['away'])!==JbotTeam::key($f->away_team??'')||JbotTeam::key($r['home'])!==JbotTeam::key($f->home_team??''))continue;
+            $exact=JbotTeam::key($r['away'])===JbotTeam::key($f->away_team??'') && JbotTeam::key($r['home'])===JbotTeam::key($f->home_team??'');
+            if (!$exact && ($afterRecommendation || ($r['league']??null)!==$f->league || !($kickoff=FixtureIdentity::kickoff($r['time']??null,$start->toDateString()))
+                || !$identity->matches(['sport'=>$sport,'league'=>$f->league,'away'=>$f->away_team,'home'=>$f->home_team,'start'=>$start->utc()->toDateTimeString()],
+                    ['sport'=>$sport,'start'=>$kickoff]+$r))) continue;
+            if (JbotTeam::key($r['away'])===''||JbotTeam::key($r['home'])==='') continue;
             $time=is_string($r['time']??null)?mb_substr($r['time'],0,80):null;$parsed=null;
             if($time!==null&&trim($time)!==''){
                 try{$parsed=CarbonImmutable::parse($time,'Asia/Taipei');}catch(\Throwable $e){}

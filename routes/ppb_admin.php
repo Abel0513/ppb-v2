@@ -157,6 +157,11 @@ Route::prefix('admin')->middleware([
         ->middleware(PpbCan::class.':schedules.manage')->name('ppb.analysts.schedule-visibility');
     Route::put('/analysts/{analyst}', [AnalystController::class, 'update'])->middleware([PpbCan::class.':schedules.manage','throttle:20,1'])->name('ppb.analysts.update');
 
+    Route::prefix('fixture-aliases')->middleware(PpbCan::class.':schedules.manage')->controller(\App\Http\Controllers\Ppb\FixtureAliasController::class)->group(function () {
+        Route::get('/', 'index')->name('ppb.aliases.index');
+        Route::post('/', 'save')->name('ppb.aliases.save');
+        Route::delete('/{id}', 'delete')->whereNumber('id')->name('ppb.aliases.delete');
+    });
     Route::get('/games', [GameController::class, 'index'])->middleware(PpbCan::class.':schedules.view')->name('ppb.games.index');
     Route::middleware(PpbCan::class.':schedules.view')->group(function () {
         Route::get('/games/readonly', [GameController::class, 'index'])->name('ppb.games.readonly');

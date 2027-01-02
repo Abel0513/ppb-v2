@@ -646,7 +646,7 @@ class AutoJudgeManualScoresTest extends TestCase
                 $this->assertDatabaseHas('ppb_pick_results', ['game_id' => 2, 'result_state' => 1]);
             }
 
-            return Http::response([$this->row(['away' => 'other away', 'home' => 'other home'])]);
+            return Http::response([$this->row(['away' => 'other away', 'home' => 'other home', 'time'=>'2026-12-22T01:00Z'])]);
         });
         $this->artisan('ppb:auto-judge')->assertSuccessful();
         $this->assertDatabaseHas('ppb_pick_results', ['game_id' => 2, 'result_state' => 1]);

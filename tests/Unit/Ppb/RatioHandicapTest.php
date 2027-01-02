@@ -27,7 +27,7 @@ class RatioHandicapTest extends TestCase
         $pick = (new RecommendationParser)->parse(['play_type' => 1, 'play_value' => '1:0', 'away' => '拉齊歐', 'home' => '國際米蘭'], $text);
         self::assertArrayNotHasKey('error', $pick);
         foreach (['FTB', 'ICE'] as $sport) {
-            self::assertSame($expected, (new FinalScoreJudge)->judge($pick, $sport, ['status' => 'Final', 'result' => ['away' => ['score' => 2], 'home' => ['score' => 1]]])['state']);
+            self::assertSame($expected, (new FinalScoreJudge)->judge($pick, $sport, ['status' => 'Final', 'regulation' => ['away' => 2, 'home' => 1], 'result' => ['away' => ['score' => 2], 'home' => ['score' => 1]]])['state']);
         }
     }
 

@@ -15,10 +15,18 @@ final class RecommendationParser
     /** Lines in the returned pick are relative to the selected team. */
     public function parse(array $game, string $text): array
     {
+        if (preg_match('/(?:不含延長賽?|正規時間|含延長賽?)/u', $text, $scope)) {
+            $clean = str_replace(['（'.$scope[0].'）', '('.$scope[0].')', $scope[0]], '', $text);
+            if (preg_match('/延長|正規時間/u', $clean)) {
+                return ['market' => '區段', 'error' => '區段不明'];
+            }
+
+            return $this->parse($game, $clean) + ['regulation_only' => ! str_starts_with($scope[0], '含')];
+        }
         if (str_contains($text, '角球')) {
             $compact = preg_replace('/\s+/u', '', mb_convert_kana($text, 'as', 'UTF-8'));
-            if (($game['sport'] ?? 'FTB') === 'FTB' && preg_match('/^(?:推薦?)?(?:全場)?角球(?:大小[,:：]?(?:角球)?)?([大小])分?([0-9]{1,6}(?:\.[05]0*)?)球?$/uD', $compact, $corner)) {
-                return ['period' => '全場', 'market' => '角球大小', 'choice' => $corner[1].'分', 'line' => $corner[2], 'side' => null];
+            if (($game['sport'] ?? 'FTB') === 'FTB' && preg_match('/^(?:推薦?)?(?<period>全場|上半場|下半場)?角球(?:大小[,:：]?(?:角球)?)?([大小])分?([0-9]{1,6}(?:\.[05]0*)?)球?$/uD', $compact, $corner)) {
+                return ['period' => $corner['period'] ?: '全場', 'market' => '角球大小', 'choice' => $corner[2].'分', 'line' => $corner[3], 'side' => null];
             }
             $description = '角球';
             if (preg_match('/大小([0-9]+(?:\.[0-9]+)?)[，,]?(小|大)分?$/uD', $text, $corner)) {
@@ -40,7 +48,7 @@ final class RecommendationParser
         $text = str_replace(['•', '七六人'], ['.', '76人'], $text);
         $text = preg_replace('/[\s，,]+/u', '', $text);
         $text = preg_replace('/^推薦?/u', '', $text);
-        preg_match('/^(全場|第一節|上半場)/u', $text, $match);
+        preg_match('/^(全場|第[一二三四五六七八九1-9][節局]|[上下]半場)/u', $text, $match);
         $period = $match[1] ?? '全場';
         $text = substr($text, strlen($match[0] ?? ''));
         $teamTotal = str_contains($text, '單隊');

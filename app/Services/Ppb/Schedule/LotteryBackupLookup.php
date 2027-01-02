@@ -2,6 +2,7 @@
 namespace App\Services\Ppb\Schedule;
 
 use App\Models\PpbGame;
+use App\Services\Ppb\Fixtures\FixtureIdentity;
 use App\Services\Ppb\{GameMatchup,GameStartTime};
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\{Cache,DB,Http};
@@ -41,12 +42,18 @@ class LotteryBackupLookup
         $start = app(GameStartTime::class)->actual($game);
         $window = max(0, (int) config('ppb_schedule.jbot_match_window_minutes', 15)) * 60;
         $found = [];
+        $identity=app(FixtureIdentity::class);
+        $sport=FixtureIdentity::sport((string)($fixture->sport??$game->sport),$teams['league']);
         foreach ($games as $g) {
             if (!is_array($g) || !is_string($g['away'] ?? null) || !is_string($g['home'] ?? null)) continue;
             $number = $g['lottery_no'] ?? null;
             $number = is_int($number) || is_string($number) ? trim((string) $number) : '';
             if (!preg_match('/^[0-9]{1,10}$/D', $number) || in_array($number, ['0', '8888'], true)) continue;
-            if (JbotTeam::key($g['away']) !== $away || JbotTeam::key($g['home']) !== $home) continue;
+            if (JbotTeam::key($g['away']) !== $away || JbotTeam::key($g['home']) !== $home) {
+                if (!$start || !$sport || ($g['league']??null)!==$teams['league'] || !is_string($g['sport']??null)
+                    || FixtureIdentity::sport($g['sport'],$teams['league'])!==$sport
+                    || !$identity->sameTeams($sport,$teams['league'],$teams,$g)) continue;
+            }
             $kickoff = null;
             if (is_string($g['kickoff'] ?? null) && trim($g['kickoff']) !== '') {
                 try { $kickoff = CarbonImmutable::parse($g['kickoff']); } catch (\Throwable) {}

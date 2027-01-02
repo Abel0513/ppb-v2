@@ -50,6 +50,7 @@
         </form>
       </section>
       @if($canManage)
+        <a href="{{ route('ppb.aliases.index') }}">隊名別名</a>
         {{-- Legacy mobile search was hidden. Keep add accessible on narrow screens. --}}
         <div class="ppb-shift-mobile-add"><button type="button" class="ppb-shift-add-btn ppb-open-game-modal" aria-haspopup="dialog">新增賽事</button></div>
       @endif
