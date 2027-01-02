@@ -44,7 +44,7 @@ with sync_playwright() as pw:
             return route.fulfill(path='public'+path)
         route.abort()
 
-    for width in (390, 320, 1280):
+    for width in (390, 320, 600, 1280):
         page = browser.new_page(viewport=dict(width=width, height=844), is_mobile=width<500,
                                 device_scale_factor=2, service_workers='block')
         page.set_default_timeout(6000)
@@ -59,9 +59,13 @@ with sync_playwright() as pw:
                              e.querySelector('small').offsetHeight,getComputedStyle(e).fontSize]"""
         size = brand.evaluate(dimensions)
         assert brand.evaluate('e=>e.scrollWidth<=e.clientWidth')
+        card = page.locator('main')
+        if width <= 600:
+            assert card.bounding_box()['y'] == 0
         height = page.locator('#reward').bounding_box()['height']
         for kind in ('reward', 'labor', 'sign'):
             page.click('#'+kind)
+            assert card.bounding_box()['y'] == 0
             back = page.locator('#back')
             button = back.bounding_box()
             title = page.locator('h1').bounding_box()
