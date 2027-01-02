@@ -226,4 +226,18 @@ final class CsdaFixturesTest extends TestCase
         $score['overtime'] = true;
         self::assertNull((new FinalScoreJudge)->judge($pick, 'FTB', $score)['state']);
     }
+
+    public function test_half_corners_never_use_goals_or_full_time_corners(): void
+    {
+        DB::table('ppb_submissions')->where('id', 3)->update(['recommend_pick' => '上半場角球小5.5']);
+        $stats = ['corners' => ['away' => 5, 'home' => 6]];
+        FixtureImport::observe('FTB', '2026-12-31', [['market_stats' => $stats] + $this->row()]);
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        $this->assertDatabaseCount('ppb_pick_results', 0);
+        $stats['first_half_corners'] = ['away' => 2, 'home' => 1];
+        FixtureImport::observe('FTB', '2026-12-31', [['market_stats' => $stats] + $this->row()]);
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        $this->assertDatabaseHas('ppb_pick_results', ['source_id' => 3, 'result_state' => 1]);
+        Http::assertNothingSent();
+    }
 }

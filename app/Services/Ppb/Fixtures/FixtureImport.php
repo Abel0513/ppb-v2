@@ -211,10 +211,10 @@ final class FixtureImport
         if (! empty($row['overtime']) || ! empty($row['shootout'])) {
             $score['overtime'] = true;
         }
-        if (isset($row['market_stats']['corners'])) {
-            $corners = $row['market_stats']['corners'];
+        foreach (['corners', 'first_half_corners', 'second_half_corners'] as $stat) {
+            $corners = $row['market_stats'][$stat] ?? null;
             if (is_int($corners['away'] ?? null) && is_int($corners['home'] ?? null) && min($corners['away'], $corners['home']) >= 0) {
-                $score['market_stats']['corners'] = ['away' => $corners['away'], 'home' => $corners['home']];
+                $score['market_stats'][$stat] = ['away' => $corners['away'], 'home' => $corners['home']];
             }
         }
 

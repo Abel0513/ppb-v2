@@ -59,7 +59,17 @@ final class PpbAutoJudge extends Command
                     $pick = $parser->parse($game, $slot['text']);
                     // JBOT supplies goals only. Corner totals require independent final statistics.
                     $cornerTotal = $game['sport'] === 'FTB' && ($pick['market'] ?? null) === '角球大小';
-                    if ($cornerTotal) {
+                    if ($cornerTotal && $pick['period'] !== '全場') {
+                        // ESPN wonCorners is a full-game total. Only use explicit saved half stats.
+                        $cornerTotal = false;
+                        $key = $game['fixture'] ? 'f:'.$game['fixture'] : 'g:'.$gid;
+                        $version = $ledger?->latest($key);
+                        if (! $version || $version->starts_at !== $game['start'] || json_decode($version->identity_json, true) != array_intersect_key($game, array_flip(['sport', 'league', 'away', 'home']))) {
+                            $reason = 'missing period corner stats';
+                        } else {
+                            $lookup = ['score' => json_decode($version->score_json, true, 512, JSON_THROW_ON_ERROR)];
+                        }
+                    } elseif ($cornerTotal) {
                         $cornerLookups++;
                     } else {
                         $lookup = ($game['score_source'] ?? null) === 'espn_nfl'
@@ -97,16 +107,21 @@ final class PpbAutoJudge extends Command
                         $key = 'f:'.$game['fixture'];
                         $previous = ResultLedger::latest($key);
                         $score = $previous ? json_decode($previous->score_json, true, 512, JSON_THROW_ON_ERROR) : ['status' => 'Final'];
+                        if (in_array($score['status'], ['Scheduled', 'Unknown'], true)) {
+                            $score['status'] = 'Final';
+                        }
                         $score['market_stats']['corners'] = $decision['corners'];
                         try {
-                            $version = $ledger->record($key, $game, $score, $previous?->source ?? 'espn');
+                            $version = $ledger->record($key, $game, $score, isset($score['result']) ? $previous->source : 'espn', expectedId: $previous?->id);
                         } catch (\DomainException $e) {
                             Log::warning('ppb.auto_judge', ['gid' => $gid, 'reason' => $e->getMessage()]);
 
                             continue;
                         }
                         $persisted = json_decode($version->score_json, true, 512, JSON_THROW_ON_ERROR);
-                        if ($persisted['eligibility'] !== 'ready') {
+                        if (($persisted['market_stats']['corners'] ?? null) != $decision['corners']) {
+                            $decision = ['state' => null, 'reason' => 'score changed'];
+                        } elseif ($persisted['eligibility'] !== 'ready') {
                             $decision = ['state' => null, 'reason' => $persisted['eligibility']];
                         }
                     }

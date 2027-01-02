@@ -48,8 +48,13 @@ final class FinalScoreJudge
             $regular = ScoreBreakdown::split($sport, $jbot)['score'];
         }
         if ($pick['market'] === '角球大小') {
-            $corners = $jbot['market_stats']['corners'] ?? null;
-            if ($period !== '全場' || ! $corners) {
+            $corners = match ($period) {
+                '全場' => $jbot['market_stats']['corners'] ?? null,
+                '上半場' => $jbot['market_stats']['first_half_corners'] ?? null,
+                '下半場' => $jbot['market_stats']['second_half_corners'] ?? null,
+                default => null,
+            };
+            if (! $corners) {
                 return $this->skip('missing period corner stats');
             }
 

@@ -361,6 +361,7 @@ class AutoJudgeTest extends TestCase
     public function test_espn_full_time_corners_for_8188_and_8206_and_a_regular_pick(): void
     {
         Log::spy();
+        (require database_path('migrations/2027_01_02_000048_create_ppb_fixture_results.php'))->up();
         $this->cornerGame('推 角球大8.5');
         $this->add(8188, '推 角球大小 角球大10.5', 'bonus');
         $this->add(8206, '推 角球大小 角球大9.5', 'bonus');
@@ -459,7 +460,7 @@ class AutoJudgeTest extends TestCase
     public function test_other_corner_markets_do_not_use_totals(): void
     {
         $parser = new RecommendationParser;
-        foreach (['角球讓分 主隊-1.5', '角球不讓分', '角球讓分 大10.5', '上半場角球小5.5', '角球大9.25'] as $text) {
+        foreach (['角球讓分 主隊-1.5', '角球不讓分', '角球讓分 大10.5', '角球大9.25'] as $text) {
             self::assertArrayHasKey('error', $parser->parse([], $text));
         }
     }
