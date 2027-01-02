@@ -8,7 +8,11 @@
 <script src="{{ asset('assets/ppb/labor-sign.js') }}?v=3" defer></script>
 @endif
 </head><body>
-<main><section><h1>勞報簽名</h1>@isset($staffTitle)<p>{{ $staffTitle }}</p>@endisset
+<main><section>
+@include('ppb.labor.association-header')
+{{-- The document menu already renders the same header above its signature iframe. --}}
+<script>if (window.self !== window.top) document.querySelector('.labor-brand').hidden=true;</script>
+<h1>勞報簽名</h1>@isset($staffTitle)<p>{{ $staffTitle }}</p>@endisset
 @if(!empty($alreadySigned))
 <p>已完成簽名，謝謝。</p>
 <a data-labor-preview href="{{ $staffPreview }}">查看勞報單</a>
