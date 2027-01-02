@@ -14,7 +14,7 @@ class LaborRegenerationContentTest extends TestCase
     use LineAdminFixture,LaborBundleFixture;
     private const HOST='https://v2.csdatw.xyz';
     private const URL=self::HOST.'/admin/labor-reports/salary';
-    private array $fees=[];
+    private array $fees=[['title'=>'稿費','amount'=>600,'include_in_labor'=>false]];
     private function setupContent(): int
     {
         $this->database();$this->staff();Storage::fake('labor_private');Http::preventStrayRequests();Http::fake();

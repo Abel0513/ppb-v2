@@ -5,7 +5,7 @@ use App\Services\Ppb\Labor\{SalaryRewardData,SalaryRewardTemplate};
 use Illuminate\Support\Facades\{DB,Schema};
 use Mockery;
 
-/** Empty, deterministic salary source for existing signature/authorization regressions. */
+/** Payable, deterministic salary source for existing signature/authorization regressions. */
 trait LaborBundleFixture
 {
     protected function bundleSchemaAndSalary(): void
@@ -17,6 +17,7 @@ trait LaborBundleFixture
         $data->shouldReceive('build')->andReturnUsing(function($id,$month=null){
             $month??=(new SalaryRewardData)->previousMonth();$details=[];
             foreach(['short','long','video','absence'] as $kind)$details[$kind]=['rows'=>[]];
+            $details['video']['rows']=[['date'=>'11/22','week'=>'第三周','pay'=>600]];
             return ['month'=>$month,'data'=>app(SalaryRewardTemplate::class)->data(DB::table('ppb_analysts')->where('id',$id)->value('name'),$month,$details),'notice'=>[]];
         });
         $data->shouldReceive('notice')->andReturn(['score'=>72,'next_level_text'=>'S','change_text'=>'升級']);

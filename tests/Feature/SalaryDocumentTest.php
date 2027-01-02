@@ -458,6 +458,68 @@ class SalaryDocumentTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_single_zero_and_negative_pay_skip_both_documents_even_for_november(): void
+    {
+        $this->setupSalary();
+        $source = Mockery::mock(SalaryRewardData::class)->makePartial();
+        $source->shouldReceive('build')->andReturnUsing(function ($id) {
+            $s = $this->snapshot();
+            $s['data']['sections'][3]['rows'][0]['deduct_fee'] = $id === 7 ? -900 : -1200;
+            return $s;
+        });
+        $this->app->instance(SalaryRewardData::class, $source);
+        foreach ([7,8] as $id) {
+            $this->post(self::ADMIN.'/salary', ['analyst_id'=>$id])->assertRedirect(self::ADMIN)
+                ->assertSessionHas('status', '本月金額為 0，不產生單據');
+        }
+        $this->post(self::ADMIN.'/salary/create-all',['confirmed'=>1])->assertRedirect()
+            ->assertSessionHas('status', fn ($s)=>str_contains($s,'本月金額為 0，不產生單據'));
+        $this->assertDatabaseCount('ppb_salary_documents', 0);
+        $this->assertDatabaseCount('ppb_labor_reports', 0);
+        Http::assertNothingSent();
+    }
+
+    public function test_cli_previews_then_sends_only_the_selected_historical_unsigned_card(): void
+    {
+        $this->setupSalary();
+        (require database_path('migrations/2026_12_29_000044_create_payroll_months.php'))->up();
+        $salary = $this->createDocument();
+        $this->travelTo(CarbonImmutable::parse('2027-01-05', 'Asia/Taipei'));
+        $this->post(self::ADMIN.'/salary/'.$salary->id.'/send', ['revision'=>$salary->revision])->assertStatus(422);
+        $this->artisan('ppb:labor-test-send 7 2026-11')->expectsOutputToContain('元')->expectsOutputToContain('--confirm')->assertSuccessful();
+        self::assertEquals($salary, DB::table('ppb_salary_documents')->sole());
+        self::assertNull(DB::table('ppb_payroll_months')->sole()->token_hash);
+        Http::assertNothingSent();
+        $this->artisan('ppb:labor-test-send 7 2026-11 --confirm')->expectsOutputToContain('2026-11')->assertSuccessful();
+        Http::assertSentCount(1);
+        $body=Http::recorded()->sole()[0]->data();
+        self::assertSame('U'.str_repeat('d',32), $body['to']);
+        $url=$body['messages'][0]['contents']['footer']['contents'][2]['action']['uri'];
+        [$token,$action]=explode('.',parse_url($url,PHP_URL_FRAGMENT));
+        self::assertSame('sign',$action);
+        $sign=$this->postJson('https://v2.csdatw.xyz/labor-report/staff/open',compact('token'))->assertOk()->json('urls.sign');
+        $this->get($sign)->assertOk()->assertSee('填寫勞報資料');
+        DB::table('ppb_labor_reports')->update(['signed_at'=>now()]);
+        $signed=DB::table('ppb_labor_reports')->sole();
+        $this->artisan('ppb:labor-test-send 7 2026-11 --confirm')->expectsOutputToContain('已簽名')->assertFailed();
+        self::assertEquals($signed,DB::table('ppb_labor_reports')->sole());
+        Http::assertSentCount(1);
+    }
+
+    public function test_cli_rejects_other_month_auto_writer_unrated_and_unbound(): void
+    {
+        $this->setupSalary();
+        $this->createDocument();
+        $this->artisan('ppb:labor-test-send 7 2026-10 --confirm')->assertFailed();
+        $this->artisan('ppb:labor-test-send 18 2026-11 --confirm')->expectsOutputToContain('自動上稿帳號')->assertFailed();
+        $this->artisan('ppb:labor-test-send 7 2026-13 --confirm')->assertExitCode(2);
+        DB::table('ppb_line_bindings')->where('analyst_id',7)->delete();
+        $this->artisan('ppb:labor-test-send 7 2026-11 --confirm')->expectsOutputToContain('綁定')->assertFailed();
+        DB::table('ppb_rating_month_completions')->delete();
+        $this->artisan('ppb:labor-test-send 7 2026-11 --confirm')->expectsOutputToContain('評級')->assertFailed();
+        Http::assertNothingSent();
+    }
+
     public function test_zero_pay_skips_both_batches_even_if_an_older_positive_document_exists(): void
     {
         $this->setupSalary();

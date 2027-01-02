@@ -14,7 +14,7 @@ use Tests\TestCase;
 
 class SalaryOtherFeesTest extends TestCase
 {
-    use \Tests\Support\SignerFixture;
+    use \Tests\Support\SignerFixture, \Tests\Support\HistoricalZeroDocuments;
     use LineAdminFixture;
     private const HOST='https://v2.csdatw.xyz';
     private const FEES=self::HOST.'/admin/rating/other-fees/legacy/4';
@@ -109,7 +109,7 @@ class SalaryOtherFeesTest extends TestCase
     }
     public function test_explicit_single_and_batch_regeneration_refresh_sent_unsigned_pair_from_latest_fees_and_revoke_old_links(): void
     {
-        $this->setupFees(0);$docs=app(SalaryDocuments::class);$id=$docs->create(7,71,'2026-11');$salary=$docs->row($id);$report=DB::table('ppb_labor_reports')->sole();
+        $this->setupFees(0);$docs=app(SalaryDocuments::class);$id=$this->historicalZeroPair();$salary=$docs->row($id);$report=DB::table('ppb_labor_reports')->sole();
         $old=json_decode($salary->snapshot_json,true);unset($old['data']['other_fees']);$token=str_repeat('a',64);
         DB::table('ppb_salary_documents')->where('id',$id)->update(['snapshot_json'=>json_encode($old),'send_status'=>'sent','sent_at'=>'2026-12-27 13:48:00','token_hash'=>hash('sha256',$token),'expires_at'=>now()->addDays(7)]);
         $this->add('TSAN',5000,false);$this->add('1234',3333,true);
@@ -129,8 +129,8 @@ class SalaryOtherFeesTest extends TestCase
         DB::table('ppb_salary_documents')->where('id',$id)->update(['send_status'=>'sent','sent_at'=>now(),'token_hash'=>hash('sha256',$token),'expires_at'=>now()->addDays(7)]);
         DB::table('ppb_labor_reports')->where('id',$report->id)->update(['token_hash'=>hash('sha256',$token),'sent_at'=>now(),'expires_at'=>now()->addDays(7)]);
         $this->postJson(self::HOST.'/labor-sign/open',['sign_token'=>$token])->assertOk();
-        $this->post(self::HOST.'/admin/labor-reports/salary/create-all',['confirmed'=>1])->assertRedirect()->assertSessionHas('status',fn($s)=>str_contains($s,'成功 2，失敗 0')&&str_contains($s,'勞報內容相同'));
-        self::assertSame(2,DB::table('ppb_salary_documents')->count());self::assertSame(2,DB::table('ppb_labor_reports')->count());
+        $this->post(self::HOST.'/admin/labor-reports/salary/create-all',['confirmed'=>1])->assertRedirect()->assertSessionHas('status',fn($s)=>str_contains($s,'成功 1，失敗 0')&&str_contains($s,'勞報內容相同')&&str_contains($s,'薪資為 0 略過 1 人：子乃花'));
+        self::assertSame(1,DB::table('ppb_salary_documents')->count());self::assertSame(1,DB::table('ppb_labor_reports')->count());
         $this->get(self::HOST.'/labor-sign/document')->assertOk();$this->postJson(self::HOST.'/labor-sign/open',['sign_token'=>$token])->assertOk();
         self::assertTrue(Storage::disk('labor_private')->exists($salary->pdf_path));self::assertTrue(Storage::disk('labor_private')->exists($report->blank_path));Http::assertNothingSent();
     }
@@ -141,7 +141,7 @@ class SalaryOtherFeesTest extends TestCase
         // PR #318 requires an event for every signature; also support this PR's pre-#318 checkout.
         $signatureEvents=database_path('migrations/2026_12_27_000039_create_ppb_labor_signature_events.php');
         if(is_file($signatureEvents)&&!Schema::hasTable('ppb_labor_signature_events'))(require $signatureEvents)->up();
-        $docs=app(SalaryDocuments::class);$id=$docs->create(7,71,'2026-11');$hash=str_repeat('b',64);
+        $docs=app(SalaryDocuments::class);$id=$this->historicalZeroPair();$hash=str_repeat('b',64);
         DB::table('ppb_labor_reports')->update(['token_hash'=>$hash,'sent_at'=>now(),'expires_at'=>now()->addDays(7)]);
         app(\App\Services\Ppb\Labor\LaborReports::class)->sign(['id'=>DB::table('ppb_labor_reports')->sole()->id,'hash'=>$hash],[[[50,150],[150,60],[100,230],[250,100],[370,190],[530,80],[700,170]]]);
         $this->add('TSAN',5000,false);$this->add('1234',3333);$salary=$docs->row($id);$signed=DB::table('ppb_labor_reports')->sole();$files=Storage::disk('labor_private')->allFiles();
@@ -421,6 +421,7 @@ class SalaryOtherFeesTest extends TestCase
             $this->post($url.'/'.$id,['month'=>'2026-11','base'=>1100])->assertRedirect();
             $this->post($url.'/'.$id,['month'=>'2026-11','base'=>1250])->assertRedirect();
         }
+        DB::table('ppb_staff_pay')->where('salary_month','2026-11')->update(['extras'=>'{"行政費":600}']);
         $page=$this->get($base)->assertOk()->assertSee('廖韋倫')->assertSee('莊易霖');
         self::assertSame(['2026-11','2026-10'],$page->viewData('months')->all());
         foreach (['分析師','行政人員','臨時人員'] as $group) {
@@ -764,6 +765,29 @@ class SalaryOtherFeesTest extends TestCase
         $carry = \App\Services\Ppb\Labor\PayrollMonths::period('analyst', 8, '2026-12', 300);
         \App\Services\Ppb\Labor\PayrollMonths::record('analyst', 8, $carry);
         self::assertSame(300, \App\Services\Ppb\Labor\PayrollMonths::period('analyst', 8, '2027-01', -220)['accrued']);
+    }
+
+    public function test_nonpositive_staff_pay_disables_on_demand_documents_and_links_for_both_categories(): void
+    {
+        $this->staffLinks();
+        DB::table('ppb_staff_pay')->update(['base_amount'=>0, 'extras'=>'{}']);
+        DB::table('ppb_staff_pay')->where('staff_id',8)->update(['extras'=>'{"調整":-10}']);
+        $base=self::HOST.'/admin/labor-reports';
+        $this->get($base.'?month=2026-11')->assertOk()->assertSee('本月金額為 0，不產生單據')->assertDontSee('產生網址</button>',false);
+        foreach ([7=>'admin',8=>'temporary'] as $id=>$category) {
+            $this->get(self::HOST."/admin/rating/salary/page?month=2026-11&category=$category")
+                ->assertOk()->assertSee('本月金額為 0，不產生單據')->assertDontSee("/payroll/staff/$id/reward");
+            foreach (['labor','reward'] as $kind) {
+                $this->getJson("$base/staff/$id/$kind/preview?month=2026-11")->assertUnprocessable()
+                    ->assertJsonPath('message','本月金額為 0，不產生單據');
+                $this->getJson(self::HOST."/admin/rating/payroll/staff/$id/$kind?month=2026-11")->assertUnprocessable();
+            }
+            $this->postJson("$base/staff/$id/issue",['month'=>'2026-11','delivery'=>'copy'])->assertUnprocessable();
+        }
+        $this->post("$base/salary/create-all",['confirmed'=>1])->assertRedirect()
+            ->assertSessionHas('status',fn($s)=>str_contains($s,'薪資為 0 略過 2 人：陳慧娟、莊易霖'));
+        $this->assertDatabaseCount('ppb_staff_document_links',0);
+        Http::assertNothingSent();
     }
 
     public function test_zero_pay_staff_skipped_in_both_batches_and_paid_staff_still_sent(): void

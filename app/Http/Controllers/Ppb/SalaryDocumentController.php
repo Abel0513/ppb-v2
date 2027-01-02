@@ -20,11 +20,14 @@ class SalaryDocumentController
         try { $result=$documents->generate((int)$input['analyst_id'],(int)$request->user('ppb')->id,refreshUnsigned:true); }
         catch(\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e){throw $e;}
         catch(\Throwable){abort(503,'報酬單無法產生，請確認薪資資料與 PDF 執行環境已就緒。');}
+        if ($result === null) {
+            return redirect()->route('ppb.labor.index')->with('status', PayrollMonths::ZERO_NOTICE);
+        }
         return redirect()->route('ppb.labor.index')->with('status',"上個月勞務報酬單已產生。\n".app(\App\Services\Ppb\Labor\LaborReports::class)->generationMessage($result['report']));
     }
     private function zeroNotice(array $names): string
     {
-        return $names ? "\n薪資為 0 略過 ".count($names).' 人：'.implode('、', $names).'。' : '';
+        return $names ? "\n".PayrollMonths::ZERO_NOTICE."。薪資為 0 略過 ".count($names).' 人：'.implode('、', $names).'。' : '';
     }
 
     // Staff documents are rendered on demand from saved payroll, not analyst PDF rows.
@@ -36,7 +39,7 @@ class SalaryDocumentController
             ->orderBy('s.id')->get(['s.id', 's.name', 's.category', 'pay.base_amount', 'pay.extras']);
         $ids = [];
         foreach ($saved as $row) {
-            if ($month >= PayrollMonths::ZERO_PAY_FROM && StaffPayroll::savedAmount($row->category, $row) === 0) {
+            if (StaffPayroll::savedAmount($row->category, $row) <= 0) {
                 $zero[] = $row->name;
             } else {
                 $ids[] = $row->id;
@@ -57,7 +60,7 @@ class SalaryDocumentController
         $month=app(SalaryRewardData::class)->previousMonth(); $ok=$failed=0;$messages=[];$zero=[];
         foreach($this->batchAnalysts() as $id=>$name) {
             try{
-                $result=$documents->generate((int)$id,(int)$request->user('ppb')->id,$month,refreshUnsigned:true,skipZero:true);
+                $result=$documents->generate((int)$id,(int)$request->user('ppb')->id,$month,refreshUnsigned:true);
                 if ($result === null) {
                     $zero[] = $name;
                     continue;
@@ -66,7 +69,7 @@ class SalaryDocumentController
                 $messages[]=$name.'：'.app(\App\Services\Ppb\Labor\LaborReports::class)->generationMessage($result['report']);
             }catch(\Throwable){$failed++;}
         }
-        if ($month >= PayrollMonths::ZERO_PAY_FROM) $this->batchStaff($month, $zero);
+        $this->batchStaff($month, $zero);
         return redirect()->route('ppb.labor.index')->with('status',"批次產生完成：成功 {$ok}，失敗 {$failed}。未發送 LINE。\n".implode("\n",$messages).$this->zeroNotice($zero));
     }
     public function send(Request $request,int $document,SalaryDocuments $documents)
@@ -88,18 +91,18 @@ class SalaryDocumentController
                 try{
                     $r=DB::table('ppb_salary_documents')->where('analyst_id',$id)->where('salary_month',$month)->orderByDesc('id')->first();
                     if (!$r) {
-                        $result = $documents->generate((int)$id, (int)$request->user('ppb')->id, $month, skipZero:true);
+                        $result = $documents->generate((int)$id, (int)$request->user('ppb')->id, $month);
                         if ($result === null) {
                             $zero[] = $name;
                             continue;
                         }
                         $r = $documents->row($result['id']);
-                    } elseif ($month >= PayrollMonths::ZERO_PAY_FROM) {
+                    } else {
                         // Neither a stale positive PDF nor a previously issued zero PDF may bypass the gate.
                         $template = app(SalaryRewardTemplate::class);
                         $saved = json_decode($r->snapshot_json, true, 512, JSON_THROW_ON_ERROR);
                         if ($template->grandTotal($saved['data']) <= 0 ||
-                            $template->grandTotal(app(SalaryRewardData::class)->build($id, $month)['data']) <= 0) {
+                            ($month >= PayrollMonths::ZERO_PAY_FROM && $template->grandTotal(app(SalaryRewardData::class)->build($id, $month)['data']) <= 0)) {
                             $zero[] = $name;
                             continue;
                         }

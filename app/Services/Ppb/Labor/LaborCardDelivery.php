@@ -25,7 +25,42 @@ final class LaborCardDelivery
         // This entry retains the existing signature action's historical-month access.
         return $this->deliver($rows->first(),null,$id,$revision);
     }
-    private function deliver(object $row,?int $salaryRevision,?int $reportId,?int $reportRevision): bool
+    /** CLI only. No alternate recipient, no creation and no reopening a signature. */
+    public function testUnsigned(int $analyst, string $month, bool $confirm): bool
+    {
+        abort_if($analyst === PpbAnalyst::AUTO_WRITER_ID, 422, '自動上稿帳號不可發送。');
+        $key = ['analyst_id'=>$analyst, 'salary_month'=>$month];
+        $reports = DB::table('ppb_labor_reports')->where($key)->limit(2)->get();
+        $salaries = DB::table('ppb_salary_documents')->where($key)->limit(2)->get();
+        abort_unless($reports->count() === 1 && $salaries->count() === 1, 422, '找不到唯一的同月勞報單及報酬單。');
+        $report = $reports->first();
+        $salary = $salaries->first();
+        abort_if($report->signed_at, 409, '勞報單已簽名，不可測試發送。');
+        $this->notBusy($report);
+        $this->notBusy($salary);
+        $snapshot = json_decode($salary->snapshot_json, true, 512, JSON_THROW_ON_ERROR);
+        abort_unless(($snapshot['month'] ?? null) === $month, 409, '報酬單月份無法核對。');
+        $data = $snapshot['data'];
+        $template = app(SalaryRewardTemplate::class);
+        abort_if($template->grandTotal($data) <= 0, 422, PayrollMonths::ZERO_NOTICE);
+        if (PayrollMonths::ready()) {
+            $amount = $data['carry']['accrued'] ?? $template->laborTotal($data);
+            abort_if($amount < PayrollMonths::LIMIT, 422, '未達勞報簽名門檻。');
+        }
+        if (!$confirm) {
+            if (!RatingMonthCompletion::allowsSalary($month)) {
+                throw new RatingIncomplete();
+            }
+            app(LaborRecipient::class)->forAnalyst($analyst);
+            app(SalaryDocuments::class)->file($salary);
+            app(LaborReports::class)->viewFile($report);
+            return false;
+        }
+
+        return $this->deliver($salary, $salary->revision, $report->id, $report->revision, unsignedOnly: true);
+    }
+
+    private function deliver(object $row,?int $salaryRevision,?int $reportId,?int $reportRevision,bool $unsignedOnly=false): bool
     {
         abort_if((int) $row->analyst_id === PpbAnalyst::AUTO_WRITER_ID, 422, '自動上稿帳號僅統計節省費用，不產生或發送單據。');
         if (! RatingMonthCompletion::allowsSalary($row->salary_month)) {
@@ -38,7 +73,7 @@ final class LaborCardDelivery
         $claim=(string)Str::uuid();
         // Notice is computed at send time as before; no external HTTP inside this transaction.
         $notice=app(SalaryRewardData::class)->notice((int)$row->analyst_id,$row->salary_month);
-        $claimed=DB::transaction(function()use($row,$salaryRevision,$reportId,$reportRevision,$claim,$user){
+        $claimed=DB::transaction(function()use($row,$salaryRevision,$reportId,$reportRevision,$claim,$user,$unsignedOnly){
             DB::table('ppb_analysts')->where('id',$row->analyst_id)->lockForUpdate()->first();
             $salary=DB::table('ppb_salary_documents')->where('id',$row->id)->lockForUpdate()->first();abort_unless($salary,404);
             abort_unless($salary->analyst_id===$row->analyst_id && $salary->salary_month===$row->salary_month,409,'報酬單狀態已變更，請重新整理。');
@@ -47,6 +82,9 @@ final class LaborCardDelivery
             $reports=DB::table('ppb_labor_reports')->where('analyst_id',$salary->analyst_id)->where('salary_month',$salary->salary_month)->orderBy('id')->lockForUpdate()->limit(2)->get();
             abort_if($reports->count()>1,409,'同月份勞報單已有多筆紀錄，請核對後再發送。');
             $report=$reports->first();
+            if ($unsignedOnly) {
+                abort_unless($report && !$report->signed_at, 409, '找不到未簽名的勞報單。');
+            }
             $monthly=PayrollMonths::ready();
             $snapshot=json_decode($salary->snapshot_json,true,512,JSON_THROW_ON_ERROR);
             $period=$snapshot['data']['carry']??null;
@@ -62,6 +100,7 @@ final class LaborCardDelivery
                 abort_if($reportId!==null,409,'簽名狀態已變更，請重新整理。');
                 $snapshot=json_decode($salary->snapshot_json,true,512,JSON_THROW_ON_ERROR);
                 abort_unless(($snapshot['month']??null)===$salary->salary_month,503,'報酬單資料月份無法核對。');
+                abort_if(app(SalaryRewardTemplate::class)->grandTotal($snapshot['data']) <= 0, 422, PayrollMonths::ZERO_NOTICE);
                 $id=app(LaborReports::class)->createWithDefaults((int)$salary->analyst_id,(int)$salary->created_by_account_id,$salary->salary_month,$period['accrued']??app(SalaryRewardTemplate::class)->laborTotal($snapshot['data']))['id'];
                 $report=DB::table('ppb_labor_reports')->where('id',$id)->lockForUpdate()->first();
             }

@@ -11,7 +11,7 @@ use Tests\TestCase;
 
 class LaborCurrentDocumentTest extends TestCase
 {
-    use \Tests\Support\SignerFixture;
+    use \Tests\Support\SignerFixture, \Tests\Support\HistoricalZeroDocuments;
     use LineAdminFixture,LaborBundleFixture;
     private const HOST='https://v2.csdatw.xyz';
     private const ADMIN=self::HOST.'/admin/labor-reports';
@@ -28,7 +28,7 @@ class LaborCurrentDocumentTest extends TestCase
             return ['month'=>$month,'data'=>$data,'notice'=>[]];
         });$this->app->instance(SalaryRewardData::class,$source);
         $this->completeSigner();
-        return app(SalaryDocuments::class)->create(7,71,'2026-11');
+        return !$this->withFees ? $this->historicalZeroPair() : app(SalaryDocuments::class)->create(7,71,'2026-11');
     }
     private function signature(array $strokes): void
     {

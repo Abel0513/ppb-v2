@@ -55,7 +55,7 @@ final class SignedLaborBundle
             $current = $links->get($row->staff_id, collect())->firstWhere('content_hash', '===', $hash);
             if ($current) {
                 $signed[] = $current;
-            } elseif (! isset($person['carry']) || $person['carry']['accrued'] >= PayrollMonths::LIMIT) {
+            } elseif ($person['total'] > 0 && (! isset($person['carry']) || $person['carry']['accrued'] >= PayrollMonths::LIMIT)) {
                 $pending[] = StaffPayroll::TYPES[$row->category].' '.$row->name;
             }
         }
