@@ -76,25 +76,34 @@ class ExpertPublisher
             }
         }
         $classification = null;
-        $payload = $this->buildPayload($game, $proposed, $classification);
+        $positions = [];
+        $payload = $this->buildPayload($game, $proposed, $classification, $positions);
         // Recovery never renames the Expert. Number-correction flows still sync their titles.
         unset($payload['post']['title']);
 
-        return compact('payload', 'classification');
+        return compact('payload', 'classification', 'positions');
     }
 
     public function matchesPlan(PpbGame $game, array $rows, array $plan): bool
     {
         $classification = $plan['classification'];
-        $payload = $this->buildPayload($game, $rows, $classification);
+        $payload = $this->buildPayload($game, $rows, $classification, $positions);
         unset($payload['post']['title']);
 
-        return $payload === $plan['payload'];
+        return $payload === $plan['payload'] && (!isset($plan['positions']) || $positions === $plan['positions']);
     }
 
     public function updateRecovered(PpbGame $game, int $assignment, object $expected, array $plan): string
     {
         return $this->enabled() ? $this->send($game, requiredDrafts: [$assignment], expected: $expected, plan: $plan) : 'configuration_error';
+    }
+
+    /** Human corrections have no generated draft. Require the exact existing identity and locked payload. */
+    public function updateExistingPlan(PpbGame $game, object $expected, array $plan): string
+    {
+        if (!$this->enabled() || empty($expected->wp_expert_id) || empty($plan['payload'])) return 'configuration_error';
+
+        return $this->send($game, expected: $expected, plan: $plan);
     }
 
     private function send(PpbGame|PpbAssignment $hint, bool $window = false, array $requiredDrafts = [], ?object $expected = null, ?array $plan = null): string
@@ -111,7 +120,7 @@ class ExpertPublisher
             app(AssignmentManuscripts::class)->bindImports($seats);
             // Recovery must match the committed submissions before claiming the update.
             $prepared = null;
-            if ($requiredDrafts) {
+            if ($requiredDrafts || $plan) {
                 $prepared = $this->picks($game);
                 $saved = array_filter($prepared, fn ($p) => isset($p->generatedLabel));
                 if (array_diff($requiredDrafts, array_column($saved, 'id'))) return 'drafts_missing';
@@ -275,7 +284,7 @@ class ExpertPublisher
         return $this->buildPayload($game, $this->picks($game));
     }
 
-    private function buildPayload(PpbGame $game, array $all, ?array &$classification = null): array
+    private function buildPayload(PpbGame $game, array $all, ?array &$classification = null, ?array &$positions = null): array
     {
         // Neither incomplete drafts nor stale events can supply an unpublished version.
         foreach ($all as $slot) {
@@ -346,6 +355,11 @@ class ExpertPublisher
             $items[]=['name'=>$name,'photo'=>$photo,'recommend'=>$rec['recommend']??'','recommend_pick'=>(string)($rec['recommend_pick']??''),'short_analysis'=>(string)$p->analysis_text,'is_empty'=>false,'index'=>$i];
         }
         $items=self::sortAnalysts($items);
+        // Trace attribution through the normal recommendation sort, without changing the WP payload.
+        $positions = [];
+        foreach ($items as $offset => $item) {
+            if (!$item['is_empty']) $positions[$normal[$item['index']]->id] = $offset + 1;
+        }
         $start = $clock->actual($game, $fixture) ?? $game->recommended_at;
         $number=$game->lotteryNumber();$number=empty($number)?'8888':$number;
         // WPF:325,342-345: fixture binding, never fuzzy team/time lookup.
