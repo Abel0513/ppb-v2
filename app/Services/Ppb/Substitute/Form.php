@@ -2,6 +2,7 @@
 
 namespace App\Services\Ppb\Substitute;
 
+use App\Services\Ppb\Fixtures\FixtureImport;
 use App\Services\Ppb\Judging\JbotScoresClient;
 use App\Services\Ppb\Schedule\JbotTeam;
 use Carbon\CarbonImmutable;
@@ -36,6 +37,10 @@ final class Form
         try {
             $rows = $this->days[$key] ?? Cache::get($key);
             if (is_array($rows)) {
+                if (!$odds && !$this->preview && $this->offline !== 'preview' && !isset($this->days[$key])) {
+                    FixtureImport::cachedFinals($sport, $date, $rows);
+                    $this->days[$key] = $rows;
+                }
                 $this->events[] = $event + ['cache' => true, 'rows' => count($rows)];
 
                 return $rows;

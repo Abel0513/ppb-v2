@@ -6,6 +6,7 @@ use App\Services\Ppb\Fixtures\FixtureImport;
 use App\Services\Ppb\Fixtures\SettlementWindow;
 use App\Services\Ppb\Judging\FinalScoreJudge;
 use App\Services\Ppb\Judging\JbotScoresClient;
+use App\Services\Ppb\Substitute\Form;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -49,6 +50,21 @@ final class CsdaFixturesTest extends TestCase
     {
         return ['time' => '2026-12-31T10:00:00Z', 'league' => '英超', 'away' => '里茲聯', 'home' => '利物浦',
             'status' => 'Final', 'result' => ['away' => ['score' => 1], 'home' => ['score' => $home]]];
+    }
+
+    public function test_fixture_commands_skip_concurrent_runs_and_release_their_own_lock(): void
+    {
+        Http::fake();
+        foreach (['ppb:csda-fixtures', 'ppb:jbot-recheck-finals', 'ppb:csda-fixtures-backfill'] as $command) {
+            $key = 'ppb:command:'.$command;
+            $running = Cache::lock($key, 60);
+            $this->assertTrue($running->get());
+            $this->artisan($command)->expectsOutputToContain('略過重複執行')->assertSuccessful();
+            $this->assertTrue($running->release());
+        }
+        $this->artisan('ppb:csda-fixtures-backfill --cache-only')->assertSuccessful();
+        $this->assertTrue(Cache::lock('ppb:command:ppb:csda-fixtures-backfill', 60)->get());
+        Http::assertNothingSent();
     }
 
     public function test_only_local_bearer_can_read_and_reads_never_fetch(): void
@@ -325,6 +341,93 @@ final class CsdaFixturesTest extends TestCase
         $this->artisan('ppb:jbot-recheck-finals')->assertSuccessful();
         Http::assertSentCount(1);
         self::assertSame([$this->row()], Cache::get($key)['rows']);
-        $this->assertDatabaseCount('ppb_fixture_results',0);
+        $this->assertDatabaseHas('ppb_fixture_results', ['fixture_key' => 'f:1', 'version' => 1]);
+    }
+
+    public function test_closed_day_cache_seeds_the_entire_day_without_regrading_or_polling(): void
+    {
+        DB::table('ppb_pick_results')->insert(['source_type' => 'assignment', 'source_id' => 3, 'game_id' => 1, 'result_state' => 2]);
+        $other = ['away' => '甲', 'home' => '乙'] + $this->row();
+        Cache::put('ppb:auto-judge:scores:v1:FTB:2026-12-31', ['rows' => [$this->row(), $other, ['away' => '丙', 'status' => 'Live'] + $other]], 30 * 86400);
+        $this->artisan('ppb:auto-judge')->assertSuccessful();
+        $this->assertDatabaseCount('ppb_fixture_results', 2);
+        $this->artisan('ppb:csda-fixtures-backfill --days=3')->assertSuccessful();
+        $this->assertDatabaseCount('ppb_fixture_results', 2);
+        $this->assertDatabaseCount('ppb_fixture_decisions', 0);
+        $this->assertDatabaseHas('ppb_pick_results', ['source_id' => 3, 'result_state' => 2, 'revision' => 1]);
+        $this->withToken('synthetic')->getJson(self::URL)->assertJsonCount(2, 'fixtures')->assertJsonPath('fixtures.0.status', 'finished');
+        Http::assertNothingSent();
+    }
+
+    public function test_australian_labels_bind_on_cached_day_without_a_second_fixture(): void
+    {
+        // Supplied score and number. Simulated kickoff and home/away layout.
+        $this->travel(1)->days();
+        DB::table('ppb_sport_fixtures')->update(['league' => '國家籃球聯賽(澳洲)', 'sport' => '籃球', 'starts_at' => '2027-01-01 10:00:00', 'away_team' => '伯斯野貓', 'home_team' => '塔斯馬尼亞跳蟻']);
+        DB::table('ppb_games')->update(['notes' => '{"lottery_no":"326"}']);
+        $row = ['away' => '伯斯野貓', 'home' => '塔斯馬尼亞跳蟻', 'league' => '國家籃球聯賽-澳洲', 'time' => '2027-01-01T10:00Z', 'lottery_no' => 326,
+            'result' => ['away' => ['score' => 96], 'home' => ['score' => 69]], 'status' => 'Final'];
+        Cache::put('ppb:auto-judge:scores:v1:BSK:2027-01-01', ['rows' => [$row]], 30 * 86400);
+        (new JbotScoresClient)->day('BSK', '2027-01-01');
+        $this->assertDatabaseCount('ppb_fixture_results', 1);
+        $this->withToken('synthetic')->getJson('/api/csda/fixtures?date=2027-01-01')->assertJsonCount(1, 'fixtures')
+            ->assertJsonPath('fixtures.0.fixture_id', 'f:1')->assertJsonPath('fixtures.0.lottery_no', '326')
+            ->assertJsonPath('fixtures.0.final_score.away', 96)->assertJsonPath('fixtures.0.final_score.home', 69);
+        Http::assertNothingSent();
+    }
+
+    public function test_backfill_uses_history_then_fetches_only_missing_and_never_rolls_back_a_correction(): void
+    {
+        $this->travel(1)->days();
+        Cache::put('ppb:substitute:history:BSK:2027-01-01', [['league' => '韓國職籃', 'time' => '13:00'] + $this->row()]);
+        Http::fakeSequence()->push([$this->row()]);
+        $this->artisan('ppb:csda-fixtures-backfill --days=2 --cache-only')->assertSuccessful();
+        $this->assertDatabaseCount('ppb_fixture_results', 1);
+        Http::assertNothingSent();
+        $this->artisan('ppb:csda-fixtures-backfill --days=2')->assertSuccessful();
+        Http::assertSent(fn ($r) => $r['sport'] === 'FTB' && $r['date'] === '2026-12-31');
+        $this->assertDatabaseCount('ppb_fixture_results', 2);
+        FixtureImport::observe('FTB', '2026-12-31', [$this->row(0)]);
+        $this->artisan('ppb:csda-fixtures-backfill --days=2')->assertSuccessful();
+        $this->assertDatabaseCount('ppb_fixture_results', 3);
+        $this->withToken('synthetic')->getJson(self::URL)->assertJsonPath('fixtures.0.final_score.home', 0);
+        Http::assertSentCount(1);
+    }
+
+    public function test_deleted_rater_is_not_adopted_when_a_fresh_backfill_corrects_the_score(): void
+    {
+        DB::table('ppb_pick_results')->insert(['source_type' => 'assignment', 'source_id' => 3, 'game_id' => 1, 'result_state' => 1]);
+        DB::table('ppb_schedule_events')->insert(['game_id' => 1, 'event' => 'pick.result_rated', 'actor_id' => null,
+            'detail_json' => '{"assignment_id":3,"source_type":"assignment","source_id":3,"before":0,"after":1,"revision":1}']);
+        FixtureImport::cachedFinals('FTB', '2026-12-31', [$this->row()]);
+        FixtureImport::observe('FTB', '2026-12-31', [$this->row(0)]);
+        $this->assertDatabaseHas('ppb_pick_results', ['source_id' => 3, 'result_state' => 1, 'revision' => 1]);
+        $this->assertDatabaseCount('ppb_fixture_decisions', 0);
+    }
+
+    public function test_fresh_backfill_only_regrades_a_confirmed_changed_final(): void
+    {
+        DB::table('ppb_pick_results')->insert(['source_type' => 'assignment', 'source_id' => 3, 'game_id' => 1, 'result_state' => 1]);
+        $import = app(FixtureImport::class);
+        $import->batch('FTB', '2026-12-31', [$this->row()], backfill: true);
+        $this->assertDatabaseCount('ppb_fixture_decisions', 0);
+        $import->batch('FTB', '2026-12-31', [$this->row(0)], backfill: true);
+        $this->assertDatabaseHas('ppb_fixture_decisions', ['assignment_id' => 3, 'before_state' => 1, 'after_state' => 2]);
+        $this->assertDatabaseHas('ppb_pick_results', ['source_id' => 3, 'result_state' => 2, 'revision' => 2]);
+    }
+
+    public function test_substitute_history_cache_imports_only_in_non_preview_mode(): void
+    {
+        $game = ['sport' => 'FTB', 'league' => '英超', 'away' => '里茲聯', 'home' => '利物浦', 'awayShort' => '里茲聯', 'homeShort' => '利物浦', 'start' => now('Asia/Taipei')->toImmutable()->addDay()];
+        for ($i = 0; $i < 56; $i++) {
+            $day = now('Asia/Taipei')->subDays($i)->toDateString();
+            Cache::put("ppb:substitute:history:FTB:$day", $i === 0 ? [$this->row()] : []);
+        }
+        $form = app(Form::class);
+        $form->recent($game, cacheOnly: true);
+        $this->assertDatabaseCount('ppb_fixture_results', 0);
+        $form->recent($game);
+        $this->assertDatabaseHas('ppb_fixture_results',['fixture_key' => 'f:1', 'version' => 1]);
+        Http::assertNothingSent();
     }
 }

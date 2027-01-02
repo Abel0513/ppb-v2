@@ -42,6 +42,19 @@ final class PpbAutoJudge extends Command
     {
         $ledger = Schema::hasTable('ppb_fixture_results') ? app(ResultLedger::class) : null;
         $ledger?->expire();
+        // Closed games have no eligible assignments, so settle() may otherwise never read their day.
+        if ($ledger) {
+            $today = now('Asia/Taipei')->toImmutable();
+            foreach ([0, 1, 2] as $offset) {
+                foreach (JbotScoresClient::sports() as $sport) {
+                    try {
+                        $scores->importFinals($sport, $today->subDays($offset)->toDateString(), false);
+                    } catch (\Throwable $e) {
+                        report($e);
+                    }
+                }
+            }
+        }
         $corners = new EspnCornerScores;
         $gpt = new GptPickInterpreter(max(0, min(300, (int) config('ppb_schedule.auto_judge_max_gpt_calls'))));
         $cornerLookups = $lookups = $errors = $settled = $total = 0;

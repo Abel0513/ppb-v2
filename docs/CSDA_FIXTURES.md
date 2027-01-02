@@ -16,17 +16,23 @@ score 對應 regulation_score。final_score 為來源終場分，period_scores �
 
 ## 資料來源和處理
 
-PPB_CSDA_REPORT_URL 填含 /internal/csda/report-fixtures 的完整 HTTPS 網址（同機 loopback 也可用 HTTP）。PPB_CSDA_REPORT_TOKEN 是獨立的上游 Bearer token。任一未設定即停用拉取。Laravel 排程每小時第 17 分拉台北前兩天至明天，須有 schedule:run。可指定日期重跑。
+PPB_CSDA_REPORT_URL 填含 /internal/csda/report-fixtures 的完整 HTTPS 網址（同機 loopback 也可用 HTTP）。PPB_CSDA_REPORT_TOKEN 是獨立的上游 Bearer token。任一未設定即停用拉取。協會端點上線後，在寶塔設定每小時一次（建議 `17 * * * *`）執行 `php artisan ppb:csda-fixtures`，拉台北前兩天至明天。可指定日期重跑。
 
     php artisan ppb:csda-fixtures --date=2027-01-02 --updated-since=2027-01-01T00:00:00Z
 
 此指令會寫 V2。僅讀既有 JBOT 日快取和協會端點。既有補號及比分請求也會保存當日資料。無該日來源就沒有編號或比分，不會為此消耗額度。另有每日複查，和協會拉取分開啟用。
 
+### 一次性補寫
+
+`php artisan ppb:csda-fixtures-backfill --days=3` 補最近三個台北日期（含今天）。優先讀自動判定與代班歷史日快取。兩者皆無且有已開賽滿四小時、未取消、缺比分的已知場次時才向 JBOT 查詢。加 `--cache-only` 禁止對外查詢，仍會寫入結果表。不要設為定時任務。
+
+自動判定也會掃最近三日快取，即使沒有待判席位。快取補寫不取代已有終場比分，首次補入不重判舊推薦。補查取得與既存 JBOT 終場比分不同的新比分才走更正與稽核。補寫、每日複查及協會拉取分別用指令鎖防止同一指令重疊，手動執行也適用。請讓寶塔與手動指令使用同一快取。
+
 ### JBOT 賽果複查
 
-Laravel 排程在台北時間每日 06:37 執行 `php artisan ppb:jbot-recheck-finals`。若正式機只跑寶塔，改在寶塔用台北時間 `37 6 * * *` 執行同一指令，擇一即可。PPB_JBOT_RECHECK_DAYS 預設 3，從昨天起往前算完整台北曆日，設為 0 可關閉。每個有完賽或既有判定的 JBOT 球種與日期共用一次請求，跳過 30 天快取。當日去重標記存在共用快取，清空快取後手動重跑可能再次查詢。沿用每日 300 次、8–9 秒間隔和 429 退避，不加單次上限。失敗或空回應不覆寫原日快取。此指令會消耗額度並更新賽果與判定，不能用來做唯讀測試。
+寶塔在台北時間每日 06:37（`37 6 * * *`）執行 `php artisan ppb:jbot-recheck-finals`。PPB_JBOT_RECHECK_DAYS 預設 3，從昨天起往前算完整台北曆日，設為 0 可關閉。每個有完賽或既有判定的 JBOT 球種與日期共用一次請求，跳過 30 天快取。當日去重標記存在共用快取，清空快取後手動重跑可能再次查詢。沿用每日 300 次、8–9 秒間隔和 429 退避，不加單次上限。失敗或空回應不覆寫原日快取。此指令會消耗額度並更新賽果與判定，不能用來做唯讀測試。
 
-首次收到賽果或更正時，對部署前沒有稽核列的自動勝負，以現存正式推薦重建玩法。舊自動判定只新增 revision 1，故須同時符合 actor_id 為空、revision 1、已有勝負且無人工切換紀錄。管理員帳號刪除後外鍵可能清空，仍以切換紀錄保護。比對不唯一、玩法無法確定或所需分節資料缺漏時不猜測，無法重建的玩法記錄 ppb.fixture.recheck_unresolved。成功重算寫入逐席前後狀態，往後核對投稿指紋及版本，人工改判／重設不覆蓋。
+首次收到賽果或更正時，對部署前沒有稽核列的自動勝負，以現存正式推薦重建玩法。舊自動判定只新增 revision 1，故須同時符合 actor_id 為空、revision 1、已有勝負且無人工切換或評分視窗寫入紀錄。管理員帳號刪除後外鍵可能清空，仍以 pick.result_toggled 和 pick.result_rated 保護。比對不唯一、玩法無法確定或所需分節資料缺漏時不猜測，無法重建的玩法記錄 ppb.fixture.recheck_unresolved。成功重算寫入逐席前後狀態，往後核對投稿指紋及版本，人工改判／重設不覆蓋。
 
 賽事排班的「隊名別名」限 schedules.manage。新增別名前先確認球種和聯盟，將同隊異名指向同一標準名。新綁定要求同球種、聯盟、客主方向、開賽差距至多 15 分鐘及唯一候選。歧義要人工核對。未綁定的賽事報場次不建立分析師排班。
 

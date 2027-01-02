@@ -332,7 +332,7 @@ final class JudgingSlots
             $context['play_value'] = $game->play_value;
             $context['number'] = $game->lotteryNumber();
             $results = (clone $pending)->where('r.game_id', $gid)->lockForUpdate()->get();
-            $manual = DB::table('ppb_schedule_events')->where('game_id', $gid)->where('event', 'pick.result_toggled')
+            $manual = DB::table('ppb_schedule_events')->where('game_id', $gid)->whereIn('event', ['pick.result_toggled', 'pick.result_rated'])
                 ->pluck('detail_json')->map(fn ($detail) => json_decode($detail, true));
             foreach ($this->readSlots($game, $context, true, true) as $assignment => $slot) {
                 if ($slot['reason']) {

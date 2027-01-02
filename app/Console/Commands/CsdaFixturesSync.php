@@ -2,7 +2,9 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Commands\Concerns\LocksFixtureRun;
 use App\Services\Ppb\Fixtures\FixtureImport;
+use App\Services\Ppb\Judging\JbotScoresClient;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
@@ -10,11 +12,18 @@ use Illuminate\Support\Facades\Http;
 
 class CsdaFixturesSync extends Command
 {
+    use LocksFixtureRun;
+
     protected $signature = 'ppb:csda-fixtures {--date=} {--updated-since=}';
 
     protected $description = 'Import CSDA events and reuse local JBOT caches without polling JBOT';
 
-    public function handle(FixtureImport $import): int
+    public function handle(FixtureImport $import, JbotScoresClient $client): int
+    {
+        return $this->withFixtureLock(fn () => $this->runImport($import, $client));
+    }
+
+    private function runImport(FixtureImport $import, JbotScoresClient $client): int
     {
         $url = config('ppb_csda.report_url');
         $token = config('ppb_csda.report_token');
@@ -40,10 +49,9 @@ class CsdaFixturesSync extends Command
                     throw new \RuntimeException;
                 }
                 $import->batch(null, $date, $rows);
-                $codes = config('ppb_schedule.jbot_sport_map');
-                foreach (array_unique(array_merge(array_values($codes['sports']), array_values($codes['leagues']))) as $code) {
+                foreach (JbotScoresClient::sports() as $code) {
                     FixtureImport::observe($code, $date, Cache::get("ppb:jbot:v1:$code:$date")['rows'] ?? Cache::get("ppb:jbot:v1:$code:$date:stale")['rows'] ?? Cache::get("ppb:substitute:odds:$code:$date") ?? [], true, true);
-                    FixtureImport::observe($code, $date, Cache::get("ppb:auto-judge:scores:v1:$code:$date")['rows'] ?? Cache::get("ppb:substitute:history:$code:$date") ?? [], false, true);
+                    $client->importFinals($code, $date, false);
                 }
                 $this->info($date.' 協會來源 '.count($rows).' 筆');
             } catch (\Throwable) {
