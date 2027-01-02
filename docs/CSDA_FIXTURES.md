@@ -16,11 +16,21 @@ score 對應 regulation_score。final_score 為來源終場分，period_scores �
 
 ## 資料來源和處理
 
-PPB_CSDA_REPORT_URL 填含 /internal/csda/report-fixtures 的完整 HTTPS 網址（同機 loopback 也可用 HTTP）。PPB_CSDA_REPORT_TOKEN 是獨立的上游 Bearer token。任一未設定即停用拉取。協會端點上線後，在寶塔設定每小時一次（建議 `17 * * * *`）執行 `php artisan ppb:csda-fixtures`，拉台北前兩天至明天。可指定日期重跑。
+正式站同機設定（token 請使用協會提供的上游 Bearer token，與 V2 API token 分開）：
+
+    PPB_CSDA_REPORT_URL=https://csdatw.xyz/index.php/Internal/Csda/report-fixtures
+    PPB_CSDA_REPORT_RESOLVE=127.0.0.1
+    PPB_CSDA_REPORT_TOKEN=<協會端提供的 token>
+
+網址或 token 未設定時停用。RESOLVE 只接受 127.0.0.1 或 ::1，需 PHP cURL，保留 URL 的 Host、SNI 和憑證驗證，略過環境代理。留空沿用正常解析。網址需使用 HTTPS，只有本機網址可使用 HTTP。
+
+寶塔每小時執行一次 `php artisan ppb:csda-fixtures`（建議每小時第 17 分），拉台北前兩天至明天。可指定日期與增量時間：
 
     php artisan ppb:csda-fixtures --date=2027-01-02 --updated-since=2027-01-01T00:00:00Z
 
-此指令會寫 V2。僅讀既有 JBOT 日快取和協會端點。既有補號及比分請求也會保存當日資料。無該日來源就沒有編號或比分，不會為此消耗額度。另有每日複查，和協會拉取分開啟用。
+每頁 100 筆，以 next_cursor 接續，整天抓齊才匯入。游標重複、超過 100 頁或抓取失敗時，該日不匯入。支援 items、fixtures、data 和直接回傳陣列。
+
+指令會寫 V2。即使增量回應為空，仍檢查已綁定該日的協會場次，包含沒有分析師排班的獨立賽程。開賽滿四小時且缺結果、未取消或中斷延期的場次，優先讀既有 JBOT 日快取。缺快取才向 JBOT 查詢，與一次性補寫共用日鎖及快取，按台北執行日、球種與賽事日期去重。已發出請求後，當天不因短快取過期而反覆補查，隔天仍缺結果可再查。每日官方更正複查獨立執行。
 
 ### 一次性補寫
 

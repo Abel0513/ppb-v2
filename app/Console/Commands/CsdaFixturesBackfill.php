@@ -34,19 +34,7 @@ final class CsdaFixturesBackfill extends Command
         $failed = false;
         for ($offset = 0; $offset < $days; $offset++) {
             $date = $now->subDays($offset)->toDateString();
-            $targets = [];
-            if (! $this->option('cache-only')) {
-                foreach ($feed->day($date, recoverManual: true) as $fixture) {
-                    if ($fixture['cancelled'] || $fixture['start'] > $now->utc()->subHours(4)->toDateTimeString()) {
-                        continue;
-                    }
-                    $score = json_decode($fixture['result']?->score_json ?? '{}', true);
-                    if (isset($score['result']) || in_array($score['status'] ?? null, ['Postponed', 'Suspended', 'Cancelled'], true)) {
-                        continue;
-                    }
-                    $targets[$fixture['sport']] = true;
-                }
-            }
+            $targets = $this->option('cache-only') ? [] : $feed->missingScoreSports($date, $now);
             $before = DB::table('ppb_fixture_results')->count();
             $counts = ['cached' => 0, 'fetched' => 0, 'failed' => 0, 'absent' => 0];
             foreach (JbotScoresClient::sports() as $sport) {
