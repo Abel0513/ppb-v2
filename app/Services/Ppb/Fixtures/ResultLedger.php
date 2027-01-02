@@ -46,7 +46,7 @@ final class ResultLedger
                 if (($old->starts_at !== $game['start'] && ! ($interrupted && ($expectedId || str_starts_with($key, 'f:')))) || json_decode($old->identity_json, true) != $identity) {
                     throw new \DomainException('Fixture identity changed before settlement');
                 }
-                if ($seed && ($prior['status'] !== 'Final' || isset($prior['result'])) && ! in_array($prior['status'], ['Scheduled', 'Unknown'], true)) {
+                if ($seed && ($prior['status'] !== 'Final' || isset($prior['result'])) && ! in_array($prior['status'], ['Scheduled', 'Unknown', 'Live'], true)) {
                     return $old;
                 }
                 if (isset($prior['lottery_no'])) {
@@ -102,7 +102,7 @@ final class ResultLedger
                 }
                 $changed = $decisions->isNotEmpty();
             }
-            if ($slots->adoptExisting($new, $game, $score) || $changed) {
+            if ((! $seed && $slots->adoptExisting($new, $game, $score)) || $changed) {
                 DB::afterCommit(fn () => LegacyUnsettledCount::forgetToday());
             }
 

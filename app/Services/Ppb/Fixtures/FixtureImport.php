@@ -27,6 +27,16 @@ final class FixtureImport
         }
     }
 
+    /** Cache replay fills missing finals only. A stale day cannot reverse an official correction. */
+    public static function cachedFinals(string $sport, string $date, array $rows): void
+    {
+        $finals = array_filter($rows, fn ($row) => is_array($row) && in_array(strtolower((string) ($row['status'] ?? '')), ['final', 'finished'], true));
+        if ($finals) {
+            // Retain all candidates for ambiguity checks, even if just one is Final.
+            self::observe($sport, $date, $rows, seed: true);
+        }
+    }
+
     private function review(string $key, array $game, ?string $fixture, ?string $reason): void
     {
         $values = ['fixture_key' => $fixture, 'reason' => $reason, 'event_json' => json_encode($game, JSON_THROW_ON_ERROR)];
@@ -38,10 +48,10 @@ final class FixtureImport
     }
 
     /** No schedule or assignment writes. Data from scores.id is never a lottery number. */
-    public function batch(?string $sport, string $date, array $rows, bool $odds = false, bool $seed = false): void
+    public function batch(?string $sport, string $date, array $rows, bool $odds = false, bool $seed = false, bool $backfill = false): void
     {
         $report = $sport === null;
-        Cache::lock('ppb:fixture-import:'.$date, 180)->block(30, function () use ($rows, $date, $report, $sport, $odds, $seed) {
+        Cache::lock('ppb:fixture-import:'.$date, 180)->block(30, function () use ($rows, $date, $report, $sport, $odds, $seed, $backfill) {
             $local = $this->feed->day($date, recoverManual: true);
             $incoming = [];
             foreach ($rows as $row) {
@@ -156,17 +166,26 @@ final class FixtureImport
                         }
                     } else {
                         $score = self::normalize($row);
-                        if (! $score || ($prior && $score['status'] === 'Unknown')) {
+                        if (! $score || (($seed || $backfill) && $score['status'] !== 'Final') || ($prior && $score['status'] === 'Unknown')) {
                             continue;
                         }
-                        if ($seed && $old && $prior['status'] !== 'Scheduled') {
+                        if ($seed && $old && isset($prior['result'])) {
                             continue;
                         }
                     }
                     if ($number) {
                         $score['lottery_no'] = $number;
                     }
-                    $this->ledger->record($key, $match, $score, ($odds && $old && $old->source !== 'csda') ? $old->source : 'jbot');
+                    // Only a fresh, demonstrably different result may regrade a previous final.
+                    $baseline = $seed || $backfill;
+                    if ($backfill && $old && $old->source === 'jbot' && ($prior['status'] ?? null) === 'Final' && isset($prior['result'])) {
+                        foreach (['home', 'away'] as $side) {
+                            if ($prior['result'][$side]['score'] !== $score['result'][$side]['score']) {
+                                $baseline = false;
+                            }
+                        }
+                    }
+                    $this->ledger->record($key, $match, $score, ($odds && $old && $old->source !== 'csda') ? $old->source : 'jbot', seed: $baseline, expectedId: $backfill ? $old?->id : null);
                     DB::table('ppb_fixture_events')->where('fixture_key', $key)->where('reason', '等待來源比對')->update(['reason' => null]);
                     DB::table('ppb_fixture_events')->where('event_key', $eventKey)->delete();
                 }

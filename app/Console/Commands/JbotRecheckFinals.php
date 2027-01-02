@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Commands\Concerns\LocksFixtureRun;
 use App\Services\Ppb\Fixtures\FixtureFeed;
 use App\Services\Ppb\Judging\JbotScoresClient;
 use Carbon\CarbonImmutable;
@@ -11,16 +12,22 @@ use Illuminate\Support\Facades\DB;
 
 final class JbotRecheckFinals extends Command
 {
+    use LocksFixtureRun;
+
     protected $signature = 'ppb:jbot-recheck-finals';
 
     protected $description = '複查最近已完賽的 JBOT 日比分並套用官方更正';
 
     public function handle(FixtureFeed $feed, JbotScoresClient $client): int
     {
+        return $this->withFixtureLock(fn () => $this->runImport($feed, $client));
+    }
+
+    private function runImport(FixtureFeed $feed, JbotScoresClient $client): int
+    {
         $today = CarbonImmutable::today('Asia/Taipei');
         $days = (int) config('ppb_csda.recheck_days');
-        $map = config('ppb_schedule.jbot_sport_map');
-        $sports = array_unique(array_merge(array_values($map['sports']), array_values($map['leagues'])));
+        $sports = JbotScoresClient::sports();
         $failed = false;
         for ($offset = 1; $offset <= $days; $offset++) {
             $date = $today->subDays($offset)->toDateString();
@@ -41,14 +48,15 @@ final class JbotRecheckFinals extends Command
                 }
             }
             foreach ($sports as $sport) {
-                if (! isset($targets[$sport])) {
-                    // First deployment can have a closed day in cache, before any ledger was written.
-                    $cached = Cache::get("ppb:auto-judge:scores:v1:$sport:$date");
-                    if (! collect($cached['rows'] ?? [])->contains(fn ($row) => ($row['status'] ?? null) === 'Final')) {
-                        continue;
-                    }
-                }
                 try {
+                    $client->importFinals($sport, $date, false);
+                    if (! isset($targets[$sport])) {
+                        // First deployment can have a closed day in cache, before any ledger was written.
+                        $cached = Cache::get("ppb:auto-judge:scores:v1:$sport:$date");
+                        if (! collect($cached['rows'] ?? [])->contains(fn ($row) => ($row['status'] ?? null) === 'Final')) {
+                            continue;
+                        }
+                    }
                     $outcome = $client->recheck($sport, $date, $today);
                     $this->line("$date $sport ".$outcome);
                     if ($outcome === 'failed') {

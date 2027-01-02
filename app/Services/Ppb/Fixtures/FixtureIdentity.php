@@ -40,7 +40,7 @@ final class FixtureIdentity
     {
         return match ($sport) {
             'ICE' => in_array($league, ['NHL', '國家冰球', '國家冰球聯盟', '北美冰球聯盟'], true) ? 'NHL' : $league,
-            'BSK' => in_array($league, ['澳洲職籃', 'NBL', '澳洲籃球聯賽', '澳洲國家籃球聯賽', '澳洲職業籃球聯賽'], true) ? '澳洲職籃' : $league,
+            'BSK' => in_array($league, ['澳洲職籃', '國家籃球聯賽-澳洲', '國家籃球聯賽(澳洲)', 'NBL', '澳洲籃球聯賽', '澳洲國家籃球聯賽', '澳洲職業籃球聯賽'], true) ? '澳洲職籃' : $league,
             'NFL' => in_array($league, ['NFL', '國家美式足球聯盟'], true) ? 'NFL' : $league,
             default => $league,
         };

@@ -16,6 +16,13 @@ final class JbotScoresClient
 {
     private array $days = [];
 
+    public static function sports(): array
+    {
+        $map = config('ppb_schedule.jbot_sport_map');
+
+        return array_unique(array_merge(array_values($map['sports']), array_values($map['leagues'])));
+    }
+
     public function lookup(array $game): array
     {
         if (($game['score_source'] ?? null) === 'manual_jbot') {
@@ -116,6 +123,8 @@ final class JbotScoresClient
                 if (is_array($cached) && isset($cached['rows']) && is_array($cached['rows'])
                     && ($cached['rows'] !== [] || (is_int($cached['empty_retry_at'] ?? null)
                         && $cached['empty_retry_at'] > CarbonImmutable::now('UTC')->getTimestamp()))) {
+                    FixtureImport::cachedFinals($sport, $date, $cached['rows']);
+
                     return $cached;
                 }
                 $day = $this->fetch($sport, $date);
@@ -129,6 +138,48 @@ final class JbotScoresClient
         } catch (LockTimeoutException) {
             return $this->days[$sport][$date] = ['error' => 'JBOT day cache busy', 'service_error' => true];
         }
+    }
+
+    /** Caller selects the eligible sport and Taipei date. Never consume quota on a cache hit. */
+    public function importFinals(string $sport, string $date, bool $fetchMissing): string
+    {
+        $key = "ppb:auto-judge:scores:v1:$sport:$date";
+        $read = function () use ($key, $sport, $date) {
+            $day = Cache::get($key)['rows'] ?? null;
+            $history = Cache::get("ppb:substitute:history:$sport:$date");
+            foreach ([$day, $history] as $rows) {
+                if (is_array($rows)) {
+                    FixtureImport::cachedFinals($sport, $date, $rows);
+                }
+            }
+
+            return is_array($day) || is_array($history);
+        };
+        if ($read()) {
+            return 'cached';
+        }
+        if (! $fetchMissing) {
+            return 'absent';
+        }
+
+        return Cache::lock($key.':lock', 180)->block(120, function () use ($key, $sport, $date, $read) {
+            if ($read()) {
+                return 'cached';
+            }
+            if (Cache::has($this->failureKey($sport, $date))) {
+                return 'failed';
+            }
+            $day = (new JbotHttp('ppb:csda-fixtures-backfill', $sport, $date))->fetch();
+            if (isset($day['error'])) {
+                $this->rememberFailure($sport, $date, $day);
+
+                return 'failed';
+            }
+            $this->cacheDay($key, $date, $day);
+            app(FixtureImport::class)->batch($sport, $date, $day['rows'], backfill: true);
+
+            return 'fetched';
+        });
     }
 
     /** Bypass the completed day cache, but share the day lock and normal quota/interval. */
@@ -242,7 +293,9 @@ final class JbotScoresClient
                 return $data + ['service_error' => true];
             }
             foreach ($data['rows'] as $row) {
-                if (! is_array($row) || ($row['league'] ?? null) !== $identity['league']
+                if (! is_array($row) || ! is_string($row['league'] ?? null)
+                    || ($row['league'] !== $identity['league'] && ($identity['sport'] !== 'BSK'
+                        || FixtureIdentity::league('BSK', $row['league']) !== FixtureIdentity::league('BSK', $identity['league'])))
                     || ($row['away'] ?? null) !== $identity['away'] || ($row['home'] ?? null) !== $identity['home']) {
                     continue;
                 }
