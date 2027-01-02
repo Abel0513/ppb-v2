@@ -48,10 +48,10 @@ final class FixtureImport
     }
 
     /** No schedule or assignment writes. Data from scores.id is never a lottery number. */
-    public function batch(?string $sport, string $date, array $rows, bool $odds = false, bool $seed = false, bool $backfill = false): void
+    public function batch(?string $sport, string $date, array $rows, bool $odds = false, bool $seed = false, bool $backfill = false, ?array $oddsTargets = null): void
     {
         $report = $sport === null;
-        Cache::lock('ppb:fixture-import:'.$date, 180)->block(30, function () use ($rows, $date, $report, $sport, $odds, $seed, $backfill) {
+        Cache::lock('ppb:fixture-import:'.$date, 180)->block(30, function () use ($rows, $date, $report, $sport, $odds, $seed, $backfill, $oddsTargets) {
             $local = $this->feed->day($date, recoverManual: true);
             $incoming = [];
             foreach ($rows as $row) {
@@ -87,6 +87,9 @@ final class FixtureImport
             }
             foreach ($incoming as $i => [$game,$eventKey,$row]) {
                 $candidates = array_filter($local, fn ($f) => $this->identity->matches($game, $f));
+                if ($oddsTargets !== null && ! array_intersect_key($candidates, $oddsTargets)) {
+                    continue;
+                }
                 $duplicate = false;
                 if (! $report) {
                     foreach ($groups[$game['sport']][FixtureIdentity::league($game['sport'], $game['league'])] as $j => $other) {
@@ -154,16 +157,16 @@ final class FixtureImport
 
                         continue;
                     }
-                    if (! $odds && $number && isset($prior['lottery_no']) && $number !== $prior['lottery_no']) {
+                    if ($number && FixtureFeed::number($prior['lottery_no'] ?? null) && $number !== (string) $prior['lottery_no']) {
                         $this->review($eventKey, $game, null, '已存運彩編號不一致');
 
                         continue;
                     }
                     if ($odds) {
-                        $score = $prior ?: ['status' => 'Scheduled'];
-                        if (! $number || ($seed && isset($score['lottery_no']))) {
+                        if (! $number || FixtureFeed::number($prior['lottery_no'] ?? null)) {
                             continue;
                         }
+                        $score = ['status' => 'Scheduled'];
                     } else {
                         $score = self::normalize($row);
                         if (! $score || (($seed || $backfill) && $score['status'] !== 'Final') || ($prior && $score['status'] === 'Unknown')) {
@@ -185,7 +188,11 @@ final class FixtureImport
                             }
                         }
                     }
-                    $this->ledger->record($key, $match, $score, ($odds && $old && $old->source !== 'csda') ? $old->source : 'jbot', seed: $baseline, expectedId: $backfill ? $old?->id : null);
+                    if ($odds && $old) {
+                        $this->ledger->fillNumber($key, $old->id, $number);
+                    } else {
+                        $this->ledger->record($key, $match, $score, 'jbot', seed: $odds || $baseline, expectedId: $backfill ? $old?->id : null);
+                    }
                     DB::table('ppb_fixture_events')->where('fixture_key', $key)->where('reason', '等待來源比對')->update(['reason' => null]);
                     DB::table('ppb_fixture_events')->where('event_key', $eventKey)->delete();
                 }

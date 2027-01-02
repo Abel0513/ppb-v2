@@ -2,7 +2,9 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Commands\Concerns\LocksFixtureRun;
 use App\Models\PpbGame;
+use App\Services\Ppb\Fixtures\ReportLotteryNumbers;
 use App\Services\Ppb\GameStartTime;
 use App\Services\Ppb\Schedule\UploadLotteryNumber;
 use Illuminate\Console\Command;
@@ -10,10 +12,17 @@ use Illuminate\Support\Facades\Log;
 
 class BackfillLotteryNumbers extends Command
 {
+    use LocksFixtureRun;
+
     protected $signature = 'ppb:backfill-lottery-numbers';
-    protected $description = '補查未來 48 小時的台彩賽事編號';
+    protected $description = '補查排班及協會賽事的台彩編號';
 
     public function handle(UploadLotteryNumber $numbers): int
+    {
+        return $this->withFixtureLock(fn () => $this->backfill($numbers));
+    }
+
+    private function backfill(UploadLotteryNumber $numbers): int
     {
         // Older BaoTa jobs still start at :00. Give the hourly judge a head start until cron is moved.
         $invoked = now('UTC');
@@ -57,6 +66,11 @@ class BackfillLotteryNumbers extends Command
         }
         $skipped = $scanned - $filled;
         $this->info("掃描 {$scanned} 場，補號 {$filled} 場，略過／未開盤 {$skipped} 場。");
-        return self::SUCCESS;
+        $report = app(ReportLotteryNumbers::class)->run($now->toImmutable());
+        if ($report['scanned']) {
+            $this->info("協會賽事報另查 {$report['scanned']} 場，補號 {$report['filled']} 場。");
+        }
+
+        return $report['ok'] ? self::SUCCESS : self::FAILURE;
     }
 }
