@@ -93,14 +93,17 @@ final class ResultLedger
                 'observed_at' => now('UTC')->format('Y-m-d H:i:s.u'),
             ]);
             $new = DB::table('ppb_fixture_results')->find($id);
+            $slots = app(JudgingSlots::class);
+            $changed = false;
             if ($old) {
                 $decisions = DB::table('ppb_fixture_decisions')->where('fixture_result_id', $old->id)->get();
                 foreach ($decisions as $decision) {
-                    app(JudgingSlots::class)->correct($decision, $new, $game, $score);
+                    $slots->correct($decision, $new, $game, $score);
                 }
-                if ($decisions->isNotEmpty()) {
-                    DB::afterCommit(fn () => LegacyUnsettledCount::forgetToday());
-                }
+                $changed = $decisions->isNotEmpty();
+            }
+            if ($slots->adoptExisting($new, $game, $score) || $changed) {
+                DB::afterCommit(fn () => LegacyUnsettledCount::forgetToday());
             }
 
             return $new;

@@ -296,6 +296,72 @@ final class JudgingSlots
         return $slots;
     }
 
+    /** Before the ledger, auto-judge only inserted revision 1. Deleted admin accounts can also leave actor_id null. */
+    public function adoptExisting(object $version, array $context, array $score): bool
+    {
+        if (! in_array($score['status'], ['Final', 'Cancelled', 'Postponed', 'Suspended'], true)) {
+            return false;
+        }
+        $key = $version->fixture_key;
+        $ids = $context['game_ids'] ?? [];
+        if (str_starts_with($key, 'g:')) {
+            $ids[] = (int) substr($key, 2);
+        }
+        if (str_starts_with($key, 'f:') && ! $ids) {
+            $ids = PpbGame::where('fixture_id', (int) substr($key, 2))->pluck('id')->all();
+        }
+        if (! $ids) {
+            return false;
+        }
+
+        $pending = DB::table('ppb_pick_results as r')->whereIn('r.game_id', $ids)
+            ->whereNull('r.actor_id')->where('r.revision', 1)->whereIn('r.result_state', [1, 2])
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('ppb_fixture_decisions as d')
+                ->whereColumn('d.pick_result_id', 'r.id'));
+        $adopted = false;
+        foreach ((clone $pending)->distinct()->pluck('r.game_id') as $gid) {
+            $game = PpbGame::whereKey($gid)->lockForUpdate()->first();
+            if (! $game || $game->status === 'cancelled') {
+                continue;
+            }
+            $fixture = $game->fixture_id ?? FixtureLookup::forJudging($game)?->id;
+            if (($fixture ? 'f:'.$fixture : 'g:'.$gid) !== $key) {
+                continue;
+            }
+            $context['play_type'] = (int) $game->play_type;
+            $context['play_value'] = $game->play_value;
+            $context['number'] = $game->lotteryNumber();
+            $results = (clone $pending)->where('r.game_id', $gid)->lockForUpdate()->get();
+            $manual = DB::table('ppb_schedule_events')->where('game_id', $gid)->where('event', 'pick.result_toggled')
+                ->pluck('detail_json')->map(fn ($detail) => json_decode($detail, true));
+            foreach ($this->readSlots($game, $context, true, true) as $assignment => $slot) {
+                if ($slot['reason']) {
+                    continue;
+                }
+                $result = $results->first(fn ($r) => $r->source_type === $slot['key']['source_type'] && $r->source_id == $slot['key']['source_id']);
+                if (! $result || $manual->contains(fn ($event) => ! is_array($event) || ($event['assignment_id'] ?? null) == $assignment ||
+                    (($event['source_type'] ?? null) === $result->source_type && ($event['source_id'] ?? null) == $result->source_id))) {
+                    continue;
+                }
+                if (DB::table('ppb_fixture_decisions')->where('assignment_id', $assignment)->exists()) {
+                    continue;
+                }
+                $pick = app(RecommendationParser::class)->parse($context, $slot['text']);
+                // Never erase a historical outcome on a parsing failure or incomplete period statistics.
+                $decision = app(FinalScoreJudge::class)->judge($pick, $context['sport'], $score);
+                if (isset($pick['error']) || ($decision['state'] === null && ! in_array($decision['reason'], ['push settlement unverified', 'void', 'pending'], true))) {
+                    Log::warning('ppb.fixture.recheck_unresolved', ['assignment' => $assignment, 'reason' => $decision['reason']]);
+
+                    continue;
+                }
+                $this->writeCorrection($version, $game, $assignment, $slot, $pick, $result, $decision, (int) $result->result_state);
+                $adopted = true;
+            }
+        }
+
+        return $adopted;
+    }
+
     /** Called inside the version transaction. No network/GPT while holding locks. */
     public function correct(object $decision, object $version, array $context, array $score): void
     {
@@ -326,9 +392,14 @@ final class JudgingSlots
         $pick = json_decode($decision->pick_json, true, 512, JSON_THROW_ON_ERROR);
         $score['eligibility'] = SettlementWindow::state($context['sport'], $version->original_starts_at, $score);
         $outcome = app(FinalScoreJudge::class)->judge($pick, $context['sport'], $score);
+        $this->writeCorrection($version, $game, $decision->assignment_id, $slot, $pick, $result, $outcome, $decision->after_state);
+    }
+
+    private function writeCorrection(object $version, PpbGame $game, int $assignment, array $slot, array $pick, ?object $result, array $outcome, int $before): void
+    {
         $after = $outcome['state'] ?? 0;
-        $revision = (int) $decision->revision;
-        $resultId = $decision->pick_result_id;
+        $revision = (int) $result?->revision;
+        $resultId = $result?->id;
         if (! $result && $after) {
             $revision = 1;
             $resultId = DB::table('ppb_pick_results')->insertGetId($slot['key'] + [
@@ -336,8 +407,8 @@ final class JudgingSlots
         } elseif ($result && $after !== (int) $result->result_state) {
             DB::table('ppb_pick_results')->where('id', $result->id)->update(['result_state' => $after, 'revision' => ++$revision, 'updated_at' => now()]);
         }
-        ResultLedger::audit($version->id, $game->id, $decision->assignment_id, $resultId, $revision, $decision->pick_hash,
-            $pick, $decision->after_state, $after, $outcome['reason']);
+        ResultLedger::audit($version->id, $game->id, $assignment, $resultId, $revision, ResultLedger::fingerprint($slot),
+            $pick, $before, $after, $outcome['reason']);
     }
 
     public function store(int $gid, int $assignment, array $snapshot, int $state, ?object $version = null, array $pick = []): bool

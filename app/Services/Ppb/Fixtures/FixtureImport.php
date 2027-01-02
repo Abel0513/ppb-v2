@@ -42,7 +42,7 @@ final class FixtureImport
     {
         $report = $sport === null;
         Cache::lock('ppb:fixture-import:'.$date, 180)->block(30, function () use ($rows, $date, $report, $sport, $odds, $seed) {
-            $local = $this->feed->day($date);
+            $local = $this->feed->day($date, recoverManual: true);
             $incoming = [];
             foreach ($rows as $row) {
                 if (! is_array($row)) {

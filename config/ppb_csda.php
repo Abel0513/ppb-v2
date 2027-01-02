@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'recheck_days' => (int) env('PPB_JBOT_RECHECK_DAYS', 3),
     'report_url' => env('PPB_CSDA_REPORT_URL'),
     'report_token' => env('PPB_CSDA_REPORT_TOKEN'),
     'token' => env('PPB_CSDA_API_TOKEN', ''),

@@ -6,13 +6,15 @@ use App\Models\PpbGame;
 use App\Services\Ppb\FixtureLookup;
 use App\Services\Ppb\GameMatchup;
 use App\Services\Ppb\Judging\EspnNflScores;
+use App\Services\Ppb\Judging\JbotScoresClient;
+use App\Services\Ppb\Judging\ManualSportResolver;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
 final class FixtureFeed
 {
     /** Local schedule only. Never substitute the recommendation date for kickoff. */
-    public function day(?string $date, array $ids = []): array
+    public function day(?string $date, array $ids = [], bool $recoverManual = false): array
     {
         $from = $date ? CarbonImmutable::parse($date, 'Asia/Taipei')->utc() : null;
         $to = $from?->addDay();
@@ -43,6 +45,7 @@ final class FixtureFeed
             $rows['f:'.$f->id] = ['league' => $f->league, 'away' => $f->away_team, 'home' => $f->home_team,
                 'start' => $f->starts_at, 'label' => $f->sport, 'updated' => $f->updated_at ?? $f->created_at ?? null];
         }
+        $resolver = new ManualSportResolver;
         foreach ($games as $game) {
             $id = $game->fixture_id ?? FixtureLookup::forJudging($game)?->id;
             $key = $id ? 'f:'.$id : 'g:'.$game->id;
@@ -51,6 +54,17 @@ final class FixtureFeed
                 $rows[$key] = GameMatchup::resolve($game, $f) + [
                     'start' => $f?->starts_at ?? $results->get($key)?->starts_at,
                     'label' => $f?->sport ?? $game->sport, 'updated' => $f?->updated_at ?? null];
+                if ($recoverManual && ! $id && ! $rows[$key]['start'] && $game->matchup_mode === 'manual' && $game->recommended_at && ! EspnNflScores::supports((string) $game->league)) {
+                    $identity = GameMatchup::resolve($game, null);
+                    $sport = $resolver->resolve($identity['league']);
+                    if ($sport) {
+                        $rows[$key]['label'] = $sport;
+                        // Never use recommendation time as kickoff. Only a previously verified match is admissible.
+                        if (! $game->starts_at) {
+                            $rows[$key]['start'] = JbotScoresClient::verifiedStart($identity + ['sport' => $sport], $game->recommended_at->toImmutable()->utc());
+                        }
+                    }
+                }
             }
             $rows[$key]['games'][] = $game;
         }
@@ -80,7 +94,7 @@ final class FixtureFeed
                 'number' => $numbers->count() === 1 ? $numbers->first() : null,
                 'cancelled' => $games->isNotEmpty() && $active->isEmpty(),
                 'updated' => max($row['updated'], $games->max(fn ($g) => $g->getRawOriginal('updated_at')), $result?->observed_at),
-                'result' => $result,
+                'result' => $result, 'game_ids' => $active->pluck('id')->all(),
             ];
         }
 
