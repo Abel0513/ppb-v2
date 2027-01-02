@@ -44,7 +44,7 @@ with sync_playwright() as pw:
             return route.fulfill(path='public'+path)
         route.abort()
 
-    for width in (390, 320, 1280):
+    for width in (390, 320, 600, 1280):
         page = browser.new_page(viewport=dict(width=width, height=844), is_mobile=width<500,
                                 device_scale_factor=2, service_workers='block')
         page.set_default_timeout(6000)
@@ -59,14 +59,26 @@ with sync_playwright() as pw:
                              e.querySelector('small').offsetHeight,getComputedStyle(e).fontSize]"""
         size = brand.evaluate(dimensions)
         assert brand.evaluate('e=>e.scrollWidth<=e.clientWidth')
+        card = page.locator('main')
+        if width <= 600:
+            assert card.bounding_box()['y'] == 0
         height = page.locator('#reward').bounding_box()['height']
         for kind in ('reward', 'labor', 'sign'):
             page.click('#'+kind)
+            assert card.bounding_box()['y'] == 0
             back = page.locator('#back')
-            assert back.bounding_box()['height'] == height
+            button = back.bounding_box()
+            title = page.locator('h1').bounding_box()
+            row = page.locator('.document-title').bounding_box()
+            assert button['height'] < min(48, height)
+            assert title['x'] + title['width'] < button['x']
+            assert abs(button['x'] + button['width'] - row['x'] - row['width']) < 1
+            assert abs(title['y'] + title['height']/2 - button['y'] - button['height']/2) < 1
+            assert button['x'] + button['width'] <= width
             assert back.bounding_box()['y'] >= brand.bounding_box()['y'] + brand.bounding_box()['height']
             assert brand.evaluate(dimensions) == size
             if kind == 'sign':
+                assert page.locator('#download').is_hidden()
                 page.frame_locator('iframe').locator('h1').wait_for()
                 assert page.frame_locator('iframe').locator('.labor-brand').is_hidden()
             else:
@@ -77,6 +89,8 @@ with sync_playwright() as pw:
                     canvas.scroll_into_view_if_needed()
                     assert canvas.evaluate("""e=>e.getContext('2d').getImageData(0,0,e.width,e.height)
                         .data.some((v,i)=>i%4===0 && v<100)""")
+                last = page.locator('#pages canvas').last.bounding_box()
+                assert page.locator('#download').bounding_box()['y'] >= last['y'] + last['height']
                 with page.expect_download() as download:
                     page.click('#download')
                 assert download.value.path().read_bytes() == pdf
