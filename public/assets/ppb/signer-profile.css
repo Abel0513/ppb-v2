@@ -28,4 +28,8 @@
 #profileEdit footer{border-top:1px solid #e2e8f0}
 #profileEdit footer button{width:100%}
 #profileEdit #profileError:not(:empty){color:#a13920;margin-bottom:8px}
-@media(max-width:519px){.profileFields{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:519px){
+  #profileEdit{display:block;overflow-y:auto;overscroll-behavior:contain}
+  .profileFields{grid-template-columns:minmax(0,1fr);overflow:visible}
+  #profileEdit footer{padding-bottom:calc(16px + env(safe-area-inset-bottom,0px))}
+}

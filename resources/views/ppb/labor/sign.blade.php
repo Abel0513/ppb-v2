@@ -3,8 +3,8 @@
 <title>勞報簽名</title>@include('ppb.partials.favicon')
 <style>body{margin:0;background:#f5f7fa;font-family:system-ui,sans-serif;color:#172033}main{max-width:640px;margin:auto;padding:20px 14px;box-sizing:border-box}section{background:#fff;border-radius:12px;padding:18px;box-shadow:0 2px 10px #0001}h1{font-size:24px}canvas{display:block;width:100%;height:auto;aspect-ratio:3/1;border:2px solid #64748b;border-radius:8px;touch-action:none;box-sizing:border-box;background:#fff}label{display:block;margin-bottom:8px;font-weight:600}button{min-height:48px;padding:10px 20px;font-size:17px;margin:12px 8px 0 0;border-radius:8px;border:1px solid #475569;background:#fff}button[type=submit]{background:#3454c5;color:#fff}button:disabled{opacity:.6}a{display:inline-block;margin-bottom:15px}p{line-height:1.7}#laborMessage{white-space:pre-line}*[hidden]{display:none!important}</style>
 @if(empty($alreadySigned))
-<link rel="stylesheet" href="{{ asset('assets/ppb/signer-profile.css') }}">
-<script src="{{ asset('assets/ppb/signer-profile.js') }}" defer></script>
+<link rel="stylesheet" href="{{ asset('assets/ppb/signer-profile.css') }}?v=2">
+<script src="{{ asset('assets/ppb/signer-profile.js') }}?v=2" defer></script>
 <script src="{{ asset('assets/ppb/labor-sign.js') }}?v=3" defer></script>
 @endif
 </head><body>

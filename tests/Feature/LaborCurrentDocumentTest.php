@@ -39,6 +39,43 @@ class LaborCurrentDocumentTest extends TestCase
     {
         $p=new Process(['pdftotext','-raw',$path,'-']);$p->mustRun();return $p->getOutput();
     }
+    public function test_issued_legacy_report_without_settlement_accepts_profile_then_signature_on_same_link(): void
+    {
+        $this->withFees = true;
+        $this->setupCurrent();
+        $this->withFees = false; // A live recalculation would now return zero.
+        $token = str_repeat('c', 64);
+        DB::table('ppb_labor_reports')->update([
+            'settlement_json' => null, 'token_hash' => hash('sha256', $token),
+            'sent_at' => now(), 'expires_at' => now()->addDay(),
+        ]);
+        $before = DB::table('ppb_labor_reports')->sole();
+        $open = fn () => $this->postJson(self::HOST.'/labor-sign/open', ['sign_token'=>$token])->assertOk()->json('profile');
+        $url = $open();
+        $details = $this->getJson($url)->assertOk()->json();
+        $fields = ['phone'=>'0911111111', 'revision'=>$details['revision']] + $details['details'];
+        $submit = $this->postJson($url, $fields)->assertOk()->assertJsonPath('missing', [])->json('submit');
+        self::assertSame($url, $open());
+        $this->postJson($url, ['action'=>'check'])->assertOk()->assertJsonPath('submit', $submit);
+        $filled = DB::table('ppb_labor_reports')->sole();
+        foreach (['id','salary_month','token_hash','sent_at','expires_at'] as $key) {
+            self::assertSame($before->$key, $filled->$key);
+        }
+        self::assertSame($before->revision + 1, $filled->revision);
+        self::assertSame(3333, json_decode($filled->settlement_json, true)['total']);
+        $disk = Storage::disk('labor_private');
+        $pdf = $this->text($disk->path($filled->blank_path));
+        self::assertStringContainsString('0911111111', $pdf);
+        self::assertStringContainsString('3,333', $pdf);
+        $this->postJson($submit, ['strokes'=>[[[50,150],[150,60],[100,230],[250,100],[370,190],[530,80],[700,170]]]])->assertOk();
+        $signed = DB::table('ppb_labor_reports')->sole();
+        self::assertNotNull($signed->signed_at);
+        self::assertStringContainsString('3,333', $this->text($disk->path($signed->signed_path)));
+        $this->postJson($url, $fields)->assertNotFound();
+        self::assertEquals($signed, DB::table('ppb_labor_reports')->sole());
+        Http::assertNothingSent();
+    }
+
     public function test_current_unsigned_3333_is_viewed_in_admin_and_line_despite_retained_zero_signature_then_current_signed_version_is_viewed(): void
     {
         $salaryId=$this->setupCurrent();$r=DB::table('ppb_labor_reports')->sole();$token=str_repeat('a',64);$hash=hash('sha256',$token);

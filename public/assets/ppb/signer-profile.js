@@ -60,6 +60,7 @@ window.signerProfile = async function (url, setReady) {
       faces.forEach(face => preview(face, result.images.includes(face.dataset.side)));
       error.textContent = '';
       dialog.showModal();
+      edit.scrollTop = 0;
       edit.querySelector('.profileFields').scrollTop = 0;
     } catch (e) { state.textContent = e.message; setReady(false); }
     finally { open.disabled = false; }
