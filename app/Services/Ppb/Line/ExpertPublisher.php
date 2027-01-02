@@ -230,6 +230,34 @@ class ExpertPublisher
             return ExpertRecommendConsensus::apply($info, $inputs, $data);
         }catch(\Throwable $e){return $fallback;}
     }
+    /** Classify only the changed pick. The other votes come from the live, already sorted cards. */
+    public function lateRecommendation(PpbGame $game, object $submission, int $position, array $live): array
+    {
+        $info = GameMatchup::resolve($game, app(GameStartTime::class)->fixture($game)) + [
+            'matchup'=>(string) $game->matchup_text, 'play_type'=>$game->play_type,
+            'market_type'=>$game->market_type, 'play_value'=>$game->play_value,
+        ];
+        $result = $this->recommends($info, [$submission]);
+        $pick = $result['analyst1'] ?? null;
+        if (!empty($result['_failed']) || empty($pick['recommend']) || empty($pick['recommend_pick'])) {
+            throw new \RuntimeException('classification_failed');
+        }
+        $inputs = $votes = [];
+        for ($i = 1; $i <= 5; $i++) {
+            $prefix = '分析師'.$i;
+            $vote = $i === $position ? $pick : [
+                'recommend'=>(string) ($live[$prefix.'推薦'] ?? ''),
+                'recommend_pick'=>(string) ($live[$prefix.'推薦投注'] ?? ''),
+            ];
+            $inputs[] = $i === $position ? $submission->recommend_pick : ($vote['recommend_pick'] ?: $vote['recommend']);
+            $votes['analyst'.$i] = $vote;
+        }
+        $majority = ExpertRecommendConsensus::apply($info, $inputs, $votes)['majority'];
+
+        return ['分析師'.$position.'推薦'=>$pick['recommend'], '分析師'.$position.'推薦投注'=>$pick['recommend_pick'],
+            '分析師'.$position.'推薦短文'=>$submission->analysis_text, '合盤推薦'=>$majority];
+    }
+
     /** WPF:555-607, stable ties preserve the original id order (owner-noted difference). */
     public static function score(string $rec): int
     {

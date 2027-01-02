@@ -28,6 +28,113 @@ class LineWebhookTest extends TestCase
         };
         $this->app->instance(LineMessaging::class,$this->messaging);
     }
+    private function publishedCards(string $kind = 'pick'): object
+    {
+        $this->setupWebhook();
+        config(['ppb_line.mode'=>'production','ppb_line.provider_id'=>'200','ppb_line.channel_id'=>'201',
+            'ppb_line.messaging_channel_id'=>'202','ppb_line.gpt_api_key'=>'synthetic',
+            'ppb_line.wp_publish_enabled'=>true,'ppb_line.wp_expert_rest_base'=>'expert',
+            'ppb_line.wp_site'=>'https://csdatw.com','ppb_line.wp_user'=>'synthetic','ppb_line.wp_app_password'=>'synthetic']);
+        DB::table('ppb_games')->update(['play_value'=>'-1.5','home_team'=>'主隊甲','away_team'=>'拓荒者',
+            'matchup_text'=>'拓荒者@主隊甲','recommended_at'=>now('UTC')->subMinutes(7),'starts_at'=>now('UTC')->addHours(19)]);
+        DB::table('ppb_analysts')->where('id',7)->update(['name'=>'神宗一郎','line_id'=>'U'.str_repeat('a',32)]);
+        DB::table('ppb_assignments')->where('id',3)->update(['kind'=>$kind]);
+        DB::table('ppb_submissions')->where('id',3)->update(['kind'=>$kind]);
+        DB::table('ppb_game_expert_publications')->insert(['game_id'=>1,'wp_site'=>'https://csdatw.com','status'=>'published','wp_expert_id'=>31149]);
+        $this->withSession(['ppb_line_identity'=>$this->lineIdentity()]);
+        $site = (object) ['fail'=>false, 'writes'=>[], 'fields'=>['分析師1'=>'甲','分析師1推薦'=>'主隊','分析師1推薦投注'=>'手動編輯',
+            '分析師1推薦短文'=>'請勿改寫','分析師5'=>'神宗一郎','分析師Bonus'=>'神宗一郎','日期'=>'原日期','合盤推薦'=>'原合盤']];
+        Http::swap((new Factory)->preventStrayRequests()->fake(function ($request) use ($site) {
+            if (str_contains($request->url(),'api.openai.com')) {
+                $answer = ['analyst1'=>['recommend'=>'客隊','recommend_pick'=>'拓荒者+1.5']];
+                return Http::response(['choices'=>[['message'=>['content'=>json_encode($answer)]]]]);
+            }
+            if ($request->url() !== 'https://csdatw.com/wp-json/acf/v3/expert/31149') return Http::response([], 403);
+            if ($request->method() === 'POST') {
+                $site->writes[] = $request->data();
+                if ($site->fail) return Http::response([], 503);
+                $site->fields = $request['fields'] + $site->fields;
+            }
+            return Http::response(['acf'=>$site->fields]);
+        }));
+        return $site;
+    }
+
+    public function test_late_dm_updates_only_existing_sorted_card_and_consensus(): void
+    {
+        $site = $this->publishedCards();
+        $body = str_repeat('分析', 20);
+        $this->send([$this->event(['message'=>['text'=>"全場讓分 拓荒者+1.5\n".$body]])])->assertOk();
+        $this->click($this->option());
+        self::assertSame('SAVED', $this->code());
+        self::assertSame([['fields'=>['分析師5推薦'=>'客隊','分析師5推薦投注'=>'推 讓分 拓荒者+1.5',
+            '分析師5推薦短文'=>$body,'合盤推薦'=>'意見分歧']]], $site->writes);
+        self::assertSame('手動編輯', $site->fields['分析師1推薦投注']);
+        Http::assertNotSent(fn ($r)=>str_contains($r->url(),'/wp/v2/') || str_contains($r->url(),'api.line.me'));
+    }
+
+    public function test_late_workbench_and_recommendation_only_edit_sync_bonus_without_touching_votes(): void
+    {
+        $site = $this->publishedCards('bonus');
+        $save = fn ($pick) => $this->postJson('https://v2.csdatw.xyz/analyst/autosave', [
+            'pick_id'=>3,'revision_token'=>$this->token(3),'recommend_pick'=>$pick,'short_analysis'=>'正式短文',
+        ])->assertOk();
+        $save('');
+        Http::assertNothingSent();
+        $save('推大分');
+        $save('推小分');
+        self::assertSame([['fields'=>['Bonus推薦投注'=>'推大分','Bonus推薦短文'=>'正式短文']],
+            ['fields'=>['Bonus推薦投注'=>'推小分']]], $site->writes);
+        self::assertSame('原合盤', $site->fields['合盤推薦']);
+        Http::assertNotSent(fn ($r)=>str_contains($r->url(),'openai.com'));
+    }
+
+    public function test_late_workbench_short_updates_but_before_publication_never_creates(): void
+    {
+        $site = $this->publishedCards();
+        DB::table('ppb_game_expert_publications')->delete();
+        $save = fn ($text) => $this->postJson('https://v2.csdatw.xyz/analyst/autosave', [
+            'pick_id'=>3,'revision_token'=>$this->token(3),'recommend_pick'=>'全場讓分 拓荒者+1.5','short_analysis'=>$text,
+        ])->assertOk();
+        $save('發布前');
+        Http::assertNothingSent();
+        self::assertSame(0, DB::table('ppb_game_expert_publications')->count());
+        DB::table('ppb_game_expert_publications')->insert(['game_id'=>1,'wp_site'=>'https://csdatw.com','status'=>'published','wp_expert_id'=>31149]);
+        $save('發布後');
+        $save('再次修訂');
+        self::assertSame('發布後', $site->writes[0]['fields']['分析師5推薦短文']);
+        self::assertSame(['fields'=>['分析師5推薦短文'=>'再次修訂']], $site->writes[1]);
+    }
+
+    public function test_late_short_does_not_replace_a_live_card_with_a_failed_classification(): void
+    {
+        $site = $this->publishedCards();
+        config(['ppb_line.gpt_api_key'=>'']);
+        $this->sendManuscript(3)->assertOk();
+        $failure = DB::table('ppb_schedule_events')->where('event','line.expert_patch_failed')->sole();
+        self::assertSame('failed:classification', json_decode($failure->detail_json, true)['result']);
+        self::assertSame([], $site->writes);
+    }
+
+    public function test_late_upload_failure_is_audited_and_retry_is_targeted_and_repeatable(): void
+    {
+        $site = $this->publishedCards();
+        $site->fail = true;
+        $this->sendManuscript(3)->assertOk();
+        $this->assertDatabaseHas('ppb_schedule_events',['event'=>'line.expert_patch_failed']);
+        $this->assertDatabaseHas('ppb_game_expert_publications',['status'=>'published','wp_expert_id'=>31149]);
+        $site->fail = false;
+        $this->artisan('ppb:retry-expert-card 1 3 123 --apply')->assertFailed();
+        $this->artisan('ppb:retry-expert-card 1 3 31149')->assertSuccessful();
+        self::assertCount(1, $site->writes);
+        $this->artisan('ppb:retry-expert-card 1 3 31149 --apply')->expectsOutput('updated')->assertSuccessful();
+        $this->artisan('ppb:retry-expert-card 1 3 31149 --apply')->expectsOutput('unchanged')->assertSuccessful();
+        self::assertCount(2, $site->writes);
+        $site->fields['分析師2']='神宗一郎';
+        $this->artisan('ppb:retry-expert-card 1 3 31149 --apply')->assertFailed();
+        self::assertCount(2, $site->writes);
+    }
+
     public function test_menu_and_schedule_reply_failures_release_receipt_for_redelivery(): void
     {
         $this->setupWebhook();

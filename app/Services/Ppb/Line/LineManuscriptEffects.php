@@ -20,7 +20,7 @@ class LineManuscriptEffects
         if ($submittedKind !== null && ($submittedKind === 'long' ? $submission->kind !== 'long' : !in_array($submission->kind, ['pick', 'bonus'], true))) return null;
         if ($a->kind !== 'long') {
             if (config('ppb_line.gpt_scoring_enabled', false)) $this->score($a,$directMessage);
-            // PIP:461-530 / LLF:97-143: uploads do not publish Experts.
+            // LateExpertUpdate runs independently of scoring after the submission commits.
             return null;
         }
         if (!config('ppb_line.wp_publish_enabled', false)) return null;

@@ -379,6 +379,9 @@ class AnalystPortal
         else $submissionId = DB::table('ppb_submissions')->insertGetId($values + ['game_id' => $game->id,
             'assignment_id' => $a->id, 'submitted_analyst_id' => $id, 'kind' => $a->kind, 'content_body' => null,
             'legacy_source_pick_id' => null, 'created_at' => now()]);
+        if (!$automatic && $kind !== 'long') {
+            LateExpertUpdate::afterSave($game->id, $submissionId, $recommend, $text);
+        }
         $this->syncState($a, $row, $state, $text);
         app(ManuscriptArchive::class)->record('assignment',$a->id,$id,$a->kind,$source,$rawText,$requestId,$rawFile);
         DB::table('ppb_manuscript_drafts')->where('assignment_id',$a->id)->where('analyst_id',$id)->delete();
