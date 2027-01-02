@@ -8,11 +8,11 @@ use Illuminate\Support\Str;
 class SalaryDocuments
 {
     public function disk() { return Storage::disk('labor_private'); }
-    public function create(int $analyst,int $owner,?string $month=null): int
+    public function create(int $analyst,int $owner,?string $month=null): ?int
     {
-        return $this->generate($analyst,$owner,$month)['id'];
+        return $this->generate($analyst,$owner,$month)['id'] ?? null;
     }
-    public function generate(int $analyst,int $owner,?string $month=null,bool $refreshUnsigned=false,bool $skipZero=false): ?array
+    public function generate(int $analyst,int $owner,?string $month=null,bool $refreshUnsigned=false): ?array
     {
         abort_if($analyst === PpbAnalyst::AUTO_WRITER_ID, 422, '自動上稿帳號僅統計節省費用，不產生或發送單據。');
         $month ??= app(SalaryRewardData::class)->previousMonth();
@@ -20,13 +20,17 @@ class SalaryDocuments
         $report=$refreshUnsigned?$this->reportForMonth($analyst,$month):null;
         $salaryVersion=$existing?[(int)$existing->id,(int)$existing->revision]:null;
         $reportVersion=$report?[(int)$report->id,(int)$report->revision]:null;
+        // Signed historical pairs are immutable, even when their original total was zero.
+        if ($report?->signed_at && $existing) {
+            return ['id'=>$existing->id, 'report'=>['id'=>$report->id, 'created'=>false, 'updated'=>false, 'missing'=>[]]];
+        }
         $preserved=$this->shouldPreserve($existing,$report,$refreshUnsigned);
         if($refreshUnsigned&&!$preserved)$this->assertNotSending($existing,$report);
         // Build/render outside the transaction; the final check below wins over this preflight.
         $snapshot=$preserved?json_decode($existing->snapshot_json,true,512,JSON_THROW_ON_ERROR):app(SalaryRewardData::class)->build($analyst,$month);
         abort_unless($snapshot['month']===$month,503,'報酬單資料月份無法核對。');
         $template=app(SalaryRewardTemplate::class);
-        if ($skipZero && $month >= PayrollMonths::ZERO_PAY_FROM && $template->grandTotal($snapshot['data']) <= 0) {
+        if ($template->grandTotal($snapshot['data']) <= 0) {
             return null;
         }
         if (!$preserved && PayrollMonths::ready()) {

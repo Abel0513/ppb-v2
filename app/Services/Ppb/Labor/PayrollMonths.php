@@ -11,6 +11,8 @@ final class PayrollMonths
 {
     public const FIRST_MONTH = '2026-12';
 
+    public const ZERO_NOTICE = '本月金額為 0，不產生單據';
+
     public const LIMIT = 500;
 
     public const ZERO_PAY_FROM = '2026-12';

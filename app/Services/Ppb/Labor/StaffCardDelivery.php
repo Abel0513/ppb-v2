@@ -37,6 +37,7 @@ final class StaffCardDelivery
         [$id,$user,$row,$url] = DB::transaction(function () use ($staff, $month, $contactRevision, $send, $actor) {
             abort_unless(DB::table('ppb_staff')->where('id', $staff)->lockForUpdate()->first(), 404);
             $row = $this->documents->row($staff, $month);
+            abort_if($row['total'] <= 0, 422, PayrollMonths::ZERO_NOTICE);
             PayrollMonths::record('staff', $staff, $row['carry']);
             $contact = $this->contact($staff);
             abort_unless((bool) $contact === $send, 409, '綁定已變更，請重新整理。');

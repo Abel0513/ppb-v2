@@ -55,6 +55,7 @@ class LaborController
                 $current=$links->get($id,collect())->whereStrict('content_hash',$hash);
                 $shared=$periods->get('staff:'.$id);
                 $staffDelivery[$id]=[
+                    'zero'=>$rows[$id]['total'] <= 0,
                     'carry'=>$rows[$id]['carry']??null,
                     'revision'=>$contact ? app(\App\Services\Ppb\Line\LinePendingContacts::class)->version($contact) : null,
                     'signed'=>$current->whereNotNull('signed_at')->isNotEmpty(),

@@ -50,8 +50,9 @@ final class StaffDocuments
 
     public function bytes(array $row, string $month, string $kind): string
     {
+        $signed = $kind === 'labor' ? $this->signed($row, $month) : null;
+        abort_if(!$signed && $row['total'] <= 0, 422, PayrollMonths::ZERO_NOTICE);
         if ($kind === 'labor') {
-            $signed = $this->signed($row, $month);
             // Read archived signatures without issuing new sub-threshold documents.
             if (PayrollMonths::ready() && ! ($signed && $month < PayrollMonths::FIRST_MONTH)) {
                 abort_unless(($row['carry']['accrued'] ?? 0) >= PayrollMonths::LIMIT, 422, '勞報累計未滿 500 元，僅提供報酬單。');
