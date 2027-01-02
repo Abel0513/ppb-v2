@@ -16,7 +16,7 @@ class LaborSignController
         $grant=$reports->open($data['sign_token']);
         $request->session()->migrate(true);
         $request->session()->put('ppb_labor_grant',$grant);
-        return response()->json(['ok'=>true]);
+        return response()->json(['ok'=>true,'profile'=>route('ppb.staff-doc.profile', ['s'.$grant['id']])]);
     }
     public function document(Request $request,LaborReports $reports)
     {
@@ -28,9 +28,14 @@ class LaborSignController
     public function submit(Request $request,LaborReports $reports)
     {
         abort_if(strlen($request->getContent())>131072,413,'簽名資料過大，請清除後重簽。');
-        $reports->authorized($request->session()->get('ppb_labor_grant',[]));
+        $grant = $request->session()->get('ppb_labor_grant',[]);
+        $report = $reports->authorized($grant);
+        if ($request->has('report')) {
+            abort_unless((string)$report->id === $request->query('report'), 403);
+            $grant['version'] = $request->query('version');
+        }
         $data=$request->validate(['strokes'=>['required','array','max:64']]);
-        try { $reports->sign($request->session()->get('ppb_labor_grant',[]),$data['strokes'],$request->ip(),$request->userAgent()); }
+        try { $reports->sign($grant,$data['strokes'],$request->ip(),$request->userAgent()); }
         catch (HttpExceptionInterface|ValidationException $e) { throw $e; }
         catch (\Throwable) { abort(503,'簽名尚未儲存，請稍後再試。'); }
         $request->session()->forget('ppb_labor_grant');

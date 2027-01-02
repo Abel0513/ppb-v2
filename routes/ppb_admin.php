@@ -70,6 +70,8 @@ Route::prefix('labor-report/staff')->middleware([PpbRequireSecureHost::class,'th
     Route::post('/open', [StaffDocumentController::class,'open'])->name('ppb.staff-doc.open');
     Route::get('/{link}/{kind}', [StaffDocumentController::class,'show'])->where('link','m?[0-9]+')
         ->whereIn('kind',['reward','labor','sign'])->name('ppb.staff-doc.show');
+    Route::match(['get','post'], '/{link}/profile/{side?}', [StaffDocumentController::class,'profile'])
+        ->where('link','[ms]?[0-9]+')->whereIn('side',['front','back'])->name('ppb.staff-doc.profile');
     Route::post('/{link}/sign', [StaffDocumentController::class,'sign'])->where('link','m?[0-9]+')->middleware('throttle:10,1,staff-sign')->name('ppb.staff-doc.sign');
 });
 

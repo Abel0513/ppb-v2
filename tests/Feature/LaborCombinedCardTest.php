@@ -10,6 +10,7 @@ use Tests\TestCase;
 
 class LaborCombinedCardTest extends TestCase
 {
+    use \Tests\Support\SignerFixture;
     use LineAdminFixture,LaborBundleFixture;
     private const ADMIN='https://v2.csdatw.xyz/admin/labor-reports';
     private const HOST='https://v2.csdatw.xyz';
@@ -21,6 +22,7 @@ class LaborCombinedCardTest extends TestCase
         $this->travelTo(CarbonImmutable::parse('2026-12-27 12:00:00','Asia/Taipei'));
         DB::table('ppb_analysts')->where('id',7)->update(['name'=>'元','display_name'=>null,'user_type'=>0]);
         DB::table('ppb_analysts')->where('id',8)->update(['name'=>'子乃花','display_name'=>null,'user_type'=>1]);
+        $this->completeSigner();
         (require database_path('migrations/2026_12_29_000045_create_ppb_rating_month_completions.php'))->up();
         \App\Services\Ppb\Evaluation\RatingMonthCompletion::record(now('Asia/Taipei')->format('Y-m'), 71);
         config(['app.debug'=>false,'ppb_line.enabled'=>true,'ppb_line.webhook_enabled'=>true,'ppb_line.messaging_send_enabled'=>true,'ppb_line.messaging_api_token'=>'synthetic']);
@@ -115,7 +117,6 @@ class LaborCombinedCardTest extends TestCase
     public function test_signed_resend_reopens_only_after_delivery_keeps_old_view_then_replaces_signature(): void
     {
         $this->setupCard();
-        (require database_path('migrations/2026_12_26_000036_create_ppb_analyst_labor_details.php'))->up();
         $this->postJson(self::HOST.'/admin/analysts/7/labor-details',['name'=>'元','phone'=>'0912345678','identity_number'=>'A123456789',
             'registered_address'=>'臺北市戶籍路一號','mailing_address'=>'臺北市通訊路二號','account'=>'銀行 分行 帳號 戶名','payment_method'=>'bank','nationality'=>'domestic'])->assertOk();
         app(SalaryDocuments::class)->generate(7,71);

@@ -107,12 +107,9 @@ with sync_playwright() as p:
             assert page.url == 'https://v2.csdatw.xyz/admin/labor-reports'
             page.goto('https://v2.csdatw.xyz/labor-sign')
             page.locator('#laborForm').evaluate('(e)=>e.hidden=false')
-            page.locator('a[data-labor-preview]').click()
-            assert page.locator('dialog').evaluate('(e)=>e.open')
-            assert page.locator('iframe').get_attribute('src').endswith('/labor-sign/document')
-            page.keyboard.press('Escape')
-            assert not page.locator('dialog').evaluate('(e)=>e.open')
-            page.wait_for_function("!document.getElementById('laborPdfFrame').hasAttribute('src')")
+            assert page.locator('a[data-labor-preview]').count()==0
+            assert page.locator('#profileOpen').is_visible()
+            assert page.locator('#laborSubmit').is_disabled()
             if salary_admin:
                 page.goto('https://v2.csdatw.xyz/admin/labor-reports/salary-page')
                 assert_labor_actions(page)

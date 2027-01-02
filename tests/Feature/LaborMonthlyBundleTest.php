@@ -11,6 +11,7 @@ use Tests\TestCase;
 
 class LaborMonthlyBundleTest extends TestCase
 {
+    use \Tests\Support\SignerFixture;
     use LineAdminFixture,LaborBundleFixture;
     private const URL='https://v2.csdatw.xyz/admin/labor-reports';
     private int $total=45000;
@@ -87,7 +88,7 @@ class LaborMonthlyBundleTest extends TestCase
     }
     public function test_one_signature_is_applied_to_every_page_and_signed_record_is_immutable(): void
     {
-        $this->setupBundle();app(SalaryDocuments::class)->generate(7,71);$r=DB::table('ppb_labor_reports')->sole();$hash=str_repeat('c',64);
+        $this->setupBundle();$this->completeSigner();app(SalaryDocuments::class)->generate(7,71);$r=DB::table('ppb_labor_reports')->sole();$hash=str_repeat('c',64);
         DB::table('ppb_labor_reports')->where('id',$r->id)->update(['token_hash'=>$hash,'sent_at'=>now(),'expires_at'=>now()->addDay()]);
         app(LaborReports::class)->sign(['id'=>$r->id,'hash'=>$hash],[[[50,150],[150,60],[100,230],[250,100],[370,190],[530,80],[700,170]]]);
         $signed=DB::table('ppb_labor_reports')->sole();self::assertSame(3,$this->pageCount($signed->signed_path));

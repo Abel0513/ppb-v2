@@ -4,11 +4,11 @@
   const canvas=document.getElementById('laborCanvas'), form=document.getElementById('laborForm');
   const clear=document.getElementById('laborClear'), submit=document.getElementById('laborSubmit'), message=document.getElementById('laborMessage');
   const ctx=canvas.getContext('2d'), strokes=[];
-  let active=null, pointer=null, busy=false;
+  let active=null, pointer=null, busy=true;
   ctx.lineWidth=3; ctx.lineCap='round'; ctx.lineJoin='round'; ctx.strokeStyle='#000';
   const announce=text=>{message.textContent=text;};
   const point=e=>{const r=canvas.getBoundingClientRect();return [Math.max(0,Math.min(899,Math.round((e.clientX-r.left)*900/r.width))),Math.max(0,Math.min(299,Math.round((e.clientY-r.top)*300/r.height)))];};
-  const lock=value=>{busy=value; clear.disabled=value; submit.disabled=value;};
+  const lock=value=>{busy=value; canvas.inert=value; clear.disabled=value; submit.disabled=value;};
   const finish=e=>{if(e.pointerId!==pointer)return;active=null;pointer=null;};
   canvas.addEventListener('pointerdown',e=>{
     if(busy || pointer!==null || strokes.length>=64 || (e.pointerType==='mouse'&&e.button!==0))return;
@@ -35,16 +35,26 @@
     const paths=strokes.filter(s=>s.length>=2);
     if(!paths.length){announce('請先在簽名區手寫簽名。');return;}
     if(!window.confirm('確認送出這份簽名？送出後無法再修改。'))return;
-    active=null;pointer=null;lock(true);announce('簽名儲存中，請稍候…');
+    active=null;pointer=null;lock(true);document.getElementById('profileOpen').disabled=true;announce('簽名儲存中，請稍候…');
     try{const result=await post(form.dataset.submit || '/labor-sign/submit',{strokes:paths});form.hidden=true;strokes.length=0;ctx.clearRect(0,0,900,300);announce(result.message);}
-    catch(error){announce(error.message);lock(false);}
+    catch(error){announce(error.message);document.getElementById('profileOpen').disabled=false;lock(false);}
   });
+  async function start(url) {
+    form.hidden=false;
+    announce('');
+    if (!url || !window.signerProfile) { announce('無法核對勞報資料，請重新開啟連結。'); return; }
+    await window.signerProfile(url,(ready,path)=>{
+      if(path) form.dataset.submit=path;
+      if(strokes.length) { strokes.length=0; ctx.clearRect(0,0,900,300); }
+      lock(!ready);
+    });
+  }
   (async()=>{
-    if(form.dataset.submit){form.hidden=false;announce('請確認勞報內容後，在下方簽名。');return;}
+    if(form.dataset.submit){await start(form.dataset.profile);return;}
     let token=window.location.hash.slice(1);
     window.history.replaceState(null,'',window.location.pathname);
     if(!/^[a-f0-9]{64}$/.test(token)){announce('簽名連結無效，請從 LINE 訊息中的連結重新開啟。');return;}
-    try{await post('/labor-sign/open',{sign_token:token});token='';form.hidden=false;announce('連結確認完成，請在下方簽名。');}
+    try{const result=await post('/labor-sign/open',{sign_token:token});token='';await start(result.profile);}
     catch(error){token='';announce(error.message);}
   })();
 })();

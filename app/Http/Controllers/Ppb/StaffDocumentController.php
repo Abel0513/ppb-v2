@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Ppb;
 
+use App\Services\Ppb\Labor\{LaborProfile, LaborProfileEditor, LaborReportDefaults};
 use App\Services\Ppb\Labor\LaborPdf;
 use App\Services\Ppb\Labor\LaborReports;
 use App\Services\Ppb\Labor\LaborSignature;
@@ -106,7 +107,7 @@ final class StaffDocumentController
             $signed = isset($row['salary']) ? $row['report']->signed_at : $this->documents->signed($this->staffRow($row), $month);
             $version = isset($row['salary']) ? $row['report']->template_sha256 : $this->documents->signingVersion($this->staffRow($row), $month);
 
-            return view('ppb.labor.sign', ['staffSubmit' => route('ppb.staff-doc.sign', [$link, 'version' => $version]),
+            return view('ppb.labor.sign', ['profileUrl' => route('ppb.staff-doc.profile', [$link]), 'staffSubmit' => route('ppb.staff-doc.sign', [$link, 'version' => $version]),
                 'alreadySigned' => (bool) $signed, 'staffPreview' => route('ppb.staff-doc.show', [$link, 'labor']), 'staffTitle' => $row['name'].' '.$month]);
         }
         if (isset($row['salary'])) {
@@ -117,6 +118,68 @@ final class StaffDocumentController
 
         return response($this->documents->bytes($this->staffRow($row), $month, $kind), 200, ['Content-Type' => 'application/pdf',
             'Content-Disposition' => 'inline; filename="'.$kind.'-'.$month.'.pdf"']);
+    }
+
+    /** A signing grant, never an id in the form or a read-only document grant, selects the profile. */
+    private function signer(Request $request, string $link, bool $lock): array
+    {
+        if (str_starts_with($link, 's')) {
+            $report = app(LaborReports::class)->authorized($request->session()->get('ppb_labor_grant', []), $lock);
+            abort_unless($link === 's'.$report->id, 403);
+            return [LaborProfile::Analyst, $report->analyst_id, $report, null, $report->salary_month];
+        }
+
+        [$record, $row] = $this->resolve($link, $request->session()->get("staffgrant.$link", ''));
+        abort_unless($row['due'], 403);
+        if (isset($row['salary'])) {
+            $report = app(LaborReports::class)->authorized(['monthly' => $record->id,
+                'hash' => $record->token_hash, 'id' => $row['report']->id, 'version' => $row['report']->template_sha256], $lock);
+            return [LaborProfile::Analyst, $report->analyst_id, $report, null, $record->salary_month];
+        }
+
+        $row = $this->staffRow($row);
+        abort_if($this->documents->signed($row, $record->salary_month), 409, '已完成簽名。');
+        return [LaborProfile::Staff, $row['id'], null, $row, $record->salary_month];
+    }
+
+    public function profile(Request $request, string $link, ?string $side = null)
+    {
+        [$type, $id] = $this->signer($request, $link, false);
+        abort_if($type === LaborProfile::Analyst && $id === \App\Models\PpbAnalyst::AUTO_WRITER_ID, 403);
+        $editor = app(LaborProfileEditor::class);
+        if ($side && $request->isMethod('get')) {
+            return $editor->image($request, $type, $id, $side);
+        }
+        abort_unless($request->expectsJson(), 406);
+        return DB::transaction(function () use ($request, $type, $id, $link, $editor, $side) {
+            $person = $type->person($id, lock: true);
+            [$current, $owner, $report, $staff, $month] = $this->signer($request, $link, true);
+            abort_unless($current === $type && $owner === $id, 403);
+            if ($side) {
+                return $editor->upload($request, $type, $id, $side);
+            }
+            $write = $request->isMethod('post');
+            if ($write && $request->input('action') !== 'check') {
+                $revision = $request->validate(['front'=>'prohibited', 'back'=>'prohibited', 'revision' => 'required|string|size:64'])['revision'];
+                $editor->save($request, $type, $id, $revision);
+            }
+            $defaults = app(LaborReportDefaults::class);
+            $snapshot = $report ? $defaults->capture($id) : $defaults->captureStaff($id, '');
+            $result = ['missing' => array_map(fn ($label) => $label === '身分證' ? '身分證字號' : $label, $snapshot['missing'])];
+            if (!$write) {
+                $result['details'] = $snapshot['fields'];
+                if ($result['details']['name'] === '') $result['details']['name'] = $person->name;
+                $result['images'] = array_keys($snapshot['images']);
+                $result['revision'] = LaborProfileEditor::revision($type->details($id));
+            } elseif (!$snapshot['missing']) {
+                $version = $report ? app(LaborReports::class)->syncProfile($report, $snapshot, true)
+                    : $this->documents->signingVersion($staff, $month);
+                $result['submit'] = str_starts_with($link, 's')
+                    ? route('ppb.labor-sign.submit', ['report' => $report->id, 'version' => $version])
+                    : route('ppb.staff-doc.sign', [$link, 'version' => $version]);
+            }
+            return response()->json($result);
+        });
     }
 
     public function sign(Request $request, string $link)
@@ -151,8 +214,12 @@ final class StaffDocumentController
                 $content = $this->documents->fingerprint($row, $month);
                 abort_if($this->documents->signed($row, $month), 409, '已完成簽名。');
                 abort_unless($version === $this->documents->signingVersion($row, $month), 409, '薪資或勞報資料已變更，請返回重新查看後再簽名。');
+                $missing = app(LaborReportDefaults::class)->captureStaff($staff, '')['missing'];
+                abort_if($missing, 422, '尚缺：'.implode('、', $missing));
                 abort_unless($disk->put("$path.png", $png, 'private') && $disk->put("$path.tmp", $this->documents->bytes($row, $month, 'labor'), 'private'), 503);
                 $bytes = app(LaborPdf::class)->sign($disk->path("$path.tmp"), $disk->path("$path.png"));
+                $missing = app(LaborReportDefaults::class)->captureStaff($staff, '')['missing'];
+                abort_if($missing, 422, '尚缺：'.implode('、', $missing));
                 abort_unless($disk->put("$path.pdf", $bytes, 'private'), 503);
                 DB::table('ppb_staff_document_links')->insert(['staff_id' => $staff, 'salary_month' => $month,
                     'actor_id' => $current->actor_id, 'content_hash' => $content, 'expires_at' => $current->expires_at,

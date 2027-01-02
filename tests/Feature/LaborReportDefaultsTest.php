@@ -113,7 +113,9 @@ class LaborReportDefaultsTest extends TestCase
     }
     public function test_imported_pdf_keeps_its_data_when_signed_without_sending_line(): void
     {
-        $this->setupDefaults();$this->profile(7,$this->fields(['nationality'=>'domestic','payment_method'=>'cash']));
+        $this->setupDefaults();
+        $this->profile(7,$this->fields(['front'=>$this->image('front.png',220,20,20),'back'=>$this->image('back.png',20,20,220)]));
+        $this->profile(7,$this->fields(['nationality'=>'domestic','payment_method'=>'cash']));
         $reports=app(LaborReports::class);$id=$reports->create(7,71);$hash=str_repeat('a',64);
         DB::table('ppb_labor_reports')->where('id',$id)->update(['token_hash'=>$hash,'sent_at'=>now(),'expires_at'=>now()->addDay()]);
         $reports->sign(['id'=>$id,'hash'=>$hash],[[[50,150],[150,60],[100,230],[250,100],[370,190],[530,80],[700,170]]]);
@@ -166,7 +168,9 @@ class LaborReportDefaultsTest extends TestCase
     }
     public function test_refresh_after_resend_keeps_previous_signed_pdf_and_signature(): void
     {
-        $this->setupDefaults();$id=app(LaborReports::class)->create(7,71);$hash=str_repeat('a',64);$reports=app(LaborReports::class);
+        $this->setupDefaults();
+        $this->profile(7,$this->fields(['front'=>$this->image('front.png',220,20,20),'back'=>$this->image('back.png',20,20,220)]));
+        $id=app(LaborReports::class)->create(7,71);$hash=str_repeat('a',64);$reports=app(LaborReports::class);
         DB::table('ppb_labor_reports')->where('id',$id)->update(['token_hash'=>$hash,'sent_at'=>now(),'expires_at'=>now()->addDay()]);
         $reports->sign(['id'=>$id,'hash'=>$hash],[[[50,150],[150,60],[100,230],[250,100],[370,190],[530,80],[700,170]]]);
         $signed=DB::table('ppb_labor_reports')->sole();$disk=Storage::disk('labor_private');$pdf=$disk->get($signed->signed_path);$png=$disk->get($signed->signature_path);

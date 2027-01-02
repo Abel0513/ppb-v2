@@ -11,6 +11,7 @@ use Tests\TestCase;
 
 class SalaryDocumentTest extends TestCase
 {
+    use \Tests\Support\SignerFixture;
     use LineAdminFixture;
     private const ADMIN='https://v2.csdatw.xyz/admin/labor-reports';
     private function setupSalary(): void
@@ -71,9 +72,41 @@ class SalaryDocumentTest extends TestCase
         $open='https://v2.csdatw.xyz/labor-report/staff/open';
         $urls=$this->postJson($open,compact('token'))->assertOk()->json('urls');
         $this->get($urls['reward'])->assertOk()->assertHeader('content-type','application/pdf');
-        $page=$this->get($urls['sign'])->assertOk();
+        (require database_path('migrations/2026_12_26_000036_create_ppb_analyst_labor_details.php'))->up();
+        $page=$this->get($urls['sign'])->assertOk()->assertSee('填寫勞報資料')->assertSee('需要先完成勞報資料');
         preg_match('/data-submit="([^"]+)"/',$page->getContent(),$m);
-        $this->postJson($m[1],['strokes'=>[[[50,150],[150,60],[100,230],[250,100],[370,190],[530,80],[700,170]]]])->assertOk();
+        $pen=['strokes'=>[[[50,150],[150,60],[100,230],[250,100],[370,190],[530,80],[700,170]]]];
+        self::assertStringContainsString('身分證圖片反面', $this->postJson($m[1],$pen)->assertUnprocessable()->json('message'));
+        $profile = dirname($urls['sign']).'/profile';
+        $other = dirname($profile,2).'/m999/profile';
+        $data = $this->getJson($profile)->assertOk()->assertJsonPath('details.name','元')->json();
+        $fields = $this->signerDetails('元') + ['revision'=>$data['revision'], 'analyst_id'=>8];
+        $this->getJson($other)->assertForbidden();
+        $this->postJson($other,$fields)->assertForbidden();
+        $this->getJson("$other/front")->assertForbidden();
+        $before=DB::table('ppb_labor_reports')->sole();
+        $this->postJson($profile,['payment_method'=>'bank']+$fields)->assertOk()
+            ->assertJsonPath('missing',['帳戶','身分證圖片正面','身分證圖片反面']);
+        $this->postJson($profile,$fields)->assertConflict();
+        $fields['revision']=$this->getJson($profile)->json('revision');
+        foreach (['front','back'] as $side) {
+            $this->postJson("$profile/$side",[$side=>\Illuminate\Http\UploadedFile::fake()->image('example.jpg',250,157)])->assertOk();
+            $this->get("$profile/$side")->assertOk()->assertHeader('Cache-Control','max-age=0, no-store, private');
+        }
+        $submit=$this->postJson($profile,$fields)->assertOk()->assertJsonPath('missing',[])->json('submit');
+        $this->assertDatabaseMissing('ppb_analyst_labor_details',['analyst_id'=>8]);
+        $admin='https://v2.csdatw.xyz/admin/analysts/7/labor-details';
+        $this->getJson($admin)->assertJsonPath('details.phone',$fields['phone'])->assertJsonPath('front_uploaded',true);
+        $after=DB::table('ppb_labor_reports')->sole();
+        self::assertNotSame($before->template_sha256,$after->template_sha256);
+        self::assertSame(json_decode($before->settlement_json,true)['pages'],json_decode($after->settlement_json,true)['pages']);
+        $this->postJson($m[1],$pen)->assertConflict();
+        $this->postJson($submit,$pen)->assertOk();
+        $signed=DB::table('ppb_labor_reports')->sole();
+        $this->postJson($profile,$fields)->assertConflict();
+        $this->get("$profile/front")->assertConflict();
+        $this->postJson($admin,$this->signerDetails('更新姓名'))->assertOk();
+        self::assertEquals($signed,DB::table('ppb_labor_reports')->sole());
         self::assertSame($actions,$send());
         $this->get($urls['sign'])->assertOk()->assertSee('已完成簽名')->assertDontSee('laborCanvas');
         $this->get($urls['labor'])->assertOk()->assertHeader('content-type','application/pdf');

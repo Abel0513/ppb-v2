@@ -11,6 +11,7 @@ use Tests\TestCase;
 
 class LaborCurrentDocumentTest extends TestCase
 {
+    use \Tests\Support\SignerFixture;
     use LineAdminFixture,LaborBundleFixture;
     private const HOST='https://v2.csdatw.xyz';
     private const ADMIN=self::HOST.'/admin/labor-reports';
@@ -26,6 +27,7 @@ class LaborCurrentDocumentTest extends TestCase
             if($this->withFees)$data['other_fees']=[['title'=>'TSAN','amount'=>5000,'include_in_labor'=>false],['title'=>'1234','amount'=>3333,'include_in_labor'=>true]];
             return ['month'=>$month,'data'=>$data,'notice'=>[]];
         });$this->app->instance(SalaryRewardData::class,$source);
+        $this->completeSigner();
         return app(SalaryDocuments::class)->create(7,71,'2026-11');
     }
     private function signature(array $strokes): void
