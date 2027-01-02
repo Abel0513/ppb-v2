@@ -13,6 +13,26 @@ final class ResultLedger
         return DB::table('ppb_fixture_results')->where('fixture_key', $key)->orderByDesc('version')->first();
     }
 
+    /** Lottery metadata is not a score correction. Keep the same result version and decision IDs. */
+    public function fillNumber(string $key, int $expectedId, string $number): void
+    {
+        DB::transaction(function () use ($key, $expectedId, $number) {
+            $latest = DB::table('ppb_fixture_results')->where('fixture_key', $key)->orderByDesc('version')->lockForUpdate()->first();
+            if ($latest?->id !== $expectedId) {
+                return;
+            }
+            $score = json_decode($latest->score_json, true, 512, JSON_THROW_ON_ERROR);
+            if (FixtureFeed::number($score['lottery_no'] ?? null)) {
+                return;
+            }
+            $score['lottery_no'] = $number;
+            DB::table('ppb_fixture_results')->where('id', $expectedId)->update([
+                'score_json' => json_encode($score, JSON_THROW_ON_ERROR),
+                'observed_at' => now('UTC')->format('Y-m-d H:i:s.u'),
+            ]);
+        }, 3);
+    }
+
     // Recheck expired interruptions under the same lock as score corrections.
     public function expire(): void
     {

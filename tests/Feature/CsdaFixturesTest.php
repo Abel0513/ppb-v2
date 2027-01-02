@@ -203,6 +203,116 @@ final class CsdaFixturesTest extends TestCase
             ->assertJsonPath('fixtures.0.status', 'finished');
     }
 
+    private function reportGame(string $key, string $away, string $time): array
+    {
+        return ['event_key' => $key, 'sport' => '籃球', 'league' => '韓國職籃', 'away_team' => $away, 'home_team' => '高陽天槍',
+            'starts_at' => $time, 'updated_at' => '2027-01-01T00:00:00Z'];
+    }
+
+    public function test_report_odds_fill_both_unscheduled_and_fixture_only_and_reach_incremental_api(): void
+    {
+        config(['ppb_schedule.jbot_enabled' => true]);
+        $this->travelTo(now()->parse('2027-01-01T05:10:00Z'));
+        DB::table('ppb_sport_fixtures')->insert(['id' => 1087, 'starts_at' => '2027-01-02 05:00:00', 'sport' => '籃球',
+            'league' => '韓國職籃', 'away_team' => 'KCC宙斯', 'home_team' => '高陽天槍']);
+        $import = app(FixtureImport::class);
+        $import->batch(null, '2027-01-02', [
+            $this->reportGame('event-v2-1087', 'KCC宙斯', '2027-01-02T05:00:00Z'),
+            $this->reportGame('independent', '客隊乙', '2027-01-02T06:00:00Z'),
+            $this->reportGame('existing', '客隊丙', '2027-01-02T07:00:00Z'),
+        ]);
+        $row = ['league' => '韓國職籃', 'away' => 'KCC宙斯', 'home' => '高陽天槍', 'time' => '13:00', 'id' => 123];
+        $existing = ['away' => '客隊丙', 'time' => '15:00', 'id' => 456] + $row;
+        $import->batch('BSK', '2027-01-02', [$existing], odds: true);
+        $api = '/api/csda/fixtures?date=2027-01-02';
+        $this->withToken('synthetic')->getJson($api)->assertJsonPath('fixtures.0.lottery_no', null)
+            ->assertJsonPath('fixtures.2.lottery_no', '456');
+        $this->travel(5)->minutes();
+        Http::fakeSequence()->push(['data' => [$row, ['away' => '客隊乙', 'time' => '14:00', 'id' => 234] + $row,
+            ['id' => 789] + $existing]]);
+        $this->artisan('ppb:backfill-lottery-numbers')->expectsOutputToContain('協會賽事報另查 2 場，補號 2 場')->assertSuccessful();
+        $this->getJson('/api/csda/fixtures?updated_since=2027-01-01T05:11:00Z')->assertOk()
+            ->assertJsonCount(2, 'fixtures')->assertJsonPath('fixtures.0.fixture_id', 'f:1087')
+            ->assertJsonPath('fixtures.0.lottery_no', '123')->assertJsonPath('fixtures.1.lottery_no', '234')
+            ->assertJsonPath('fixtures.0.updated_at', '2027-01-01T05:15:00.000000Z');
+        $import->batch('BSK', '2027-01-02', [['id' => 789] + $existing], odds: true);
+        $this->getJson($api)->assertJsonPath('fixtures.2.lottery_no', '456');
+        $this->travel(30)->minutes();
+        $this->artisan('ppb:backfill-lottery-numbers')->assertSuccessful();
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($r) => str_contains($r->url(), '/v2/odds?') && $r['mode'] === 'close' && $r['sport'] === 'BSK' && $r['date'] === '2027-01-02');
+        $this->assertDatabaseCount('ppb_games', 1);
+        $this->assertDatabaseCount('ppb_sport_fixtures', 2);
+    }
+
+    public function test_report_final_can_gain_a_cached_number_without_changing_score_or_decisions(): void
+    {
+        config(['ppb_schedule.jbot_enabled' => true]);
+        Http::fake();
+        $this->travelTo(now()->parse('2027-01-03T05:10:00Z'));
+        $import = app(FixtureImport::class);
+        $import->batch(null, '2027-01-02', [$this->reportGame('finished', '甲', '2027-01-02T05:00:00Z')]);
+        $row = ['league' => '韓國職籃', 'away' => '甲', 'home' => '高陽天槍', 'time' => '13:00'];
+        $import->batch('BSK', '2027-01-02', [$row + $this->row()]);
+        $this->travel(1)->minutes();
+        Cache::put('ppb:jbot:v1:BSK:2027-01-02', ['status' => 'data', 'rows' => [$row + ['id' => 873]]]);
+        $this->artisan('ppb:backfill-lottery-numbers')->assertSuccessful();
+        $this->withToken('synthetic')->getJson('/api/csda/fixtures?updated_since=2027-01-03T05:10:30Z')
+            ->assertJsonCount(1, 'fixtures')->assertJsonPath('fixtures.0.lottery_no', '873')
+            ->assertJsonPath('fixtures.0.result_version', 2)->assertJsonPath('fixtures.0.status', 'finished')
+            ->assertJsonPath('fixtures.0.final_score.home', 2);
+        $this->assertDatabaseCount('ppb_fixture_decisions', 0);
+        Http::assertNothingSent();
+    }
+
+    public function test_report_odds_apply_rolling_window_and_log_post_start_misses_once(): void
+    {
+        config(['ppb_schedule.jbot_enabled' => true]);
+        $this->travelTo(now()->parse('2027-01-05T05:10:00Z'));
+        $import = app(FixtureImport::class);
+        foreach (['2027-01-01', '2027-01-02', '2027-01-07', '2027-01-08'] as $date) {
+            $import->batch(null, $date, [$this->reportGame('event-'.$date, '甲', $date.'T05:10:00Z')]);
+        }
+        \Illuminate\Support\Facades\Log::spy();
+        Http::fakeSequence()->push([])->push([]);
+        $this->artisan('ppb:backfill-lottery-numbers')->assertSuccessful();
+        $this->travel(30)->minutes();
+        $this->artisan('ppb:backfill-lottery-numbers')->assertSuccessful();
+        Http::assertSentCount(2);
+        foreach (['2027-01-02', '2027-01-07'] as $date) {
+            Http::assertSent(fn ($r) => $r['date'] === $date);
+        }
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('info')->withArgs(fn ($event, $data) =>
+            $event === 'ppb.csda.lottery_missing' && $data['date'] === '2027-01-02' && $data['reason'] === 'empty')->once();
+    }
+
+    public function test_report_placeholder_numbers_are_replaceable_but_ambiguous_odds_are_not_used(): void
+    {
+        config(['ppb_schedule.jbot_enabled' => true]);
+        $this->travelTo(now()->parse('2027-01-02T12:10:00Z'));
+        $import = app(FixtureImport::class);
+        $rows = [];
+        foreach (['甲' => '8888', '乙' => '尚未開盤', '丙' => ''] as $away => $placeholder) {
+            $import->batch(null, '2027-01-02', [$this->reportGame('event-'.$away, $away, '2027-01-02T05:00:00Z')]);
+            $key = DB::table('ppb_fixture_events')->where('event_key', 'event-'.$away)->value('fixture_key');
+            DB::table('ppb_fixture_results')->where('fixture_key', $key)->update([
+                'score_json' => json_encode(['status' => 'Scheduled', 'lottery_no' => $placeholder]),
+            ]);
+            $rows[] = ['league' => '韓國職籃', 'away' => $away, 'home' => '高陽天槍', 'time' => '13:00', 'id' => 301 + count($rows)];
+        }
+        $rows[] = ['id' => 304] + $rows[2];
+        Http::fakeSequence()->push(['data' => $rows]);
+        $this->artisan('ppb:backfill-lottery-numbers')->assertSuccessful();
+        $fixtures = $this->withToken('synthetic')->getJson('/api/csda/fixtures?date=2027-01-02')->assertOk()->json('fixtures');
+        $numbers = array_column($fixtures, 'lottery_no', 'away_team');
+        self::assertSame('301', $numbers['甲']);
+        self::assertSame('302', $numbers['乙']);
+        self::assertNull($numbers['丙']);
+        $this->travel(1)->hours();
+        $this->artisan('ppb:backfill-lottery-numbers')->assertSuccessful();
+        Http::assertSentCount(1);
+    }
+
     public function test_report_keys_share_cached_non_scheduled_match_and_scoped_alias(): void
     {
         $event = ['event_key' => 'edition1', 'sport' => '籃球', 'league' => '韓國職籃', 'away_team' => 'KCC宙斯', 'home_team' => '高陽天檜',

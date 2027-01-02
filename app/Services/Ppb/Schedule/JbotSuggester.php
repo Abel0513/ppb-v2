@@ -76,18 +76,42 @@ class JbotSuggester
         };
     }
 
-    private function query(string $sport, string $date): array
+    /** One shared close-odds response per sport/date, including fixtures without a game. */
+    public function reportOdds(string $sport, string $date): array
+    {
+        if (! in_array($sport, self::CODES, true)) {
+            return ['status' => 'unmapped_sport'];
+        }
+        if (! $this->enabled()) {
+            return ['status' => 'disabled'];
+        }
+
+        return $this->query($sport, $date, true);
+    }
+
+    private function query(string $sport, string $date, bool $report = false): array
     {
         $key = 'ppb:jbot:v1:'.$sport.':'.$date;
-        $client = new JbotHttp($this->refreshSeconds === null ? 'suggestion' : 'ppb:backfill-lottery-numbers', $sport, $date, true);
+        $client = new JbotHttp(! $report && $this->refreshSeconds === null ? 'suggestion' : 'ppb:backfill-lottery-numbers', $sport, $date, true);
         try {
-            return Cache::lock($key.':lock', 180)->block(120, function () use ($client, $key,$sport,$date) {
+            return Cache::lock($key.':lock', 180)->block(120, function () use ($client, $key, $sport, $date, $report) {
                 $cached = Cache::get($key);
                 if (is_array($cached)) {
                     if (in_array($cached['status'], ['error', 'rate_limited'], true)) {
                         $client->record('cached_failure', ['error' => $cached['status']]);
                     }
                     return $cached;
+                }
+                $today = CarbonImmutable::today('Asia/Taipei');
+                $daily = $key.':csda:'.$today->toDateString();
+                if ($report) {
+                    $rows = Cache::get("ppb:substitute:odds:$sport:$date");
+                    if (is_array($rows) && $rows) {
+                        return ['status' => 'data', 'rows' => $rows];
+                    }
+                    if (Cache::has($daily)) {
+                        return Cache::get($key.':stale') ?? ['status' => 'deferred'];
+                    }
                 }
                 // Cooldown is not a stale odds feed. Re-evaluate urgency for each individual game.
                 if ($this->refreshSeconds && Cache::get($key.':checked', 0) + $this->refreshSeconds > now()->timestamp) {
@@ -96,6 +120,9 @@ class JbotSuggester
                 }
                 if (config('ppb_schedule.jbot_base_url') !== self::URL) return ['status' => 'error'];
                 $result = $client->fetch(close: true);
+                if (isset($result['http']) || in_array($result['error'] ?? null, ['JBOT timeout', 'JBOT network'], true)) {
+                    Cache::put($daily, true, $today->addDay());
+                }
                 if (isset($result['error'])) {
                     switch ($result['error']) {
                         case 'JBOT daily cap': return Cache::get($key.':stale') ?? ['status' => 'daily_limit'];
@@ -107,7 +134,7 @@ class JbotSuggester
                     $ttl = $limited ? 300 : 30;
                 } else {
                     $rows = $result['rows'];
-                    if ($this->refreshSeconds!==null) FixtureImport::observe($sport,$date,$rows,true);
+                    if (!$report && $this->refreshSeconds!==null) FixtureImport::observe($sport,$date,$rows,true);
                     $out = ['status' => $rows ? 'data' : 'empty', 'rows' => $rows];
                     $ttl = $rows ? max(600, (int) config('ppb_schedule.jbot_cache_seconds', 600)) : 60;
                     if ($rows) Cache::put($key.':stale', $out, max(1200, $ttl * 2));
