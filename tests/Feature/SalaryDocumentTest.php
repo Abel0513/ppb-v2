@@ -479,14 +479,16 @@ class SalaryDocumentTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_cli_previews_then_sends_only_the_selected_historical_unsigned_card(): void
+    public function test_cli_previews_and_sends_only_the_selected_unsigned_card_without_rating(): void
     {
         $this->setupSalary();
         (require database_path('migrations/2026_12_29_000044_create_payroll_months.php'))->up();
         $salary = $this->createDocument();
+        DB::table('ppb_rating_month_completions')->where('rating_month', '2026-12')->delete();
         $this->travelTo(CarbonImmutable::parse('2027-01-05', 'Asia/Taipei'));
         $this->post(self::ADMIN.'/salary/'.$salary->id.'/send', ['revision'=>$salary->revision])->assertStatus(422);
-        $this->artisan('ppb:labor-test-send 7 2026-11')->expectsOutputToContain('元')->expectsOutputToContain('--confirm')->assertSuccessful();
+        $this->artisan('ppb:labor-test-send 7 2026-11')->expectsOutputToContain('元')
+            ->expectsOutput('測試發送：略過評級檢查')->expectsOutputToContain('--confirm')->assertSuccessful();
         self::assertEquals($salary, DB::table('ppb_salary_documents')->sole());
         self::assertNull(DB::table('ppb_payroll_months')->sole()->token_hash);
         Http::assertNothingSent();
@@ -506,7 +508,7 @@ class SalaryDocumentTest extends TestCase
         Http::assertSentCount(1);
     }
 
-    public function test_cli_rejects_other_month_auto_writer_unrated_and_unbound(): void
+    public function test_cli_rejects_other_month_auto_writer_and_unbound(): void
     {
         $this->setupSalary();
         $this->createDocument();
@@ -515,8 +517,7 @@ class SalaryDocumentTest extends TestCase
         $this->artisan('ppb:labor-test-send 7 2026-13 --confirm')->assertExitCode(2);
         DB::table('ppb_line_bindings')->where('analyst_id',7)->delete();
         $this->artisan('ppb:labor-test-send 7 2026-11 --confirm')->expectsOutputToContain('綁定')->assertFailed();
-        DB::table('ppb_rating_month_completions')->delete();
-        $this->artisan('ppb:labor-test-send 7 2026-11 --confirm')->expectsOutputToContain('評級')->assertFailed();
+        $this->artisan('ppb:labor-test-send 7 2026-11')->expectsOutputToContain('綁定')->assertFailed();
         Http::assertNothingSent();
     }
 
