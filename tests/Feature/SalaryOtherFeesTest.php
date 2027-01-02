@@ -14,6 +14,7 @@ use Tests\TestCase;
 
 class SalaryOtherFeesTest extends TestCase
 {
+    use \Tests\Support\SignerFixture;
     use LineAdminFixture;
     private const HOST='https://v2.csdatw.xyz';
     private const FEES=self::HOST.'/admin/rating/other-fees/legacy/4';
@@ -136,6 +137,7 @@ class SalaryOtherFeesTest extends TestCase
     public function test_explicit_regeneration_preserves_signed_pair_and_retains_previous_signature_when_waiting_for_resign(): void
     {
         $this->setupFees(0);
+        $this->completeSigner();
         // PR #318 requires an event for every signature; also support this PR's pre-#318 checkout.
         $signatureEvents=database_path('migrations/2026_12_27_000039_create_ppb_labor_signature_events.php');
         if(is_file($signatureEvents)&&!Schema::hasTable('ppb_labor_signature_events'))(require $signatureEvents)->up();
@@ -530,6 +532,7 @@ class SalaryOtherFeesTest extends TestCase
         (require database_path('migrations/2026_12_27_000039_create_ppb_labor_signature_events.php'))->up();
         config(['ppb_labor.sheet_amount_limit'=>4000]);
         $this->add('行政費',800);
+        $this->completeSigner();
         $docs=app(SalaryDocuments::class);
         $docs->create(7,71,'2026-11');
         $hash=str_repeat('b',64);
@@ -538,6 +541,7 @@ class SalaryOtherFeesTest extends TestCase
         app(\App\Services\Ppb\Labor\LaborReports::class)->sign(['id'=>DB::table('ppb_labor_reports')->sole()->id,'hash'=>$hash],$pen['strokes']);
         $base=self::HOST.'/admin/labor-reports';
         foreach ([7,8] as $staff) {
+            $this->completeSigner('staff', $staff);
             $url=$this->postJson("$base/staff/$staff/issue",['month'=>'2026-11','delivery'=>'copy'])->assertOk()->json('url');
             $open=$this->postJson(self::HOST.'/labor-report/staff/open',['token'=>parse_url($url,PHP_URL_FRAGMENT)])->assertOk();
             $page=$this->get($open->json('urls.sign'))->assertOk();
@@ -955,8 +959,8 @@ class SalaryOtherFeesTest extends TestCase
             return $match[1];
         };
         $strokes=['strokes'=>[[[50,150],[150,60],[100,230],[250,100],[370,190],[530,80],[700,170]]]];
+        $this->completeSigner('staff');
         $old=$submit();
-        (require database_path('migrations/2026_12_31_000047_create_ppb_staff_labor_details.php'))->up();
         $url=self::HOST.'/admin/analysts/staff/7/labor-details';
         $this->postJson($url,$this->laborProfileData('陳慧娟'))->assertOk();
         $this->postJson($old,$strokes)->assertConflict();
@@ -995,7 +999,17 @@ class SalaryOtherFeesTest extends TestCase
         self::assertNotSame($old,DB::table('ppb_payroll_months')->value('encrypted_token'));
         $urls=$this->postJson("$public/open",compact('token'))->assertOk()->json('urls');
         $this->get("$public/m2/reward")->assertForbidden();
-        $sign=$this->get($urls['sign'])->assertOk()->assertSee('陳慧娟')->assertSee('laborCanvas')->assertSee('查看勞報單');
+        (require database_path('migrations/2026_12_31_000047_create_ppb_staff_labor_details.php'))->up();
+        $profile = dirname($urls['sign']).'/profile';
+        $data = $this->getJson($profile)->assertOk()->json();
+        $this->getJson("$public/m2/profile")->assertForbidden();
+        $this->postJson($profile, $this->laborProfileData('陳慧娟') + ['revision'=>$data['revision']])
+            ->assertOk()->assertJsonPath('missing', ['身分證圖片正面','身分證圖片反面']);
+        foreach (['front','back'] as $side) {
+            $this->postJson("$profile/$side", [$side=>\Illuminate\Http\UploadedFile::fake()->image('example.png',250,157)])->assertOk();
+        }
+        $this->postJson($profile,['action'=>'check'])->assertJsonPath('missing',[]);
+        $sign=$this->get($urls['sign'])->assertOk()->assertSee('陳慧娟')->assertSee('laborCanvas')->assertSee('填寫勞報資料');
         preg_match('/data-submit="([^"]+)"/',$sign->getContent(),$match);
         foreach (['reward','labor'] as $kind) {
             $pdf=$this->get($urls[$kind])->assertOk()->assertHeader('content-type','application/pdf')->getContent();
@@ -1009,15 +1023,18 @@ class SalaryOtherFeesTest extends TestCase
         $file=DB::table('ppb_staff_document_links')->sole()->signed_path;
         self::assertSame(Storage::disk('labor_private')->get($file),$this->get($urls['labor'])->assertOk()->getContent());
         $this->assertDatabaseCount('ppb_labor_reports',0);
-        // The signature predates the profile table. Adding personal data must not replace it.
+        $this->getJson($profile)->assertConflict();
+        // Changing personal data must not replace a completed signature.
         $archived = Storage::disk('labor_private')->get($file);
-        (require database_path('migrations/2026_12_31_000047_create_ppb_staff_labor_details.php'))->up();
         $this->actor(schedules:true);
         $this->postJson(self::HOST.'/admin/analysts/staff/7/labor-details',$this->laborProfileData('陳慧娟'))->assertOk();
         auth('ppb')->forgetUser();
         self::assertSame($archived, $this->get($urls['labor'])->assertOk()->getContent());
         $other=$this->postJson("$public/open",['token'=>$temporary])->assertOk()->json('urls');
-        $this->get($other['sign'])->assertOk()->assertSee('莊易霖');
+        $temporaryPage=$this->get($other['sign'])->assertOk()->assertSee('莊易霖');
+        preg_match('/data-submit="([^"]+)"/',$temporaryPage->getContent(),$temporaryMatch);
+        $this->postJson($temporaryMatch[1],$pen)->assertUnprocessable();
+        $this->getJson(dirname($other['sign']).'/profile')->assertJsonPath('details.name','莊易霖')->assertJsonPath('images',[]);
         DB::table('ppb_staff_pay')->where('staff_id',8)->update(['extras'=>'{}']);
         $this->get($other['reward'])->assertOk();
         $this->get($urls['sign'])->assertSee('已完成簽名')->assertDontSee('laborCanvas');

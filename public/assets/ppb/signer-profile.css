@@ -1,0 +1,31 @@
+.profileBar,#profileEdit header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.profileBar button,#profileEdit button{margin:0;padding:10px 14px}
+#profileOpen,.face label{color:#30499b;border:1px solid #adc0ea;background:#f1f5ff;font-weight:600}
+#profileState{font-size:14px;color:#925120}
+#profileState.complete{color:#13744d}
+#profileWarning{padding:12px;margin:15px 0;background:#fff7e8;border-radius:10px;color:#814519;line-height:1.65;font-size:15px}
+#profileWarning div{margin-top:6px}
+#laborCanvas[inert]{background:#f3f5f8;border-color:#cbd5e1;touch-action:auto}
+#laborSubmit,#laborClear{padding-inline:12px;font-size:16px}
+#laborSubmit{margin-right:0}
+#profileDialog{padding:0;width:min(590px,95vw);max-width:none;max-height:94dvh;border:none;border-radius:16px;color:#192748}
+#profileDialog::backdrop{background:#0e193380}
+#profileEdit{display:flex;flex-direction:column;max-height:94dvh}
+#profileEdit header,#profileEdit footer{padding:10px 16px;border-bottom:1px solid #e2e8f0}
+#profileEdit h2{margin:0;font-size:20px}
+#profileClose{border:none;color:#536280}
+.profileFields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;overflow-y:auto;overscroll-behavior:contain;padding:16px}
+.profileFields .wide,.profileFields p{grid-column:1/-1}
+#profileEdit p{font-size:14px;margin:0;color:#566780}
+.profileFields label{font-size:15px;margin:0}
+.profileFields input:not([type=file]),.profileFields select{display:block;width:100%;box-sizing:border-box;font-size:16px;margin-top:6px;padding:9px;border-radius:8px;border:1px solid #b4c1d4;background:white;color:#192748;height:44px}
+.face{background:#f7f9fd;border-radius:10px;padding:12px;text-align:center}
+.face span,.face strong{display:block;font-size:15px;margin-bottom:8px}
+.face img{max-width:100%;max-height:146px}
+.face label{display:inline-block;position:relative;overflow:hidden;padding:11px;border-radius:8px;margin:0 3px}
+.face input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}
+.face label:focus-within{outline:2px solid #3454c5}
+#profileEdit footer{border-top:1px solid #e2e8f0}
+#profileEdit footer button{width:100%}
+#profileEdit #profileError:not(:empty){color:#a13920;margin-bottom:8px}
+@media(max-width:519px){.profileFields{grid-template-columns:minmax(0,1fr)}}

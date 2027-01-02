@@ -9,6 +9,7 @@ use Tests\TestCase;
 
 class LaborSignatureTest extends TestCase
 {
+    use \Tests\Support\SignerFixture;
     use LineAdminFixture, \Tests\Support\LaborBundleFixture;
     private const URL='https://v2.csdatw.xyz/admin/labor-reports';
     private function setupLabor(): void
@@ -18,6 +19,7 @@ class LaborSignatureTest extends TestCase
         DB::table('ppb_analysts')->where('id',8)->update(['name'=>'子乃花','display_name'=>null]);
         (require database_path('migrations/2026_12_25_000033_create_ppb_labor_reports.php'))->up();
         $this->bundleSchemaAndSalary();
+        $this->completeSigner();
         (require database_path('migrations/2026_12_29_000045_create_ppb_rating_month_completions.php'))->up();
         \App\Services\Ppb\Evaluation\RatingMonthCompletion::record(now('Asia/Taipei')->format('Y-m'), 71);
         config(['app.debug'=>false,'ppb_line.enabled'=>true,'ppb_line.webhook_enabled'=>true,'ppb_line.messaging_send_enabled'=>true,'ppb_line.messaging_api_token'=>'synthetic']);
@@ -44,6 +46,24 @@ class LaborSignatureTest extends TestCase
     {
         return $this->postJson('https://v2.csdatw.xyz/labor-sign/open',['sign_token'=>$token]);
     }
+    public function test_legacy_signer_only_sees_the_authorized_profile_and_must_recheck_after_owner_edits(): void
+    {
+        $this->setupLabor();
+        $report = $this->createReport();
+        $token = $this->sendReport($report);
+        $profile = $this->openLink($token)->assertOk()->json('profile');
+        $this->getJson($profile)->assertOk()->assertJsonPath('details.name', '元');
+        $this->getJson(dirname($profile, 2).'/s999/profile')->assertForbidden();
+        $this->getJson(dirname($profile, 2).'/s999/profile/front')->assertForbidden();
+        $this->postJson('https://v2.csdatw.xyz/admin/analysts/7/labor-details', ['phone'=>''] + $this->signerDetails('新姓名'))->assertOk();
+        $this->getJson($profile)->assertJsonPath('details.name', '新姓名');
+        $this->postJson($profile, ['action'=>'check'])->assertJsonPath('missing', ['聯絡電話']);
+        $this->postJson('https://v2.csdatw.xyz/labor-sign/submit', ['strokes'=>$this->strokes()])->assertUnprocessable();
+        $this->travel(8)->days();
+        $this->getJson($profile)->assertGone();
+        $this->getJson($profile.'/front')->assertGone();
+    }
+
     public function test_owner_can_create_private_unsigned_document_and_download_together_with_salary(): void
     {
         $this->setupLabor(); $this->get(self::URL)->assertOk()->assertSee('勞報管理');

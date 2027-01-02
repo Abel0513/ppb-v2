@@ -14,16 +14,27 @@ with sync_playwright() as p:
     try:
         for width,height in [(390,844),(1280,900)]:
             context=browser.new_context(viewport={'width':width,'height':height},is_mobile=width<500,has_touch=True,service_workers='block')
-            page=context.new_page(); sent=[]
+            page=context.new_page(); sent=[]; uploaded=set()
             def handle(route):
                 req=route.request; path=urlparse(req.url).path
                 assert 'a'*64 not in req.url
                 if path=='/labor-sign' and req.method=='GET':return route.fulfill(status=200,content_type='text/html',body=html)
                 if path=='/assets/ppb/labor-sign.js':return route.fulfill(status=200,content_type='application/javascript',body=js)
+                if path in ['/assets/ppb/signer-profile.js','/assets/ppb/signer-profile.css']:
+                    return route.fulfill(path='public'+path)
+                if path=='/profile':
+                    if req.method=='GET':
+                        return route.fulfill(json={'details':{'name':'林安'},'images':[],'revision':'a'*64})
+                    return route.fulfill(json={'missing':['身分證圖片正面','身分證圖片反面'] if len(uploaded)<2 else []})
+                if path in ['/profile/front','/profile/back']:
+                    if req.method=='POST':
+                        uploaded.add(path)
+                        return route.fulfill(json={})
+                    return route.fulfill(content_type='image/svg+xml',body='<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120"/>')
                 if path=='/labor-sign/open':
                     assert req.post_data_json['sign_token']=='a'*64
                     assert req.headers.get('x-csrf-token')
-                    return route.fulfill(status=200,content_type='application/json',body='{"ok":true}')
+                    return route.fulfill(status=200,content_type='application/json',body='{"ok":true,"profile":"/profile"}')
                 if path=='/labor-sign/submit':
                     sent.append(req.post_data_json)
                     return route.fulfill(status=200,content_type='application/json',body=json.dumps({'ok':True,'message':'簽名已完成，謝謝。'},ensure_ascii=False))
@@ -33,6 +44,20 @@ with sync_playwright() as p:
             page.locator('#laborForm').wait_for(state='visible')
             assert page.evaluate('location.hash')==''
             assert page.evaluate('document.documentElement.scrollWidth')<=width
+            page.get_by_text('資料尚未完整').wait_for()
+            assert page.locator('#laborSubmit').is_disabled()
+            page.locator('#profileOpen').click()
+            assert page.input_value('[name=name]')=='林安'
+            page.select_option('[name=payment_method]','bank')
+            assert page.locator('[name=account]').is_visible()
+            page.select_option('[name=payment_method]','cash')
+            assert page.locator('[name=account]').is_hidden()
+            for side in ['front','back']:
+                page.locator(f'[data-side={side}] input').last.set_input_files({'name':'synthetic.png','mimeType':'image/png','buffer':b'demo'})
+                page.locator(f'[data-side={side}] img').wait_for(state='visible')
+            page.locator('#profileEdit button[type=submit]').click()
+            page.get_by_text('勞報資料已完善').wait_for()
+            assert page.locator('#profileOpen').is_enabled()
             page.on('dialog',lambda d:d.accept())
             page.locator('#laborSubmit').click();assert not sent
             box=page.locator('#laborCanvas').bounding_box();assert box['width']<=width

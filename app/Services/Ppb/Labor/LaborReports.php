@@ -123,19 +123,51 @@ class LaborReports
             return $r;
         }
         abort_unless($r && is_string($grant['hash']??null) && is_string($r->token_hash) && hash_equals($r->token_hash,$grant['hash']),404,'簽名連結無效。');
-        $this->available($r); return $r;
+        $this->available($r);
+        abort_if(array_key_exists('version', $grant) && $grant['version'] !== $r->template_sha256, 409, '勞報資料已變更，請重新核對。');
+        return $r;
     }
+    /** Only under the person and unsigned report locks. Keep the issued settlement and grants. */
+    public function syncProfile(object $report, array $snapshot, bool $allowRefresh): string
+    {
+        abort_if($report->signed_at || $report->send_request_id || $report->send_started_at, 409, '勞報單已簽署或正在發送。');
+        abort_if($snapshot['missing'], 422, '尚缺：'.implode('、', $snapshot['missing']));
+        $settlement = json_decode($report->settlement_json, true, 512, JSON_THROW_ON_ERROR);
+        $snapshot['settlement'] = $settlement;
+        $content = app(LaborContent::class);
+        $sealed = $settlement['content_snapshot_encrypted'] ?? null;
+        if (is_string($sealed) && $content->matches($sealed, $snapshot)) {
+            return $report->template_sha256;
+        }
+        abort_unless($allowRefresh, 409, '勞報資料已變更，請重新開啟資料並核對後再簽名。');
+        $this->viewFile($report);
+        $settlement['content_snapshot_encrypted'] = $content->seal($snapshot);
+        $bytes = $this->pdf->withDefaults($snapshot);
+        $path = 'reports/'.Str::uuid().'.pdf';
+        $this->put($path, $bytes);
+        $sha = hash('sha256', $bytes);
+        DB::table('ppb_labor_reports')->where('id', $report->id)->update([
+            'blank_path' => $path, 'template_sha256' => $sha, 'revision' => $report->revision + 1,
+            'settlement_json' => json_encode($settlement, JSON_THROW_ON_ERROR), 'updated_at' => now(),
+        ]);
+        return $sha;
+    }
+
     public function sign(array $grant, array $strokes, ?string $ipAddress=null, ?string $userAgent=null): void
     {
         // A successful signature must never be committed without its event. Rollout requires 000039.
         abort_unless(\Illuminate\Support\Facades\Schema::hasTable('ppb_labor_signature_events'),503,'簽名紀錄資料表尚未建立，請聯絡管理員。');
         $ipAddress=is_string($ipAddress)&&filter_var($ipAddress,FILTER_VALIDATE_IP)?$ipAddress:null;
         $userAgent=$userAgent!==''?$userAgent:null;
+        $person = $this->authorized($grant)->analyst_id;
         $png=$this->signature->png($strokes); $paths=[];
         try {
-            DB::transaction(function () use ($grant,$png,$ipAddress,$userAgent,&$paths) {
+            DB::transaction(function () use ($grant,$png,$ipAddress,$userAgent,&$paths,$person) {
+                LaborProfile::Analyst->person($person, lock: true);
                 $r=$this->authorized($grant,true); $disk=$this->disk();
                 abort_unless(hash_equals($r->template_sha256,hash('sha256',$disk->get($r->blank_path))),503,'範本無法核對，請稍後再試。');
+                abort_if($person !== $r->analyst_id || $person === PpbAnalyst::AUTO_WRITER_ID, 403);
+                $this->syncProfile($r, app(LaborReportDefaults::class)->capture($person), false);
                 $base='signed/'.Str::uuid(); $paths=[$base.'.png',$base.'.pdf'];
                 $this->put($paths[0],$png);
                 $bytes=$this->pdf->sign($disk->path($r->blank_path),$disk->path($paths[0]));
