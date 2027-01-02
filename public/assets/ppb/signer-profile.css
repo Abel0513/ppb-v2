@@ -5,11 +5,11 @@
 #profileState.complete{color:#13744d}
 #profileWarning{padding:12px;margin:15px 0;background:#fff7e8;border-radius:10px;color:#814519;line-height:1.65;font-size:15px}
 #profileWarning div{margin-top:6px}
-#laborCanvas[inert]{background:#f3f5f8;border-color:#cbd5e1;touch-action:auto}
+#laborCanvas[inert]{border-color:#cbd5e1;touch-action:auto}
 #laborSubmit,#laborClear{padding-inline:12px;font-size:16px}
 #laborSubmit{margin-right:0}
-#profileDialog{padding:0;width:min(590px,95vw);max-width:none;max-height:94dvh;border:none;border-radius:16px;color:#192748}
-#profileDialog::backdrop{background:#0e193380}
+#profileDialog{padding:0;width:min(590px,95vw);max-width:none;max-height:94dvh;background:#fff;border:1px solid #b4c1d4;border-radius:16px;color:#192748}
+#profileDialog::backdrop{background:#fff}
 #profileEdit{display:flex;flex-direction:column;max-height:94dvh}
 #profileEdit header,#profileEdit footer{padding:10px 16px;border-bottom:1px solid #e2e8f0}
 #profileEdit h2{margin:0;font-size:20px}
@@ -19,7 +19,7 @@
 #profileEdit p{font-size:14px;margin:0;color:#566780}
 .profileFields label{font-size:15px;margin:0}
 .profileFields input:not([type=file]),.profileFields select{display:block;width:100%;box-sizing:border-box;font-size:16px;margin-top:6px;padding:9px;border-radius:8px;border:1px solid #b4c1d4;background:white;color:#192748;height:44px}
-.face{background:#f7f9fd;border-radius:10px;padding:12px;text-align:center}
+.face{border-radius:10px;padding:12px;text-align:center}
 .face span,.face strong{display:block;font-size:15px;margin-bottom:8px}
 .face img{max-width:100%;max-height:146px}
 .face label{display:inline-block;position:relative;overflow:hidden;padding:11px;border-radius:8px;margin:0 3px}

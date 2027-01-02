@@ -4,7 +4,7 @@
 <meta name="referrer" content="no-referrer"><title>CSDA 薪資單據</title>
 @include('ppb.partials.favicon')
 <style>
-*{box-sizing:border-box}body{font:16px system-ui;color:#1e293b;background:#f4f6fa;margin:0}
+*{box-sizing:border-box}body{font:16px system-ui;color:#1e293b;background:#fff;margin:0}
 main{max-width:520px;margin:5vh auto;padding:22px;background:white;border-radius:16px}
 @media(max-width:600px){main{margin-top:0;border-top-left-radius:0;border-top-right-radius:0}}
 main.reading{max-width:1000px;margin:0 auto;padding:12px}
@@ -12,7 +12,7 @@ main.reading .labor-brand{margin:10px}
 .document-title{display:flex;align-items:center;justify-content:space-between;gap:12px;white-space:nowrap}
 h1{font-size:22px;margin:14px 0}
 #download{display:inline-block;padding:10px 14px;border-radius:9px;background:#294887;color:white;text-decoration:none;margin-bottom:12px}
-#pages canvas{display:block;width:100%;height:auto;margin-bottom:12px;box-shadow:0 0 0 1px #dbe2ee}
+#pages canvas{display:block;width:100%;height:auto;margin-bottom:12px;background:#fff}
 button{cursor:pointer;font:inherit;border:0;border-radius:9px;padding:12px}
 nav button,#back{background:#294887;color:white}
 nav button{display:block;width:100%;margin:14px 0}

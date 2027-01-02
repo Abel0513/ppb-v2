@@ -39,6 +39,8 @@ with sync_playwright() as pw:
             return route.fulfill(content_type='text/html', body=sign if path == '/sign' else menu)
         if path in ['/reward', '/labor']:
             return route.fulfill(content_type='application/pdf', body=pdf)
+        if path == '/assets/ppb/signer-profile.css':
+            return route.fulfill(path='public'+path)
         if path.startswith('/assets/pdfjs-') or path == '/Public/ui/images/LOGO3.png':
             assert request.url.startswith(origin+'/')
             return route.fulfill(path='public'+path)
@@ -59,6 +61,9 @@ with sync_playwright() as pw:
                              e.querySelector('small').offsetHeight,getComputedStyle(e).fontSize]"""
         size = brand.evaluate(dimensions)
         assert brand.evaluate('e=>e.scrollWidth<=e.clientWidth')
+        white = 'rgb(255, 255, 255)'
+        background = 'e=>getComputedStyle(e).backgroundColor'
+        assert page.locator('body').evaluate(background) == white
         card = page.locator('main')
         if width <= 600:
             assert card.bounding_box()['y'] == 0
@@ -77,10 +82,20 @@ with sync_playwright() as pw:
             assert button['x'] + button['width'] <= width
             assert back.bounding_box()['y'] >= brand.bounding_box()['y'] + brand.bounding_box()['height']
             assert brand.evaluate(dimensions) == size
+            assert page.locator('body').evaluate(background) == white
             if kind == 'sign':
                 assert page.locator('#download').is_hidden()
                 page.frame_locator('iframe').locator('h1').wait_for()
                 assert page.frame_locator('iframe').locator('.labor-brand').is_hidden()
+                frame = page.frame_locator('iframe')
+                frame.locator('#profileDialog').evaluate('e=>e.showModal()')
+                assert frame.locator('body').evaluate(background) == white
+                assert frame.locator('section').evaluate('e=>getComputedStyle(e).boxShadow') == 'none'
+                assert frame.locator('#profileDialog').evaluate('e=>getComputedStyle(e,"::backdrop").backgroundColor') == white
+                signature = frame.locator('#laborCanvas')
+                assert signature.evaluate(background) == white
+                assert signature.evaluate('e=>getComputedStyle(e).borderTopWidth') == '2px'
+                frame.locator('#profileDialog').evaluate('e=>e.close()')
             else:
                 page.locator('#pages canvas').nth(1).wait_for()
                 assert page.locator('iframe').is_hidden()
@@ -89,6 +104,8 @@ with sync_playwright() as pw:
                     canvas.scroll_into_view_if_needed()
                     assert canvas.evaluate("""e=>e.getContext('2d').getImageData(0,0,e.width,e.height)
                         .data.some((v,i)=>i%4===0 && v<100)""")
+                    assert canvas.evaluate(background) == white
+                    assert canvas.evaluate('e=>getComputedStyle(e).boxShadow') == 'none'
                 last = page.locator('#pages canvas').last.bounding_box()
                 assert page.locator('#download').bounding_box()['y'] >= last['y'] + last['height']
                 with page.expect_download() as download:
