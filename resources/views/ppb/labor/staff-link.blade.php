@@ -8,21 +8,27 @@
 main{max-width:520px;margin:5vh auto;padding:22px;background:white;border-radius:16px}
 main.reading{max-width:1000px;margin:0 auto;padding:12px}
 main.reading .labor-brand{margin:10px}
-h1{font-size:22px}
+.document-title{display:flex;align-items:center;justify-content:space-between;gap:12px;white-space:nowrap}
+h1{font-size:22px;margin:14px 0}
 #download{display:inline-block;padding:10px 14px;border-radius:9px;background:#294887;color:white;text-decoration:none;margin-bottom:12px}
 #pages canvas{display:block;width:100%;height:auto;margin-bottom:12px;box-shadow:0 0 0 1px #dbe2ee}
 button{cursor:pointer;font:inherit;border:0;border-radius:9px;padding:12px}
-nav button,#back{display:block;width:100%;margin:14px 0;background:#294887;color:white}
+nav button,#back{background:#294887;color:white}
+nav button{display:block;width:100%;margin:14px 0}
+#back{padding:7px 12px;font-size:14px;line-height:20px}
 iframe{width:100%;height:calc(100dvh - 220px);min-height:380px;border:0}
 [hidden],[role=status]:empty{display:none!important}
 </style></head><body>
 <main>
 @include('ppb.labor.association-header')
-<button id="back" type="button" hidden>返回單據選單</button>
-<h1 hidden></h1><p role="status">正在核對連結…</p>
+<div class="document-title">
+    <h1 hidden></h1>
+    <button id="back" type="button" hidden>返回單據選單</button>
+</div>
+<p role="status">正在核對連結…</p>
 <nav hidden><button id="reward">薪資單</button><button id="labor">勞報單</button><button id="sign">簽名</button></nav>
-<a id="download" hidden download>下載 PDF</a>
 <div id="pages"></div>
+<a id="download" hidden download>下載 PDF</a>
 <iframe title="單據內容" hidden></iframe></main>
 <script>
 (() => {
