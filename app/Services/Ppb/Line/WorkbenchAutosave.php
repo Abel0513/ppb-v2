@@ -57,6 +57,10 @@ final class WorkbenchAutosave
 
                 // Issue the revision for exactly the locked state we saved, before any external effects.
                 $saved = DB::table('ppb_submissions')->where('assignment_id', $a->id)->sole();
+                if ($values['recommend_pick'] !== $row?->recommend_pick || $values['analysis_text'] !== $row?->analysis_text
+                    || $row?->status !== 'submitted') {
+                    LateExpertUpdate::afterSave($game->id, $saved->id, $values['recommend_pick'], $values['analysis_text']);
+                }
                 return [(int) $a->id, $portal->version($a, $saved, $game, false), $portal->retryToken($a, $saved, $game, false),
                     $values['analysis_text'] !== '' && $values['analysis_text'] !== (string) $row?->analysis_text];
             }, 3);
