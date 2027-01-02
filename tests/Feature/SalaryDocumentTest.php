@@ -54,7 +54,9 @@ class SalaryDocumentTest extends TestCase
         $this->from(self::ADMIN)->post(self::ADMIN.'/salary',['analyst_id'=>7,'month'=>'2099-01'])->assertRedirect(self::ADMIN);
         return DB::table('ppb_salary_documents')->orderByDesc('id')->first();
     }
-    public function test_monthly_card_reuses_access_and_keeps_the_signed_analyst_document(): void
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    public function test_monthly_card_reuses_access_and_keeps_the_signed_analyst_document(bool $legacy): void
     {
         $this->setupSalary();
         (require database_path('migrations/2026_12_27_000039_create_ppb_labor_signature_events.php'))->up();
@@ -85,6 +87,9 @@ class SalaryDocumentTest extends TestCase
         $this->postJson($other,$fields)->assertForbidden();
         $this->getJson("$other/front")->assertForbidden();
         $before=DB::table('ppb_labor_reports')->sole();
+        if ($legacy) {
+            DB::table('ppb_labor_reports')->where('id', $before->id)->update(['settlement_json'=>null]);
+        }
         $this->postJson($profile,['payment_method'=>'bank']+$fields)->assertOk()
             ->assertJsonPath('missing',['帳戶','身分證圖片正面','身分證圖片反面']);
         $this->postJson($profile,$fields)->assertConflict();

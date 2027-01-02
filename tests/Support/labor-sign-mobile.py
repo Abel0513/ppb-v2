@@ -47,9 +47,22 @@ with sync_playwright() as p:
             page.get_by_text('資料尚未完整').wait_for()
             assert page.locator('#laborSubmit').is_disabled()
             page.locator('#profileOpen').click()
+            page.locator('#profileDialog[open]').wait_for()
             assert page.input_value('[name=name]')=='林安'
             page.select_option('[name=payment_method]','bank')
             assert page.locator('[name=account]').is_visible()
+            if width == 390:
+                page.evaluate('''() => {
+                    const form = document.querySelector('#profileEdit');
+                    form.scrollTop = (form.scrollHeight - form.clientHeight) / 2;
+                }''')
+                account = page.locator('label:has(input[name=account])').bounding_box()
+                footer = page.locator('#profileEdit footer').bounding_box()
+                assert 0 < account['y'] < account['y'] + account['height'] < min(height, footer['y'])
+                fields = page.locator('.profileFields').bounding_box()
+                assert footer['y'] >= fields['y'] + fields['height'] - 1
+                assert footer['y'] > height
+                if output: page.screenshot(path=str(output/'labor-account-390.png'))
             page.select_option('[name=payment_method]','cash')
             assert page.locator('[name=account]').is_hidden()
             for side in ['front','back']:

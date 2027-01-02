@@ -127,12 +127,34 @@ class LaborReports
         abort_if(array_key_exists('version', $grant) && $grant['version'] !== $r->template_sha256, 409, '勞報資料已變更，請重新核對。');
         return $r;
     }
+    /** Pre-000037 reports have a month but no settlement. Never rebuild from live earnings. */
+    private function issuedSettlement(object $report): array
+    {
+        $month = $report->salary_month;
+        $amount = PayrollMonths::ready()
+            ? PayrollMonths::person('analyst', $report->analyst_id)->where('salary_month', $month)->value('accrued')
+            : null;
+        if ($amount === null) {
+            $rows = DB::table('ppb_salary_documents')->where('analyst_id', $report->analyst_id)
+                ->where('salary_month', $month)->limit(2)->pluck('snapshot_json');
+            $error = '無法核對原勞報金額，請聯絡管理人員。';
+            abort_unless($rows->count() === 1, 409, $error);
+            $snapshot = json_decode($rows->first(), true);
+            $data = $snapshot['data'] ?? null;
+            abort_unless(($snapshot['month'] ?? null) === $month && !empty($data['sections']) && is_array($data['sections']), 409, $error);
+            $amount = $data['carry']['accrued'] ?? app(SalaryRewardTemplate::class)->laborTotal($data);
+        }
+
+        return app(LaborSettlement::class)->build($month, $amount);
+    }
+
     /** Only under the person and unsigned report locks. Keep the issued settlement and grants. */
     public function syncProfile(object $report, array $snapshot, bool $allowRefresh): string
     {
         abort_if($report->signed_at || $report->send_request_id || $report->send_started_at, 409, '勞報單已簽署或正在發送。');
         abort_if($snapshot['missing'], 422, '尚缺：'.implode('、', $snapshot['missing']));
-        $settlement = json_decode($report->settlement_json, true, 512, JSON_THROW_ON_ERROR);
+        $settlement = json_decode($report->settlement_json ?? 'null', true, 512, JSON_THROW_ON_ERROR)
+            ?? $this->issuedSettlement($report);
         $snapshot['settlement'] = $settlement;
         $content = app(LaborContent::class);
         $sealed = $settlement['content_snapshot_encrypted'] ?? null;
