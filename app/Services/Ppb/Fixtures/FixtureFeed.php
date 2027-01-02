@@ -101,6 +101,29 @@ final class FixtureFeed
         return $day;
     }
 
+    /** Include independent x: fixtures even when no analyst has a game that day. */
+    public function missingScoreSports(string $date, CarbonImmutable $now, bool $reportOnly = false): array
+    {
+        $day = $this->day($date, recoverManual: true);
+        $linked = $reportOnly ? DB::table('ppb_fixture_events')
+            ->whereIn('fixture_key', array_keys($day))
+            ->where(fn ($q) => $q->whereNull('reason')->orWhere('reason', '等待來源比對'))
+            ->pluck('fixture_key')->flip() : null;
+        $cutoff = $now->utc()->subHours(4)->toDateTimeString();
+        $targets = [];
+        foreach ($day as $key => $fixture) {
+            if (($reportOnly && ! isset($linked[$key])) || $fixture['cancelled'] || $fixture['start'] > $cutoff) {
+                continue;
+            }
+            $score = json_decode($fixture['result']?->score_json ?? '{}', true);
+            if (! isset($score['result']) && ! in_array($score['status'] ?? null, ['Postponed', 'Suspended', 'Cancelled'], true)) {
+                $targets[$fixture['sport']] = true;
+            }
+        }
+
+        return $targets;
+    }
+
     public static function number(mixed $number): ?string
     {
         return (is_string($number) || is_int($number)) && (string) $number !== '0' && preg_match('/^\d{1,10}$/D', (string) $number) && (string) $number !== '8888' ? (string) $number : null;

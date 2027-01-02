@@ -113,6 +113,96 @@ final class CsdaFixturesTest extends TestCase
         Http::assertSentCount(3);
     }
 
+    public function test_report_pages_use_loopback_and_fetch_one_day_for_report_only_fixtures_at_four_hours(): void
+    {
+        $url = 'https://csdatw.xyz/index.php/Internal/Csda/report-fixtures';
+        config(['ppb_csda.report_url' => $url, 'ppb_csda.report_token' => 'synthetic', 'ppb_csda.report_resolve' => '127.0.0.1']);
+        $event = ['event_key' => 'event-v2-1087', 'sport' => '籃球', 'league' => '韓國職籃', 'away_team' => 'KCC宙斯',
+            'home_team' => '高陽天槍', 'starts_at' => '2027-01-02T05:00:00Z', 'updated_at' => '2027-01-01T00:00:00Z'];
+        $other = ['event_key' => 'second', 'away_team' => '甲', 'home_team' => '乙'] + $event;
+        $calls = [];
+        Http::fake(function ($request, $options) use (&$calls, $url, $event, $other) {
+            if (str_starts_with($request->url(), $url.'?')) {
+                $calls[] = [$request, $options];
+                return Http::response(isset($request['cursor'])
+                    ? ['items' => [$other], 'next_cursor' => null, 'through' => '2027-01-02T09:00:00Z']
+                    : ['items' => [$event], 'next_cursor' => 'a+b/=', 'through' => '2027-01-02T09:00:00Z']);
+            }
+            $row = ['league' => '韓國職籃', 'away' => 'KCC宙斯', 'home' => '高陽天槍', 'time' => '13:00'] + $this->row();
+            return Http::response([$row, ['away' => '甲', 'home' => '乙'] + $row]);
+        });
+        $this->travelTo(now()->parse('2027-01-02T08:59:59Z'));
+        $cmd = 'ppb:csda-fixtures --date=2027-01-02 --updated-since=2027-01-01T00:00:00Z';
+        $this->artisan($cmd)->assertSuccessful();
+        Http::assertSentCount(2);
+        $this->assertDatabaseCount('ppb_fixture_events', 2);
+        foreach ($calls as $index => [$request, $options]) {
+            $query = ['date' => '2027-01-02', 'limit' => '100', 'updated_since' => '2027-01-01T00:00:00Z'];
+            if ($index) {
+                $query['cursor'] = 'a+b/=';
+            }
+            self::assertEquals($query, $request->data());
+            self::assertTrue($request->hasHeader('Host', 'csdatw.xyz'));
+            self::assertTrue($request->hasHeader('Authorization', 'Bearer synthetic'));
+            self::assertSame(['csdatw.xyz:443:127.0.0.1'], $options['curl'][CURLOPT_RESOLVE]);
+            self::assertTrue($options['verify']);
+            self::assertFalse($options['allow_redirects']);
+        }
+        $this->travel(1)->seconds();
+        $this->artisan($cmd)->assertSuccessful();
+        $this->artisan($cmd)->assertSuccessful();
+        Http::assertSentCount(7);
+        Http::assertSent(fn ($request) => ($request['sport'] ?? null) === 'BSK' && $request['date'] === '2027-01-02');
+        $this->assertDatabaseCount('ppb_games', 1);
+        $this->assertDatabaseCount('ppb_sport_fixtures', 1);
+        $this->assertDatabaseCount('ppb_fixture_results', 4);
+        $this->withToken('synthetic')->getJson('/api/csda/fixtures?date=2027-01-02')->assertOk()
+            ->assertJsonCount(2, 'fixtures')->assertJsonFragment(['event_keys' => ['event-v2-1087']])
+            ->assertJsonPath('fixtures.0.status', 'finished')->assertJsonPath('fixtures.1.status', 'finished')
+            ->assertJsonPath('fixtures.0.final_score.home', 2);
+    }
+
+    public function test_report_rejects_public_resolve_and_never_imports_incomplete_pages(): void
+    {
+        config(['ppb_csda.report_url' => 'https://internal.example:8443/feed', 'ppb_csda.report_token' => 'synthetic',
+            'ppb_csda.report_resolve' => '192.0.2.1']);
+        $optionsSeen = [];
+        Http::fake(function ($request, $options) use (&$optionsSeen) {
+            $optionsSeen[] = $options;
+            return Http::response(['items' => [['event_key' => 'test-key', 'sport' => '籃球', 'league' => '韓國職籃',
+                'away_team' => '甲', 'home_team' => '乙', 'starts_at' => '2027-01-02T05:00:00Z']], 'next_cursor' => '0']);
+        });
+        $cmd = 'ppb:csda-fixtures --date=2027-01-02';
+        $this->artisan($cmd)->assertExitCode(2);
+        Http::assertNothingSent();
+        config(['ppb_csda.report_resolve' => '::1']);
+        $this->artisan($cmd)->assertFailed();
+        Http::assertSentCount(2);
+        self::assertSame(['internal.example:8443:[::1]'], $optionsSeen[1]['curl'][CURLOPT_RESOLVE]);
+        $this->assertDatabaseCount('ppb_fixture_events', 0);
+        $this->assertDatabaseCount('ppb_fixture_results', 0);
+    }
+
+    public function test_hourly_sync_also_checks_previous_imports_without_polling_an_incomplete_day_twice(): void
+    {
+        $this->travelTo(now()->parse('2027-01-02T09:00:00Z'));
+        $event = ['event_key' => 'event-v2-1087', 'sport' => '籃球', 'league' => '韓國職籃', 'away_team' => 'KCC宙斯',
+            'home_team' => '高陽天槍', 'starts_at' => '2027-01-02T05:00:00Z', 'updated_at' => '2027-01-01T00:00:00Z'];
+        config(['ppb_csda.report_url' => 'https://internal.example/report', 'ppb_csda.report_token' => 'local']);
+        Http::fakeSequence()->push([$event])->push([])->push(['data' => []])->push(['items' => [], 'next_cursor' => null])
+            ->push([['league' => '韓國職籃', 'away' => 'KCC宙斯', 'home' => '高陽天槍', 'time' => '13:00'] + $this->row()]);
+        $cmd = 'ppb:csda-fixtures --date=2027-01-02';
+        $this->artisan($cmd)->assertSuccessful();
+        $this->travel(1)->hours();
+        $this->artisan($cmd)->assertSuccessful();
+        Http::assertSentCount(3);
+        $this->travel(1)->days();
+        $this->artisan($cmd)->assertSuccessful();
+        Http::assertSentCount(5);
+        $this->withToken('synthetic')->getJson('/api/csda/fixtures?date=2027-01-02')
+            ->assertJsonPath('fixtures.0.status', 'finished');
+    }
+
     public function test_report_keys_share_cached_non_scheduled_match_and_scoped_alias(): void
     {
         $event = ['event_key' => 'edition1', 'sport' => '籃球', 'league' => '韓國職籃', 'away_team' => 'KCC宙斯', 'home_team' => '高陽天檜',

@@ -141,7 +141,7 @@ final class JbotScoresClient
     }
 
     /** Caller selects the eligible sport and Taipei date. Never consume quota on a cache hit. */
-    public function importFinals(string $sport, string $date, bool $fetchMissing): string
+    public function importFinals(string $sport, string $date, bool $fetchMissing, string $source = 'ppb:csda-fixtures-backfill'): string
     {
         $key = "ppb:auto-judge:scores:v1:$sport:$date";
         $read = function () use ($key, $sport, $date) {
@@ -162,14 +162,23 @@ final class JbotScoresClient
             return 'absent';
         }
 
-        return Cache::lock($key.':lock', 180)->block(120, function () use ($key, $sport, $date, $read) {
+        return Cache::lock($key.':lock', 180)->block(120, function () use ($key, $sport, $date, $read, $source) {
             if ($read()) {
                 return 'cached';
             }
             if (Cache::has($this->failureKey($sport, $date))) {
                 return 'failed';
             }
-            $day = (new JbotHttp('ppb:csda-fixtures-backfill', $sport, $date))->fetch();
+            // A partial day expires after five minutes. Hourly report imports must not keep polling it.
+            $today = CarbonImmutable::today('Asia/Taipei');
+            $marker = $key.':csda:'.$today->toDateString();
+            if (Cache::has($marker)) {
+                return 'absent';
+            }
+            $day = (new JbotHttp($source, $sport, $date))->fetch();
+            if (isset($day['http']) || in_array($day['error'] ?? null, ['JBOT timeout', 'JBOT network'], true)) {
+                Cache::put($marker, true, $today->addDay());
+            }
             if (isset($day['error'])) {
                 $this->rememberFailure($sport, $date, $day);
 

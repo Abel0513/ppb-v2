@@ -3,12 +3,14 @@
 namespace App\Console\Commands;
 
 use App\Console\Commands\Concerns\LocksFixtureRun;
+use App\Services\Ppb\Fixtures\CsdaReportClient;
+use App\Services\Ppb\Fixtures\FixtureFeed;
 use App\Services\Ppb\Fixtures\FixtureImport;
 use App\Services\Ppb\Judging\JbotScoresClient;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Http;
+use InvalidArgumentException;
 
 class CsdaFixturesSync extends Command
 {
@@ -16,22 +18,25 @@ class CsdaFixturesSync extends Command
 
     protected $signature = 'ppb:csda-fixtures {--date=} {--updated-since=}';
 
-    protected $description = 'Import CSDA events and reuse local JBOT caches without polling JBOT';
+    protected $description = '匯入協會每日賽程，優先使用日快取補齊完賽比分';
 
-    public function handle(FixtureImport $import, JbotScoresClient $client): int
+    public function handle(FixtureImport $import, JbotScoresClient $client, FixtureFeed $feed): int
     {
-        return $this->withFixtureLock(fn () => $this->runImport($import, $client));
+        return $this->withFixtureLock(fn () => $this->runImport($import, $client, $feed));
     }
 
-    private function runImport(FixtureImport $import, JbotScoresClient $client): int
+    private function runImport(FixtureImport $import, JbotScoresClient $client, FixtureFeed $feed): int
     {
         $url = config('ppb_csda.report_url');
         $token = config('ppb_csda.report_token');
         if (! filled($url) || ! filled($token)) {
             return self::SUCCESS;
         }
-        if (! filter_var($url, FILTER_VALIDATE_URL) || ! (str_starts_with($url, 'https://')
-            || (str_starts_with($url, 'http://') && in_array(parse_url($url, PHP_URL_HOST), ['127.0.0.1', '[::1]', 'localhost'], true)))) {
+        try {
+            $report = new CsdaReportClient($url, $token, config('ppb_csda.report_resolve'));
+        } catch (InvalidArgumentException $e) {
+            $this->error($e->getMessage());
+
             return self::INVALID;
         }
         $today = CarbonImmutable::today('Asia/Taipei');
@@ -42,16 +47,15 @@ class CsdaFixturesSync extends Command
                 return self::INVALID;
             }
             try {
-                $res = Http::withToken($token)->acceptJson()->withoutRedirecting()->timeout(12)->get($url, array_filter([
-                    'date' => $date, 'updated_since' => $this->option('updated-since')]));
-                $rows = $res->json('fixtures') ?? $res->json('data') ?? $res->json();
-                if (! $res->ok() || ! is_array($rows) || ! array_is_list($rows)) {
-                    throw new \RuntimeException;
-                }
+                $rows = $report->day($date, $this->option('updated-since'));
                 $import->batch(null, $date, $rows);
+                $targets = $feed->missingScoreSports($date, CarbonImmutable::now('Asia/Taipei'), reportOnly: true);
                 foreach (JbotScoresClient::sports() as $code) {
                     FixtureImport::observe($code, $date, Cache::get("ppb:jbot:v1:$code:$date")['rows'] ?? Cache::get("ppb:jbot:v1:$code:$date:stale")['rows'] ?? Cache::get("ppb:substitute:odds:$code:$date") ?? [], true, true);
-                    $client->importFinals($code, $date, false);
+                    if ($client->importFinals($code, $date, isset($targets[$code]), $this->getName()) === 'failed') {
+                        $this->error("$date $code JBOT 比分查詢失敗");
+                        $failed = true;
+                    }
                 }
                 $this->info($date.' 協會來源 '.count($rows).' 筆');
             } catch (\Throwable) {
